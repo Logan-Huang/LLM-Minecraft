@@ -120,6 +120,7 @@ export const SCRIPT_SKILLS = {
       `}`,
       `const [name, n] = wool();`,
       `if (n < 3) return 'wool so far: ' + n + ' ' + name + ' (a bed needs 3 of one colour)';`,
+      `if (countItem('planks') < 3 && countItem('log') === 0) await mineBlock('log', 1);`,
       `await craftItem(name.replace('_wool', '_bed'), 1);`,
       `return 'beds: ' + countItem('bed');`,
     ].join('\n'),

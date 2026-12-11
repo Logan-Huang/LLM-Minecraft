@@ -41,6 +41,8 @@ test('with wool and logs in hand, a bed is 3 planks short, not a dye and another
   const msg = describeMissing(ctxWith({ brown_wool: 3, oak_log: 2 }), recipes('brown_bed'), 1);
   assert.match(msg, /planks/);
   assert.doesNotMatch(msg, /dye/);
+  // With no wood at all it is still the planks that are missing: dyeing needs a bed to begin with.
+  assert.match(describeMissing(ctxWith({ white_wool: 3 }), recipes('white_bed'), 1), /^3 more planks/);
 });
 
 test('flowers and torches block placement; grass and air do not', async () => {

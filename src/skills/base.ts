@@ -392,9 +392,14 @@ function closestMissing(ctx: SkillContext, recipes: RecipeLike[], want: number):
   const held = ctx.bot.inventory.items();
   const logs = held.some((i) => /_(log|stem)$/.test(i.name) && !i.name.startsWith('stripped_'));
   const planks = held.reduce((n, i) => (i.name.endsWith('_planks') ? n + i.count : n), 0);
+  // A recipe that takes another of the same thing in a different colour (a bed to dye into a bed)
+  // is far from ready when that thing is missing: making it first is the whole job.
+  const colourless = (n: string) => n.replace(/^(white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|cyan|purple|blue|brown|green|red|black)_/, '');
+  const result = colourless(ctx.mcData.items[recipes[0]?.result.id ?? -1]?.name ?? '');
   const weight = (id: number) => {
     const name = ctx.mcData.items[id]?.name ?? '';
-    return (name.endsWith('_planks') && logs) || (name === 'stick' && (logs || planks >= 2)) ? 0.25 : 1;
+    if ((name.endsWith('_planks') && logs) || (name === 'stick' && (logs || planks >= 2))) return 0.25;
+    return result && colourless(name) === result ? 4 : 1;
   };
   const total = (m: Missing) => m.reduce((n, x) => n + (x.need - x.has) * weight(x.id), 0);
   const best = Math.min(...options.map(total));
