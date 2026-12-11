@@ -107,3 +107,22 @@ test('withering counts the health the effect will still take', async () => {
   assert.equal(witherLeft(bot({ [id]: { id, amplifier: 1, duration: 200 } }), mcData), 10, 'level II: twice as fast');
   assert.equal(witherLeft(bot({ 1: { id: 1, amplifier: 0, duration: 200 } }), mcData), 0, 'another effect');
 });
+
+test('a flee does not run at another hostile mob it was not fleeing yet', async () => {
+  const { escapePoint } = await import('../../src/reflex/behaviours.js');
+  // Flat ground at y 64, open sky.
+  const blockAt = (p: Vec3) => (p.y < 64 ? { name: 'stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' });
+  const bot = { entity: { position: new Vec3(0.5, 64, 0.5), yaw: 0 }, blockAt } as unknown as Bot;
+  const mob = (name: string, x: number, z: number) => {
+    const position = new Vec3(x, 64, z);
+    return { name, entity: { position }, dist: position.distanceTo(bot.entity.position) } as never;
+  };
+  const cubes = [mob('magma_cube', -3, 0), mob('magma_cube', -3, 2)];
+  const straight = escapePoint(bot, cubes)!;
+  assert.ok(straight.x > 5, `straight away from the cubes: ${straight}`);
+  const skeleton = mob('wither_skeleton', 14, 0);
+  const round = escapePoint(bot, cubes, [...cubes, skeleton])!;
+  assert.ok(round, 'somewhere to go');
+  assert.ok(round.distanceTo(new Vec3(14, 64, 0)) >= 8, `not toward the wither skeleton: ${round}`);
+  for (const c of cubes) assert.ok((c as { entity: { position: Vec3 } }).entity.position.distanceTo(round) > 4, `still away from the cubes: ${round}`);
+});

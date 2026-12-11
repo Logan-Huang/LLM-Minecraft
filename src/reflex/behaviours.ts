@@ -399,7 +399,8 @@ export async function flee(
       // (skeletons drop their target beyond 16), or it just steps back into range.
       // A blaze or ghast shoots from well past 16 blocks whether or not its last fireball was put down
       // to it (the burning that follows has no source): clear only out of its sight or past 22.
-      const t = threats().filter(
+      const all = threats();
+      const t = all.filter(
         (x) =>
           x.engage ||
           (FIREBALLERS.has(x.name)
@@ -421,7 +422,7 @@ export async function flee(
         (!working && !bot.pathfinder.isMoving()) ||
         t.some((x) => x.entity.position.distanceTo(target!) < x.entity.position.distanceTo(bot.entity.position));
       if (stale) {
-        const next = escapePoint(bot, t);
+        const next = escapePoint(bot, t, all);
         if (next) {
           target = next;
           setAt = Date.now();
@@ -482,8 +483,15 @@ function awayFrom(bot: Bot, threats: Threat[]): number {
 }
 
 /** A dry, standable spot about 10 blocks from here, in the direction most away from the threats. */
-function escapePoint(bot: Bot, threats: Threat[]): Vec3 | undefined {
+/**
+ * A standable spot away from `threats`, preferring straight away. Not one that runs at another
+ * hostile mob (`others`: one the bot isn't fleeing yet, say a wither skeleton round the corner),
+ * as a player looks where they run.
+ */
+export function escapePoint(bot: Bot, threats: Threat[], others: Threat[] = []): Vec3 | undefined {
   const me = bot.entity.position;
+  const ahead = others.filter((o) => !threats.includes(o) && o.dist < 24);
+  const intoOthers = (feet: Vec3) => ahead.some((o) => o.entity.position.distanceTo(feet) < Math.min(8, o.dist));
   const away = awayFrom(bot, threats);
   // Straight away first, then fanning out to either side.
   const offsets = [0, 1, -1, 2, -2, 3, -3, 4, -4].map((k) => (k * Math.PI) / 8);
@@ -496,7 +504,7 @@ function escapePoint(bot: Bot, threats: Threat[]): Vec3 | undefined {
         if (!isPassable(bot.blockAt(feet)) || !isPassable(bot.blockAt(feet.offset(0, 1, 0)))) continue;
         if (!isStandable(bot.blockAt(feet.offset(0, -1, 0)))) continue;
         if (isWater(bot.blockAt(feet)) || lavaAround(bot, feet)) break;
-        if (threats.every((t) => t.entity.position.distanceTo(feet) > t.entity.position.distanceTo(me) + radius / 2)) return feet;
+        if (threats.every((t) => t.entity.position.distanceTo(feet) > t.entity.position.distanceTo(me) + radius / 2) && !intoOthers(feet)) return feet;
         break;
       }
     }
