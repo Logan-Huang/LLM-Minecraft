@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import minecraftData from 'minecraft-data';
-import { describeMissing, freshDirection, type RecipeLike } from '../../src/skills/base.js';
+import { describeMissing, freshDirection, undergroundIn, type RecipeLike } from '../../src/skills/base.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
 const require = createRequire(import.meta.url);
@@ -151,4 +151,14 @@ test('drowned at the bottom of a lake: the drops are fetched from the surface ab
   assert.equal(waterSurfaceAbove(lake, new Vec3(4.5, 56, 2.5))?.toString(), new Vec3(4, 62, 2).toString());
   // On dry ground: none.
   assert.equal(waterSurfaceAbove(lake, new Vec3(4.5, 64, 2.5)), undefined);
+});
+
+test('undergroundIn: under rock in the overworld, not on the surface, in a ravine or in the Nether', async () => {
+  const { Vec3 } = await import('vec3');
+  const at = (y: number, skyLight: number, dimension = 'overworld') =>
+    ({ game: { dimension }, entity: { position: new Vec3(0.5, y, 0.5) }, blockAt: () => ({ skyLight }) }) as never;
+  assert.equal(undergroundIn(at(42, 0)), true, 'a mine at y 42');
+  assert.equal(undergroundIn(at(42, 15)), false, 'open to the sky (a ravine)');
+  assert.equal(undergroundIn(at(70, 0)), false, 'above y 56 (under trees or a roof)');
+  assert.equal(undergroundIn(at(42, 0, 'the_nether')), false);
 });

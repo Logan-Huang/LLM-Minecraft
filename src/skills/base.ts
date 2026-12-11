@@ -154,12 +154,34 @@ export function freshDirection(
   return best;
 }
 
+/** Under rock in the overworld, below y 56 with little sky light where it stands (a mine, a cave). */
+export function undergroundIn(bot: Bot): boolean {
+  if (!/overworld/.test(dimOf(bot))) return false;
+  const p = bot.entity.position;
+  if (p.y >= 56) return false;
+  const light = (bot.blockAt(p.offset(0, 1, 0)) as unknown as { skyLight?: number } | null)?.skyLight;
+  return light !== undefined && light < 8;
+}
+
 export async function explore(ctx: SkillContext, direction = 'random', distance = 32): Promise<string> {
   const { bot, mcData } = ctx;
   const travel = travelOf(bot);
   let dir = normalizeName(direction).replace(/_/g, '');
   dir = DIR_ALIASES[dir] ?? dir;
   const dist = Math.max(8, Math.min(Number(distance) || 32, 128));
+  // Underground in the overworld, under rock: a walk through caves goes wherever the pathfinder finds
+  // a way, flooded caves included (a bot set off from a mine at y 42 and drowned in one 27 blocks on,
+  // with no air in reach). Go back up first, as a player leaves a mine to look somewhere else.
+  let pre = '';
+  if (undergroundIn(bot)) {
+    const { climbUp } = await import('./progression.js');
+    try {
+      pre = `${await climbUp(ctx, 64)}. `;
+    } catch (err) {
+      checkAbort(ctx);
+      pre = `Could not climb out first (${(err as Error).message}). `;
+    }
+  }
   if (dir === 'random' || !DIRECTIONS[dir]) {
     const dim = dimOf(bot);
     dir = freshDirection(travel.trail.filter((p) => p.dim === dim), bot.entity.position, dist, travel.last, travel.lastStuck, Math.random, (ddx, ddz) =>
@@ -207,7 +229,7 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
     .sort((a, b) => a[1].dist - b[1].dist)
     .slice(0, 10)
     .map(([n, v]) => `${n} ${Math.round(v.dist)}m`);
-  return `Explored ${dir}: moved ${moved} blocks to (${Math.floor(end.x)}, ${Math.floor(end.y)}, ${Math.floor(end.z)})${note}. Notable nearby: ${notable.join(', ') || 'nothing'}`;
+  return `${pre}Explored ${dir}: moved ${moved} blocks to (${Math.floor(end.x)}, ${Math.floor(end.y)}, ${Math.floor(end.z)})${note}. Notable nearby: ${notable.join(', ') || 'nothing'}`;
 }
 
 // ---------------------------------------------------------------- gathering
