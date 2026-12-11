@@ -385,7 +385,9 @@ reach of, such as one left up a tree, is skipped and a new one placed), and make
 sticks from logs on the way. `smeltItem` places a furnace from the inventory when none is within 32 blocks,
 and once the smelt is done and the furnace empty it picks a furnace it put down back up (with a pickaxe;
 without one a furnace drops nothing), as a player carries one on, so the next meal or ingot far away
-doesn't need 8 more cobblestone. `placeBlock` without a position picks a free spot next to the bot on
+doesn't need 8 more cobblestone. It burns coal first, then wood; with neither, a wooden tool that a
+better one has replaced, and a lava bucket once the 10 obsidian for the portal are cast (long run 6,
+60 blocks down with raw iron and a lava bucket, asked for logs for 9 minutes). `placeBlock` without a position picks a free spot next to the bot on
 solid ground; up a tree it uses leaves if there's nothing else, or climbs down to ground first. When ingredients are missing, the error lists every item the recipe
 accepts ("3 more cobbled_deepslate or blackstone or cobblestone"). `attack` fights as the fight
 reflex does: on a ledge or beside lava it steps onto firm ground first and holds it, letting the mob
@@ -478,6 +480,7 @@ Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/neth
 | Skill | What it does |
 | --- | --- |
 | `digDown(targetY)` | Digs down to a level (default -50, the diamond level): straight down where the next blocks are safe, otherwise a staircase step, never into lava, water or a drop of more than 2. Walks to dry land first if it stands in water, works its way sideways over a cave rather than drop in, and puts a torch down every 6 levels. |
+| `climbUp(y)` | The way back up out of a mine (default y 64, or open sky): a staircase, a block put down where a step is missing, turning where lava, water or gravel is in the way. The stand-in uses it when there is nothing to burn or cut underground. |
 | `tunnel(direction, length)` | A 1x2 tunnel, bridging small gaps, with torches, stopping at lava, water or deep drops. |
 | `getDiamonds(n)` | Digs down to diamond level and mines diamond ore, tunnelling on when none is in sight. |
 | `makeObsidian(n)` | Casts obsidian the way players do with two buckets: fills one with lava from a lake shore, pours it into a one-block cup dug into a wall, pours water on it, takes the water back and mines the obsidian. |
