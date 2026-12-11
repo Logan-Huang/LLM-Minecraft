@@ -37,6 +37,12 @@ test('plank variants collapse to "planks (any type)"', () => {
   assert.equal(msg, '4 more planks (any type) (need 4, have 0)');
 });
 
+test('with wool and logs in hand, a bed is 3 planks short, not a dye and another bed', () => {
+  const msg = describeMissing(ctxWith({ brown_wool: 3, oak_log: 2 }), recipes('brown_bed'), 1);
+  assert.match(msg, /planks/);
+  assert.doesNotMatch(msg, /dye/);
+});
+
 test('flowers and torches block placement; grass and air do not', async () => {
   const { isPlaceableAt } = await import('../../src/skills/helpers.js');
   const block = (name: string) => ({ name, boundingBox: mcData.blocksByName[name]!.boundingBox }) as never;

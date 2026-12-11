@@ -387,7 +387,16 @@ type Missing = Array<{ id: number; need: number; has: number }>;
 /** The recipe variant(s) needing the fewest extra items, with what each still lacks. */
 function closestMissing(ctx: SkillContext, recipes: RecipeLike[], want: number): Missing[] {
   const options = recipes.map((r) => missingFor(ctx, r, Math.ceil(want / r.result.count)));
-  const total = (m: Missing) => m.reduce((n, x) => n + x.need - x.has, 0);
+  // Planks and sticks the logs in hand can make are nearly there: 3 planks short of a bed is closer
+  // than the dye and the other bed its dyeing recipe wants.
+  const held = ctx.bot.inventory.items();
+  const logs = held.some((i) => /_(log|stem)$/.test(i.name) && !i.name.startsWith('stripped_'));
+  const planks = held.reduce((n, i) => (i.name.endsWith('_planks') ? n + i.count : n), 0);
+  const weight = (id: number) => {
+    const name = ctx.mcData.items[id]?.name ?? '';
+    return (name.endsWith('_planks') && logs) || (name === 'stick' && (logs || planks >= 2)) ? 0.25 : 1;
+  };
+  const total = (m: Missing) => m.reduce((n, x) => n + (x.need - x.has) * weight(x.id), 0);
   const best = Math.min(...options.map(total));
   return options.filter((m) => total(m) === best);
 }
