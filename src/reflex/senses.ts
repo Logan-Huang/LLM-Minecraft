@@ -156,8 +156,10 @@ export function aimedAt(from: Vec3, vel: Vec3, feet: Vec3): boolean {
 export function threatWeight(t: { name: string; entity: { metadata?: unknown[] } }): number {
   if (t.name === 'blaze' || t.name === 'wither_skeleton') return 2;
   if (t.name === 'magma_cube' || t.name === 'slime') {
-    // By their health: a small one has 4 (one sword hit), a tiny one 1, a big one 16.
-    const size = Number(t.entity.metadata?.[16]);
+    // By their health: a small one has 4 (one sword hit), a tiny one 1, a big one 16. The server
+    // sends the size only where it differs from the default, 1: no size at all is a tiny one.
+    const raw = t.entity.metadata?.[16];
+    const size = raw === undefined || raw === null ? 1 : Number(raw);
     if (size === 1) return 0.1;
     if (size === 2) return 0.25;
   }
