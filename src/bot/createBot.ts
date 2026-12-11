@@ -6,6 +6,7 @@ import pvpPkg from 'mineflayer-pvp';
 import toolPkg from 'mineflayer-tool';
 import type { Config } from '../config.js';
 import type { Vec3 } from 'vec3';
+import { installFastBlockSearch } from './fastSearch.js';
 import { installGazeGuard } from './gaze.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
@@ -97,6 +98,7 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
 }
 
 export async function createAgentBot(config: Config): Promise<AgentBot> {
+  installFastBlockSearch();
   const bot = mineflayer.createBot({
     host: config.mc.host,
     port: config.mc.port,

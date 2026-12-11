@@ -61,6 +61,44 @@ export function riskyAt(bot: Bot, feet: Vec3): boolean {
 
 const FLYERS = new Set(['blaze', 'ghast', 'phantom', 'vex', 'bee', 'allay', 'breeze']);
 
+export function isFlyer(e: { name?: string }): boolean {
+  return FLYERS.has(e.name ?? '');
+}
+
+/**
+ * The shield, the way a player holds it against a blaze or a ghast: raised and facing it while
+ * standing (a raised shield takes the fireballs, fire and all), lowered for each swing and while
+ * walking, since the bot walks at a crouch with it up.
+ */
+export class ShieldGuard {
+  private up = false;
+  constructor(private readonly bot: Bot) {}
+
+  private has(): boolean {
+    return this.bot.inventory.slots[45]?.name === 'shield';
+  }
+
+  /** Face the mob with the shield raised. */
+  raise(target: { position: Vec3; height?: number }): void {
+    if (!this.has()) return;
+    void this.bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
+    if (!this.up) {
+      this.bot.activateItem(true);
+      this.up = true;
+    }
+  }
+
+  lower(): void {
+    if (!this.up) return;
+    this.up = false;
+    try {
+      this.bot.deactivateItem();
+    } catch {
+      /* not connected */
+    }
+  }
+}
+
 /** How far below its own feet a floor may be for the bot to follow a flyer down to it. */
 const MAX_CHASE_DROP = 5;
 

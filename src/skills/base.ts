@@ -35,7 +35,7 @@ import {
   toVec3,
 } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
-import { standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
+import { isFlyer, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -767,9 +767,13 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   } catch {
     /* fight bare-handed */
   }
+  const flyer = isFlyer(target);
+  if (flyer && bot.inventory.slots[45]?.name !== 'shield') await equipBest(ctx, 'shield').catch(() => {});
   const startHealth = bot.health;
-  void bot.pvp.attack(target).catch(() => {});
+  // Flyers (blazes, ghasts) are fought from the ground, shield up: mineflayer-pvp would chase them.
+  if (!flyer) void bot.pvp.attack(target).catch(() => {});
   const stopCrits = startCriticalHits(bot);
+  const shield = new ShieldGuard(bot);
   const until = Date.now() + Math.min(Number(maxSeconds) * 1000 || 30_000, Math.max(0, timeLeft(ctx) - 3000));
   let lastPos = target.position.clone();
   let lastSwing = 0;
@@ -780,9 +784,9 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
       checkAbort(ctx);
       if (!bot.entities[target.id] || !target.isValid) break;
       lastPos = target.position.clone();
-      if (unsafeToChase(bot, target)) {
-        // A blaze or ghast hovering over lava: don't follow it to the edge. Step to the safe spot
-        // nearest under it, and hit it when it comes close.
+      if (flyer || unsafeToChase(bot, target)) {
+        // A blaze or ghast: don't chase it (over lava, off an edge). Step to the safe spot nearest
+        // under it, face it with the shield up, and hit it when it comes close.
         if (bot.pvp.target) bot.pvp.forceStop();
         const reach = bot.entity.position.offset(0, 1.62, 0).distanceTo(target.position.offset(0, (target.height ?? 1) / 2, 0));
         if (reach > 3 && Date.now() - lastStep > 2500) {
@@ -795,10 +799,12 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
         }
         // A full-strength hit once the weapon has recharged (a sword takes about 0.6 s).
         if (reach <= 3 && Date.now() - lastSwing > 650) {
+          shield.lower();
           await bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
           bot.attack(target);
           lastSwing = Date.now();
-        }
+        } else if (stepping && bot.pathfinder.isMoving()) shield.lower();
+        else shield.raise(target);
       } else if (!bot.pvp.target) {
         void bot.pvp.attack(target).catch(() => {});
       }
@@ -807,6 +813,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   } finally {
     stopCrits();
     bot.pvp.forceStop();
+    shield.lower();
     lowerShield(bot);
     if (stepping) bot.pathfinder.setGoal(null);
   }

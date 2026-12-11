@@ -12,6 +12,7 @@ import type { Bot } from 'mineflayer';
 import type { IndexedData } from 'minecraft-data';
 import type { Entity } from 'prismarine-entity';
 import type { ControlLock } from '../agent/control.js';
+import { breathAt, onPillar } from '../bot/breath.js';
 import { bestFood } from '../bot/gear.js';
 import { haltBot } from '../bot/halt.js';
 import { armourUpgrades, dropJunk, freeSlots, junk, wearBest } from '../bot/housekeeping.js';
@@ -28,6 +29,7 @@ import {
   hitFromAbove,
   holeSafeDistance,
   inReachBelow,
+  leaveBreath,
   leaveWater,
   pillarPlan,
   pillarUp,
@@ -396,7 +398,9 @@ export class Reflexes {
     if (s.health <= HEALTH_FLEE) return { action: 'flee', why: `low health (${Math.round(s.health)}/20)`, target: nearest };
     // Archers back off and strafe; chasing one with bare fists just trades health for nothing.
     if (!armed && engaged.every((t) => t.kind === 'ranged')) return { action: 'flee', why: `${nearest.name} shooting and no weapon`, target: nearest };
-    if (engaged.length > maxFoes) return { action: 'flee', why: `${engaged.length} hostile mobs`, target: nearest };
+    // A blaze (fireballs that set the bot alight) or a wither skeleton (withering) is worth two zombies.
+    const load = engaged.reduce((n, t) => n + (t.name === 'blaze' || t.name === 'wither_skeleton' ? 2 : 1), 0);
+    if (load > maxFoes) return { action: 'flee', why: `${engaged.length} hostile mobs`, target: nearest };
     return { action: 'fight', why: `${nearest.name} ${nearest.attackedUs ? 'attacking' : `${Math.round(nearest.dist)} blocks away`}`, target: nearest };
   }
 
@@ -515,6 +519,16 @@ export class Reflexes {
           }
           return r.note;
         },
+      },
+      {
+        // The dragon's breath: 3-4 health a second, so out of it before anything else but lava and air.
+        // Not on a one-block pillar (nowhere to step): the cage skill digs down out of it there.
+        name: 'leave-breath',
+        priority: 70,
+        urgent: true,
+        maxMs: 8000,
+        check: (s) => (s.onGround && !s.inLava && breathAt(bot, 0.6) && !onPillar(bot) ? "standing in the dragon's breath" : undefined),
+        run: (c) => leaveBreath(c),
       },
       {
         name: 'put-out-fire',

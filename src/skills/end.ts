@@ -5,6 +5,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import { ARROW, SNOWBALL, solveArcs, type Arc, type Projectile } from '../bot/aim.js';
+import { breathAt, breathOver, outOfCloud } from '../bot/breath.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { equipBest } from './base.js';
@@ -156,11 +157,34 @@ async function waitFor(ctx: SkillContext, ok: () => boolean, ms: number): Promis
 }
 
 /** Jump and put a block underfoot, again and again, until the feet are at y `top`. */
-async function towerTo(ctx: SkillContext, top: number): Promise<void> {
+/**
+ * Caught by the dragon's breath up on a tower, where there is no stepping aside: dig three blocks
+ * down, out from under it, wait for it to fade, and say so. False if there was no breath.
+ */
+async function outOfBreath(ctx: SkillContext, ground: number): Promise<boolean> {
   const { bot } = ctx;
+  const cloud = breathAt(bot);
+  if (!cloud) return false;
+  ctx.log?.(`The dragon's breath landed on the tower at ${fmt(bot.entity.position)}: going down out of it`);
+  await digTowerDown(ctx, Math.max(ground, Math.floor(bot.entity.position.y) - 3));
+  // Gone when no cloud hangs over the column from here up.
+  const near = () => breathOver(bot, bot.entity.position.offset(0, 2, 0), 1) || breathOver(bot, bot.entity.position, 1);
+  await waitFor(ctx, () => !near(), Math.min(30_000, Math.max(0, timeLeft(ctx) - 20_000)));
+  return true;
+}
+
+async function towerTo(ctx: SkillContext, top: number, ground?: number): Promise<void> {
+  const { bot } = ctx;
+  let dodged = 0;
   try {
     for (let n = 0; n < 80 && bot.entity.position.y < top - 0.05; n++) {
       checkAbort(ctx);
+      if (ground !== undefined && breathAt(bot)) {
+        if (++dodged > 3) throw new SkillError(`The dragon's breath kept landing on the tower at ${fmt(bot.entity.position)}`);
+        bot.setControlState('jump', false);
+        await outOfBreath(ctx, ground);
+        continue;
+      }
       const cell = bot.entity.position.floored();
       const below = bot.blockAt(cell.offset(0, -1, 0));
       if (below?.boundingBox !== 'block') throw new SkillError(`Nothing solid to build up from at ${fmt(cell)}`);
@@ -232,13 +256,22 @@ export async function openCage(ctx: SkillContext, c: Entity): Promise<string> {
   if (ground === undefined) throw new SkillError(`No ground beside the caged crystal at ${fmt(c.position)} to build up from`);
   if (buildBlocks(ctx) < cy - ground + 2) throw new SkillError(`Need ${cy - ground + 2} blocks to build up to the caged crystal at ${fmt(c.position)} (have ${buildBlocks(ctx)})`);
   await gotoGoal(ctx, new goals.GoalBlock(col.x, ground, col.z), Math.min(20_000, timeLeft(ctx) - 30_000));
-  await towerTo(ctx, cy);
-  if (bot.entity.position.y < cy - 0.5) throw new SkillError(`Could not build up to the caged crystal at ${fmt(c.position)}`);
+  const climb = async () => {
+    await towerTo(ctx, cy, ground);
+    if (bot.entity.position.y < cy - 0.5) throw new SkillError(`Could not build up to the caged crystal at ${fmt(c.position)}`);
+  };
+  await climb();
   // The window: the bars between the tower and the crystal, three wide and three high.
   let broken = 0;
+  let dodged = 0;
   for (let k = -1; k <= 1; k++) {
     for (let dy = -1; dy <= 1; dy++) {
       checkAbort(ctx);
+      if (breathAt(bot)) {
+        if (++dodged > 3) throw new SkillError(`The dragon's breath kept landing on the tower by the cage at ${fmt(c.position)}`);
+        await outOfBreath(ctx, ground);
+        await climb();
+      }
       const p = new Vec3(cx + sx * 2 + (sz !== 0 ? k : 0), cy + dy, cz + sz * 2 + (sx !== 0 ? k : 0));
       const b = bot.blockAt(p);
       if (b?.name !== 'iron_bars' || !bot.canDigBlock(b)) continue;
@@ -247,7 +280,21 @@ export async function openCage(ctx: SkillContext, c: Entity): Promise<string> {
       } catch {
         /* by hand */
       }
-      await abortable(ctx, bot.dig(b));
+      // A dig the server ignores (out of reach, or the block changed) never finishes on its own.
+      let timer: NodeJS.Timeout | undefined;
+      const dug = await Promise.race([
+        bot.dig(b).then(
+          () => true,
+          () => false,
+        ),
+        new Promise<boolean>((r) => (timer = setTimeout(() => r(false), 3000))),
+      ]);
+      clearTimeout(timer);
+      checkAbort(ctx);
+      if (!dug) {
+        bot.stopDigging();
+        continue;
+      }
       broken++;
     }
   }
@@ -377,13 +424,22 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
     }
     if (bot.health <= 8) {
       note = `; stopped with health ${Math.round(bot.health)}/20: eat and back off`;
+      // Back off first: out of any breath and well away from the fountain, then eat.
+      const me = bot.entity.position;
+      const off = Math.hypot(me.x - top.x, me.z - top.z);
+      if (off < 18 || breathAt(bot, 1.5)) {
+        const k = off > 1 ? 22 / off : 0;
+        const spot = off > 1 ? new Vec3(top.x + (me.x - top.x) * k, me.y, top.z + (me.z - top.z) * k) : top.offset(22, 0, 0);
+        await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 2), 8000).catch(() => {});
+      }
       break;
     }
     const me = bot.entity.position;
-    // Its breath leaves clouds that hurt: step out of them.
-    const cloud = entities(ctx, 'area_effect_cloud').find((e) => e.position.distanceTo(me) < 4);
+    // Its breath leaves clouds that hurt (the one it breathes while perched is 6 or more blocks
+    // across): step out of them, well clear of the edge.
+    const cloud = breathAt(bot, 1.5);
     if (cloud) {
-      const away = me.minus(cloud.position).normalize().scaled(7).plus(me);
+      const away = outOfCloud(bot, cloud, 3);
       await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 1), 4000).catch(() => {});
       continue;
     }
@@ -429,8 +485,12 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       }
       continue;
     }
-    if (Math.hypot(me.x - top.x, me.z - top.z) > 10 || Math.hypot(me.x - top.x, me.z - top.z) < 5) {
-      await gotoGoal(ctx, new goals.GoalNearXZ(top.x + 7, top.z, 2), 6000).catch(() => {});
+    // Not right by the fountain: when it lands there it breathes over everything in front of it.
+    const off = Math.hypot(me.x - top.x, me.z - top.z);
+    if (off > 16 || off < 11) {
+      const k = off > 1 ? 13 / off : 0;
+      const spot = off > 1 ? new Vec3(top.x + (me.x - top.x) * k, me.y, top.z + (me.z - top.z) * k) : top.offset(13, 0, 0);
+      await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 2), 6000).catch(() => {});
     }
     await sleepCtx(ctx, 250);
   }

@@ -3,12 +3,13 @@
 // the LLM sees on its next turn.
 
 import type { Bot } from 'mineflayer';
-import { riskyFooting, safeFooting, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
+import { isFlyer, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import type { IndexedData } from 'minecraft-data';
 import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
+import { breathAt, outOfCloud } from '../bot/breath.js';
 import { bestFood, bestWeapon } from '../bot/gear.js';
 import { lowerShield } from '../bot/halt.js';
 import { log } from '../log/logger.js';
@@ -260,8 +261,9 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
     const spot = safeFooting(bot, 5);
     if (spot) await gotoGoal(skillCtx(c, 3000), new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch(() => {});
   }
-  void bot.pvp.attack(target).catch(() => {});
+  if (!isFlyer(target)) void bot.pvp.attack(target).catch(() => {});
   const stopCrits = startCriticalHits(bot);
+  const guardShield = new ShieldGuard(bot);
   let outcome = '';
   // Hits either way count as progress; none for 8 s means it can't get at the mob (across water,
   // up a ledge) and the mob isn't getting at the bot either.
@@ -292,10 +294,10 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
         if (best.entity !== target) {
           target = best.entity;
           targeted.add(target);
-          void bot.pvp.attack(target).catch(() => {});
+          if (!isFlyer(target)) void bot.pvp.attack(target).catch(() => {});
         }
       }
-      if (unsafeToChase(bot, target) || riskyFooting(bot)) {
+      if (isFlyer(target) || unsafeToChase(bot, target) || riskyFooting(bot)) {
         // A blaze or ghast over lava, or standing by lava or an edge: hold this ground (shield up)
         // and hit it when it is in reach rather than follow it to the edge.
         if (bot.pvp.target) bot.pvp.forceStop();
@@ -311,18 +313,23 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
         }
         // A full-strength hit once the weapon has recharged (a sword takes about 0.6 s).
         if (reach <= 3 && Date.now() - lastSwing > 650) {
+          guardShield.lower();
           await bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
           bot.attack(target);
           lastSwing = Date.now();
-        }
+          log.debug(`fight: swing at ${target.name} #${target.id} (reach ${reach.toFixed(1)})`);
+        } else if (stepping && bot.pathfinder.isMoving()) guardShield.lower();
+        else guardShield.raise(target);
         continue;
       }
+      guardShield.lower();
       if (!bot.pvp.target && alive(target)) void bot.pvp.attack(target).catch(() => {});
     }
     if (Date.now() >= end) outcome = 'gave up after 20s';
   } finally {
     bot.removeListener('entityHurt', onHurt);
     stopCrits();
+    guardShield.lower();
     bot.pvp.forceStop();
     if (stepping) bot.pathfinder.setGoal(null);
   }
@@ -834,4 +841,19 @@ async function climbDown(c: ReflexCtx, s: Shelter): Promise<string> {
     return `Stepped down off the pillar at ${at(s.origin)}${dug ? ` (dug ${dug} of its blocks back)` : ''}; the rest of it is still standing.`;
   }
   return `Came down from the pillar at ${at(s.origin)} and took its blocks back.`;
+}
+
+/**
+ * Out of the dragon's breath: walk straight away from the middle of the cloud to a few blocks past
+ * its edge (it costs 3-4 health a second; eating or fighting in it is a race the bot loses).
+ */
+export async function leaveBreath(c: ReflexCtx): Promise<string | undefined> {
+  const { bot } = c;
+  const cloud = breathAt(bot, 1);
+  if (!cloud) return undefined;
+  const start = Math.round(bot.health);
+  const to = outOfCloud(bot, cloud, 3);
+  await gotoGoal(skillCtx(c, 6000), new goals.GoalNearXZ(Math.round(to.x), Math.round(to.z), 1), 6000).catch(() => {});
+  const out = !breathAt(bot, 0.3);
+  return `${out ? 'Stepped out of' : 'Tried to get out of'} the dragon's breath near ${at(cloud.position)} (health ${start} → ${Math.round(bot.health)}/20).`;
 }

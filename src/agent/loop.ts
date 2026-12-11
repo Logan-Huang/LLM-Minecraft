@@ -9,7 +9,7 @@ import { formatDelta, inventoryCounts, inventoryDelta } from '../bot/inventory.j
 import { haltBot } from '../bot/halt.js';
 import { ControlLock } from './control.js';
 import { buildSnapshot } from '../bot/observe.js';
-import { advance, makeCheckContext, type Milestone } from '../goals/curriculum.js';
+import { advance, makeCheckContext, regearTarget, type Milestone } from '../goals/curriculum.js';
 import { WorldMemory } from './world.js';
 import type { ActionSummary, DeathRecord, ProgressState, ProgressStore, UsagePause } from '../goals/progress.js';
 import { LLMAuthError, UsageLimitError, type LLMProvider, type LLMRequest, type LLMResponse } from '../llm/types.js';
@@ -184,8 +184,28 @@ export class Agent {
       this.rethink = undefined;
       this.d.progress.save();
     }
-    return curriculum[st.milestoneIndex] ?? null;
+    const current = curriculum[st.milestoneIndex] ?? null;
+    // Lost the basics (a death far from the items): make them again first.
+    const again = current
+      ? regearTarget(curriculum, st.milestoneIndex, cc.dimension, (m) => {
+          try {
+            return m.keep!(cc);
+          } catch {
+            return true;
+          }
+        })
+      : undefined;
+    if (again?.id !== this.regearing) {
+      this.regearing = again?.id;
+      if (again) {
+        log.goal(`Lost what "${again.title.replace(/ \(again\)$/, '')}" gave: working on it again before "${current!.title}"`);
+        this.d.turnLog.event('regear', { milestone: again.id, before: current!.id });
+      }
+    }
+    return again ?? current;
   }
+
+  private regearing?: string;
 
   async run(): Promise<RunOutcome> {
     let turns = 0;

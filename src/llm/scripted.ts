@@ -149,6 +149,37 @@ const SKILL_DEPS: Record<string, string[]> = {
   makeWaterBucket: ['getIronIngots'],
 };
 
+/** From nothing (or a wooden pickaxe) to a stone pickaxe: logs, a wooden one, cobblestone. */
+const REMAKE_PICKAXE = [
+  `const hasPick = ['wooden_pickaxe', 'stone_pickaxe', 'iron_pickaxe', 'diamond_pickaxe'].some((p) => countItem(p) > 0);`,
+  `const planks = (hasPick ? 0 : 3) + (countItem('stick') < (hasPick ? 2 : 4) ? 2 : 0);`,
+  `if (countItem('log') * 4 + countItem('planks') < planks) await mineBlock('log', 2);`,
+  // A wooden pickaxe cannot mine iron: use it to get the cobblestone for a stone one.
+  `if (!hasPick) await craftItem('wooden_pickaxe', 1);`,
+  `const need = 3 - countItem('cobblestone') - countItem('cobbled_deepslate');`,
+  `if (need > 0) await mineBlock('stone', need);`,
+  `if (countItem('stick') < 2) await craftItem('stick', 4);`,
+  `return await craftItem('stone_pickaxe', 1);`,
+].join('\n');
+
+/** A nether portal from scratch: obsidian cast with two buckets, a flint and steel, the frame. */
+const BUILD_PORTAL = [
+  `if (countItem('obsidian') < 10) {`,
+  `  if (countItem('bucket') + countItem('water_bucket') + countItem('lava_bucket') < 2) {`,
+  `    await getIronIngots(3);`,
+  `    await craftItem('bucket', 1);`,
+  `  }`,
+  `  if (countItem('water_bucket') === 0) await fillBucket('water');`,
+  `  if (findBlocks('lava', 64, 1).length === 0 && bot.entity.position.y > -45) return await digDown(-54);`,
+  `  return await makeObsidian(10);`,
+  `}`,
+  `if (countItem('flint_and_steel') === 0) {`,
+  `  if (countItem('iron_ingot') < 1) await getIronIngots(1);`,
+  `  return await makeFlintAndSteel();`,
+  `}`,
+  `return await buildNetherPortal();`,
+].join('\n');
+
 export const demoScript: Script = (req) => {
   const milestone = /\[milestone:([a-z0-9_]+)\]/.exec(req.prompt)?.[1] ?? 'unknown';
   const lastFailure = /LAST ACTION FAILED: ([^\n]*)/.exec(req.prompt)?.[1] ?? '';
@@ -164,21 +195,14 @@ export const demoScript: Script = (req) => {
     return reply('I died with items on me: go back for them before they despawn.', 'recover items', `return await recoverItems();`);
   }
 
-  if (/without the right tool|Craft one first/i.test(lastFailure)) {
+  // Lost every pickaxe (a death far from the items): a player starts over with wood.
+  const inventory = /Inventory \([^)]*\): ([^\n]*)/.exec(req.prompt)?.[1] ?? '';
+  const noPickaxe = !/_pickaxe x/.test(inventory);
+  if (/without the right tool|Craft one first/i.test(lastFailure) || (milestone === 'stone_pickaxe' && noPickaxe && !nothingNearby)) {
     return reply(
       'No pickaxe that can mine this (lost or worn out?), so make a stone one: a wooden one first if needed, to mine the cobblestone.',
       'remake pickaxe',
-      [
-        `const hasPick = ['wooden_pickaxe', 'stone_pickaxe', 'iron_pickaxe', 'diamond_pickaxe'].some((p) => countItem(p) > 0);`,
-        `const planks = (hasPick ? 0 : 3) + (countItem('stick') < (hasPick ? 2 : 4) ? 2 : 0);`,
-        `if (countItem('log') * 4 + countItem('planks') < planks) await mineBlock('log', 2);`,
-        // A wooden pickaxe cannot mine iron: use it to get the cobblestone for a stone one.
-        `if (!hasPick) await craftItem('wooden_pickaxe', 1);`,
-        `const need = 3 - countItem('cobblestone') - countItem('cobbled_deepslate');`,
-        `if (need > 0) await mineBlock('stone', need);`,
-        `if (countItem('stick') < 2) await craftItem('stick', 4);`,
-        `return await craftItem('stone_pickaxe', 1);`,
-      ].join('\n'),
+      REMAKE_PICKAXE,
     );
   }
   if (/crafting one needs 8 cobblestone/i.test(lastFailure)) {
@@ -282,7 +306,8 @@ export const demoScript: Script = (req) => {
         ['getIronIngots'],
       );
     case 'blaze_rods':
-      return reply(
+      return replyUsing(
+        req,
         'Blaze rods: find a nether fortress, then fight blazes by a spawner.',
         'blaze rods',
         [
@@ -291,12 +316,14 @@ export const demoScript: Script = (req) => {
           `  // Back from a death: walk back to the portal this side.`,
           `  const p = recall('nether portal (overworld)');`,
           `  if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
-          `  throw new Error('Not in the Nether, and no nether portal nearby');`,
+          `  // No portal this side (it was never saved): build a new one, as the first time.`,
+          BUILD_PORTAL,
           `}`,
           `const need = Math.max(1, 7 - countItem('blaze_rod'));`,
           `if (findBlocks('spawner', 64, 1).length || findBlocks('nether_bricks', 32, 1).length) return await killBlazes(need);`,
           `return await findFortress();`,
         ].join('\n'),
+        ['getIronIngots'],
       );
     case 'ender_pearls':
       return reply(

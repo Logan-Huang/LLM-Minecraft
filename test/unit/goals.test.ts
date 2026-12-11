@@ -4,7 +4,7 @@ import minecraftData from 'minecraft-data';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { advance, CURRICULUM, curriculumUntil, customGoalMilestone, hasPickaxe, hasTool, parseItemTarget, type CheckContext, type Milestone } from '../../src/goals/curriculum.js';
+import { advance, CURRICULUM, curriculumUntil, customGoalMilestone, hasPickaxe, hasTool, parseItemTarget, regearTarget, type CheckContext, type Milestone } from '../../src/goals/curriculum.js';
 import { ProgressStore } from '../../src/goals/progress.js';
 import { buildTurnPrompt } from '../../src/agent/prompts.js';
 import { BASE_SKILLS } from '../../src/skills/base.js';
@@ -179,4 +179,22 @@ test('the turn prompt says what comes next and shows places and notes', () => {
   assert.match(p, /Milestone 9\/22: Iron pickaxe/);
   assert.match(p, /After that: Armour and shield, then Water bucket\./);
   assert.match(p, /# Observation\nsnap\n\n# Places you know\n- base/);
+});
+
+test('after losing everything in the Overworld, the basics come back before the current milestone', () => {
+  const at = CURRICULUM.findIndex((m) => m.id === 'ender_pearls');
+  const holds = (c: CheckContext) => (m: Milestone) => m.keep!(c);
+  const geared = ctx({ diamond_pickaxe: 1, iron_sword: 1, cooked_beef: 4 });
+  assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(geared)), undefined);
+  const empty = ctx({});
+  const again = regearTarget(CURRICULUM, at, 'overworld', holds(empty))!;
+  assert.equal(again.id, 'stone_pickaxe');
+  assert.match(again.title, /again/);
+  assert.match(again.goal, /Ender pearls/);
+  // A pickaxe back, then the weapon, then food; an axe counts as a weapon.
+  assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(ctx({ stone_pickaxe: 1 })))!.id, 'stone_sword');
+  assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(ctx({ stone_pickaxe: 1, stone_axe: 1 })))!.id, 'food');
+  // Not in the Nether or the End, and not for milestones not reached yet.
+  assert.equal(regearTarget(CURRICULUM, at, 'the_nether', holds(empty)), undefined);
+  assert.equal(regearTarget(CURRICULUM, CURRICULUM.findIndex((m) => m.id === 'stone_sword'), 'overworld', holds(ctx({ stone_pickaxe: 1 }))), undefined);
 });

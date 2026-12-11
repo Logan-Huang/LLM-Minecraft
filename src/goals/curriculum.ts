@@ -39,6 +39,12 @@ export interface Milestone {
    * ender go into the portal frame).
    */
   implies?: string[];
+  /**
+   * What must still hold once the bot is past this milestone. When it stops holding in the
+   * Overworld (everything lost in a death), the milestone is worked on again before going on, as a
+   * player re-makes a pickaxe and a sword and finds food before anything else.
+   */
+  keep?(c: CheckContext): boolean;
 }
 
 const ARMOR = { head: 5, chest: 6, legs: 7, feet: 8 } as const;
@@ -133,6 +139,7 @@ export const CURRICULUM: Milestone[] = [
     goal: 'Mine cobblestone with the wooden pickaxe and craft a stone pickaxe.',
     doneWhen: 'inventory has a stone pickaxe or any better pickaxe',
     check: (c) => hasPickaxe(c, 'stone'),
+    keep: (c) => hasPickaxe(c, 'stone'),
     implies: START,
   },
   {
@@ -141,6 +148,7 @@ export const CURRICULUM: Milestone[] = [
     goal: 'Craft a stone sword (2 cobblestone and a stick) so fights end quickly. Keep some spare cobblestone too.',
     doneWhen: 'inventory has a stone or better sword',
     check: (c) => hasTool(c, 'sword', 'stone'),
+    keep: (c) => hasTool(c, 'sword', 'stone') || hasTool(c, 'axe', 'stone'),
   },
   {
     id: 'furnace',
@@ -157,6 +165,7 @@ export const CURRICULUM: Milestone[] = [
       'or gather bread, apples, carrots or potatoes. Cooked meat restores much more hunger than raw.',
     doneWhen: 'the safe food carried adds up to 20 or more hunger points (cooked beef is 8, bread 5; raw chicken and rotten flesh do not count)',
     check: (c) => c.foodPoints >= 20,
+    keep: (c) => c.foodPoints >= 8,
   },
   {
     id: 'torches',
@@ -330,6 +339,24 @@ export function advance(curriculum: Milestone[], index: number, passes: (m: Mile
     i = reach + 1;
   }
   return done;
+}
+
+/**
+ * A milestone already done whose `keep` no longer holds (the first one), to be worked on again before
+ * the current one, worded for that; undefined when the bot still has what it needs, or outside the
+ * Overworld (no trees or animals to re-make things from in the Nether or the End).
+ */
+export function regearTarget(curriculum: Milestone[], index: number, dimension: string, holds: (m: Milestone) => boolean): Milestone | undefined {
+  if (dimension !== 'overworld') return undefined;
+  const next = curriculum[index];
+  if (!next) return undefined;
+  const lost = curriculum.slice(0, index).find((m) => m.keep && !holds(m));
+  if (!lost) return undefined;
+  return {
+    ...lost,
+    title: `${lost.title} (again)`,
+    goal: `You no longer have this (lost in a death, or used up): ${lost.goal} Then go on with "${next.title}".`,
+  };
 }
 
 /** The curriculum up to and including milestone `untilId` (all of it when undefined). */
