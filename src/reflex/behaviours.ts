@@ -552,9 +552,19 @@ export async function flee(
   let digging = false;
   let lastPos = bot.entity.position.clone();
   let lastMove = Date.now();
+  const startHealth = bot.health;
+  const began = Date.now();
+  let losing = false;
   try {
     const end = Date.now() + 12_000;
     while (Date.now() < end) {
+      // Running and still being burned down: a bot among eight blazes ran 4 blocks in 12 s and went
+      // from 11 health to 0. Stop after 4 health lost on the way, so the hide can wall it in.
+      if (Date.now() - began > 2500 && bot.health <= startHealth - 4 && bot.health < 14) {
+        losing = true;
+        log.debug(`flee: lost ${Math.round(startHealth - bot.health)} health running; stopping to take cover`);
+        break;
+      }
       if (bot.entity.position.distanceTo(lastPos) > 1) {
         lastPos = bot.entity.position.clone();
         lastMove = Date.now();
@@ -637,7 +647,7 @@ export async function flee(
     cornered: !safe && !stuck && close.length > 0,
     safe,
     stuck,
-    pinned: !safe && moved < 2 && hurt,
+    pinned: !safe && ((moved < 2 && hurt) || losing),
     targets: first.map((t) => t.entity),
   };
 }
