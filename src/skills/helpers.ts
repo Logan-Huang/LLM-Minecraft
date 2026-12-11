@@ -1,0 +1,352 @@
+import type { Block } from 'prismarine-block';
+import { Vec3 } from 'vec3';
+import pathfinderPkg from 'mineflayer-pathfinder';
+import { haltBot } from '../bot/halt.js';
+import { headUnderWater, readAir } from '../bot/water.js';
+import { countItem, familyOf, normalizeName } from '../bot/inventory.js';
+import type { Bot } from 'mineflayer';
+import { SkillError, type SkillContext } from './types.js';
+
+const { goals } = pathfinderPkg;
+type Goal = InstanceType<typeof goals.GoalNear> | InstanceType<typeof goals.GoalXZ> | object;
+
+export function checkAbort(ctx: SkillContext): void {
+  if (ctx.signal.aborted) {
+    const r = ctx.signal.reason;
+    throw r instanceof Error ? r : new Error('Action stopped');
+  }
+}
+
+export const timeLeft = (ctx: SkillContext) => ctx.deadline - Date.now();
+
+/** Await `p`, but reject as soon as the action is stopped (running `onAbort` to halt the bot). */
+/** Like abortable(), but also gives up after `ms` (calling onStop either way). */
+export function abortableWithin<T>(ctx: SkillContext, p: Promise<T>, ms: number, what: string, onStop?: () => void): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      try {
+        onStop?.();
+      } catch {
+        /* best effort */
+      }
+      reject(new SkillError(`${what} took longer than ${Math.round(ms / 1000)}s`));
+    }, Math.max(0, ms));
+  });
+  p.catch(() => {});
+  return Promise.race([abortable(ctx, p, onStop), timeout]).finally(() => clearTimeout(timer));
+}
+
+export function abortable<T>(ctx: SkillContext, p: Promise<T>, onAbort?: () => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const handler = () => {
+      try {
+        onAbort?.();
+      } catch {
+        /* best effort */
+      }
+      const r = ctx.signal.reason;
+      reject(r instanceof Error ? r : new Error('Action stopped'));
+    };
+    if (ctx.signal.aborted) {
+      p.catch(() => {});
+      handler();
+      return;
+    }
+    ctx.signal.addEventListener('abort', handler, { once: true });
+    p.then(
+      (v) => {
+        ctx.signal.removeEventListener('abort', handler);
+        resolve(v);
+      },
+      (e) => {
+        ctx.signal.removeEventListener('abort', handler);
+        reject(e);
+      },
+    );
+  });
+}
+
+export function sleepCtx(ctx: SkillContext, ms: number): Promise<void> {
+  return abortable(ctx, new Promise<void>((r) => setTimeout(r, ms)));
+}
+
+export function stopMotion(ctx: SkillContext): void {
+  haltBot(ctx.bot);
+}
+
+const STUCK_MS = 20_000;
+
+export { headUnderWater } from '../bot/water.js';
+
+/** Hold jump until the bot's head is out of the water (or `ms` passes). */
+export async function surface(ctx: SkillContext, ms: number): Promise<void> {
+  const { bot } = ctx;
+  const until = Date.now() + ms;
+  bot.setControlState('jump', true);
+  try {
+    while (headUnderWater(bot) && Date.now() < until && !ctx.signal.aborted) await new Promise((r) => setTimeout(r, 100));
+  } finally {
+    bot.setControlState('jump', false);
+  }
+}
+
+/**
+ * Walk to a pathfinder goal. Stops 3 s before the action's deadline (SkillError) if not there yet,
+ * and stops and swims up if the route runs under water and the bot is running out of air.
+ */
+export async function gotoGoal(ctx: SkillContext, goal: Goal, maxMs = Infinity): Promise<void> {
+  checkAbort(ctx);
+  const { bot } = ctx;
+  const budget = Math.min(maxMs, timeLeft(ctx) - 3000);
+  if (budget <= 0) throw new SkillError('No time left in this action to walk anywhere; continue next turn.');
+  let drowning = false;
+  let halted = false;
+  let rejectWatch: (e: Error) => void = () => {};
+  const watchStop = new Promise<never>((_, reject) => (rejectWatch = reject));
+  watchStop.catch(() => {});
+  const halt = (err: SkillError) => {
+    if (halted) return;
+    halted = true;
+    stopMotion(ctx);
+    rejectWatch(err);
+  };
+  let anchor = bot.entity.position.clone();
+  let anchorAt = Date.now();
+  const watch = setInterval(() => {
+    const air = readAir(bot);
+    if (air >= 0 && air <= 8 && headUnderWater(bot)) {
+      drowning = true;
+      halt(new SkillError('Stopped walking: the route went under water and the bot was running out of air. Try another direction.'));
+      return;
+    }
+    // Digging or placing blocks on the way legitimately keeps the bot in place.
+    if (bot.entity.position.distanceTo(anchor) > 1.5 || bot.pathfinder.isMining() || bot.pathfinder.isBuilding()) {
+      anchor = bot.entity.position.clone();
+      anchorAt = Date.now();
+    } else if (Date.now() - anchorAt > STUCK_MS) {
+      halt(new SkillError(`Stuck: no progress for ${STUCK_MS / 1000}s at ${bot.entity.position.floored()}. Try another direction or clear the way.`));
+    }
+  }, 250);
+  // pathfinder.goto() also resolves when it finds no move at all (an empty path: boxed in, or the
+  // goal cut off), as if the bot had arrived. Only a goal_reached event, or standing at the goal,
+  // counts as getting there.
+  let reached = false;
+  const onReached = () => (reached = true);
+  bot.on('goal_reached', onReached);
+  try {
+    const walk = abortableWithin(ctx, bot.pathfinder.goto(goal as never), budget, 'Walking there', () => stopMotion(ctx));
+    await Promise.race([walk, watchStop]);
+  } catch (err) {
+    if (drowning) await surface(ctx, Math.max(0, Math.min(10_000, timeLeft(ctx) - 1000)));
+    throw err;
+  } finally {
+    clearInterval(watch);
+    bot.removeListener('goal_reached', onReached);
+  }
+  checkAbort(ctx);
+  if (!reached && !atGoal(bot, goal)) {
+    throw new SkillError(`Found no way there from ${bot.entity.position.floored()} (boxed in, or the spot is cut off). Try somewhere else or dig out first.`);
+  }
+}
+
+function atGoal(bot: Bot, goal: Goal): boolean {
+  const isEnd = (goal as { isEnd?: (p: Vec3) => boolean }).isEnd;
+  if (typeof isEnd !== 'function') return true;
+  const p = bot.entity.position.floored();
+  return isEnd.call(goal, p) || isEnd.call(goal, p.offset(0, 1, 0));
+}
+
+export function toVec3(a: unknown, b?: unknown, c?: unknown): Vec3 {
+  if (a && typeof a === 'object') {
+    const o = a as { x?: unknown; y?: unknown; z?: unknown };
+    if ([o.x, o.y, o.z].every((v) => typeof v === 'number' && Number.isFinite(v))) {
+      return new Vec3(o.x as number, o.y as number, o.z as number);
+    }
+  }
+  if ([a, b, c].every((v) => typeof v === 'number' && Number.isFinite(v))) {
+    return new Vec3(a as number, b as number, c as number);
+  }
+  throw new SkillError(`Expected coordinates (x, y, z) or {x, y, z}, got ${JSON.stringify([a, b, c])}`);
+}
+
+function suggest(names: string[], query: string): string {
+  const q = query.replace(/s$/, '');
+  const hits = names.filter((n) => n.includes(q) || q.includes(n)).slice(0, 8);
+  return hits.length ? ` Did you mean: ${hits.join(', ')}?` : '';
+}
+
+const ORE_SHORTHAND = new Set(['coal', 'iron', 'gold', 'copper', 'diamond', 'emerald', 'lapis', 'redstone']);
+
+/** Block names to search for when the LLM asks to mine `name` (handles families and shorthand). */
+export function resolveBlockNames(ctx: SkillContext, name: string): string[] {
+  const { mcData } = ctx;
+  const all = Object.keys(mcData.blocksByName);
+  let n = normalizeName(name);
+  if (['log', 'logs', 'wood', 'tree', 'trees'].includes(n)) {
+    return all.filter((b) => b.endsWith('_log') && !b.startsWith('stripped_'));
+  }
+  if (n === 'cobblestone') return ['stone', 'cobblestone'];
+  if (n === 'dirt') return ['dirt', 'grass_block'];
+  if (n.startsWith('raw_')) n = n.slice(4);
+  if (ORE_SHORTHAND.has(n)) n = `${n}_ore`;
+  if (n.endsWith('_ore') && mcData.blocksByName[`deepslate_${n}`]) return [n, `deepslate_${n}`];
+  if (mcData.blocksByName[n]) return [n];
+  if (n.endsWith('s') && mcData.blocksByName[n.slice(0, -1)]) return [n.slice(0, -1)];
+  const fam = familyOf(n);
+  if (fam) {
+    const names = all.filter(fam);
+    if (names.length) return names;
+  }
+  throw new SkillError(`Unknown block "${name}".${suggest(all, n)}`);
+}
+
+export function blockIds(ctx: SkillContext, names: string[]): number[] {
+  return names.map((n) => ctx.mcData.blocksByName[n]?.id).filter((id): id is number => id !== undefined);
+}
+
+/** Map a log/wood name to its planks. */
+function planksFor(logName: string): string {
+  return logName
+    .replace(/^stripped_/, '')
+    .replace(/_(log|wood|stem|hyphae)$/, '_planks')
+    .replace(/^bamboo_block$/, 'bamboo_planks');
+}
+
+/** Item name for crafting, resolving families ("planks" → the planks your logs make). */
+export function resolveItemName(ctx: SkillContext, name: string): string {
+  const { bot, mcData } = ctx;
+  const all = Object.keys(mcData.itemsByName);
+  let n = normalizeName(name);
+  const aliases: Record<string, string> = {
+    sticks: 'stick',
+    table: 'crafting_table',
+    workbench: 'crafting_table',
+    wood_pickaxe: 'wooden_pickaxe',
+    wood_axe: 'wooden_axe',
+    wood_sword: 'wooden_sword',
+    wood_shovel: 'wooden_shovel',
+    wood_hoe: 'wooden_hoe',
+    gold_pickaxe: 'golden_pickaxe',
+    gold_axe: 'golden_axe',
+    gold_sword: 'golden_sword',
+    eye_of_ender: 'ender_eye',
+    eyes_of_ender: 'ender_eye',
+  };
+  n = aliases[n] ?? n;
+  const logs = bot.inventory
+    .items()
+    .filter((i) => /_(log|wood|stem|hyphae)$/.test(i.name) || i.name === 'bamboo_block')
+    .sort((a, b) => b.count - a.count);
+  if (['planks', 'plank', 'wood_planks', 'wooden_planks'].includes(n)) {
+    if (!logs.length) throw new SkillError('Need logs to craft planks (1 log → 4 planks). Mine some logs first.');
+    return planksFor(logs[0]!.name);
+  }
+  if (n.endsWith('_planks') && mcData.itemsByName[n] && logs.length && !logs.some((l) => planksFor(l.name) === n)) {
+    return planksFor(logs[0]!.name); // asked for oak planks but only has birch logs
+  }
+  if (mcData.itemsByName[n]) return n;
+  if (n.endsWith('s') && mcData.itemsByName[n.slice(0, -1)]) return n.slice(0, -1);
+  throw new SkillError(`Unknown item "${name}".${suggest(all, n)}`);
+}
+
+/**
+ * Blocks a placed block can replace (vanilla's minecraft:replaceable tag, minus lava and fire).
+ * Flowers, saplings and torches have no collision box but are NOT replaceable: placing into them
+ * is refused by the server.
+ */
+const REPLACEABLE = new Set([
+  'air', 'cave_air', 'void_air', 'water', 'short_grass', 'grass', 'tall_grass', 'fern', 'large_fern',
+  'dead_bush', 'bush', 'short_dry_grass', 'tall_dry_grass', 'leaf_litter', 'seagrass', 'tall_seagrass',
+  'snow', 'vine', 'glow_lichen', 'resin_clump', 'crimson_roots', 'warped_roots', 'nether_sprouts',
+  'hanging_roots', 'light', 'structure_void',
+]);
+
+export function isPlaceableAt(block: Block | null): boolean {
+  return Boolean(block && REPLACEABLE.has(block.name));
+}
+
+export function isSolid(block: Block | null): boolean {
+  return Boolean(block && block.boundingBox === 'block' && !block.name.includes('leaves'));
+}
+
+function isLeaves(block: Block | null): boolean {
+  return Boolean(block && block.name.includes('leaves'));
+}
+
+/**
+ * Free spots around the bot (not its own column) with something under them to place against, best
+ * first. Solid ground first; leaves only when there is nothing else (up a tree), since a block sits
+ * on leaves just as well.
+ */
+export function findPlacementSpots(ctx: SkillContext): Vec3[] {
+  const { bot } = ctx;
+  const feet = bot.entity.position.floored();
+  const candidates: Array<{ pos: Vec3; score: number }> = [];
+  for (let dx = -2; dx <= 2; dx++) {
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        if (Math.abs(dx) + Math.abs(dz) === 0) continue; // own column
+        const pos = feet.offset(dx, dy, dz);
+        const here = bot.blockAt(pos);
+        if (!isPlaceableAt(here) || here?.name === 'water') continue;
+        const under = bot.blockAt(pos.offset(0, -1, 0));
+        const onLeaves = isLeaves(under);
+        if (!isSolid(under) && !onLeaves) continue;
+        const dist = Math.abs(dx) + Math.abs(dz);
+        candidates.push({ pos, score: Math.abs(dy) * 3 + (dist === 1 ? 0 : dist) + (onLeaves ? 20 : 0) });
+      }
+    }
+  }
+  candidates.sort((a, b) => a.score - b.score);
+  return candidates.map((c) => c.pos);
+}
+
+/**
+ * The nearest spot to stand on solid ground (not leaves) within `radius` blocks sideways and 12
+ * down, with room to put a block beside it: for when the bot is up a tree or in a pit and there's
+ * nowhere to put a block next to it. Never the bot's own spot.
+ */
+export function findGround(ctx: SkillContext, radius = 6): Vec3 | undefined {
+  const { bot } = ctx;
+  const feet = bot.entity.position.floored();
+  const open = (p: Vec3) => {
+    const b = bot.blockAt(p);
+    return isPlaceableAt(b) && b?.name !== 'water';
+  };
+  const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  let best: { pos: Vec3; score: number } | undefined;
+  for (let dx = -radius; dx <= radius; dx++) {
+    for (let dz = -radius; dz <= radius; dz++) {
+      if (dx === 0 && dz === 0) continue;
+      for (let dy = 2; dy >= -12; dy--) {
+        const pos = feet.offset(dx, dy, dz);
+        if (!open(pos) || !open(pos.offset(0, 1, 0))) continue;
+        if (!isSolid(bot.blockAt(pos.offset(0, -1, 0)))) continue;
+        // Real ground, not the top of a trunk: a free cell on solid ground right next to it.
+        const roomy = sides.some((d) => open(pos.plus(d)) && isSolid(bot.blockAt(pos.plus(d).offset(0, -1, 0))));
+        if (roomy) {
+          const score = Math.abs(dx) + Math.abs(dz) + Math.abs(dy) * 0.5;
+          if (!best || score < best.score) best = { pos, score };
+        }
+        break; // the highest spot in this column
+      }
+    }
+  }
+  return best?.pos;
+}
+
+export function have(ctx: SkillContext, name: string): number {
+  return countItem(ctx.bot, name);
+}
+
+export function nearestBlock(ctx: SkillContext, names: string[], maxDistance = 32): Block | null {
+  const ids = blockIds(ctx, names);
+  if (!ids.length) return null;
+  return ctx.bot.findBlock({ matching: ids, maxDistance });
+}
+
+export async function goNear(ctx: SkillContext, pos: Vec3, range = 2): Promise<void> {
+  if (ctx.bot.entity.position.distanceTo(pos.offset(0.5, 0.5, 0.5)) <= range + 0.5) return;
+  await gotoGoal(ctx, new goals.GoalNear(pos.x, pos.y, pos.z, range));
+}

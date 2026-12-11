@@ -1,0 +1,80 @@
+// Crafting checks against a real server, no LLM: recipes that take one kind of planks when the
+// inventory holds several kinds of wood.
+//
+//   npm run test:crafting -- [--server-cmd server/cmd.txt]
+//
+// Connects one bot on a stone platform in the sky (x/z 5100, y 200) with a crafting table, then for
+// each case clears the inventory, gives the items with console commands and calls craftItem.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { once } from 'node:events';
+import { createAgentBot } from '../../src/bot/createBot.js';
+import { countItem } from '../../src/bot/inventory.js';
+import { loadConfig } from '../../src/config.js';
+import { log } from '../../src/log/logger.js';
+import { SkillRegistry } from '../../src/skills/registry.js';
+import type { SkillContext } from '../../src/skills/types.js';
+
+const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' } } });
+const cmdFile = path.resolve(values['server-cmd']!);
+if (!fs.existsSync(cmdFile)) {
+  console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
+  process.exit(2);
+}
+const cmd = (c: string) => fs.appendFileSync(cmdFile, `${c}\n`);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const X = 5100, Y = 200, Z = 5100;
+
+const CASES: Array<{ name: string; give: Array<[string, number]>; craft: [string, number]; expect: Record<string, number> }> = [
+  // Two oak planks and a dark oak log: no third oak plank, so make a full set of dark oak planks.
+  { name: 'mixed wood, no log of the short kind', give: [['oak_planks', 2], ['dark_oak_log', 1], ['stick', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1 } },
+  // Two oak planks and an oak log: top up the oak planks.
+  { name: 'mixed wood, log of the short kind', give: [['oak_planks', 2], ['oak_log', 1], ['birch_log', 1], ['stick', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1, birch_log: 1 } },
+  // Logs only: planks and sticks on the way.
+  { name: 'logs only', give: [['spruce_log', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1 } },
+];
+
+async function main() {
+  const config = loadConfig([], { ...process.env, MC_USERNAME: `Craft${Math.random().toString(16).slice(2, 7)}` });
+  const { bot, mcData } = await createAgentBot(config);
+  const name = bot.username;
+  cmd(`forceload add ${X - 8} ${Z - 8} ${X + 8} ${Z + 8}`);
+  cmd(`fill ${X - 4} ${Y} ${Z - 4} ${X + 4} ${Y} ${Z + 4} stone`);
+  cmd(`fill ${X - 4} ${Y + 1} ${Z - 4} ${X + 4} ${Y + 4} ${Z + 4} air`);
+  cmd(`setblock ${X + 2} ${Y + 1} ${Z} crafting_table`);
+  await sleep(1500);
+  const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  cmd(`tp ${name} ${X + 0.5} ${Y + 1} ${Z + 0.5}`);
+  await Promise.race([moved, sleep(5000)]);
+  await sleep(1500);
+  const craft = new SkillRegistry().all().find((d) => d.name === 'craftItem')!;
+  let failed = 0;
+  for (const c of CASES) {
+    cmd(`clear ${name}`);
+    await sleep(500);
+    for (const [item, n] of c.give) cmd(`give ${name} ${item} ${n}`);
+    await sleep(1000);
+    const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 30_000, log: () => {} };
+    let result: string;
+    try {
+      result = String(await craft.run(ctx, ...c.craft));
+    } catch (err) {
+      result = `threw: ${(err as Error).message}`;
+    }
+    const ok = Object.entries(c.expect).every(([item, n]) => countItem(bot, item) >= n);
+    if (!ok) failed++;
+    const inv = bot.inventory.items().map((i) => `${i.count} ${i.name}`).join(', ');
+    log.info(`${ok ? 'PASS' : 'FAIL'} ${c.name}: ${result} | inventory: ${inv}`);
+  }
+  cmd(`clear ${name}`);
+  bot.quit();
+  log.info(failed ? `${failed} of ${CASES.length} crafting cases failed` : `PASS: all ${CASES.length} crafting cases`);
+  setTimeout(() => process.exit(failed ? 1 : 0), 300);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

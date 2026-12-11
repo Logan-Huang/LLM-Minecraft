@@ -1,0 +1,602 @@
+# mc-llm-agent
+
+An autonomous Minecraft player. Each turn, Claude reads a compact description of the bot's
+surroundings and writes a short piece of [Mineflayer](https://github.com/PrismarineJS/mineflayer)
+JavaScript; the agent runs it in a sandbox, reports what happened, and asks for the next step.
+The long-term goal is to start in a fresh survival world and defeat the Ender Dragon.
+
+![A frame from a timelapse recording: the bot in a cave, with the milestone overlay](docs/poster.jpg)
+
+**Minecraft version: Java Edition 26.1.** That is the newest version mineflayer 4.39.0 (the current
+release) supports. A 26.1 server needs **Java 25**.
+
+## Status
+
+This is being built in stages, each tested before the next:
+
+| Stage | What | State |
+| --- | --- | --- |
+| 1 | Core loop, sandbox, base skills, Claude via subscription, logging, curriculum up to a **stone pickaxe** | done |
+| 2 | Reflex layer: fight or flee mobs, hide when cornered, eat, escape lava and water, break falls, death causes and lost items, shelter during usage-limit pauses | done |
+| 3 | Learned skill library: the model writes its own skills, which are saved to `skills/` once they work and found again by keyword | done |
+| 4 | Full curriculum of 22 milestones up to the Ender Dragon, world memory (portals, stronghold, notes), skills for buckets, portals, eyes of ender and beds | done |
+
+All four stages were tested on a real 26.1 server without calling Claude: the scripted provider
+drives the same loop, sandbox and skills end to end, a scenario suite sets up fights, lava, deep
+water, falls, hunger, deaths and a usage-limit pause with server commands, and a curriculum test
+walks all 22 milestones (see Testing). The Claude provider itself is covered by unit tests against
+simulated SDK output; the first real runs with Claude are yours.
+
+What has not been tested: a whole game played by Claude. The scripted provider only knows the way
+up to the water bucket; the curriculum test reaches the later milestones by giving the bot items
+with server commands, and the dragon in that test is killed with `/kill`, to check that its death
+is detected. How far Claude gets on its own (diamonds, the Nether, the fortress, the dragon fight)
+is the open question this project is for. In six recorded runs (see Timelapse recordings) the
+scripted provider reached the iron pickaxe three times but never the water bucket: deaths far from
+home and its fixed rules ran it out of turns or ideas, which is where a model should do better.
+
+## Requirements
+
+- Node.js 22 or newer
+- Java 25 (for the Minecraft 26.1 server)
+- A Claude subscription, and [Claude Code](https://code.claude.com/docs) installed for signing in
+
+## Setup
+
+### 1. Install
+
+```bash
+npm install
+```
+
+### 2. Minecraft server
+
+The setup script downloads the official 26.1 server jar from Mojang (checking its SHA-1) and writes a
+`server.properties` with offline mode, Easy difficulty and survival mode:
+
+```bash
+npm run setup-server -- --dir ./server
+```
+
+Read the [Minecraft EULA](https://aka.ms/MinecraftEULA). If you agree, accept it by running the
+script again with `--accept-eula`, or by setting `eula=true` in `server/eula.txt`. Other options:
+`--seed <seed>`, `--port <port>`, `--version <version>`.
+
+Start the server and leave it running:
+
+```bash
+cd server && java -Xmx2G -jar server.jar nogui
+```
+
+Paper works too: put a Paper 26.1 jar in `server/` and make sure `online-mode=false`.
+
+### 3. Sign in to Claude
+
+The agent uses your Claude subscription through the
+[Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk). Either sign in
+once on this machine:
+
+```bash
+claude login
+```
+
+or, for a headless machine, create a long-lived token and put it in `.env`:
+
+```bash
+claude setup-token
+```
+
+```bash
+cp .env.example .env
+```
+
+Then paste the token after `CLAUDE_CODE_OAUTH_TOKEN=` in `.env`. `.env` is in `.gitignore`.
+
+**`ANTHROPIC_API_KEY` must not be set.** It would switch billing from your subscription to the
+API, so the agent refuses to start while it (or `ANTHROPIC_AUTH_TOKEN`) is set, in your shell or in
+`.env`.
+
+## Running
+
+```bash
+npm start
+```
+
+```bash
+npm start -- --viewer
+```
+
+With `--viewer`, open <http://localhost:3007> to watch the bot in your browser. The viewer library
+only knows block data up to 1.21.4, so the agent translates 26.1 blocks to their 1.21.4 equivalents
+on the way out; blocks newer than that show as stone or air. Add `--follow` for a camera that
+follows the bot from behind, moves in front of leaves, and underground shows the bot in its tunnel
+as a cutaway (rock is see-through from inside); without it the camera stays where the bot started
+and you move it with the mouse.
+
+Other flags:
+
+| Flag | Meaning |
+| --- | --- |
+| `--until <milestone>` | Stop once this milestone is done, for example `--until iron_pickaxe` (ids in the curriculum table below). Default: the whole curriculum. |
+| `--goal "<text>"` | Work on a custom goal instead of the curriculum. If it names an amount of an item, such as `"collect 10 cobblestone"`, completion is checked in code; otherwise the run ends at `--max-turns`. |
+| `--max-turns <n>` | Stop after n turns (default 200). |
+| `--follow` | With `--viewer`: the chase camera. |
+| `--fresh` | Ignore saved progress and start the curriculum over. |
+| `--no-reflexes` | Turn the reflex layer off (deaths are still recorded). For comparison runs. |
+| `--provider scripted` | Use a fixed script instead of Claude (see Testing). |
+
+Progress is saved after every turn, so stopping with Ctrl-C and running `npm start` again carries on
+where it left off. Press Ctrl-C twice to quit without waiting for the current step. SIGTERM (from a
+timeout or a process manager) stops after the current step in the same way.
+
+### Configuration (`.env`)
+
+| Variable | Default | |
+| --- | --- | --- |
+| `CLAUDE_CODE_OAUTH_TOKEN` | empty | Only needed if you did not run `claude login`. |
+| `LLM_MODEL` | `claude-opus-5-5` | |
+| `LLM_EFFORT` | `medium` | `low`, `medium`, `high`, `xhigh` or `max`. |
+| `LLM_TIMEOUT_MS` | `300000` | Per model call. |
+| `MC_HOST`, `MC_PORT` | `localhost`, `25565` | |
+| `MC_USERNAME` | `Agent` | |
+| `MC_VERSION` | `26.1` | |
+| `ACTION_TIMEOUT_MS` | `60000` | Hard limit for each piece of generated code. |
+| `VIEWER_PORT` | `3007` | |
+| `DATA_DIR` | `./data` | Progress, world memory and logs. |
+| `SKILLS_DIR` | `./skills` | The learned skill library. |
+
+### Usage limits
+
+When the subscription's usage limit is reached, the agent pauses, logs when the limit resets, and
+resumes on its own a minute after that time (if the reset time is not known, it retries after 15
+minutes, then 30, then hourly). Pauses are recorded in `data/progress.json` and in the turn log.
+
+The bot stays in the world while paused, so the reflexes keep it safe: once no mob is close enough
+to follow it in, it digs a 1x1 hole three blocks deep, roofs it over, and waits there (still eating
+if hungry, and fighting anything that does get in). When the pause ends it opens the roof, climbs
+back out, and the turn that hit the limit is started again from a fresh observation. If there is no
+good spot to dig (liquids nearby, an open cave below, nothing to roof it with) it stays put and
+relies on the other reflexes.
+
+## How it works
+
+```
+ Minecraft server ◀──▶┌────────────────────────── src/agent/loop.ts ─────────────────────────────────────┐
+ 26.1 (mineflayer)    │ OBSERVE ──────────▶ PLAN ───────────────▶ ACT ──────────────▶ REFLECT            │
+        ▲             │ bot/observe.ts      llm/ (one interface)   sandbox/            result, error,    │
+        │             │ snapshot, reflex    → {thought, subgoal,   node:vm, 60 s:      inventory change; │
+        │             │ notes, places and     code, skills?}       bot, skills and     3 fails → rethink │
+        │             │ notes it kept       retry once on bad JSON learned skills                        │
+        │             │       ▲              │  ▲                  ▲                     │               │
+        │             │       │   new skills ▼  │ top 8            │ skills, results     │               │
+        │             │       │        skills/: learned library, keyword search ◀┘       │               │
+        │             │       └──── goals/curriculum.ts: 22 milestones, checked in code ◀┘               │
+        │             └────────────────────────────────────────────▲──▲──────────────────────────────────┘
+        │        interrupt via the control lock (agent/control.ts) │  │ notes for the next turn
+        │             ┌────────────────────────── src/reflex/ ─────┴──┴──────────────────────────────────┐
+        └────────────▶│ every 250 ms, no LLM: lava > drowning > hide > flee > fight > fire > eat         │
+                      │ > leave water > dig in/out during usage pauses                                   │
+                      │ every physics tick: water-bucket fall clutch · deaths: cause, items lost         │
+                      └──────────────────────────────────────────────────────────────────────────────────┘
+    data/progress.json (resume, world memory) · data/logs/run-*.jsonl · skills/*.js
+```
+
+- **Observe**: position, dimension, health, food, time of day, full inventory, equipment, nearby
+  blocks summarized within 16 blocks, the nearest notable blocks (ores, trees, water...), nearby
+  entities with distances, the goal and the next two milestones, the places and notes in world
+  memory, and the last results.
+- **Plan**: the model gets the snapshot, the goal, the built-in skills (name and one line each), the
+  learned skills most relevant to the goal, and the last few results, and must answer with JSON:
+  `{"thought", "subgoal", "code"}`, plus `"skills"` when it wants to add to its library. Malformed
+  JSON is sent back once with the parse error.
+- **Act**: the code runs in a `node:vm` context that only contains the bot, the skills (built-in and
+  learned), minecraft-data, `Vec3`, pathfinder goals, `sleep`, `log`, `findSkills` and the world
+  memory functions `remember`, `forget` and `recall`. `require`, `process`, `eval`,
+  the filesystem and the network are rejected before it runs; loops are instrumented so they can be
+  stopped; each run is cut off after 60 seconds and everything the bot was doing is stopped.
+  `bot.dig` refuses a block with lava right behind it, and the block under the bot's feet when
+  there is lava or a drop of four or more blocks below it.
+- **Reflect**: success or error (with stack trace), the return value, and the inventory change go
+  into the next prompt. After 3 failures on the same subgoal the model is told to rethink its
+  approach. Whether a milestone is done is decided by code, never by the model.
+
+The model is called through `query()` from the Claude Agent SDK with all built-in tools disabled,
+`maxTurns: 1`, no settings or MCP servers loaded, and a JSON-only system prompt. Everything
+model-specific sits behind the `LLMProvider` interface in `src/llm/types.ts`, so another provider
+(for example the API with a key) can be added in one file.
+
+The sandbox keeps honest mistakes contained (a stray `process.exit()`, an endless loop, a forgotten
+`await`); it is not a security boundary against deliberately hostile code.
+
+### Learned skills
+
+Besides the built-in skills, the model writes its own. A reply can carry up to three:
+
+```json
+"skills": [{"name": "craftStonePickaxe", "params": "count = 1",
+            "description": "crafts stone pickaxes; needs 3 cobblestone and 2 sticks each",
+            "keywords": ["pickaxe", "stone", "tool"],
+            "code": "await craftItem('stone_pickaxe', count); return countItem('stone_pickaxe');"}]
+```
+
+`src/skills/library.ts` checks each one (a camelCase name that isn't a built-in skill or a sandbox
+global, at most 8,000 characters, the same static checks as the action code) and compiles it into the
+same sandbox as the action, so a skill can call the built-in skills and other learned skills, and the
+code in the same reply can call it at once. Its loops are instrumented and it is stopped with the
+action.
+
+A new skill is usable for the rest of the run, but is only saved once a call to it finishes without
+an error: as `skills/<name>.js`, a plain `async function` with a comment header, plus an entry in
+`skills/library.json` with its description, keywords and record ("worked 4 of 5 calls"). Calls cut off
+by the time limit or a reflex count neither way. Sending a skill again under the same name replaces
+it, and the version number goes up. You can read, edit or delete the files; they are loaded at start.
+
+Every prompt lists the eight learned skills that best match the current milestone, subgoal and last
+error (keyword search: words split from camelCase names, simple stemming, rarer words weigh more, and
+skills that keep failing rank lower), plus any defined or used in the last few turns. `findSkills("smelt
+iron")` in the model's code searches the rest. The scripted provider uses the same mechanism: its
+first run defines `makeCraftingTable`, `craftStonePickaxe`, `getIronIngots` and so on, and later runs
+find them in the prompt and only call them.
+
+### Curriculum
+
+The goal is a list of 22 milestones (`src/goals/curriculum.ts`), each checked in code after every
+turn. The model sees the current one, with hints on how to do it in 26.1, and the next two.
+
+| # | Milestone | Done when |
+| --- | --- | --- |
+| 1 | `wood` | 5 logs |
+| 2 | `crafting_table` | a crafting table carried or within 32 blocks |
+| 3 | `wooden_pickaxe` | any pickaxe |
+| 4 | `stone_pickaxe` | a stone or better pickaxe |
+| 5 | `stone_sword` | a stone or better sword |
+| 6 | `furnace` | a furnace carried or within 32 blocks |
+| 7 | `food` | safe food worth 20 hunger points |
+| 8 | `torches` | 8 torches |
+| 9 | `iron_pickaxe` | an iron or better pickaxe |
+| 10 | `iron_armor` | an iron or better chestplate worn, and a shield |
+| 11 | `water_bucket` | a water bucket |
+| 12 | `diamond_pickaxe` | a diamond or netherite pickaxe |
+| 13 | `obsidian` | 10 obsidian (or a lit nether portal within 16 blocks) |
+| 14 | `nether_portal` | a lit nether portal within 16 blocks |
+| 15 | `enter_nether` | in the Nether |
+| 16 | `blaze_rods` | 7 blaze rods (powder counts as half a rod) |
+| 17 | `ender_pearls` | 12 ender pearls (eyes count too) |
+| 18 | `eyes_of_ender` | 12 eyes of ender |
+| 19 | `stronghold` | an end portal frame within 48 blocks |
+| 20 | `end_portal` | an active End portal within 16 blocks |
+| 21 | `enter_end` | in the End |
+| 22 | `ender_dragon` | the dragon is dead: its death was seen, the game sent the end credits, the bot came home through the exit portal, or (in the End) the exit portal is open or the dragon egg is in sight |
+
+Milestones are done in order. A later one can also count for earlier ones it shows were reached
+(standing in the Nether means the portal, the obsidian and a diamond pickaxe were there), but only
+where that holds: having 12 eyes of ender implies blaze rods and pearls were found, while stumbling on
+a stronghold implies nothing about the eyes. Each completion is logged with the turn and the number
+of model calls it took.
+
+### World memory
+
+`src/agent/world.ts` keeps what is worth finding again in `data/progress.json`, and every prompt
+lists it with distances:
+
+- **Places found for the model**: both ends of every nether portal the bot goes through, the
+  stronghold's portal room when end portal frames come within 48 blocks, a nether fortress when
+  nether bricks come within 32.
+- **Places and notes the model keeps**: `remember("base")` saves where the bot stands,
+  `remember("iron", {x, y, z})` a position, `remember("plan", "text")` a note (up to 30 of each);
+  `recall` and `forget` read and remove them.
+- **Flags** that milestone checks need, such as `dragonKilled`: set when the dragon's death is seen,
+  when the game sends the end credits, or when the bot goes from the End back to the Overworld.
+
+### Reflexes
+
+A second loop (`src/reflex/`) runs beside the LLM, with no model calls. Every 250 ms it reads health,
+food, air, fire, liquids and nearby mobs, and starts the most urgent reflex whose trigger fires:
+
+| Reflex | Trigger | What it does |
+| --- | --- | --- |
+| escape lava | standing in lava | scrambles to the nearest safe block (the next nearest if a push gets it no closer), then puts out the fire (water bucket at its feet, or nearby water) |
+| surface | head under water and air at 5/20 or less | swims up (or to the nearest air pocket), then to dry land |
+| hide | health 4 or less with mobs on it, or 6 or less after running away didn't shake them | digs a covered 1x1 hole three deep if it can finish before any mob gets there (otherwise they drop in after it); with melee mobs closer than that, jump-places three blocks straight up instead, out of their reach. Comes back out at health 14 (or after 90 s, if health is at least 8 or it is day) once no mob is within 8 blocks (below health 14, no polar bear, wolf, iron golem or other hard-hitting neutral mob either), or at full health after 30 s. Not against creepers or spiders |
+| flee | a creeper or worse close by, health 8 or less, more mobs than it should fight (one without a weapon, three with a sword or axe), an archer shooting when it has no weapon, or a big neutral mob that turned on it (a polar bear or zombified piglin without a weapon; an iron golem always), all slower than a sprint | runs to a spot about 10 blocks directly away from them, re-picking it as they follow, until they are 12 blocks off (an archer that has been shooting: 22 blocks, or out of its sight). Runs without digging, unless it hasn't moved for 3 s (boxed in, say inside a tree trunk). If it can't move at all and nothing hit it in those 12 s, they can't get at it either: it leaves them be for 30 s so the agent can carry on (unless one hits it, or a creeper comes within 5 blocks) |
+| fight | a hostile mob within 7 blocks in view (3 if hidden), an archer within 6, or anything that just hit it | best sword or axe and shield (bare hands without one: a pickaxe or shovel swings too slowly to beat a fist), mineflayer-pvp, switches to whatever is hitting it, stops when they are dead or gone, or after 8 s without a hit landing either way (it can't get at them) |
+| put out fire | burning, out of lava | as above; with no bucket and no water within 10 blocks, it lets the fire burn out and tries again 5 s later |
+| eat | food 6 or less, or health 10 or less with food under 18 | best safe food (rotten flesh and the like only when starving), then puts the tool back in hand |
+| hit from pillar | on a hide pillar with a mob below in reach | hits it with full-strength swings; it can't hit back |
+| leave water | head under water while no code is running | swims to dry land |
+| snack | food 14 or less, or healing, and no code running | same as eat |
+| dig in / dig out | usage-limit pause / pause over | see Usage limits |
+
+Fall damage is checked on every physics tick instead: when a fall is going to hurt and the bot
+carries a water bucket, it looks down, pours the water just before landing, and scoops it back up.
+
+The reflexes and the LLM's code share a lock (`src/agent/control.ts`). The urgent reflexes (the
+first eight) stop the running action; the rest wait until no code is running (the LLM is thinking,
+or the agent is paused). A more urgent reflex preempts a less urgent one, and the reflexes keep the
+lock from one to the next (a fight that turns into a flee, then a snack), so no new code starts in
+between. Before each turn the agent waits until no reflex is running and no mob is on the bot (up to
+30 seconds, or up to two minutes while it hides), so it doesn't spend a model call planning from a
+snapshot taken mid-fight. At health 6 or less, or when three actions in the last 90 seconds were cut
+short by reflexes (a busy night), it also waits for every hostile mob in sight within 16 blocks to go
+(up to two minutes, one when healthy): otherwise the mob comes straight back, the next action is
+interrupted within seconds, and the model call is wasted. An action stopped this way shows up in the next prompt as `INTERRUPTED` with the reason, does not count
+towards the three-failures rethink, and the reflex leaves a note such as
+`Reflex: Fought a zombie with stone_sword: killed a zombie (lost 2 health, health 18/20)`.
+
+Neutral mobs (endermen, zombified piglins, spiders in daylight, wolves...) are left alone unless
+they attack, and a mob a fight couldn't reach is ignored for 20 seconds unless it starts hitting.
+
+Deaths are read from the server's death message. Each one is saved in `data/progress.json` (time,
+turn, cause, position, items lost), and the next prompt says what happened:
+`You died: was slain by Zombie, at (112, 64, -30). Lost: 3 cobblestone, 1 wooden_pickaxe. ...`
+
+### Base skills
+
+`mineBlock(name, count)`, `craftItem(name, count)`, `smeltItem(input, fuel, count)`,
+`goTo(x, y, z)`, `goToBlock(name)`, `placeBlock(name, pos)`, `equipBest(category)`, `eat()`,
+`attack(entityName)`, `explore(direction, distance)`, plus `countItem(name)` and `findBlocks(name)`.
+Names accept families such as `"log"` or `"planks"`.
+
+The skills try to fail usefully rather than hang. They stop a few seconds before the 60-second limit
+and say how far they got. `mineBlock` counts what actually reaches the inventory, prefers blocks
+that are easy to reach (not up in a tree canopy, not under water), skips blocks next to lava and
+blocks four or more blocks under water (a shipwreck's logs), which the bot can't reach on one breath,
+and gives up on a block when its air runs low on the way (the top of a wreck, open only under
+water): it surfaces and doesn't try that block again in the session.
+`craftItem` finds or places a crafting table when the recipe needs one (a table it can't get within
+reach of, such as one left up a tree, is skipped and a new one placed), and makes missing planks and
+sticks from logs on the way. `placeBlock` without a position picks a free spot next to the bot on
+solid ground; up a tree it uses leaves if there's nothing else, or climbs down to ground first. When ingredients are missing, the error lists every item the recipe
+accepts ("3 more cobbled_deepslate or blackstone or cobblestone").
+
+`craftItem` does not use mineflayer's `bot.craft()`: on 26.1 servers its predicted clicks drift out
+of step with the server and crafts produce nothing or strand items in the crafting grid. The agent's
+own version (`src/bot/crafting.ts`) waits for the server's state after every click.
+
+Walking goes through `gotoGoal` (`src/skills/helpers.ts`), which also works around
+mineflayer-pathfinder: its `goto()` resolves as if the bot had arrived when it finds no move at all
+(boxed in, or the goal cut off), so a walk only counts if the goal was reached; otherwise the skill
+says there is no way there. A walk stopped in mid-jump (time up, or a reflex taking over) keeps
+going forward until it lands, so a parkour jump over a gap isn't cut short into the gap.
+
+### Skills for the later milestones
+
+`useItemOn(item, pos)` uses an item on a block, which covers flint and steel on a portal frame, an
+eye of ender in an end portal frame, a bucket on a source block, and seeds or bone meal; it reports
+what the block is afterwards. `fillBucket(liquid)` finds a source block and fills a bucket.
+`throwEnderEye()` throws an eye, follows it, and reports the direction it flew, whether it dropped or
+broke, and, from two throws at different spots, an estimate of where the stronghold is.
+`sleepInBed()` finds or places a bed and sleeps in it (the game allows that only at night, with no
+monsters close), which also sets the respawn point.
+
+## Files
+
+- `data/progress.json`: current milestone, completed milestones, turn count, world memory (places,
+  notes, flags), and stats: LLM calls in total and per milestone, deaths with causes, usage-limit
+  pauses with reset times. A custom `--goal` gets its own `progress-custom-*.json`.
+- `data/logs/run-<time>.jsonl`: one line per turn with the snapshot, prompt size, model response,
+  skills defined and called, result and durations, plus events (milestones, skills saved, deaths,
+  pauses, run start and end).
+- `skills/<name>.js` and `skills/library.json`: the learned skill library.
+
+```
+src/
+  index.ts           CLI entry
+  app.ts             wires config, provider, bot, viewer and agent
+  config.ts          flags, .env, the ANTHROPIC_API_KEY guard
+  agent/             loop, prompts, response parsing, world memory
+  llm/               LLMProvider interface, Claude Agent SDK provider, usage-limit parsing, scripted provider
+  sandbox/           static checks and loop instrumentation, vm runner (actions and learned skills), bot proxy
+  skills/            base skills, skills for the later milestones, registry, helpers, learned skill library
+  reflex/            reflexes: senses, behaviours, fall guard, death tracker
+  bot/               bot creation, observation, inventory and gear helpers, crafting, under-water checks
+  goals/             curriculum and milestone checks, progress store
+  viewer/            prismarine-viewer with 26.1 → 1.21.4 translation, chase camera
+  log/               console logger, JSONL turn log
+scripts/
+  setup-server.mjs   downloads and configures the server
+  timelapse.ts       records a run as a timelapse video
+  timelapse-page/    builds a web page for one recording (video, splits, numbers)
+docs/                images for this README
+test/unit/           sandbox, LLM provider, goals, skills, skill library, world memory, reflexes, camera, water
+test/integration/    end-to-end runs, reflex scenarios, the curriculum walk and crafting checks against a real server
+```
+
+## Testing
+
+```bash
+npm run typecheck
+```
+
+```bash
+npm test
+```
+
+The unit tests cover the sandbox, response parsing, usage-limit detection and reset-time parsing,
+the provider (against simulated SDK message streams), the API-key guard, all 22 milestone checks and
+how one milestone implies others, `--until`, progress saving, crafting error messages, the walking
+guard against mineflayer-pathfinder's empty paths, the reflexes' control lock and prompt notes, the
+skill library (checks, saving only after a call works, loading the files back, search, the prompt
+list, learned skills calling each other in the sandbox), world memory (portals, the stronghold,
+the dragon's death, remember/recall), the viewer's chase camera (in a real prismarine world),
+under-water detection (waterlogged blocks, impossible air readings), and the scripted provider's
+recovery rules.
+
+An end-to-end run without Claude: the `scripted` provider answers every turn with fixed code for the
+current milestone, which exercises the loop, the sandbox, the skills, the skill library and the
+milestone checks on a real server without using any subscription usage. It knows the way up to the
+water bucket (milestone 11); after that it only waits.
+
+```bash
+npm start -- --provider scripted --fresh --until water_bucket
+```
+
+The integration test does the same with a brand-new player per run and reports how many runs reached
+the stone pickaxe (or the milestone given with `--until`), and per run how many skills were defined,
+saved and called:
+
+```bash
+npm run test:integration -- --runs 3
+```
+
+```bash
+npm run test:integration -- --runs 2 --until iron_pickaxe --max-turns 50
+```
+
+Options that send commands through the server console need the server to be started with its
+console reading from `server/cmd.txt`:
+
+- `--spread <blocks>`: start each run at a random spot within that distance of 0,0 instead of world
+  spawn (`/spreadplayers`).
+- `--tp="x y z"`: start each run at one spot, to replay a hard start (use the `=` form; coordinates
+  can be negative).
+- `--day` / `--night`: set the time to morning (as in a new world) or to midnight before each run.
+
+Options that don't need the console: `--no-reflexes` to compare runs without the reflex layer, and
+`--pause-at <n>` to make the n-th model call hit a fake usage limit that resets `--pause-secs` later
+(default 30, plus the agent's minute of slack), to watch the bot dig in and come back out.
+
+Start the server like this for those options:
+
+```bash
+cd server && : > cmd.txt && tail -n0 -f cmd.txt | java -Xmx2G -jar server.jar nogui
+```
+
+```bash
+npm run test:integration -- --runs 5 --spread 2000
+```
+
+The reflex scenarios need the console pipe too. They build an arena in the sky at x/z 5000
+(y 200: a thick dirt-on-stone platform with a lava pit and a deep pool), connect one bot, and for
+each scenario set the scene with commands and check what the reflexes did: a zombie while code is
+running, three zombies with a sword, two without, a creeper, low health, boxed into a pocket with
+zombies outside, sealed in where two zombies can't get at it (one flee, then left alone), an angry polar bear with no
+weapon, a skeleton shooting at the
+bot when it has no weapon, a mob no hit lands on, a spider by day, hunger,
+starvation while code runs, a dip in lava, idling and drowning in deep water, drowning with the
+head in a waterlogged dripleaf stem (as in lush caves), falls with and
+without a water bucket, a death, hiding at low health (on a pillar from two zombies, in a hole
+from a skeleton), and a usage-limit pause next to zombies and a skeleton. Mob
+spawning and the day/night cycle are switched off while they run and back on at the end.
+
+```bash
+npm run test:reflexes
+```
+
+```bash
+npm run test:reflexes -- --only creeper-flee,lava-escape
+```
+
+The curriculum test walks all 22 milestones in a few minutes. Nobody can script the whole game, so a
+stand-in for the model sets up each stage with server commands (items, blocks, teleports) and checks,
+turn by turn, that the real agent loop reports the milestone it should: milestones that complete
+together, the ones a later one implies, and the ones that must not be skipped (a chestplate carried
+but not worn). Where the late-game skills matter, the real ones run: `fillBucket` fills a bucket,
+`useItemOn` lights an obsidian frame with flint and steel and puts the last eye into an End portal
+frame, `craftItem` makes blaze powder and eyes of ender, `sleepInBed` sleeps at midnight, and
+`throwEnderEye`'s direction is compared with the server's `/locate`. The bot walks through a real
+nether portal (world memory must save both ends) and a real End portal; the dragon is killed with
+`/kill`, and the open exit portal must complete the last milestone. It builds a platform in the sky at
+x/z 6000 and **kills the world's Ender Dragon**, so use a test world.
+
+```bash
+npm run test:curriculum
+```
+
+The crafting check makes a wooden pickaxe from a mixed inventory on a platform at x/z 5100: two oak
+planks and a dark oak log (one kind of planks per recipe, so it makes dark oak ones), two oak planks
+and an oak log, and two logs and nothing else.
+
+```bash
+npm run test:crafting
+```
+
+### Timelapse
+
+`npm run timelapse` records one run as a video: the viewer with the chase camera in headless
+Chromium, two pictures per second of real time, played at 60 frames a second (×30), with an overlay
+showing the milestones, the current plan, the last action, health and food, and title and end cards.
+Ctrl-C (or SIGTERM) ends the run after the current step and still makes the video; a second one quits
+at once, without the video.
+It needs Playwright with Chromium (`npm i -D playwright && npx playwright install chromium`; a global
+install is found too) and ffmpeg. Each recording is a new player with its own data folder, and the
+video goes to `data/timelapse-<time>.mp4`.
+
+```bash
+npm run timelapse -- --spread 1500 --day --until water_bucket
+```
+
+```bash
+npm run timelapse -- --provider claude-agent-sdk --day --until iron_pickaxe
+```
+
+The default provider is the scripted one (no Claude usage); the second command records Claude
+playing, on your subscription. Other options: `--tp="x y z"` for the start, or `--center="x z"` to
+spread around another point than 0,0, `--interval` and `--fps`
+for the speed, `--size 1920x1080`, `--out file.mp4`, `--keep-frames`. Chromium renders the world on
+the CPU (SwiftShader), but only when it takes a picture: about a third of a core here.
+
+`scripts/timelapse-page/build.py <run-dir> <video.mp4> <out-dir> [timelapse.log]` turns one
+recording into a small web page with the video, the split time of each milestone and the run's
+numbers (`TL_COMMAND`, `TL_NOTE` and `TL_CAVEAT` in the environment add the command and notes).
+
+### Results (stages 3 and 4)
+
+Same server and provider, so again no Claude usage.
+
+| Run | Result |
+| --- | --- |
+| Skill library: 4 runs to the stone pickaxe, one shared library that starts empty | 4/4. Run 1 defined 3 skills and each was saved after its first call that worked; runs 2 to 4 defined none, found the 3 in their prompts and only called them. After the 4 runs the library recorded, for example, `craftStonePickaxe`: worked 4 of 5 calls (one call ran out of air under water) |
+| 2 runs to the iron pickaxe (9 milestones), fresh library | Run 1: 9/9 in 8 minutes, 18 turns, no deaths; 9 skills defined and saved. Run 2 stuck on food: the scripted hunting skill picked an animal 32 to 48 blocks away, which `attack()` (32 blocks) can't see, and failed 42 times in a row. Fixed in the scripted skill (it now walks closer first) |
+| Curriculum test, all 22 milestones | First run: 22/22 milestones, 14 of 16 stages right. The two misses were a test race (the first check ran before the teleport to the platform) and `sleepInBed` failing with "there's only half bed" when the server hadn't sent the bed's other half yet; both fixed. Second run: 16/16 stages. The first run killed the dragon (`/kill`) and the exit portal completed the last milestone; in the second, the dragon was already dead, so the open exit portal completed it on arrival |
+
+### Timelapse recordings
+
+Six recordings with the scripted provider, each a new player in a fresh area, set to stop at the
+water bucket (11 milestones). Each one ran into something, which was fixed before the next. The last
+one is the published video.
+
+| Recording | Result | What it showed, and the fix |
+| --- | --- | --- |
+| 1 | aborted | The start bordered a mountain: caves and few animals, and the camera lost the bot in trees. Starts are now picked on plains next to a forest (`locate biome`); the camera moves in front of leaves |
+| 2 | 8/11, no video | At the iron pickaxe the stand-in had no rule for "no planks to make a crafting table" and repeated itself. Now it fetches logs. Stopping with Ctrl-C lost the video: Playwright's own Ctrl-C handler closes the browser and exits with 130; the recorder now launches Chromium with Playwright's signal handlers off |
+| 3 | 6/11 | Chasing chickens took the bot over 32 blocks from its furnace with no cobblestone for another. The error now says what to do; the stand-in makes a new furnace, and moves somewhere else when asked to rethink an error it has no rule for |
+| 4 | 9/11, 3 deaths | A falling stalactite, then zombies at the world spawn. The stand-in's pickaxe rule made only a wooden pickaxe, which can't mine iron; it now makes a stone one |
+| 5 | 9/11, 3 deaths, no video | Drowned in a lush cave: the air checks only knew water, seagrass and kelp, so a waterlogged block at the eyes hid the water. Waterlogged blocks count now. Also: a wooden pickaxe from 2 oak planks and a dark oak log failed (recipes take one kind of planks), as did one from 2 logs (sticks used the planks); fixed, with `npm run test:crafting`. The job's timeout killed the run before the video was made; SIGTERM now stops like Ctrl-C |
+| 6 | 9/11, 1 death | Iron pickaxe in 11 minutes with no deaths, then a 50-block fall, a respawn at the world spawn in an ocean, a stone pickaxe remade in one turn, and no trees within reach for a crafting table. Stopped by hand after 88 turns (29 minutes); 66 seconds of video |
+
+A false alarm found afterwards: for a while the reflexes also counted the air bar going down as
+being under water, with no water at the eyes. On 26.1 mineflayer's air reading sometimes falls to 0
+on dry land at full health (at the start of a run among trees, and in the holes the bot digs), so the
+surface reflex fired 24 times in recording 6 with nothing to swim out of, interrupting the action
+each time. The air bar now counts only together with water at the eyes.
+
+### Results (stage 2)
+
+Measured on the local 26.1 server (seed 12345, Easy) with the scripted provider, so no Claude usage.
+Night batches start each run at midnight at a random spot within 2,500 blocks of 0,0, with an empty
+inventory and a 30-turn cap; the spots differ from batch to batch, so the batches are not exact
+comparisons.
+
+| Run | Stone pickaxe | Deaths | Turns cut short by reflexes |
+| --- | --- | --- | --- |
+| Reflex scenarios, final code | 22/22 scenarios | | |
+| Night, reflexes off (`--no-reflexes`) | 8/10 | 0 (few mobs reached the bot) | none (no reflexes) |
+| Night, first reflex version | 8/10 | 1 | 3 of 107 |
+| Night, mid-stage (two batches) | 7/10, 8/10 | 4, 4 | 72 of 140, 40 of 128 |
+| Night, before the pre-turn wait for prowling mobs | 9/10 | 3 | 58 of 113 |
+| Night, with it | 10/10 | 3 | 22 of 88 |
+| Night, final code (5 runs) | 4/5 | 0 | 8 of 49 |
+
+The fixes found by these runs are listed in the reflex table and the skill notes above (canopy
+placement, the shipwreck dive, mineflayer-pathfinder's empty-path "arrival", a crafting table left up
+a tree, the fire flag after death, a flee that couldn't move, fists instead of a pickaxe, polar
+bears). Known limits, left for later stages:
+
+- Starts in a frozen ocean or on a treeless coast: random exploring can wander for the whole run
+  without finding a tree (the scripted provider always explores randomly; a model picks a direction).
+- Bare-handed at night in a crowd of mobs, the bot can still die: spiders are about as fast as a
+  sprint and climb, skeletons' knock-back can push it off a ledge, and a witch or an enderman (which
+  turns hostile when looked at) can catch it while it runs from something else.
+- Hiding needs diggable ground with no water next to it, or blocks to pillar with; on a beach with an
+  empty inventory, a hurt bot can only keep running.

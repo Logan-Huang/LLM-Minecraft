@@ -1,0 +1,245 @@
+// What the reflexes look at every tick: health, liquids, fire, and which mobs are a threat.
+
+import type { Bot } from 'mineflayer';
+import type { IndexedData } from 'minecraft-data';
+import type { Block } from 'prismarine-block';
+import type { Entity } from 'prismarine-entity';
+import { Vec3 } from 'vec3';
+import { isHostile } from '../bot/observe.js';
+import { isWaterBlock, readAir } from '../bot/water.js';
+
+export type ThreatKind = 'melee' | 'ranged' | 'explosive' | 'avoid';
+
+const RANGED = new Set(['skeleton', 'stray', 'bogged', 'parched', 'pillager', 'witch', 'blaze', 'breeze', 'evoker', 'illusioner', 'guardian']);
+/** Too dangerous to fight in melee with early gear: always run. */
+const AVOID = new Set(['warden', 'ravager', 'ghast', 'wither', 'elder_guardian', 'piglin_brute', 'creaking', 'giant']);
+const EXPLOSIVE = new Set(['creeper']);
+/** Leave these alone unless they attack first (spiders only in daylight). */
+const NEUTRAL = new Set(['enderman', 'zombified_piglin', 'piglin', 'wolf', 'bee', 'polar_bear', 'iron_golem', 'llama', 'trader_llama', 'panda', 'goat', 'dolphin']);
+/** Neutral mobs that hit hard enough to finish off a badly hurt bot that walks past them. */
+/**
+ * Big neutral mobs that are slower than a sprinting player: once one turns on the bot, outrun it
+ * rather than trade blows (a polar bear has 30 health, an iron golem 100 and hits for up to 21).
+ */
+export const OUTRUN = new Set(['polar_bear', 'iron_golem', 'panda', 'zombified_piglin']);
+const HEAVY_NEUTRAL = new Set(['polar_bear', 'iron_golem', 'wolf', 'panda', 'goat', 'zombified_piglin', 'piglin', 'enderman', 'bee']);
+
+/** The nearest heavy-hitting neutral mob within `range`, if any (they're not in the threat list until they attack). */
+export function heavyNeutralNear(bot: Bot, range: number): Entity | undefined {
+  const me = bot.entity.position;
+  let best: { e: Entity; d: number } | undefined;
+  for (const e of Object.values(bot.entities)) {
+    if (e === bot.entity || !e.position || !e.name || !HEAVY_NEUTRAL.has(e.name)) continue;
+    const d = e.position.distanceTo(me);
+    if (d <= range && (!best || d < best.d)) best = { e, d };
+  }
+  return best?.e;
+}
+
+/** Never a reflex target: bosses and things the LLM should plan for. */
+const IGNORE = new Set(['ender_dragon', 'end_crystal', 'shulker', 'strider']);
+
+export interface Threat {
+  entity: Entity;
+  name: string;
+  kind: ThreatKind;
+  dist: number;
+  visible: boolean;
+  /** It hurt the bot in the last few seconds. */
+  attackedUs: boolean;
+  /** Close and aware enough that a reflex should act. */
+  engage: boolean;
+}
+
+export interface Sense {
+  now: number;
+  health: number;
+  food: number;
+  /** 0..20, 20 = full air. */
+  oxygen: number;
+  inLava: boolean;
+  onFire: boolean;
+  inWater: boolean;
+  headInWater: boolean;
+  onGround: boolean;
+  threats: Threat[];
+  engaged: Threat[];
+  /** The LLM's code is running. */
+  acting: boolean;
+  /** The agent is waiting out a usage limit. */
+  paused: boolean;
+  /** The running action is already fighting with mineflayer-pvp. */
+  pvpBusy: boolean;
+}
+
+export function headInWater(bot: Bot): boolean {
+  const head = bot.blockAt(bot.entity.position.offset(0, 1.62, 0));
+  return isWater(head);
+}
+
+/** Water, water plants (seagrass, kelp) and waterlogged blocks. */
+export function isWater(b: Block | null | undefined): boolean {
+  return isWaterBlock(b);
+}
+
+export function isLava(b: Block | null | undefined): boolean {
+  return b?.name === 'lava';
+}
+
+/** Entity flag 0x01 in metadata index 0 means "on fire". */
+export function isOnFire(bot: Bot): boolean {
+  const meta = (bot.entity as unknown as { metadata?: Record<number, unknown> }).metadata;
+  const flags = meta?.[0];
+  return typeof flags === 'number' && (flags & 1) === 1;
+}
+
+/** Forget the "on fire" flag (stale after death: the respawned player isn't burning). */
+export function clearFireFlag(bot: Bot): void {
+  const meta = (bot.entity as unknown as { metadata?: Record<number, unknown> } | undefined)?.metadata;
+  if (meta && typeof meta[0] === 'number') meta[0] = (meta[0] as number) & ~1;
+}
+
+/** Can the bot's eyes see the entity's upper body (no full block in between)? */
+export function canSee(bot: Bot, e: Entity): boolean {
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  const target = e.position.offset(0, (e.height ?? 1.8) * 0.8, 0);
+  const dist = eye.distanceTo(target);
+  if (dist < 1) return true;
+  const dir = target.minus(eye).normalize();
+  try {
+    const hit = (bot.world as unknown as { raycast: (from: Vec3, dir: Vec3, range: number) => Block | null }).raycast(eye, dir, dist);
+    return !hit;
+  } catch {
+    return true;
+  }
+}
+
+function isNeutralNow(bot: Bot, name: string, e: Entity): boolean {
+  if (NEUTRAL.has(name)) return true;
+  if (name === 'spider') {
+    // Spiders don't attack in bright light. Without light data, go by the time of day.
+    if (!bot.time.isDay) return false;
+    const b = bot.blockAt(e.position.floored());
+    const sky = (b as unknown as { skyLight?: number } | null)?.skyLight;
+    return sky === undefined || sky >= 10;
+  }
+  return false;
+}
+
+export function classify(name: string): ThreatKind {
+  if (EXPLOSIVE.has(name)) return 'explosive';
+  if (AVOID.has(name)) return 'avoid';
+  if (RANGED.has(name)) return 'ranged';
+  return 'melee';
+}
+
+export function senseThreats(bot: Bot, mcData: IndexedData, attackers: Map<number, number>, now: number): Threat[] {
+  const me = bot.entity.position;
+  const out: Threat[] = [];
+  for (const e of Object.values(bot.entities)) {
+    if (e === bot.entity || !e.position || !e.name) continue;
+    const name = e.name;
+    if (IGNORE.has(name)) continue;
+    const dist = e.position.distanceTo(me);
+    if (dist > 24) continue;
+    // A big neutral mob stays angry long after its last hit (a polar bear chases until it loses
+    // the bot): keep it a threat, and keep further from it, for longer.
+    const brute = OUTRUN.has(name);
+    const attackedUs = (attackers.get(e.id) ?? 0) > now - (brute ? 40_000 : 8000);
+    const hostile = isHostile(e, mcData) || NEUTRAL.has(name);
+    if (!hostile && !attackedUs) continue;
+    if (!attackedUs && isNeutralNow(bot, name, e)) continue;
+    const kind = classify(name);
+    const dy = Math.abs(e.position.y - me.y);
+    const visible = dist <= 24 ? canSee(bot, e) : false;
+    let engage: boolean;
+    if (attackedUs) engage = dist <= (kind === 'ranged' ? 16 : brute ? 14 : 10);
+    else if (kind === 'melee') engage = dist <= 3 || (dist <= 7 && visible && dy <= 3);
+    // Charging an archer across a valley costs more than it saves: only when close or shooting at us.
+    else if (kind === 'ranged') engage = dist <= 3 || (dist <= 6 && visible);
+    else if (kind === 'explosive') engage = dist <= 4 || (dist <= 7 && visible);
+    else engage = dist <= 6 || (dist <= 14 && visible);
+    out.push({ entity: e, name, kind, dist, visible, attackedUs, engage });
+  }
+  return out.sort((a, b) => a.dist - b.dist);
+}
+
+export function senseAll(
+  bot: Bot,
+  mcData: IndexedData,
+  attackers: Map<number, number>,
+  host: { acting: boolean; paused: boolean },
+): Sense {
+  const now = Date.now();
+  const pos = bot.entity.position;
+  const feet = bot.blockAt(pos.floored());
+  const head = bot.blockAt(pos.offset(0, 1.62, 0).floored());
+  const threats = senseThreats(bot, mcData, attackers, now);
+  const e = bot.entity as unknown as { isInLava?: boolean; isInWater?: boolean; onGround: boolean };
+  return {
+    now,
+    health: bot.health,
+    food: bot.food,
+    oxygen: readAir(bot),
+    inLava: Boolean(e.isInLava) || isLava(feet) || isLava(head),
+    onFire: isOnFire(bot),
+    inWater: Boolean(e.isInWater) || isWater(feet),
+    headInWater: isWater(head),
+    onGround: e.onGround,
+    threats,
+    engaged: threats.filter((t) => t.engage),
+    acting: host.acting,
+    paused: host.paused,
+    pvpBusy: Boolean((bot as unknown as { pvp?: { target?: unknown } }).pvp?.target),
+  };
+}
+
+/** Full-cube blocks you can stand on (not magma, not leaves you'd fall through, etc.). */
+export function isStandable(b: Block | null | undefined): boolean {
+  if (!b || b.boundingBox !== 'block') return false;
+  return !['magma_block', 'cactus', 'powder_snow', 'campfire', 'soul_campfire', 'sweet_berry_bush'].includes(b.name);
+}
+
+export function isPassable(b: Block | null | undefined): boolean {
+  if (!b) return false;
+  if (isLava(b) || b.name === 'fire' || b.name === 'soul_fire' || b.name === 'cobweb' || b.name === 'sweet_berry_bush') return false;
+  return b.boundingBox === 'empty';
+}
+
+/** Nearest spot within `radius` where the bot can stand dry and safe (no lava next to it). */
+export function findSafeSpot(bot: Bot, radius: number, opts: { dry?: boolean; avoidLava?: boolean } = {}): Vec3 | undefined {
+  return findSafeSpots(bot, radius, opts, 1)[0];
+}
+
+/** Up to `limit` such spots, nearest first. */
+export function findSafeSpots(bot: Bot, radius: number, opts: { dry?: boolean; avoidLava?: boolean } = {}, limit = 5): Vec3[] {
+  const base = bot.entity.position.floored();
+  const found: Array<{ p: Vec3; d: number }> = [];
+  for (let dy = -2; dy <= 3; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        const p = base.offset(dx, dy, dz);
+        const d = Math.abs(dx) + Math.abs(dz) + Math.abs(dy) * 1.5;
+        const feet = bot.blockAt(p);
+        const head = bot.blockAt(p.offset(0, 1, 0));
+        if (!isPassable(feet) || !isPassable(head) || !isStandable(bot.blockAt(p.offset(0, -1, 0)))) continue;
+        if (opts.dry && (isWater(feet) || isWater(head))) continue;
+        if (opts.avoidLava !== false && lavaAround(bot, p)) continue;
+        found.push({ p, d });
+      }
+    }
+  }
+  return found
+    .sort((a, b) => a.d - b.d)
+    .slice(0, limit)
+    .map((f) => f.p);
+}
+
+export function lavaAround(bot: Bot, p: Vec3): boolean {
+  for (const [dx, dy, dz] of [
+    [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0], [0, 1, 0], [1, 1, 0], [-1, 1, 0], [0, 1, 1], [0, 1, -1], [0, 2, 0],
+  ] as const) {
+    if (isLava(bot.blockAt(p.offset(dx, dy, dz)))) return true;
+  }
+  return false;
+}

@@ -1,0 +1,225 @@
+// The agent's memory of the world, kept in progress.json so it survives restarts and deaths:
+//
+// - places: portals (both sides, recorded when the bot changes dimension), the stronghold's portal
+//   room, a nether fortress; plus any the model saves with remember(name) / remember(name, pos).
+// - notes: short texts the model saves with remember(key, text), shown in every prompt.
+// - flags for milestone checks that can't be read from the inventory: dragonKilled (the dragon died,
+//   or the bot went through the exit portal and saw the credits), exitPortalOpen.
+
+import type { Bot } from 'mineflayer';
+import type { IndexedData } from 'minecraft-data';
+import { Vec3 } from 'vec3';
+import { dimensionOf } from '../goals/curriculum.js';
+import type { Place, ProgressStore } from '../goals/progress.js';
+import { log } from '../log/logger.js';
+
+const MAX_NOTES = 30;
+const MAX_MODEL_PLACES = 30;
+const MAX_NOTE = 300;
+
+export interface WorldHost {
+  note(text: string): void;
+  event(type: string, data: Record<string, unknown>): void;
+}
+
+export class WorldMemory {
+  private lastPos = new Map<string, Vec3>();
+  private dimension: string;
+  private diedAt = 0;
+  private readonly listeners: Array<[string, (...a: unknown[]) => void]> = [];
+  private readonly clientListeners: Array<[string, (...a: unknown[]) => void]> = [];
+
+  constructor(
+    private readonly bot: Bot,
+    private readonly mcData: IndexedData,
+    private readonly progress: ProgressStore,
+    private readonly host: WorldHost,
+  ) {
+    this.dimension = dimensionOf(bot);
+  }
+
+  private get st() {
+    return this.progress.state;
+  }
+
+  start(): this {
+    const on = (ev: string, fn: (...a: unknown[]) => void) => {
+      this.bot.on(ev as never, fn as never);
+      this.listeners.push([ev, fn]);
+    };
+    on('move', () => {
+      if (this.bot.entity) this.lastPos.set(dimensionOf(this.bot), this.bot.entity.position.clone());
+    });
+    on('death', () => (this.diedAt = Date.now()));
+    on('respawn', () => this.onRespawn());
+    on('entityDead', (e) => {
+      if ((e as { name?: string }).name === 'ender_dragon') this.setFlag('dragonKilled', 'Saw the Ender Dragon die.');
+    });
+    // The credits after the exit portal (mineflayer answers them itself); the portal only opens once the dragon is dead.
+    const onState = (packet: unknown) => {
+      const p = packet as { reason?: unknown };
+      if (p.reason === 4 || p.reason === 'win_game') this.setFlag('dragonKilled', 'Went through the exit portal: the dragon is dead.');
+    };
+    this.bot._client.on('game_state_change', onState);
+    this.clientListeners.push(['game_state_change', onState as (...a: unknown[]) => void]);
+    return this;
+  }
+
+  stop(): void {
+    for (const [ev, fn] of this.listeners) this.bot.removeListener(ev as never, fn as never);
+    for (const [ev, fn] of this.clientListeners) this.bot._client.removeListener(ev, fn);
+  }
+
+  /** Changed dimension: through a portal (record both ends), or respawned after a death. */
+  private onRespawn(): void {
+    const from = this.dimension;
+    const to = dimensionOf(this.bot);
+    this.dimension = to;
+    if (from === to) return;
+    if (Date.now() - this.diedAt < 15_000) return; // a death, not a portal
+    const left = this.lastPos.get(from);
+    const kind = from === 'the_end' || to === 'the_end' ? 'end' : 'nether';
+    if (from === 'the_end' && to === 'overworld') this.setFlag('dragonKilled', 'Left the End through the exit portal: the dragon is dead.');
+    if (left && !(from === 'the_end')) this.savePlace(`${kind} portal (${from})`, left, from, 'auto');
+    // The position in the new dimension arrives with the next position packet.
+    this.bot.once('forcedMove', () => {
+      if (to !== 'the_end' && this.bot.entity) this.savePlace(`${kind} portal (${to})`, this.bot.entity.position, to, 'auto');
+      this.host.note(`Went from the ${pretty(from)} to the ${pretty(to)}. The portal${to === 'the_end' ? '' : 's'} on both sides are saved under "Places you know".`);
+    });
+    this.host.event('dimension_change', { from, to, at: left ? fmt(left) : undefined });
+  }
+
+  /** Look for landmarks around the bot (once per turn, before the milestone checks). */
+  scan(): void {
+    const bot = this.bot;
+    if (!bot.entity) return;
+    const dim = dimensionOf(bot);
+    const find = (name: string, maxDistance: number) => {
+      const id = this.mcData.blocksByName[name]?.id;
+      return id === undefined ? null : bot.findBlock({ matching: id, maxDistance });
+    };
+    try {
+      if (dim === 'overworld' && !this.st.places['stronghold portal room']) {
+        const frame = find('end_portal_frame', 48);
+        if (frame) {
+          this.savePlace('stronghold portal room', frame.position, dim, 'auto');
+          this.host.note(`Found the stronghold's End portal frame at ${fmt(frame.position)}; saved under "Places you know".`);
+        }
+      }
+      if (dim === 'the_nether' && !this.st.places['nether fortress']) {
+        const bricks = find('nether_bricks', 32);
+        if (bricks) {
+          this.savePlace('nether fortress', bricks.position, dim, 'auto');
+          this.host.note(`Found nether fortress bricks at ${fmt(bricks.position)}; blazes spawn in fortresses. Saved under "Places you know".`);
+        }
+      }
+      if (dim !== 'the_end') {
+        const key = `nether portal (${dim})`;
+        const portal = find('nether_portal', 16);
+        const known = this.st.places[key];
+        if (portal && (!known || portal.position.distanceTo(vec(known)) > 24)) this.savePlace(key, portal.position, dim, 'auto');
+      }
+      if (dim === 'the_end' && this.st.flags.exitPortalOpen !== true) {
+        // Before the dragon dies the exit portal in the middle is bare bedrock; afterwards it holds end_portal blocks.
+        const id = this.mcData.blocksByName.end_portal?.id;
+        const open = id !== undefined && bot.findBlocks({ matching: id, maxDistance: 160, count: 30 }).some((p) => Math.abs(p.x) <= 5 && Math.abs(p.z) <= 5);
+        if (open) this.setFlag('exitPortalOpen', 'The exit portal in the middle of the End island is open: the dragon is dead.');
+      }
+    } catch (err) {
+      log.debug(`world scan failed: ${(err as Error).message}`);
+    }
+  }
+
+  private setFlag(name: string, note: string): void {
+    if (this.st.flags[name] === true) return;
+    this.st.flags[name] = true;
+    if (name === 'exitPortalOpen' || name === 'dragonKilled') this.st.flags.dragonKilled = true;
+    this.progress.save();
+    this.host.note(note);
+    this.host.event('flag', { name, note });
+    log.goal(note);
+  }
+
+  savePlace(name: string, pos: { x: number; y: number; z: number }, dimension: string, by: Place['by']): void {
+    this.st.places[name] = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z), dimension, at: new Date().toISOString(), by };
+    this.progress.save();
+    if (by === 'auto') log.info(`Place saved: ${name} at ${fmt(pos)} (${dimension})`);
+  }
+
+  // --- for the model's code: remember / forget / recall -----------------------------------------
+
+  /**
+   * remember(key): save the bot's position as a place. remember(key, {x, y, z}): save that place.
+   * remember(key, "text"): save a note shown in every prompt.
+   */
+  remember(key: unknown, value?: unknown): string {
+    const k = typeof key === 'string' ? key.trim().slice(0, 60) : '';
+    if (!k) throw new Error('remember(key, value): key must be a non-empty string');
+    const dim = dimensionOf(this.bot);
+    const isPos = (v: unknown): v is { x: number; y: number; z: number } =>
+      !!v && typeof v === 'object' && ['x', 'y', 'z'].every((c) => Number.isFinite((v as Record<string, unknown>)[c]));
+    if (value === undefined || isPos(value)) {
+      const pos = value === undefined ? this.bot.entity.position : value;
+      const own = Object.values(this.st.places).filter((p) => p.by === 'model').length;
+      if (!this.st.places[k] && own >= MAX_MODEL_PLACES) throw new Error(`You already have ${MAX_MODEL_PLACES} places saved; forget(name) one first`);
+      this.savePlace(k, pos, dim, 'model');
+      return `saved place "${k}" at ${fmt(pos)} (${dim})`;
+    }
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    if (!this.st.notes[k] && Object.keys(this.st.notes).length >= MAX_NOTES) throw new Error(`You already have ${MAX_NOTES} notes; forget(key) one first`);
+    this.st.notes[k] = text.slice(0, MAX_NOTE);
+    this.progress.save();
+    return `saved note "${k}"`;
+  }
+
+  forget(key: unknown): string {
+    const k = String(key);
+    const had = k in this.st.notes || k in this.st.places;
+    delete this.st.notes[k];
+    delete this.st.places[k];
+    this.progress.save();
+    return had ? `forgot "${k}"` : `nothing saved under "${k}"`;
+  }
+
+  recall(key: unknown): unknown {
+    const k = String(key);
+    const p = this.st.places[k];
+    if (p) return { x: p.x, y: p.y, z: p.z, dimension: p.dimension };
+    return this.st.notes[k];
+  }
+
+  /** "Places you know" and "Your notes" for the prompt. */
+  describe(): string {
+    const parts: string[] = [];
+    const here = this.bot.entity?.position;
+    const dim = dimensionOf(this.bot);
+    const places = Object.entries(this.st.places);
+    if (places.length) {
+      parts.push(
+        '# Places you know (recall(name) gives {x, y, z, dimension})\n' +
+          places
+            .map(([name, p]) => {
+              const d = here && p.dimension === dim ? Math.round(here.distanceTo(vec(p).offset(0.5, 0, 0.5))) : undefined;
+              const dist = d === undefined ? '' : d <= 1 ? ', here' : `, ${d} blocks away`;
+              return `- ${name}: (${p.x}, ${p.y}, ${p.z}) in the ${pretty(p.dimension)}${dist}`;
+            })
+            .join('\n'),
+      );
+    }
+    const notes = Object.entries(this.st.notes);
+    if (notes.length) parts.push(`# Your notes\n${notes.map(([k, v]) => `- ${k}: ${v}`).join('\n')}`);
+    return parts.join('\n\n');
+  }
+}
+
+function vec(p: { x: number; y: number; z: number }): Vec3 {
+  return new Vec3(p.x, p.y, p.z);
+}
+
+function fmt(p: { x: number; y: number; z: number }): string {
+  return `(${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})`;
+}
+
+function pretty(dim: string): string {
+  return dim === 'the_nether' ? 'Nether' : dim === 'the_end' ? 'End' : dim === 'overworld' ? 'Overworld' : dim;
+}

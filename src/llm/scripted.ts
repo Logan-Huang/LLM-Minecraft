@@ -1,0 +1,215 @@
+// A deterministic stand-in for the LLM. It answers each turn with fixed code chosen from the
+// current milestone, so the observe → act → check pipeline, the sandbox and the skills can be
+// tested against a real server without spending any subscription usage.
+//
+//   npm start -- --provider scripted
+//
+// It knows the milestones up to a water bucket; it is a smoke test, not a player. It keeps a skill
+// library the way a model should: it saves its crafting steps as learned skills the first time and
+// calls them from the library after that.
+
+import type { LLMProvider, LLMRequest, LLMResponse } from './types.js';
+
+export type Script = (req: LLMRequest, callIndex: number) => string;
+
+interface ScriptSkill {
+  name: string;
+  params: string;
+  description: string;
+  keywords: string[];
+  code: string;
+}
+
+function reply(thought: string, subgoal: string, code: string, skills?: ScriptSkill[]): string {
+  return JSON.stringify({ thought, subgoal, code, ...(skills?.length ? { skills } : {}) });
+}
+
+/** Is this learned skill listed in the prompt (so it is in the library)? */
+export function promptHasSkill(prompt: string, name: string): boolean {
+  return prompt.includes(`\n- ${name}(`);
+}
+
+/**
+ * Call a learned skill, the way a model that keeps a library would: when the prompt lists it, just
+ * call it; otherwise send its definition along with the call (it is saved once the call works).
+ */
+function viaSkill(req: LLMRequest, thought: string, subgoal: string, skill: ScriptSkill, call: string): string {
+  const missing = [...(SKILL_DEPS[skill.name] ?? []), skill.name]
+    .filter((n) => !promptHasSkill(req.prompt, n))
+    .map((n) => (SCRIPT_SKILLS as Record<string, ScriptSkill>)[n]!);
+  if (!missing.length) return reply(`${thought} (Using my ${skill.name} skill.)`, subgoal, `return await ${call};`);
+  return reply(`${thought} Saving it as a skill for next time.`, subgoal, `return await ${call};`, missing);
+}
+
+export const SCRIPT_SKILLS = {
+  makeCraftingTable: {
+    name: 'makeCraftingTable',
+    params: '',
+    description: 'Craft a crafting table from planks, making planks from logs first if needed. Needs 1 log or 4 planks.',
+    keywords: ['crafting', 'table', 'workbench', 'planks'],
+    code: `if (countItem('planks') < 4) await craftItem('planks', 12);\nawait craftItem('crafting_table', 1);\nreturn 'crafting tables: ' + countItem('crafting_table');`,
+  },
+  craftWoodenPickaxe: {
+    name: 'craftWoodenPickaxe',
+    params: '',
+    description: 'Craft a wooden pickaxe (planks and sticks from logs as needed, at a crafting table). Needs about 2 logs.',
+    keywords: ['wooden', 'pickaxe', 'tool', 'wood'],
+    code: `if (countItem('planks') < 5) await craftItem('planks', 8);\nif (countItem('stick') < 2) await craftItem('stick', 4);\nawait craftItem('wooden_pickaxe', 1);\nreturn 'wooden pickaxes: ' + countItem('wooden_pickaxe');`,
+  },
+  craftStonePickaxe: {
+    name: 'craftStonePickaxe',
+    params: '',
+    description: 'Mine the cobblestone a stone pickaxe needs (with any pickaxe), make sticks, and craft the stone pickaxe.',
+    keywords: ['stone', 'pickaxe', 'cobblestone', 'tool'],
+    code: `const need = 3 - countItem('cobblestone');\nif (need > 0) await mineBlock('stone', need);\nif (countItem('stick') < 2) await craftItem('stick', 4);\nawait craftItem('stone_pickaxe', 1);\nreturn 'stone pickaxes: ' + countItem('stone_pickaxe');`,
+  },
+  craftStoneSword: {
+    name: 'craftStoneSword',
+    params: '',
+    description: 'Mine 2 cobblestone if needed and craft a stone sword.',
+    keywords: ['stone', 'sword', 'weapon'],
+    code: `const need = 2 - countItem('cobblestone');\nif (need > 0) await mineBlock('stone', need);\nif (countItem('stick') < 1) await craftItem('stick', 4);\nawait craftItem('stone_sword', 1);\nreturn 'stone swords: ' + countItem('stone_sword');`,
+  },
+  makeFurnace: {
+    name: 'makeFurnace',
+    params: '',
+    description: 'Mine the 8 cobblestone a furnace needs (as far as time allows) and craft the furnace.',
+    keywords: ['furnace', 'cobblestone', 'smelt'],
+    code: `const have = countItem('cobblestone') + countItem('cobbled_deepslate');\nif (have < 8) await mineBlock('stone', 8 - have);\nif (countItem('cobblestone') + countItem('cobbled_deepslate') < 8) return 'cobblestone so far: ' + countItem('cobblestone');\nawait craftItem('furnace', 1);\nreturn 'furnaces: ' + countItem('furnace');`,
+  },
+  huntAndCook: {
+    name: 'huntAndCook',
+    params: 'cookAt = 2',
+    description: 'Cook raw meat once there are cookAt pieces; otherwise hunt the nearest cow, pig, sheep, chicken or rabbit within 48 blocks (explores when there are none).',
+    keywords: ['food', 'hunt', 'cook', 'meat', 'animal', 'beef', 'porkchop'],
+    code: `const raw = ['beef', 'porkchop', 'mutton', 'chicken', 'rabbit'];\nfor (const r of raw) {\n  if (countItem(r) >= cookAt) return await smeltItem(r, 'auto', countItem(r));\n}\nconst animals = ['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom'];\nconst me = bot.entity.position;\nconst target = bot.nearestEntity((e) => animals.includes(e.name) && e.position.distanceTo(me) < 48);\nif (!target) {\n  for (const r of raw) if (countItem(r) > 0) return await smeltItem(r, 'auto', countItem(r));\n  await explore('random', 40);\n  return 'no animals in sight; explored';\n}\n// attack() looks 32 blocks around; walk closer to one further off first.\nif (target.position.distanceTo(me) > 24) {\n  const p = target.position;\n  try { await goTo(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)); } catch { /* as close as it got */ }\n}\nreturn await attack(target.name, 25);`,
+  },
+  makeTorches: {
+    name: 'makeTorches',
+    params: 'count = 8',
+    description: 'Mine coal ore if needed and craft torches (1 coal + 1 stick = 4 torches).',
+    keywords: ['torch', 'coal', 'light'],
+    code: `const coalNeeded = Math.ceil((count - countItem('torch')) / 4);\nif (coalNeeded <= 0) return 'torches: ' + countItem('torch');\nif (countItem('coal') < coalNeeded) await mineBlock('coal', coalNeeded - countItem('coal'));\nif (countItem('stick') < coalNeeded) await craftItem('stick', 4);\nawait craftItem('torch', Math.min(count, countItem('coal') * 4));\nreturn 'torches: ' + countItem('torch');`,
+  },
+  getIronIngots: {
+    name: 'getIronIngots',
+    params: 'n',
+    description: 'Make sure there are n iron ingots: mine iron ore (stone pickaxe or better) and smelt the raw iron. Throws if it runs out of time first.',
+    keywords: ['iron', 'ingot', 'ore', 'smelt', 'raw'],
+    code: `if (countItem('iron_ingot') >= n) return countItem('iron_ingot');\nconst missing = n - countItem('iron_ingot') - countItem('raw_iron');\nif (missing > 0) await mineBlock('iron', missing);\nif (countItem('raw_iron') > 0) await smeltItem('raw_iron', 'auto', Math.min(countItem('raw_iron'), n - countItem('iron_ingot')));\nif (countItem('iron_ingot') < n) throw new Error('iron ingots so far: ' + countItem('iron_ingot') + ' of ' + n + ' (raw iron ' + countItem('raw_iron') + ')');\nreturn countItem('iron_ingot');`,
+  },
+  makeIronPickaxe: {
+    name: 'makeIronPickaxe',
+    params: '',
+    description: 'Get 3 iron ingots (getIronIngots) and craft an iron pickaxe.',
+    keywords: ['iron', 'pickaxe', 'tool'],
+    code: `await getIronIngots(3);\nif (countItem('stick') < 2) await craftItem('stick', 4);\nawait craftItem('iron_pickaxe', 1);\nreturn 'iron pickaxes: ' + countItem('iron_pickaxe');`,
+  },
+  makeIronArmor: {
+    name: 'makeIronArmor',
+    params: '',
+    description: 'Craft and wear an iron chestplate (8 ingots), then craft a shield (1 ingot, 6 planks) and hold it in the off-hand.',
+    keywords: ['iron', 'armor', 'armour', 'chestplate', 'shield'],
+    code: `const worn = bot.inventory.slots[6]?.name;\nif (worn !== 'iron_chestplate' && countItem('iron_chestplate') === 0) {\n  await getIronIngots(8);\n  await craftItem('iron_chestplate', 1);\n}\nawait equipBest('armor');\nif (countItem('shield') === 0) {\n  await getIronIngots(1);\n  if (countItem('planks') < 6) await craftItem('planks', 8);\n  await craftItem('shield', 1);\n}\nawait equipBest('shield');\nreturn 'chest: ' + bot.inventory.slots[6]?.name + ', shields: ' + countItem('shield');`,
+  },
+  makeWaterBucket: {
+    name: 'makeWaterBucket',
+    params: '',
+    description: 'Craft a bucket from 3 iron ingots if needed and fill it with water.',
+    keywords: ['bucket', 'water', 'iron'],
+    code: `if (countItem('bucket') === 0 && countItem('water_bucket') === 0) {\n  await getIronIngots(3);\n  await craftItem('bucket', 1);\n}\nif (countItem('water_bucket') === 0) await fillBucket('water');\nreturn 'water buckets: ' + countItem('water_bucket');`,
+  },
+} satisfies Record<string, ScriptSkill>;
+
+/** Skills a scripted skill calls; sent along with it when they aren't in the library yet. */
+const SKILL_DEPS: Record<string, string[]> = {
+  makeIronPickaxe: ['getIronIngots'],
+  makeIronArmor: ['getIronIngots'],
+  makeWaterBucket: ['getIronIngots'],
+};
+
+export const demoScript: Script = (req) => {
+  const milestone = /\[milestone:([a-z0-9_]+)\]/.exec(req.prompt)?.[1] ?? 'unknown';
+  const lastFailure = /LAST ACTION FAILED: ([^\n]*)/.exec(req.prompt)?.[1] ?? '';
+  // A plain model would move somewhere else when nothing is in range or mining keeps failing.
+  const nothingNearby = /No .+ (?:within|found)|gave up|took longer|timed out/i.test(lastFailure);
+  const S = SCRIPT_SKILLS;
+
+  if (/without the right tool|Craft one first/i.test(lastFailure)) {
+    return reply(
+      'No pickaxe that can mine this (lost or worn out?), so make a stone one: a wooden one first if needed, to mine the cobblestone.',
+      'remake pickaxe',
+      [
+        `const hasPick = ['wooden_pickaxe', 'stone_pickaxe', 'iron_pickaxe', 'diamond_pickaxe'].some((p) => countItem(p) > 0);`,
+        `const planks = (hasPick ? 0 : 3) + (countItem('stick') < (hasPick ? 2 : 4) ? 2 : 0);`,
+        `if (countItem('log') * 4 + countItem('planks') < planks) await mineBlock('log', 2);`,
+        // A wooden pickaxe cannot mine iron: use it to get the cobblestone for a stone one.
+        `if (!hasPick) await craftItem('wooden_pickaxe', 1);`,
+        `const need = 3 - countItem('cobblestone');`,
+        `if (need > 0) await mineBlock('stone', need);`,
+        `if (countItem('stick') < 2) await craftItem('stick', 4);`,
+        `return await craftItem('stone_pickaxe', 1);`,
+      ].join('\n'),
+    );
+  }
+  if (/crafting one needs 8 cobblestone/i.test(lastFailure)) {
+    // Walked away from the furnace (chasing animals): make another one here.
+    return viaSkill(req, 'No furnace in reach and no cobblestone: mine stone and make a new furnace.', 'craft furnace', S.makeFurnace, 'makeFurnace()');
+  }
+  if (/Mine some logs|Need logs|more planks|no planks to make one/i.test(lastFailure)) {
+    return reply('Out of wood; get more logs first.', 'collect logs', `return await mineBlock('log', 3);`);
+  }
+
+  // Asked to rethink and no rule above fits: a plain model would at least try somewhere else.
+  if (/^# Rethink required/m.test(req.prompt) && !nothingNearby) {
+    return reply('The same plan keeps failing here; move somewhere new, then try again.', 'move on', `return await explore('random', 32);`);
+  }
+
+  switch (milestone) {
+    case 'wood':
+      if (nothingNearby) return reply('No trees nearby, so explore.', 'find trees', `return await explore('random', 48);`);
+      return reply('Collect logs from the nearest tree.', 'collect logs', `return await mineBlock('log', 6);`);
+    case 'crafting_table':
+      return viaSkill(req, 'Turn logs into planks, then make a crafting table.', 'craft crafting table', S.makeCraftingTable, 'makeCraftingTable()');
+    case 'wooden_pickaxe':
+      return viaSkill(req, 'Make sticks, then a wooden pickaxe at the crafting table.', 'craft wooden pickaxe', S.craftWoodenPickaxe, 'craftWoodenPickaxe()');
+    case 'stone_pickaxe':
+      if (nothingNearby) return reply('No stone in range; explore.', 'find stone', `return await explore('random', 32);`);
+      return viaSkill(req, 'Mine 3 stone with the wooden pickaxe, then craft a stone pickaxe.', 'craft stone pickaxe', S.craftStonePickaxe, 'craftStonePickaxe()');
+    case 'stone_sword':
+      if (nothingNearby) return reply('No stone in range; explore.', 'find stone', `return await explore('random', 32);`);
+      return viaSkill(req, 'A stone sword makes fights short.', 'craft stone sword', S.craftStoneSword, 'craftStoneSword()');
+    case 'furnace':
+      if (nothingNearby) return reply('No stone in range; explore.', 'find stone', `return await explore('random', 32);`);
+      return viaSkill(req, 'Mine cobblestone for a furnace.', 'craft furnace', S.makeFurnace, 'makeFurnace()');
+    case 'food':
+      return viaSkill(req, 'Hunt animals and cook the meat.', 'hunt and cook', S.huntAndCook, 'huntAndCook(2)');
+    case 'torches':
+      if (nothingNearby) return reply('No coal in range; explore.', 'find coal', `return await explore('random', 48);`);
+      return viaSkill(req, 'Coal and sticks make torches.', 'make torches', S.makeTorches, 'makeTorches(8)');
+    case 'iron_pickaxe':
+      if (nothingNearby) return reply('No iron in range; explore.', 'find iron', `return await explore('random', 48);`);
+      return viaSkill(req, 'Mine and smelt iron for an iron pickaxe.', 'iron pickaxe', S.makeIronPickaxe, 'makeIronPickaxe()');
+    case 'iron_armor':
+      if (nothingNearby) return reply('No iron in range; explore.', 'find iron', `return await explore('random', 48);`);
+      return viaSkill(req, 'Iron chestplate and a shield.', 'iron armour', S.makeIronArmor, 'makeIronArmor()');
+    case 'water_bucket':
+      if (nothingNearby) return reply('No iron or water in range; explore.', 'explore', `return await explore('random', 48);`);
+      return viaSkill(req, 'A bucket of water for falls and obsidian.', 'water bucket', S.makeWaterBucket, 'makeWaterBucket()');
+    default:
+      return reply('Scripted provider has no plan for this goal; look around.', 'idle', `return 'scripted provider: no plan for ${milestone}';`);
+  }
+};
+
+export class ScriptedProvider implements LLMProvider {
+  readonly name = 'scripted';
+  private calls = 0;
+
+  constructor(private readonly script: Script = demoScript) {}
+
+  async complete(req: LLMRequest): Promise<LLMResponse> {
+    const started = Date.now();
+    const text = this.script(req, this.calls++);
+    return { text, durationMs: Date.now() - started, model: 'scripted' };
+  }
+}

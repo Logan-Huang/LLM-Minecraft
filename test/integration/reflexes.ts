@@ -1,0 +1,604 @@
+// Scenario tests for the reflex layer against a real server, no LLM.
+//
+//   npm run test:reflexes -- [--only zombie,lava] [--server-cmd server/cmd.txt] [--keep-rules]
+//
+// Builds an arena in the sky (a thick dirt-on-stone platform with a lava pit and a deep pool,
+// at x/z 5000, y 200) with console commands written to the server's console pipe, connects one
+// bot, and runs each scenario: set the scene with commands (summon, effect, damage, tp, give),
+// then check what the reflexes did through the bot's own view of the world and the notes they
+// left for the LLM. A fake "LLM action" holds the control lock where a scenario needs to check
+// that a reflex interrupts running code.
+//
+// While it runs it turns off mob spawning and the day/night cycle, and turns them back on at the
+// end (unless --keep-rules).
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { once } from 'node:events';
+import type { Bot } from 'mineflayer';
+import { Vec3 } from 'vec3';
+import { ControlLock } from '../../src/agent/control.js';
+import { createAgentBot } from '../../src/bot/createBot.js';
+import { countItem } from '../../src/bot/inventory.js';
+import { loadConfig } from '../../src/config.js';
+import type { DeathRecord } from '../../src/goals/progress.js';
+import { log } from '../../src/log/logger.js';
+import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
+
+const { values } = parseArgs({
+  options: {
+    only: { type: 'string' },
+    'server-cmd': { type: 'string', default: 'server/cmd.txt' },
+    'keep-rules': { type: 'boolean', default: false },
+  },
+});
+const cmdFile = path.resolve(values['server-cmd']!);
+if (!fs.existsSync(cmdFile)) {
+  console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
+  process.exit(2);
+}
+const cmd = (c: string) => fs.appendFileSync(cmdFile, `${c}\n`);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Arena: platform top surface at y = P (bot stands at P + 1).
+const CX = 5000;
+const CZ = 5000;
+const P = 200;
+const LAVA = new Vec3(CX + 15, P, CZ); // 3x3, 2 deep
+const POOL = new Vec3(CX - 15, P, CZ); // 7x7, 7 deep
+
+class FakeHost implements ReflexHost {
+  readonly control = new ControlLock();
+  acting = false;
+  paused = false;
+  notes: string[] = [];
+  interrupts: string[] = [];
+  deaths: DeathRecord[] = [];
+  private onInterrupt?: (reason: string) => void;
+  isActing() {
+    return this.acting;
+  }
+  isPaused() {
+    return this.paused;
+  }
+  interruptAction(reason: string) {
+    if (!this.acting) return;
+    this.interrupts.push(reason);
+    this.onInterrupt?.(reason);
+  }
+  note(text: string) {
+    this.notes.push(text);
+    log.info(`note → ${text}`);
+  }
+  turnNumber() {
+    return 0;
+  }
+  recordDeath(d: DeathRecord) {
+    this.deaths.push(d);
+  }
+  /** Pretend the LLM's code is running until a reflex interrupts it (or stop() is called). */
+  async startAction(): Promise<{ interrupted: Promise<string>; stop: () => void }> {
+    const release = await this.control.acquire('action');
+    this.acting = true;
+    let done!: (r: string) => void;
+    const interrupted = new Promise<string>((r) => (done = r));
+    const finish = (reason: string) => {
+      if (!this.acting) return;
+      this.acting = false;
+      this.onInterrupt = undefined;
+      release();
+      done(reason);
+    };
+    this.onInterrupt = finish;
+    return { interrupted, stop: () => finish('stopped by test') };
+  }
+  reset() {
+    this.notes = [];
+    this.interrupts = [];
+    this.deaths = [];
+    this.paused = false;
+  }
+}
+
+async function waitFor(cond: () => boolean, ms: number, step = 100): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (cond()) return true;
+    await sleep(step);
+  }
+  return cond();
+}
+
+function buildArena(): void {
+  cmd(`forceload add ${CX - 32} ${CZ - 32} ${CX + 32} ${CZ + 32}`);
+  cmd(`fill ${CX - 30} ${P - 8} ${CZ - 30} ${CX + 30} ${P - 4} ${CZ + 30} stone`);
+  cmd(`fill ${CX - 30} ${P - 3} ${CZ - 30} ${CX + 30} ${P} ${CZ + 30} dirt`);
+  for (let y = P + 1; y <= P + 40; y += 8) cmd(`fill ${CX - 30} ${y} ${CZ - 30} ${CX + 30} ${Math.min(y + 7, P + 40)} ${CZ + 30} air`);
+  cmd(`fill ${LAVA.x - 1} ${P - 1} ${LAVA.z - 1} ${LAVA.x + 1} ${P} ${LAVA.z + 1} lava`);
+  cmd(`fill ${POOL.x - 3} ${P - 6} ${POOL.z - 3} ${POOL.x + 3} ${P} ${POOL.z + 3} water`);
+}
+
+interface Ctx {
+  bot: Bot;
+  host: FakeHost;
+  reflexes: Reflexes;
+  name: string;
+}
+
+async function tp(c: Ctx, x: number, y: number, z: number): Promise<void> {
+  const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  cmd(`tp ${c.name} ${x} ${y} ${z}`);
+  await Promise.race([moved, sleep(5000)]);
+  await sleep(300);
+}
+
+/** Full health and food, empty inventory, no effects, no mobs, at the platform centre, midnight. */
+async function reset(c: Ctx): Promise<void> {
+  const n = c.name;
+  c.host.reset();
+  c.reflexes.history.length = 0;
+  const leftovers = () => Object.values(c.bot.entities).some((e) => e !== c.bot.entity && e.type !== 'player' && e.name !== 'item' && e.position.distanceTo(c.bot.entity.position) < 40);
+  // Leftovers from the last scenario must be gone, and any reflex done with them, before the bot is
+  // put back in place: a fight still running would walk it off the spot again.
+  cmd(`kill @e[type=!player,x=${CX},y=${P},z=${CZ},distance=..80]`);
+  await waitFor(() => !c.reflexes.busy && !leftovers(), 10_000);
+  buildArena();
+  cmd(`clear ${n}`);
+  cmd(`effect clear ${n}`);
+  cmd(`effect give ${n} instant_health 1 10`);
+  cmd(`effect give ${n} saturation 1 10`);
+  cmd('time set midnight');
+  const atCentre = () => Math.hypot(c.bot.entity.position.x - (CX + 0.5), c.bot.entity.position.z - (CZ + 0.5)) < 0.5 && Math.abs(c.bot.entity.position.y - (P + 1)) < 0.5;
+  for (let i = 0; i < 3 && !atCentre(); i++) {
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    await waitFor(() => !c.reflexes.busy, 5000);
+  }
+  await waitFor(() => c.bot.health >= 20 && c.bot.food >= 20, 5000);
+  await sleep(500);
+  if (!atCentre() || leftovers()) {
+    const left = Object.values(c.bot.entities).filter((e) => e !== c.bot.entity && e.type !== 'player' && e.name !== 'item' && e.position.distanceTo(c.bot.entity.position) < 40);
+    log.warn(`reset: bot at ${c.bot.entity.position}, left: ${left.map((e) => e.name).join(', ') || 'nothing'}`);
+  }
+  c.host.notes = [];
+  c.reflexes.history.length = 0;
+}
+
+/** Wait, logging the bot, its shelter and nearby mobs every half second (with DEBUG=1). */
+async function trace(c: Ctx, ms: number): Promise<void> {
+  const end = Date.now() + ms;
+  while (Date.now() < end && c.host.deaths.length === 0) {
+    await sleep(500);
+    if (!process.env.DEBUG) continue;
+    const sh = c.reflexes.sheltered;
+    const mobs = Object.values(c.bot.entities)
+      .filter((e) => e !== c.bot.entity && e.type !== 'player' && e.name !== 'item' && e.position.distanceTo(c.bot.entity.position) < 16)
+      .map((e) => `${e.name}(${e.position.x.toFixed(1)},${e.position.y.toFixed(1)},${e.position.z.toFixed(1)})`);
+    log.debug(`trace: bot ${c.bot.entity.position.toString()} hp ${c.bot.health.toFixed(1)} shelter ${sh ? `${sh.type}@${sh.cover}` : '-'} busy ${c.reflexes.busy} ${mobs.join(' ')}`);
+  }
+}
+
+type Check = { ok: boolean; detail: string };
+const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
+  async 'zombie-fight'(c) {
+    cmd(`give ${c.name} stone_sword`);
+    await sleep(500);
+    const action = await c.host.startAction();
+    cmd(`summon zombie ${CX + 4} ${P + 1} ${CZ}`);
+    const reason = await Promise.race([action.interrupted, sleep(10_000).then(() => '')]);
+    action.stop();
+    const killed = await waitFor(() => !Object.values(c.bot.entities).some((e) => e.name === 'zombie'), 30_000);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    const fought = c.reflexes.history.find((h) => h.name === 'fight');
+    return {
+      ok: killed && /zombie/.test(reason) && Boolean(fought?.note?.includes('killed a zombie')),
+      detail: `interrupt="${reason}" | ${fought?.note ?? fought?.error ?? 'no fight'} | health ${c.bot.health}`,
+    };
+  },
+
+  async 'three-zombies-sword'(c) {
+    // With a sword, up to three is a fight; no saturation, so no fast regeneration to hide damage.
+    cmd(`give ${c.name} stone_sword`);
+    cmd(`effect clear ${c.name}`);
+    await sleep(500);
+    cmd(`summon zombie ${CX + 4} ${P + 1} ${CZ}`);
+    cmd(`summon zombie ${CX - 4} ${P + 1} ${CZ}`);
+    cmd(`summon zombie ${CX} ${P + 1} ${CZ + 4}`);
+    await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'zombie').length === 3, 5000);
+    const killed = await waitFor(() => !Object.values(c.bot.entities).some((e) => e.name === 'zombie'), 60_000);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    return { ok: killed && alive, detail: `${c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`).join(' / ')} | health ${c.bot.health}` };
+  },
+
+  async 'two-zombies-unarmed'(c) {
+    // Bare-handed against two: run rather than trade 1-damage punches.
+    cmd(`effect clear ${c.name}`);
+    cmd(`summon zombie ${CX + 4} ${P + 1} ${CZ}`);
+    cmd(`summon zombie ${CX - 4} ${P + 1} ${CZ}`);
+    await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'zombie').length === 2, 5000);
+    await sleep(20_000);
+    const fled = c.reflexes.history.some((h) => h.name === 'flee');
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    return { ok: fled && alive, detail: `${c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`).join(' / ')} | health ${c.bot.health}` };
+  },
+
+  async 'creeper-flee'(c) {
+    cmd(`give ${c.name} stone_sword`);
+    cmd(`summon creeper ${CX + 5} ${P + 1} ${CZ}`);
+    await waitFor(() => c.reflexes.history.some((h) => h.name === 'flee'), 15_000);
+    await sleep(8000);
+    const creeper = Object.values(c.bot.entities).find((e) => e.name === 'creeper');
+    const dist = creeper ? creeper.position.distanceTo(c.bot.entity.position) : Infinity;
+    const fled = c.reflexes.history.filter((h) => h.name === 'flee');
+    return {
+      ok: fled.length > 0 && c.bot.health >= 14 && dist > 6,
+      detail: `${fled.length} flee runs: ${fled.at(-1)?.note ?? fled.at(-1)?.error} | creeper at ${dist.toFixed(1)} | health ${c.bot.health}`,
+    };
+  },
+
+  async 'low-health-flee'(c) {
+    cmd(`damage ${c.name} 13 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 8, 3000);
+    cmd(`summon zombie ${CX + 4} ${P + 1} ${CZ}`);
+    const fled = await waitFor(() => c.reflexes.history.some((h) => h.name === 'flee'), 15_000);
+    const h = c.reflexes.history.find((x) => x.name === 'flee');
+    return { ok: fled && c.bot.health > 0, detail: `${h?.note ?? h?.error ?? 'no flee'} | health ${c.bot.health}` };
+  },
+
+  async 'flee-boxed-in'(c) {
+    // Walled into a 1x1 pocket two blocks high (like a hole inside a tree trunk) with two zombies
+    // outside and no blocks to build with: running away means digging out, away from them. Hurt,
+    // so it runs rather than fights.
+    cmd(`damage ${c.name} 13 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 7, 3000);
+    for (const [x1, z1, x2, z2] of [[CX - 1, CZ - 1, CX + 1, CZ - 1], [CX - 1, CZ + 1, CX + 1, CZ + 1], [CX - 1, CZ, CX - 1, CZ], [CX + 1, CZ, CX + 1, CZ]]) {
+      cmd(`fill ${x1} ${P + 1} ${z1} ${x2} ${P + 2} ${z2} dirt`);
+    }
+    cmd(`summon zombie ${CX + 3.5} ${P + 1} ${CZ + 0.5}`);
+    cmd(`summon zombie ${CX + 3.5} ${P + 1} ${CZ + 1.5}`);
+    const out = await waitFor(() => Math.hypot(c.bot.entity.position.x - (CX + 0.5), c.bot.entity.position.z - (CZ + 0.5)) > 6, 30_000);
+    await waitFor(() => !c.reflexes.busy, 15_000);
+    const runs = c.reflexes.history.filter((h) => h.name === 'flee' || h.name === 'fight').map((h) => `${h.name}: ${h.note ?? h.error}`);
+    return {
+      ok: out && c.host.deaths.length === 0 && runs[0]?.startsWith('flee'),
+      detail: `${runs.join(' / ')} | ${out ? 'got out' : 'still boxed in'} | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
+  async 'penned-in'(c) {
+    // Sealed in obsidian (like a shaft in a tree trunk, only undiggable) with two zombies outside:
+    // neither side can get at the other. One flee finds that out; after that the reflexes leave the
+    // zombies be (30 s) so the agent can get on with its work, instead of fleeing on the spot forever.
+    cmd(`fill ${CX - 1} ${P} ${CZ - 1} ${CX + 1} ${P + 3} ${CZ + 1} obsidian`);
+    cmd(`fill ${CX} ${P + 1} ${CZ} ${CX} ${P + 2} ${CZ} air`);
+    cmd(`summon zombie ${CX + 2.5} ${P + 1} ${CZ + 0.5}`);
+    cmd(`summon zombie ${CX - 1.5} ${P + 1} ${CZ + 0.5}`);
+    const fled = await waitFor(() => c.reflexes.history.some((h) => h.name === 'flee' && (h.note || h.error)), 30_000);
+    let busy = 0;
+    for (let i = 0; i < 50; i++) {
+      await sleep(500);
+      if (c.reflexes.busy) busy++;
+    }
+    const runs = c.reflexes.history.filter((h) => h.name === 'flee' || h.name === 'fight');
+    const first = runs.find((h) => h.name === 'flee');
+    return {
+      ok: fled && Boolean(first?.note?.includes('could not get at the bot')) && runs.length === 1 && busy <= 5 && c.bot.health >= 20,
+      detail: `${runs.map((h) => `${h.name}: ${h.note ?? h.error}`).join(' / ')} | busy ${busy}/50 after | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
+  async 'polar-bear-unarmed'(c) {
+    // A polar bear the bot angered, and no weapon: 30 health against 1-damage punches. It is slower
+    // than a sprint, so run instead of fighting. Only the open run counts: the arena is an island
+    // in the sky, and a bear that keeps chasing corners the bot at its edge, which real ground
+    // doesn't do. The bear is removed once the bot is 8 blocks clear (or 12 s have passed).
+    cmd(`summon polar_bear ${CX + 5.5} ${P + 1} ${CZ + 0.5}`);
+    await waitFor(() => Object.values(c.bot.entities).some((e) => e.name === 'polar_bear'), 5000);
+    cmd(`damage @e[type=polar_bear,limit=1,sort=nearest,x=${CX},y=${P + 1},z=${CZ}] 1 minecraft:player_attack by ${c.name}`);
+    // Running from it, the bot pulls ahead by about a block a second: 8 blocks clear inside 12 s.
+    const bearDist = () => {
+      const bear = Object.values(c.bot.entities).find((e) => e.name === 'polar_bear');
+      return bear ? bear.position.distanceTo(c.bot.entity.position) : Infinity;
+    };
+    await waitFor(() => c.reflexes.history.some((h) => h.name === 'flee' || h.name === 'fight') || c.reflexes.busy, 10_000);
+    const clear = await waitFor(() => bearDist() >= 8, 12_000);
+    const dist = bearDist();
+    const health = c.bot.health;
+    cmd('kill @e[type=polar_bear]');
+    await waitFor(() => !c.reflexes.busy, 15_000);
+    const runs = c.reflexes.history.filter((h) => h.name === 'flee' || h.name === 'fight');
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    return {
+      ok: alive && clear && runs[0]?.name !== 'fight' && c.reflexes.history.some((h) => h.name === 'flee') && health >= 12,
+      detail: `${runs.map((h) => `${h.name} (${h.reason}): ${h.note ?? h.error}`).join(' / ')} | bear at ${dist.toFixed(1)} | health ${health.toFixed(1)}`,
+    };
+  },
+
+  async 'skeleton-unarmed'(c) {
+    // No weapon and a skeleton shooting from 13 blocks: run out of its range (past 16 blocks), in
+    // a few long runs, not a fist fight and not a burst of instant "got clear" runs.
+    cmd(`effect give ${c.name} resistance 60 3 true`); // keep the test about the decision, not luck
+    cmd(`summon skeleton ${CX + 0.5} ${P + 1} ${CZ + 13.5}`);
+    await sleep(20_000);
+    const runs = c.reflexes.history.filter((h) => h.name === 'flee');
+    const fights = c.reflexes.history.filter((h) => h.name === 'fight');
+    const instant = runs.filter((h) => h.ms < 100).length;
+    const sk = Object.values(c.bot.entities).find((e) => e.name === 'skeleton');
+    const dist = sk ? sk.position.distanceTo(c.bot.entity.position) : Infinity;
+    return {
+      ok: runs.length >= 1 && runs.length <= 6 && instant <= 1 && fights.length === 0 && c.host.deaths.length === 0,
+      detail: `${runs.length} flee runs (${instant} instant), ${fights.length} fights: ${runs.map((h) => h.note ?? h.error).join(' / ')} | skeleton at ${dist.toFixed(1)} | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
+  async 'fight-no-progress'(c) {
+    // A zombie no hit lands on either way (no AI, invulnerable), like a drowned out in deep water:
+    // give up after about 8 s instead of 20, then leave it alone for a while.
+    cmd(`summon zombie ${CX + 5.5} ${P + 1} ${CZ + 0.5} {NoAI:1b,Invulnerable:1b}`);
+    await sleep(25_000);
+    const fights = c.reflexes.history.filter((h) => h.name === 'fight');
+    return {
+      ok: fights.length === 1 && fights[0]!.ms < 12_000,
+      detail: fights.map((h) => `fight ${(h.ms / 1000).toFixed(1)}s: ${h.note ?? h.error ?? 'gave up, leaving it alone'}`).join(' / ') || 'no fight',
+    };
+  },
+
+  async 'spider-daytime'(c) {
+    cmd('time set noon');
+    await sleep(500);
+    cmd(`summon spider ${CX + 5} ${P + 1} ${CZ}`);
+    await sleep(6000);
+    const acted = c.reflexes.history.filter((h) => h.name === 'fight' || h.name === 'flee');
+    return { ok: acted.length === 0, detail: acted.length ? `reacted: ${acted.map((h) => h.reason).join(', ')}` : 'left the neutral spider alone' };
+  },
+
+  async 'snack-when-idle'(c) {
+    cmd(`give ${c.name} bread 8`);
+    cmd(`effect give ${c.name} hunger 30 120`);
+    await waitFor(() => c.bot.food <= 13, 20_000);
+    cmd(`effect clear ${c.name} hunger`);
+    const ate = await waitFor(() => c.reflexes.history.some((h) => h.name === 'snack' && h.note), 15_000);
+    const h = c.reflexes.history.find((x) => x.name === 'snack');
+    const used = await waitFor(() => countItem(c.bot, 'bread') < 8, 2000); // the slot update can lag the food update
+    return { ok: ate && used, detail: `${h?.note ?? h?.error ?? 'did not eat'} | food ${c.bot.food}` };
+  },
+
+  async 'starving-interrupts'(c) {
+    cmd(`give ${c.name} bread 8`);
+    await sleep(500);
+    const action = await c.host.startAction();
+    cmd(`effect give ${c.name} hunger 60 150`);
+    // Snacking waits for idle; at food 6 eating interrupts the action.
+    const reason = await Promise.race([action.interrupted, sleep(40_000).then(() => '')]);
+    cmd(`effect clear ${c.name} hunger`);
+    action.stop();
+    await waitFor(() => c.reflexes.history.some((h) => h.name === 'eat'), 10_000);
+    const h = c.reflexes.history.find((x) => x.name === 'eat');
+    return { ok: /starving/.test(reason) && Boolean(h?.note), detail: `interrupt="${reason}" | ${h?.note ?? h?.error ?? 'no eat'}` };
+  },
+
+  async 'lava-escape'(c) {
+    cmd(`give ${c.name} water_bucket`);
+    await sleep(500);
+    await tp(c, LAVA.x + 0.5, P - 1, LAVA.z + 0.5);
+    const out = await waitFor(() => c.reflexes.history.some((h) => h.name === 'escape-lava'), 20_000);
+    await sleep(3000);
+    const h = c.reflexes.history.find((x) => x.name === 'escape-lava');
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    return { ok: out && alive && Boolean(h?.note?.startsWith('Escaped')), detail: `${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health} | bucket ${countItem(c.bot, 'water_bucket')}` };
+  },
+
+  async 'idle-under-water'(c) {
+    await tp(c, POOL.x + 0.5, P - 5, POOL.z + 0.5);
+    const done = await waitFor(() => c.reflexes.history.some((h) => h.name === 'leave-water'), 40_000);
+    const h = c.reflexes.history.find((x) => x.name === 'leave-water');
+    const dry = !(c.bot.entity as unknown as { isInWater?: boolean }).isInWater;
+    return { ok: done && dry && c.bot.health >= 18, detail: `${h?.note ?? h?.error ?? 'nothing'} | in water: ${!dry}` };
+  },
+
+  async 'drowning-interrupts'(c) {
+    // Take control first, then dive: otherwise the idle-in-water reflex gets there before the action.
+    const action = await c.host.startAction();
+    await tp(c, POOL.x + 0.5, P - 5, POOL.z + 0.5);
+    const reason = await Promise.race([action.interrupted, sleep(40_000).then(() => '')]);
+    action.stop();
+    await waitFor(() => !c.reflexes.busy && c.reflexes.history.some((h) => h.name === 'surface'), 40_000);
+    const h = c.reflexes.history.find((x) => x.name === 'surface');
+    return { ok: /air/.test(reason) && c.bot.health >= 16, detail: `interrupt="${reason}" | ${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health}` };
+  },
+
+  async 'drowning-waterlogged'(c) {
+    // Lush caves: the block at the eyes is a waterlogged dripleaf stem, not water, and it must
+    // still count as water for the surface reflex.
+    const { x, z } = POOL;
+    cmd(`setblock ${x} ${P - 6} ${z} dirt`);
+    cmd(`fill ${x} ${P - 5} ${z} ${x} ${P - 1} ${z} big_dripleaf_stem[waterlogged=true,facing=north]`);
+    cmd(`setblock ${x} ${P} ${z} big_dripleaf[waterlogged=true,facing=north]`);
+    await sleep(500);
+    try {
+      const action = await c.host.startAction();
+      await tp(c, x + 0.5, P - 5, z + 0.5);
+      const head = c.bot.blockAt(c.bot.entity.position.offset(0, 1.62, 0))?.name;
+      const reason = await Promise.race([action.interrupted, sleep(40_000).then(() => '')]);
+      action.stop();
+      await waitFor(() => !c.reflexes.busy && c.reflexes.history.some((h) => h.name === 'surface'), 40_000);
+      const h = c.reflexes.history.find((x) => x.name === 'surface');
+      // The dripleaf's leaf blocks the way straight up, so the bot swims round it and takes some
+      // drowning damage on the way (9 of 20 health in testing). Before waterlogged blocks counted
+      // as water it never surfaced at all and drowned.
+      return {
+        ok: /air/.test(reason) && c.bot.health >= 8 && !(c.bot.entity as unknown as { isInWater?: boolean }).isInWater,
+        detail: `head in ${head} | interrupt="${reason}" | ${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health}`,
+      };
+    } finally {
+      cmd(`fill ${x} ${P - 6} ${z} ${x} ${P} ${z} water`);
+    }
+  },
+
+  async 'fall-with-bucket'(c) {
+    cmd(`give ${c.name} water_bucket`);
+    await sleep(500);
+    await tp(c, CX + 8.5, P + 30, CZ + 8.5);
+    await waitFor(() => c.bot.entity.onGround || Boolean((c.bot.entity as unknown as { isInWater?: boolean }).isInWater), 10_000);
+    await sleep(2000);
+    const note = c.host.notes.find((n) => n.includes('Fell'));
+    return {
+      ok: c.bot.health >= 18 && Boolean(note?.includes('poured')) && countItem(c.bot, 'water_bucket') === 1,
+      detail: `${note ?? 'no note'} | health ${c.bot.health} | water_bucket ${countItem(c.bot, 'water_bucket')}`,
+    };
+  },
+
+  async 'fall-without-bucket'(c) {
+    await tp(c, CX + 8.5, P + 11, CZ - 8.5);
+    await waitFor(() => c.bot.entity.onGround, 10_000);
+    await sleep(1500);
+    const note = c.host.notes.find((n) => n.includes('Fell'));
+    return { ok: Boolean(note?.includes('damage')), detail: `${note ?? 'no note'} | health ${c.bot.health}` };
+  },
+
+  async 'death-record'(c) {
+    cmd(`give ${c.name} cobblestone 5`);
+    cmd(`give ${c.name} wooden_pickaxe`);
+    await waitFor(() => countItem(c.bot, 'cobblestone') === 5, 3000);
+    await sleep(500);
+    const before = c.host.deaths.length;
+    cmd(`damage ${c.name} 40 minecraft:fall`);
+    const recorded = await waitFor(() => c.host.deaths.length > before, 15_000);
+    const d = c.host.deaths.at(-1);
+    await waitFor(() => c.host.notes.some((n) => n.startsWith('You died')), 5000);
+    const note = c.host.notes.find((n) => n.startsWith('You died'));
+    return {
+      ok: recorded && /ground|fell/i.test(d?.cause ?? '') && /5 cobblestone/.test(d?.lost ?? '') && /wooden_pickaxe/.test(d?.lost ?? ''),
+      detail: `${JSON.stringify(d)} | note: ${note}`,
+    };
+  },
+
+  async 'hide-on-pillar'(c) {
+    // Health 4 with zombies a few blocks away: no time to dig a hole (they'd drop in after the
+    // bot), so build up three blocks where they can't reach, hit them from there, come down later.
+    cmd(`give ${c.name} dirt 8`);
+    cmd(`damage ${c.name} 16 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 4 && countItem(c.bot, 'dirt') === 8, 3000);
+    cmd(`summon zombie ${CX + 4} ${P + 1} ${CZ}`);
+    cmd(`summon zombie ${CX - 4} ${P + 1} ${CZ}`);
+    const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar', 20_000);
+    const top = c.bot.entity.position.y;
+    const h0 = c.bot.health;
+    await trace(c, 10_000);
+    const safe = c.bot.health >= h0 && c.host.deaths.length === 0;
+    cmd(`kill @e[type=zombie,x=${CX},y=${P},z=${CZ},distance=..40]`);
+    const down = await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 60_000);
+    const notes = c.reflexes.history.filter((h) => ['hide', 'hit-from-pillar', 'dig-out'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    return {
+      ok: up && top >= P + 3.9 && safe && down && c.bot.entity.position.y < P + 1.5 && countItem(c.bot, 'dirt') >= 6,
+      detail: `${notes.join(' / ')} | top y=${top.toFixed(1)} | health ${h0}→${c.bot.health} | back y=${c.bot.entity.position.y.toFixed(1)}, dirt ${countItem(c.bot, 'dirt')}`,
+    };
+  },
+
+  async 'hide-from-skeleton'(c) {
+    // Health 4, a shovel, and a skeleton shooting from 12 blocks: time enough to dig a covered
+    // hole (arrows can't reach it) before the skeleton walks over and drops in.
+    cmd(`give ${c.name} stone_shovel`);
+    // Empty stomach, so it can't heal its way out of the scenario.
+    cmd(`effect give ${c.name} hunger 8 255 true`);
+    await waitFor(() => c.bot.food === 0, 10_000);
+    cmd(`damage ${c.name} 16 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 4 && countItem(c.bot, 'stone_shovel') === 1, 3000);
+    cmd(`effect give ${c.name} resistance 60 3 true`); // keep the test about the decision, not luck
+    cmd(`summon skeleton ${CX + 12} ${P + 1} ${CZ}`);
+    const hid = await waitFor(() => c.reflexes.sheltered?.type === 'hole' && !c.reflexes.busy, 25_000);
+    const feetY = c.bot.entity.position.y;
+    await trace(c, 5000);
+    cmd(`kill @e[type=skeleton,x=${CX},y=${P},z=${CZ},distance=..40]`);
+    cmd(`effect give ${c.name} instant_health 1 2 true`); // heal up so the reflexes climb out
+    const out = await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 90_000);
+    const notes = c.reflexes.history.filter((h) => ['hide', 'dig-out'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    return {
+      ok: hid && feetY < P - 1 && c.host.deaths.length === 0 && out && c.bot.entity.position.y >= P + 0.9,
+      detail: `${notes.join(' / ')} | sheltered feet y=${feetY.toFixed(1)} | health ${c.bot.health} | out y=${c.bot.entity.position.y.toFixed(1)}`,
+    };
+  },
+
+  async 'pause-shelter'(c) {
+    c.host.paused = true;
+    const dug = await waitFor(() => Boolean(c.reflexes.sheltered) && !c.reflexes.busy, 60_000);
+    const sh = c.reflexes.sheltered;
+    const feetY = c.bot.entity.position.y;
+    const roof = sh ? c.bot.blockAt(sh.cover)?.name : undefined;
+    // Mobs right next to the hole, and one standing on the roof, can't get at the bot.
+    cmd(`summon zombie ${CX + 0.5} ${P + 1} ${CZ + 0.5}`);
+    cmd(`summon zombie ${CX + 2} ${P + 1} ${CZ}`);
+    cmd(`summon zombie ${CX - 2} ${P + 1} ${CZ}`);
+    cmd(`summon skeleton ${CX} ${P + 1} ${CZ + 3}`);
+    const h0 = c.bot.health;
+    await sleep(15_000);
+    const safe = c.bot.health >= h0;
+    cmd(`kill @e[type=!player,x=${CX},y=${P},z=${CZ},distance=..40]`);
+    await sleep(500);
+    c.host.paused = false;
+    const out = await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 60_000);
+    const back = c.bot.entity.position.y >= P + 0.9;
+    const notes = c.reflexes.history.filter((h) => h.name.startsWith('dig')).map((h) => h.note ?? h.error);
+    return {
+      ok: dug && roof === 'dirt' && feetY < P - 1 && safe && out && back,
+      detail: `${notes.join(' / ')} | sheltered feet y=${feetY.toFixed(1)}, roof=${roof}, health ${h0}→${c.bot.health} | out y=${c.bot.entity.position.y.toFixed(1)}`,
+    };
+  },
+};
+
+async function main() {
+  const config = loadConfig([], { ...process.env, MC_USERNAME: `Reflex${Math.random().toString(16).slice(2, 7)}` });
+  const { bot, mcData } = await createAgentBot(config);
+  const name = bot.username;
+  log.info(`Connected as ${name}`);
+  cmd('gamerule spawn_mobs false');
+  cmd('gamerule advance_time false');
+  cmd('gamerule advance_weather false');
+  cmd('weather clear');
+  buildArena();
+  await sleep(2000);
+  const host = new FakeHost();
+  const reflexes = new Reflexes(bot, mcData, host);
+  reflexes.start();
+  const c: Ctx = { bot, host, reflexes, name };
+  await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+  await bot.waitForChunksToLoad();
+
+  const only = values.only?.split(',').map((s) => s.trim());
+  const results: Array<{ scenario: string; ok: boolean; detail: string; secs: number }> = [];
+  for (const [id, run] of Object.entries(scenarios)) {
+    if (only && !only.includes(id)) continue;
+    log.info(`=== ${id}`);
+    const t0 = Date.now();
+    let r: Check;
+    try {
+      if (bot.health <= 0) await once(bot as unknown as NodeJS.EventEmitter, 'spawn');
+      await reset(c);
+      r = await run(c);
+    } catch (err) {
+      r = { ok: false, detail: `threw: ${(err as Error).stack}` };
+    }
+    // Give a death a moment to be recorded before the next reset moves the bot.
+    await sleep(1000);
+    log.info(`${r.ok ? 'PASS' : 'FAIL'} ${id}: ${r.detail}`);
+    results.push({ scenario: id, ok: r.ok, detail: r.detail.slice(0, 160), secs: Math.round((Date.now() - t0) / 1000) });
+  }
+  reflexes.stop();
+  if (!values['keep-rules']) {
+    cmd('gamerule spawn_mobs true');
+    cmd('gamerule advance_time true');
+    cmd('gamerule advance_weather true');
+  }
+  cmd(`forceload remove ${CX - 32} ${CZ - 32} ${CX + 32} ${CZ + 32}`);
+  bot.quit();
+  console.table(results.map(({ scenario, ok, secs, detail }) => ({ scenario, ok, secs, detail })));
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`${results.length - failed}/${results.length} scenarios passed`);
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

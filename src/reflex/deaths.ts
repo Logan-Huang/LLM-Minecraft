@@ -1,0 +1,112 @@
+// Death bookkeeping: what killed the bot (from the server's death message), where, and what it lost.
+
+import { createRequire } from 'node:module';
+import type { Bot } from 'mineflayer';
+import type { Entity } from 'prismarine-entity';
+import type { Vec3 } from 'vec3';
+import { inventoryCounts } from '../bot/inventory.js';
+import type { DeathRecord } from '../goals/progress.js';
+
+const require = createRequire(import.meta.url);
+
+export interface DeathHooks {
+  /** Current turn number, for the record. */
+  turn(): number;
+  record(d: DeathRecord): void;
+  note(text: string): void;
+  log(text: string): void;
+}
+
+type Counts = Record<string, number>;
+const total = (c: Counts) => Object.values(c).reduce((a, b) => a + b, 0);
+
+export class DeathTracker {
+  private samples: Counts[] = [{}, {}];
+  private lastHurt?: { at: number; by?: string };
+  private pending?: { at: Date; pos: Vec3; inv: Counts; message?: string; context: string };
+  private readonly toText: (msg: unknown) => string;
+
+  constructor(
+    private readonly bot: Bot,
+    private readonly hooks: DeathHooks,
+  ) {
+    const ChatMessage = require('prismarine-chat')(bot.registry) as { fromNotch(m: unknown): { toString(): string } };
+    this.toText = (m) => {
+      try {
+        return ChatMessage.fromNotch(m).toString();
+      } catch {
+        return '';
+      }
+    };
+    bot._client.on('death_combat_event', (packet: { playerId: number; message: unknown }) => {
+      if (packet.playerId !== bot.entity?.id) return;
+      const text = this.toText(packet.message).trim();
+      if (this.pending) this.pending.message = text;
+      else this.earlyMessage = text;
+    });
+    bot.on('entityHurt', (e: Entity, source?: Entity) => {
+      if (e !== bot.entity) return;
+      this.lastHurt = { at: Date.now(), by: source?.name ?? source?.username };
+    });
+    bot.on('health', () => {
+      if (bot.health > 0) this.sample();
+    });
+    bot.on('death', () => this.onDeath());
+    bot.on('spawn', () => {
+      if (this.pending) setTimeout(() => this.finish(), 1500);
+    });
+  }
+
+  private earlyMessage?: string;
+
+  /** Remember the inventory while alive; called from the reflex tick and on every health change. */
+  sample(): void {
+    if (!this.bot.entity || this.bot.health <= 0 || this.pending) return;
+    this.samples = [this.samples[1]!, inventoryCounts(this.bot)];
+  }
+
+  private onDeath(): void {
+    if (this.pending) return;
+    const bot = this.bot;
+    const inv = total(this.samples[0]!) > total(this.samples[1]!) ? this.samples[0]! : this.samples[1]!;
+    const pos = bot.entity.position.clone();
+    const ctx: string[] = [];
+    const e = bot.entity as unknown as { isInLava?: boolean; isInWater?: boolean };
+    if (e.isInLava) ctx.push('in lava');
+    if ((bot.oxygenLevel ?? 20) <= 0) ctx.push('out of air');
+    if (this.lastHurt && Date.now() - this.lastHurt.at < 5000 && this.lastHurt.by) ctx.push(`last hit by ${this.lastHurt.by}`);
+    if (bot.food === 0) ctx.push('starving');
+    this.pending = { at: new Date(), pos, inv, message: this.earlyMessage, context: ctx.join(', ') };
+    this.earlyMessage = undefined;
+  }
+
+  private finish(): void {
+    const p = this.pending;
+    if (!p) return;
+    this.pending = undefined;
+    const bot = this.bot;
+    const after = inventoryCounts(bot);
+    const lostParts: string[] = [];
+    for (const [name, n] of Object.entries(p.inv)) {
+      const gone = n - (after[name] ?? 0);
+      if (gone > 0) lostParts.push(`${gone} ${name}`);
+    }
+    const name = bot.username;
+    let cause = p.message ?? '';
+    if (cause.startsWith(name)) cause = cause.slice(name.length).trim();
+    if (!cause) cause = p.context ? `unknown (${p.context})` : 'unknown';
+    const position = `(${Math.floor(p.pos.x)}, ${Math.floor(p.pos.y)}, ${Math.floor(p.pos.z)})`;
+    const lost = lostParts.length ? lostParts.join(', ') : 'nothing';
+    const record: DeathRecord = { at: p.at.toISOString(), turn: this.hooks.turn(), cause, position, lost };
+    this.hooks.record(record);
+    this.hooks.log(`Died: ${cause} at ${position}; lost ${lost}`);
+    const here = bot.entity.position;
+    this.hooks.note(
+      `You died: ${cause}, at ${position}. Lost: ${lost}. ` +
+        `You respawned at (${Math.floor(here.x)}, ${Math.floor(here.y)}, ${Math.floor(here.z)}). ` +
+        (lostParts.length
+          ? 'The dropped items lie where you died and despawn about 5 minutes after death; fetch them only if it is safe (whatever killed you may still be there).'
+          : ''),
+    );
+  }
+}

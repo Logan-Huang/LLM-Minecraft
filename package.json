@@ -1,0 +1,42 @@
+{
+  "name": "mc-llm-agent",
+  "version": "0.1.0",
+  "description": "Autonomous Minecraft agent: an LLM writes Mineflayer code, aiming to beat the Ender Dragon.",
+  "main": "src/index.ts",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "setup-server": "node scripts/setup-server.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/unit/*.test.ts",
+    "test:integration": "tsx test/integration/run-scripted.ts",
+    "test:reflexes": "tsx test/integration/reflexes.ts",
+    "test:curriculum": "tsx test/integration/curriculum.ts",
+    "test:crafting": "tsx test/integration/crafting.ts",
+    "timelapse": "tsx scripts/timelapse.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
+    "acorn": "^8.19.0",
+    "acorn-walk": "^8.3.5",
+    "dotenv": "^18.0.10",
+    "minecraft-data": "^3.119.0",
+    "mineflayer": "^4.39.0",
+    "mineflayer-collectblock": "^1.6.0",
+    "mineflayer-pathfinder": "^2.4.5",
+    "mineflayer-pvp": "^1.3.2",
+    "mineflayer-tool": "^1.2.0",
+    "prismarine-viewer": "^1.33.0",
+    "vec3": "^0.1.10"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT"
+}

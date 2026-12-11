@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minecraft agent timelapse</title>
+<meta name="claude:search" content="A timelapse video of an autonomous Minecraft bot playing from a new player with an empty inventory through wood, stone and iron tools, played thirty times faster. Below the video, a speedrun-style splits chart shows when each milestone was reached; clicking a milestone jumps the video there. Dark game-replay look with grass green and gold accents and a pixel-font title.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a game replay page, exact, a little playful
+   IDEA: a speedrun replay with its splits, the milestones read like Minecraft's advancement toasts
+   PICTURE: the timelapse itself, full width, with a splits timeline under it that follows and seeks it
+   COLOUR and TYPE: deepslate ground in both themes, a grass-and-dirt header band, advancement gold; Pixelify Sans titles, Inter text
+   LAYOUT: grass band with title, video, splits, figures, then two short columns of notes */
+:root{color-scheme:dark;--bg:#15171b;--panel:#1d2025;--ink:#eceef1;--mute:#9aa3ad;--line:#2d3139;--grass:#7cc84c;--grass-d:#4f8f2c;--dirt:#5a3d28;--dirt-d:#3e2a1c;--gold:#f3c443;--red:#ff8a80}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px)}
+header{background:linear-gradient(var(--grass) 0 10px,var(--grass-d) 10px 16px,var(--dirt) 16px);border-bottom:6px solid var(--dirt-d);
+  background-image:linear-gradient(var(--grass) 0 10px,var(--grass-d) 10px 16px,transparent 16px),repeating-linear-gradient(90deg,var(--dirt) 0 24px,#634430 24px 48px)}
+header .wrap{padding-top:40px;padding-bottom:26px}
+h1{font:700 clamp(30px,4.6vw,50px)/1.05 'Pixelify Sans',Inter,sans-serif;margin:0 0 10px;text-wrap:balance;text-shadow:0 3px 0 rgba(0,0,0,.35)}
+.lede{margin:0;max-width:68ch;color:#f1e6dc;font-size:17px}
+.lede b{color:#fff}
+main .wrap{padding-top:28px;padding-bottom:56px}
+.player{background:#000;border-radius:10px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.45);aspect-ratio:16/9}
+video{display:block;width:100%;height:100%}
+.note{font-size:14px;color:var(--mute);margin:10px 2px 0}
+h2{font:700 24px/1.15 'Pixelify Sans',Inter,sans-serif;margin:44px 0 6px}
+.sub{color:var(--mute);margin:0 0 16px;font-size:15px}
+.splits{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 0;position:relative}
+.row{display:grid;grid-template-columns:28px minmax(0,13em) minmax(0,1fr) 5.5em 5em;align-items:center;gap:12px;padding:6px 16px;width:100%;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.row:hover,.row:focus-visible{background:rgba(255,255,255,.05);outline:none}
+.row:focus-visible{box-shadow:inset 3px 0 0 var(--gold)}
+.row .n{font:500 13px 'JetBrains Mono',monospace;color:var(--mute);text-align:right}
+.row .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.track{position:relative;height:14px;background:rgba(255,255,255,.04);border-radius:3px}
+.bar{position:absolute;top:0;bottom:0;background:var(--grass-d);border-radius:3px}
+.row.done .bar{background:var(--grass)}
+.row.now .t{color:var(--gold)}
+.row.now .bar{background:var(--gold)}
+.row.open{cursor:default}
+.row.open .t,.row.open .at,.row.open .d{color:var(--mute)}
+.row.open .bar{background:repeating-linear-gradient(135deg,#5a4a2e 0 6px,#3b3222 6px 12px)}
+.row .at,.row .d{font:500 13px 'JetBrains Mono',monospace;text-align:right;white-space:nowrap}
+.row .d{color:var(--mute)}
+.head{cursor:default;font-size:12px;color:var(--mute);padding-top:2px;padding-bottom:8px}
+.head:hover{background:none}
+.head .at,.head .d{font:600 12px Inter,sans-serif}
+.playhead{position:absolute;top:0;bottom:0;width:2px;background:var(--gold);opacity:.85;pointer-events:none;display:none}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:22px}
+.fig{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.fig .v{font:700 30px/1.1 'Pixelify Sans',Inter,sans-serif;white-space:nowrap}
+.fig .k{font-size:14px;color:var(--mute)}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px}
+.cols p,.cols li{max-width:62ch}
+.cols ul{padding-left:20px;margin:8px 0}
+.tag{display:inline-block;font:800 11px Inter,sans-serif;letter-spacing:.04em;color:#0c1016;border-radius:4px;padding:1px 6px;margin-right:4px}
+.plan{background:#7cc8ff}.ok{background:#8fd694}.fail{background:#ff8a8a}.reflex{background:#f3c07b}
+pre{background:#0f1114;border:1px solid var(--line);border-radius:8px;padding:12px 14px;font:13px/1.5 'JetBrains Mono',monospace;overflow-x:auto;margin:8px 0 4px}
+.copy{float:right;margin:-2px 0 0 8px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;font:600 13px Inter,sans-serif;padding:6px 12px;min-height:36px;cursor:pointer}
+.copy:focus-visible{outline:2px solid var(--gold)}
+.honest{border-left:4px solid var(--gold);background:var(--panel);border-radius:0 10px 10px 0;padding:14px 18px;margin-top:22px;max-width:80ch}
+@media(max-width:700px){.cols{grid-template-columns:1fr;gap:8px}.row{grid-template-columns:22px minmax(0,1fr) auto;gap:8px;padding:7px 12px}.row .track,.row .d,.row.head>span:nth-child(3){display:none}.row .at{white-space:nowrap}.playhead{display:none!important}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1 id="headline">A Minecraft bot, from nothing to a water bucket</h1>
+  <p class="lede" id="lede">One run of the agent, a new player with an empty inventory, played <b>×30</b>. Each turn it looks around, plans, writes Mineflayer code, runs it and checks the result.</p>
+</div></header>
+<main><div class="wrap">
+  <div class="player"><video id="v" controls playsinline preload="metadata" poster="poster.jpg" src="timelapse.mp4"></video></div>
+  <p class="note" id="vnote"></p>
+
+  <h2 id="splits-title">Splits</h2>
+  <p class="sub">Each bar runs from the previous milestone to this one, in real time. Click a milestone to see that moment.</p>
+  <div class="splits" id="splits"><div class="playhead" id="ph"></div></div>
+
+  <div class="figs" id="figs"></div>
+
+  <div class="honest" id="honest"></div>
+
+  <div class="cols">
+    <section>
+      <h2>What the overlay shows</h2>
+      <ul>
+        <li>Top left: the milestone being worked on, the current subgoal, and the checklist (✓ done, ▸ now).</li>
+        <li>Bottom: <span class="tag plan">PLAN</span> the planner's thought for this turn, then what the last action did: <span class="tag ok">DONE</span>, <span class="tag fail">FAIL</span> with the error, or <span class="tag reflex">REFLEX</span> when the reflex layer took over (a fight, eating).</li>
+        <li>Top right: the speed, real time since the start, the turn, deaths, health and food, and position.</li>
+        <li>A green toast when a milestone completes. Completion is checked by code, never claimed by the planner.</li>
+      </ul>
+    </section>
+    <section>
+      <h2>How it was recorded</h2>
+      <p>The bot's browser viewer runs with a chase camera that swings round behind the bot as it walks and moves in when a block is in the way. Headless Chromium draws it in software and takes a picture every half second, the overlay is HTML on top, and ffmpeg joins the pictures at 60 frames a second. The viewer only knows blocks up to 1.21.4, so a few newer blocks show as stone; there is no day and night in it.</p>
+      <pre id="cmd"></pre><button class="copy" id="copy" type="button">Copy</button>
+    </section>
+  </div>
+</div></main>
+<script>
+{
+const D = __DATA__;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clock = (s) => { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60); return `${m}:${String(s % 60).padStart(2, '0')}`; };
+
+const last = D.milestones.at(-1);
+const article = (t) => (/^[aeiou]/i.test(t) ? 'an' : 'a');
+if (last && D.milestones.length < D.untilCount) $('headline').textContent = `A Minecraft bot, from nothing to ${article(last.title)} ${last.title.toLowerCase()}`;
+const reached = D.milestones.length >= D.untilCount
+  ? `all ${D.untilCount} milestones up to the ${esc(D.until.toLowerCase())}`
+  : `${D.milestones.length} of the ${D.untilCount} milestones it was set (up to the ${esc(D.until.toLowerCase())})`;
+const ending = !D.stuckOn ? ''
+  : D.ended === 'max-turns' ? ` It ran out of its ${D.maxTurns} turns while working on “${esc(D.stuckOn)}”.`
+  : D.ended === 'stopped' ? ` It was stopped by hand after ${D.turns} turns, while working on “${esc(D.stuckOn)}”${D.note ? `: ${esc(D.note)}` : ''}.`
+  : '';
+$('lede').innerHTML = `One run of the agent, from a new player with an empty inventory through ${reached}, played <b>×${D.speed}</b>: ${esc(clock(D.realSeconds))} of real time in ${Math.round(D.videoSeconds)} seconds. Each turn it looks around, plans, writes Mineflayer code, runs it and checks the result.${ending} The full curriculum has ${D.curriculumCount} milestones, ending with the Ender Dragon.`;
+$('vnote').textContent = `Minecraft ${D.mc} survival, Easy · started at ${D.start} · recorded ${D.date}`;
+$('honest').innerHTML = D.scripted
+  ? `<b>Who planned this run.</b> The plans here come from the project's scripted stand-in, a fixed script that drives the same loop, sandbox, skills, skill library and reflexes without calling Claude, so this run spent no Claude usage. It shows the machinery working, not Claude's own play; recording Claude is the same command with <code>--provider claude-agent-sdk</code>.`
+  : `<b>Who planned this run.</b> Claude, through the Claude Agent SDK.`;
+if (D.caveat) $('honest').insertAdjacentHTML('beforeend', `<br><br><b>Found afterwards.</b> ${esc(D.caveat)}`);
+
+const total = D.realSeconds;
+const rows = [`<div class="row head" aria-hidden="true"><span></span><span>Milestone</span><span></span><span class="at">Reached</span><span class="d">Split</span></div>`];
+let prev = 0;
+D.milestones.forEach((m, i) => {
+  const left = (prev / total) * 100, width = Math.max(0.6, ((m.at - prev) / total) * 100);
+  rows.push(`<button class="row" type="button" data-i="${i}" data-at="${m.at}" aria-label="${esc(m.title)}, reached at ${clock(m.at)}: play from there">
+    <span class="n">${i + 1}</span><span class="t">${esc(m.title)}</span>
+    <span class="track"><span class="bar" style="left:${left}%;width:${width}%"></span></span>
+    <span class="at">${clock(m.at)}</span><span class="d">+${clock(m.at - prev)}</span></button>`);
+  prev = m.at;
+});
+if (D.stuckOn && D.ended !== 'complete') {
+  const left = (prev / total) * 100, width = Math.max(0.6, ((total - prev) / total) * 100);
+  rows.push(`<div class="row open" aria-label="${esc(D.stuckOn)}: not reached; the run ended ${clock(total - prev)} later">
+    <span class="n">${D.milestones.length + 1}</span><span class="t">${esc(D.stuckOn)}</span>
+    <span class="track"><span class="bar" style="left:${left}%;width:${width}%"></span></span>
+    <span class="at">not reached</span><span class="d">+${clock(total - prev)}</span></div>`);
+}
+$('splits').insertAdjacentHTML('beforeend', rows.join(''));
+
+const figs = [
+  [clock(D.realSeconds), 'real time'],
+  [String(D.turns), `turns (${D.scripted ? 'scripted plans' : 'model calls'})`],
+  [String(D.deaths), D.deaths === 1 ? 'death' : 'deaths'],
+  [`${D.skillsSaved}`, `skills written and saved, ${D.skillCalls} calls`],
+  [String(D.reflexes), 'reflex actions'],
+];
+$('figs').innerHTML = figs.map(([v, k]) => `<div class="fig"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('');
+
+$('cmd').textContent = D.command;
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(D.command); $('copy').textContent = 'Copied'; }
+  catch { $('copy').textContent = 'Select and copy'; }
+  setTimeout(() => { $('copy').textContent = 'Copy'; }, 1800);
+});
+
+// Video time ↔ real time: a title card, then one picture per D.interval s of real time at D.fps.
+const v = $('v');
+const toVideo = (real) => D.titleSeconds + real / D.speed;
+const toReal = (t) => (t - D.titleSeconds) * D.speed;
+const buttons = [...document.querySelectorAll('.row[data-i]')];
+for (const b of buttons) b.addEventListener('click', () => {
+  v.currentTime = Math.max(0, toVideo(Number(b.dataset.at)) - 1.5);
+  v.play().catch(() => {});
+});
+const ph = $('ph'), first = buttons[0];
+const onTime = () => {
+  const real = toReal(v.currentTime);
+  let now = D.milestones.findIndex((m) => m.at > real);
+  if (real < 0) now = 0;
+  buttons.forEach((b, i) => { b.classList.toggle('done', now === -1 || i < now); b.classList.toggle('now', i === now && real >= 0); });
+  if (real < 0 || real > total || !first) { ph.style.display = 'none'; return; }
+  const track = first.querySelector('.track'), box = $('splits').getBoundingClientRect(), tb = track.getBoundingClientRect();
+  ph.style.display = 'block';
+  ph.style.left = `${tb.left - box.left + (real / total) * tb.width}px`;
+};
+v.addEventListener('timeupdate', onTime);
+v.addEventListener('seeked', onTime);
+const ro = new ResizeObserver(onTime);
+ro.observe($('splits'));
+onTime();
+}
+</script>
+</body>
+</html>

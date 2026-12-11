@@ -1,0 +1,563 @@
+// The core loop: OBSERVE → PLAN (LLM) → ACT (sandbox) → REFLECT, with milestone checks in code.
+
+import type { Bot } from 'mineflayer';
+import type { IndexedData } from 'minecraft-data';
+import { Vec3 } from 'vec3';
+import pathfinderPkg from 'mineflayer-pathfinder';
+import type { Config } from '../config.js';
+import { formatDelta, inventoryCounts, inventoryDelta } from '../bot/inventory.js';
+import { haltBot } from '../bot/halt.js';
+import { ControlLock } from './control.js';
+import { buildSnapshot } from '../bot/observe.js';
+import { advance, makeCheckContext, type Milestone } from '../goals/curriculum.js';
+import { WorldMemory } from './world.js';
+import type { ActionSummary, DeathRecord, ProgressState, ProgressStore, UsagePause } from '../goals/progress.js';
+import { LLMAuthError, UsageLimitError, type LLMProvider, type LLMRequest, type LLMResponse } from '../llm/types.js';
+import { log } from '../log/logger.js';
+import type { TurnLog } from '../log/turnLog.js';
+import { createBotProxy, type BotProxyHandle } from '../sandbox/botProxy.js';
+import { runSandboxed, type RunResult } from '../sandbox/runner.js';
+import type { SkillRegistry } from '../skills/registry.js';
+import { SkillLibrary } from '../skills/library.js';
+import type { SkillContext } from '../skills/types.js';
+import { parseAction, type Action } from './parse.js';
+import { buildRetryPrompt, buildSystemPrompt, buildTurnPrompt } from './prompts.js';
+
+const { goals } = pathfinderPkg;
+const RECENT_KEPT = 5;
+const FAILS_BEFORE_RETHINK = 3;
+
+export interface AgentDeps {
+  bot: Bot;
+  mcData: IndexedData;
+  provider: LLMProvider;
+  config: Config;
+  progress: ProgressStore;
+  turnLog: TurnLog;
+  skills: SkillRegistry;
+  /** Learned skills (stage 3); persisted to skills/ when they work. */
+  library: SkillLibrary;
+  curriculum: Milestone[];
+}
+
+export interface RunOutcome {
+  reason: 'complete' | 'max-turns' | 'stopped' | 'disconnected';
+  turns: number;
+}
+
+/** Reasons a loop stops early; thrown inside the loop and caught in run(). */
+class StopSignal extends Error {}
+/** The LLM call waited out a usage limit: observe again before planning, the world has moved on. */
+class RestartTurn extends Error {}
+
+export { haltBot };
+
+export class Agent {
+  private stopRequested = false;
+  private diedSinceLastTurn = false;
+  private disconnected = false;
+  private actionInterrupt?: AbortController;
+  private sleepAbort?: AbortController;
+  private events: Array<{ text: string; count: number }> = [];
+  private failStreak = { subgoal: '', errors: [] as string[] };
+  private rethink?: { subgoal: string; errors: string[] };
+  private limitBackoffMs = 15 * 60_000;
+  private readonly system: string;
+  /** Set while paused for a usage limit; the reflex layer uses it to keep the bot safe. */
+  paused = false;
+  readonly pauseListeners = new Set<(paused: boolean) => void>();
+  /** Held by the running action, or by a reflex while it steers the bot. */
+  readonly control = new ControlLock();
+  /** Places, notes and flags (portals, the stronghold, the dragon's death). */
+  readonly world: WorldMemory;
+
+  constructor(private readonly d: AgentDeps) {
+    this.system = buildSystemPrompt({
+      mcVersion: d.bot.version,
+      actionTimeoutSec: Math.round(d.config.actionTimeoutMs / 1000),
+    });
+    this.world = new WorldMemory(d.bot, d.mcData, d.progress, this).start();
+    d.bot.on('death', () => this.onDeath());
+    d.bot.on('end', () => {
+      this.disconnected = true;
+      this.stop('bot disconnected');
+    });
+  }
+
+  /** Queue a note for the LLM's next turn (deaths, reflex actions, ...). Repeats are counted. */
+  note(event: string): void {
+    const last = this.events.at(-1);
+    if (last && last.text === event) last.count += 1;
+    else this.events.push({ text: event, count: 1 });
+    if (this.events.length > 30) this.events.splice(0, this.events.length - 30);
+  }
+
+  // ReflexHost
+  isActing(): boolean {
+    return this.actionInterrupt !== undefined;
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  turnNumber(): number {
+    return this.state.turn;
+  }
+
+  recordDeath(d: DeathRecord): void {
+    const log = this.state.stats.deathLog;
+    log.push(d);
+    if (log.length > 100) log.splice(0, log.length - 100);
+    this.d.progress.save();
+  }
+
+  event(type: string, data: Record<string, unknown>): void {
+    this.d.turnLog.event(type, data);
+  }
+
+  stop(reason = 'stop requested'): void {
+    this.stopRequested = true;
+    this.actionInterrupt?.abort(reason);
+    this.sleepAbort?.abort();
+  }
+
+  /** Interrupt the running action without stopping the agent (used by reflexes). */
+  interruptAction(reason: string): void {
+    this.actionInterrupt?.abort(reason);
+  }
+
+  /** Saved progress (milestones done, subgoal, stats), read-only for watchers such as the timelapse recorder. */
+  get progress(): Readonly<ProgressState> {
+    return this.d.progress.state;
+  }
+
+  private get state() {
+    return this.d.progress.state;
+  }
+
+  private onDeath(): void {
+    // The cause, the lost items and the note for the LLM come from the reflex layer's DeathTracker.
+    this.state.stats.deaths += 1;
+    this.diedSinceLastTurn = true;
+    // Whatever the action was doing no longer applies: the inventory is gone and the bot is at spawn.
+    this.interruptAction('the bot died');
+    this.d.progress.save();
+    log.fail('Bot died');
+  }
+
+  /** Mark milestones complete when their code checks pass. Returns the current one, or null when done. */
+  private updateMilestones(): Milestone | null {
+    const { curriculum } = this.d;
+    const st = this.state;
+    if (st.milestoneIndex >= curriculum.length) return null;
+    this.world.scan();
+    const cc = makeCheckContext(this.d.bot, this.d.mcData, st.flags);
+    const passes = (m: Milestone) => {
+      try {
+        return m.check(cc);
+      } catch (err) {
+        log.warn(`Milestone check ${m.id} threw: ${(err as Error).message}`);
+        return false;
+      }
+    };
+    const done = advance(curriculum, st.milestoneIndex, passes);
+    for (const { index, implied } of done) {
+      const m = curriculum[index]!;
+      const entry = {
+        id: m.id,
+        at: new Date().toISOString(),
+        turn: st.turn,
+        llmCalls: st.stats.llmCallsByMilestone[m.id] ?? 0,
+        ...(implied ? { implied: true } : {}),
+      };
+      st.completed.push(entry);
+      log.goal(`Milestone complete: ${m.title} (${m.id})${implied ? ' [implied]' : ''} after ${entry.llmCalls} LLM calls`);
+      this.d.turnLog.event('milestone', entry);
+      this.note(`Milestone complete: ${m.title}.`);
+    }
+    if (done.length) {
+      st.milestoneIndex = done.at(-1)!.index + 1;
+      st.subgoal = undefined;
+      this.failStreak = { subgoal: '', errors: [] };
+      this.rethink = undefined;
+      this.d.progress.save();
+    }
+    return curriculum[st.milestoneIndex] ?? null;
+  }
+
+  async run(): Promise<RunOutcome> {
+    let turns = 0;
+    try {
+      for (;;) {
+        if (this.stopRequested) return { reason: this.disconnected ? 'disconnected' : 'stopped', turns };
+        const milestone = this.updateMilestones();
+        if (!milestone) return { reason: 'complete', turns };
+        if (turns >= this.d.config.maxTurns) return { reason: 'max-turns', turns };
+        await this.waitUntilAlive();
+        turns++;
+        try {
+          await this.runTurn(milestone);
+        } catch (err) {
+          if (err instanceof StopSignal) continue;
+          if (err instanceof RestartTurn) {
+            turns--;
+            await this.sleep(1000); // give the reflexes a tick to start undoing the pause shelter
+            continue;
+          }
+          if (err instanceof LLMAuthError) throw err;
+          log.error(`Turn failed: ${(err as Error).stack ?? err}`);
+          this.d.turnLog.event('turn_error', { error: String((err as Error).message ?? err) });
+          await this.sleep(10_000);
+        }
+      }
+    } finally {
+      this.d.progress.save();
+    }
+  }
+
+  private async waitUntilAlive(): Promise<void> {
+    const { bot } = this.d;
+    if (!(bot.entity && bot.health > 0)) {
+      log.info('Waiting for respawn...');
+      await Promise.race([new Promise<void>((r) => bot.once('spawn', () => r())), this.sleep(30_000)]);
+    }
+    if (this.diedSinceLastTurn) {
+      // mineflayer respawns on its own, often before this runs; the world around the respawn
+      // point arrives over the next seconds, and until then every block search comes back empty.
+      this.diedSinceLastTurn = false;
+      await Promise.race([bot.waitForChunksToLoad(), this.sleep(20_000)]);
+      await this.sleep(2000); // the death note arrives shortly after the respawn
+    }
+    // Let a running reflex (a fight, eating) finish, so the observation isn't taken mid-fight, and
+    // give the reflexes a moment to deal with danger before spending a model call.
+    const release = await this.control.acquire('observe');
+    release();
+    if (this.calmWaiter && !(await this.calmWaiter(30_000))) log.info('Still in danger after waiting; planning anyway');
+  }
+
+  private calmWaiter?: (maxMs: number) => Promise<boolean>;
+
+  /** The reflex layer tells the agent when it's calm enough to plan (see Reflexes.waitForCalm). */
+  setCalmWaiter(fn: (maxMs: number) => Promise<boolean>): void {
+    this.calmWaiter = fn;
+  }
+
+  private async runTurn(milestone: Milestone): Promise<void> {
+    const { bot, mcData, config, turnLog } = this.d;
+    const st = this.state;
+    st.turn += 1;
+    const turn = st.turn;
+    const started = Date.now();
+    const subgoalBefore = st.subgoal;
+
+    // OBSERVE
+    const snapshot = buildSnapshot(bot, mcData);
+    const events = this.events.splice(0).map((e) => (e.count > 1 ? `${e.text} (×${e.count})` : e.text));
+    const rethink = this.rethink;
+    this.rethink = undefined;
+    const { library } = this.d;
+    const lastResult = st.recentResults.at(-1);
+    const skillQuery = [milestone.id, milestone.title, milestone.goal, subgoalBefore, lastResult?.subgoal, lastResult?.error].filter(Boolean).join(' ');
+    const learnedShown = library.forPrompt(skillQuery, { turn, milestone: milestone.id });
+    const prompt = buildTurnPrompt({
+      milestone,
+      milestoneNumber: st.milestoneIndex + 1,
+      milestoneTotal: this.d.curriculum.length,
+      upNext: this.d.curriculum.slice(st.milestoneIndex + 1, st.milestoneIndex + 3).map((m) => m.title),
+      memory: this.world.describe(),
+      subgoal: subgoalBefore,
+      snapshot,
+      recent: st.recentResults,
+      skills: this.d.skills.forPrompt(),
+      learned: { shown: learnedShown, total: library.size },
+      events,
+      rethink,
+    });
+    if (rethink) {
+      log.warn(`Asking the LLM to rethink "${rethink.subgoal}" after ${rethink.errors.length} failures`);
+      turnLog.event('rethink', { turn, subgoal: rethink.subgoal, errors: rethink.errors });
+    }
+    log.turn(`#${turn} ${milestone.id}${subgoalBefore ? ` / ${subgoalBefore}` : ''} (prompt ${prompt.length + this.system.length} chars)`);
+
+    // PLAN
+    let plan: Awaited<ReturnType<Agent['plan']>>;
+    try {
+      plan = await this.plan(prompt, milestone.id);
+    } catch (err) {
+      if (err instanceof RestartTurn) {
+        // Put the notes back for the fresh observation.
+        this.events.unshift(...events.map((text) => ({ text, count: 1 })));
+        this.rethink = rethink;
+        st.turn -= 1;
+      }
+      throw err;
+    }
+    const action = plan.action;
+
+    // New or updated learned skills come first: the code may call them straight away.
+    const skillsDefined = action?.skills !== undefined ? this.defineSkills(action.skills, turn, milestone.id) : [];
+    const skillCalls: Array<{ name: string; ok: boolean; error?: string }> = [];
+
+    // ACT
+    const before = inventoryCounts(bot);
+    let result: RunResult;
+    if (action) {
+      log.llm(`${action.thought}${action.subgoal ? `  [${action.subgoal}]` : ''}`);
+      log.debug(`code:\n${action.code}`);
+      result = await this.execute(action.code, turn, skillCalls);
+    } else {
+      result = { ok: false, error: `The model did not return a usable reply: ${plan.error}`, logs: [], durationMs: 0, timedOut: false, interrupted: false, phase: 'compile' };
+    }
+    const delta = inventoryDelta(before, inventoryCounts(bot));
+
+    // REFLECT
+    const subgoal = action?.subgoal ?? subgoalBefore ?? milestone.id;
+    const summary: ActionSummary = {
+      turn,
+      subgoal,
+      ok: result.ok,
+      durationMs: result.durationMs,
+      returnValue: result.returnValue,
+      error: result.error,
+      stack: result.stack,
+      timedOut: result.timedOut || undefined,
+      interrupted: result.interrupted || undefined,
+      inventoryDelta: formatDelta(delta),
+      logs: result.logs.length ? result.logs : undefined,
+      code: result.ok || result.interrupted ? undefined : action?.code,
+    };
+    if (result.ok) log.act(`OK in ${(result.durationMs / 1000).toFixed(1)}s → ${result.returnValue ?? '(no return value)'} | ${summary.inventoryDelta}`);
+    else log.fail(`${result.error} | ${summary.inventoryDelta}`);
+
+    st.recentResults = [...st.recentResults, summary].slice(-RECENT_KEPT);
+    st.subgoal = subgoal;
+    this.reflect(summary);
+    library.flush();
+
+    turnLog.turn({
+      turn,
+      milestone: milestone.id,
+      subgoal,
+      snapshot,
+      events,
+      promptChars: prompt.length,
+      systemChars: this.system.length,
+      llm: plan.calls,
+      response: action ?? null,
+      parseError: plan.error,
+      ...(skillsDefined.length ? { skillsDefined } : {}),
+      ...(skillCalls.length ? { skillCalls } : {}),
+      learnedShown: learnedShown.map((s) => s.name),
+      result: { ...result, inventoryDelta: delta },
+      durationMs: Date.now() - started,
+    });
+    this.d.progress.save();
+  }
+
+  /** Validate and register the skills a reply defines; problems go into the next prompt. */
+  private defineSkills(raw: unknown, turn: number, milestoneId: string): Array<{ name: string; ok: boolean; error?: string; version?: number }> {
+    const results = this.d.library.defineAll(raw, { turn, milestone: milestoneId });
+    const out: Array<{ name: string; ok: boolean; error?: string; version?: number }> = [];
+    for (const r of results) {
+      if (r.ok) {
+        log.info(`Skill ${r.replaced ? 'updated' : 'defined'}: ${r.skill.name}(${r.skill.params}) v${r.skill.version}`);
+        out.push({ name: r.skill.name, ok: true, version: r.skill.version });
+      } else {
+        log.warn(`Skill ${r.name} rejected: ${r.error}`);
+        this.note(`Your skill "${r.name}" was not added: ${r.error}`);
+        out.push({ name: r.name, ok: false, error: r.error });
+      }
+    }
+    return out;
+  }
+
+  /** A learned skill call finished (from inside the sandbox). */
+  private onSkillResult(name: string, ok: boolean, error: string | undefined, turn: number): void {
+    const saved = this.d.library.recordResult(name, ok, error, turn);
+    if (saved) {
+      const s = this.d.library.get(name)!;
+      this.note(`Skill ${name}(${s.params}) worked and is saved in your library${s.version > 1 ? ` (version ${s.version})` : ''}.`);
+      this.d.turnLog.event('skill_saved', { turn, name, version: s.version });
+    }
+  }
+
+  /** Track consecutive failures of the same subgoal; after three, ask for a rethink. */
+  private reflect(a: ActionSummary): void {
+    if (a.interrupted) return; // a reflex or a death stopped it: says nothing about the approach
+    if (a.ok) {
+      this.failStreak = { subgoal: '', errors: [] };
+      return;
+    }
+    const key = a.subgoal.trim().toLowerCase();
+    if (this.failStreak.subgoal !== key) this.failStreak = { subgoal: key, errors: [] };
+    this.failStreak.errors.push(a.error ?? 'unknown error');
+    if (this.failStreak.errors.length >= FAILS_BEFORE_RETHINK) {
+      this.rethink = { subgoal: a.subgoal, errors: [...this.failStreak.errors] };
+      this.failStreak = { subgoal: '', errors: [] };
+    }
+  }
+
+  private async plan(
+    prompt: string,
+    milestoneId: string,
+  ): Promise<{ action?: Action; error?: string; calls: Array<Record<string, unknown>> }> {
+    const calls: Array<Record<string, unknown>> = [];
+    const record = (purpose: string, res: LLMResponse, promptChars: number) =>
+      calls.push({ purpose, promptChars, durationMs: res.durationMs, model: res.model, usage: res.usage, text: res.text });
+
+    const first = await this.callLLM({ system: this.system, prompt, purpose: 'plan' }, milestoneId);
+    record('plan', first, prompt.length);
+    let parsed = parseAction(first.text);
+    if (parsed.ok) return { action: parsed.action, calls };
+
+    log.warn(`Malformed reply (${parsed.error}); asking once more`);
+    const retryPrompt = buildRetryPrompt(prompt, parsed.error, first.text);
+    const second = await this.callLLM({ system: this.system, prompt: retryPrompt, purpose: 'plan-retry' }, milestoneId);
+    record('plan-retry', second, retryPrompt.length);
+    parsed = parseAction(second.text);
+    if (parsed.ok) return { action: parsed.action, calls };
+    return { error: parsed.error, calls };
+  }
+
+  private async callLLM(req: LLMRequest, milestoneId: string): Promise<LLMResponse> {
+    const stats = this.state.stats;
+    for (let attempt = 1; ; attempt++) {
+      if (this.stopRequested) throw new StopSignal();
+      stats.llmCalls += 1;
+      stats.llmCallsByMilestone[milestoneId] = (stats.llmCallsByMilestone[milestoneId] ?? 0) + 1;
+      try {
+        const res = await this.d.provider.complete(req);
+        for (const w of res.warnings ?? []) log.warn(w);
+        log.debug(`LLM ${req.purpose} took ${(res.durationMs / 1000).toFixed(1)}s`);
+        this.limitBackoffMs = 15 * 60_000;
+        return res;
+      } catch (err) {
+        if (err instanceof UsageLimitError) {
+          await this.pauseForUsageLimit(err);
+          throw new RestartTurn();
+        }
+        if (err instanceof LLMAuthError) throw err;
+        if (this.stopRequested) throw new StopSignal();
+        if (attempt >= 4) throw err;
+        const wait = 5_000 * 2 ** (attempt - 1);
+        log.warn(`LLM call failed (${(err as Error).message}); retrying in ${wait / 1000}s`);
+        await this.sleep(wait);
+      }
+    }
+  }
+
+  private async pauseForUsageLimit(err: UsageLimitError): Promise<void> {
+    const now = Date.now();
+    let wakeAt: number;
+    if (err.resetsAt && err.resetsAt.getTime() > now) {
+      wakeAt = err.resetsAt.getTime() + 60_000; // a minute of slack after the reset
+    } else {
+      wakeAt = now + this.limitBackoffMs;
+      this.limitBackoffMs = Math.min(this.limitBackoffMs * 2, 60 * 60_000);
+    }
+    const pause: UsagePause = {
+      at: new Date(now).toISOString(),
+      resetsAt: err.resetsAt?.toISOString(),
+      limitType: err.limitType,
+      message: err.message,
+    };
+    this.state.stats.usagePauses.push(pause);
+    this.d.progress.save();
+    this.d.turnLog.event('usage_pause', { ...pause, wakeAt: new Date(wakeAt).toISOString() });
+    log.warn(
+      `Usage limit reached: ${err.message}. ` +
+        (err.resetsAt ? `Resets at ${err.resetsAt.toLocaleString()}. ` : 'Reset time unknown. ') +
+        `Pausing until ${new Date(wakeAt).toLocaleString()}.`,
+    );
+    this.setPaused(true);
+    try {
+      while (Date.now() < wakeAt && !this.stopRequested) {
+        await this.sleep(Math.min(wakeAt - Date.now(), 5 * 60_000));
+        if (Date.now() < wakeAt && !this.stopRequested) {
+          log.info(`Still paused for usage limit; ${Math.ceil((wakeAt - Date.now()) / 60_000)} min left`);
+        }
+      }
+    } finally {
+      this.setPaused(false);
+      pause.resumedAt = new Date().toISOString();
+      this.d.progress.save();
+      this.d.turnLog.event('usage_resume', { at: pause.resumedAt });
+      if (!this.stopRequested) log.info('Resuming after usage-limit pause');
+    }
+    if (this.stopRequested) throw new StopSignal();
+  }
+
+  private setPaused(paused: boolean): void {
+    this.paused = paused;
+    for (const l of this.pauseListeners) l(paused);
+  }
+
+  private async execute(code: string, turn = this.state.turn, calls: Array<{ name: string; ok: boolean; error?: string }> = []): Promise<RunResult> {
+    const { bot, mcData, config, skills, library } = this.d;
+    // Wait for any reflex that has the bot right now.
+    const release = await this.control.acquire('action');
+    const interrupt = new AbortController();
+    this.actionInterrupt = interrupt;
+    let handle: BotProxyHandle | undefined;
+    try {
+      return await runSandboxed({
+        code,
+        timeoutMs: config.actionTimeoutMs,
+        interrupt: interrupt.signal,
+        globals: (rt) => {
+          handle = createBotProxy(bot, rt.signal);
+          const ctx: SkillContext = { bot, mcData, signal: rt.signal, deadline: rt.deadline, log: rt.log };
+          const bound = skills.bind(ctx);
+          const findSkills = (query?: unknown) => {
+            const q = typeof query === 'string' ? query : '';
+            const found = q.trim() ? library.search(q, 12) : library.all();
+            return found.map((s) => `${s.name}(${s.params}) — ${s.description} [${SkillLibrary.record(s)}]`);
+          };
+          const world = this.world;
+          return {
+            ...bound,
+            skills: bound,
+            findSkills,
+            remember: (key: unknown, value?: unknown) => world.remember(key, value),
+            forget: (key: unknown) => world.forget(key),
+            recall: (key: unknown) => world.recall(key),
+            bot: handle.proxy,
+            mcData,
+            Vec3,
+            goals,
+          };
+        },
+        learned: {
+          skills: library.sandboxSkills(),
+          onResult: (name, ok, error) => {
+            calls.push({ name, ok, ...(error ? { error } : {}) });
+            this.onSkillResult(name, ok, error, turn);
+          },
+        },
+        onLog: (line) => log.act(`  log: ${line}`),
+        onFinish: () => {
+          handle?.dispose();
+          haltBot(bot);
+        },
+      });
+    } finally {
+      if (this.actionInterrupt === interrupt) this.actionInterrupt = undefined;
+      release();
+    }
+  }
+
+  /** Sleep that wakes early when the agent is stopped. */
+  private sleep(ms: number): Promise<void> {
+    const ac = new AbortController();
+    this.sleepAbort = ac;
+    return new Promise<void>((resolve) => {
+      const t = setTimeout(done, ms);
+      ac.signal.addEventListener('abort', done, { once: true });
+      function done() {
+        clearTimeout(t);
+        resolve();
+      }
+    });
+  }
+}

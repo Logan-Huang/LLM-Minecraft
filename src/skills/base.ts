@@ -1,0 +1,829 @@
+// Hand-written base skills. LLM code calls these as plain async functions, e.g. `await mineBlock('log', 5)`.
+// Every skill honours the action's abort signal, and long ones stop near the deadline and report
+// partial progress instead of being killed mid-way.
+
+import type { Bot } from 'mineflayer';
+import type { Block } from 'prismarine-block';
+import type { Entity } from 'prismarine-entity';
+import type { Item } from 'prismarine-item';
+import { Vec3 } from 'vec3';
+import pathfinderPkg from 'mineflayer-pathfinder';
+import { countItem, normalizeName } from '../bot/inventory.js';
+import { log } from '../log/logger.js';
+import { craftRecipe, type CraftRecipe } from '../bot/crafting.js';
+import { ARMOR_SLOTS, ARMOR_TIERS, bestFood as bestFoodFor, bestOf, TIERS } from '../bot/gear.js';
+import { isHostile, isNotableBlock, scanBlocks } from '../bot/observe.js';
+import {
+  abortable,
+  abortableWithin,
+  blockIds,
+  checkAbort,
+  findGround,
+  findPlacementSpots,
+  goNear,
+  gotoGoal,
+  have,
+  isPlaceableAt,
+  isSolid,
+  nearestBlock,
+  resolveBlockNames,
+  resolveItemName,
+  sleepCtx,
+  surface,
+  stopMotion,
+  timeLeft,
+  toVec3,
+} from './helpers.js';
+import { headUnderWater, readAir } from '../bot/water.js';
+import { SkillError, type SkillContext, type SkillDef } from './types.js';
+
+const { goals } = pathfinderPkg;
+
+// ---------------------------------------------------------------- movement
+
+async function goTo(ctx: SkillContext, x: unknown, y?: unknown, z?: unknown): Promise<string> {
+  const target = toVec3(x, y, z);
+  await gotoGoal(ctx, new goals.GoalNear(target.x, target.y, target.z, 1));
+  const p = ctx.bot.entity.position;
+  return `Arrived near (${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})`;
+}
+
+async function goToBlock(ctx: SkillContext, name: string, maxDistance = 64): Promise<string> {
+  const names = resolveBlockNames(ctx, name);
+  const block = nearestBlock(ctx, names, maxDistance);
+  if (!block) throw new SkillError(`No ${name} within ${maxDistance} blocks. Try explore() first.`);
+  const p = block.position;
+  await gotoGoal(ctx, new goals.GoalGetToBlock(p.x, p.y, p.z));
+  return `Next to ${block.name} at (${p.x}, ${p.y}, ${p.z})`;
+}
+
+const DIRECTIONS: Record<string, [number, number]> = {
+  north: [0, -1],
+  south: [0, 1],
+  east: [1, 0],
+  west: [-1, 0],
+  northeast: [0.7071, -0.7071],
+  northwest: [-0.7071, -0.7071],
+  southeast: [0.7071, 0.7071],
+  southwest: [-0.7071, 0.7071],
+};
+const DIR_ALIASES: Record<string, string> = { n: 'north', s: 'south', e: 'east', w: 'west', ne: 'northeast', nw: 'northwest', se: 'southeast', sw: 'southwest' };
+
+async function explore(ctx: SkillContext, direction = 'random', distance = 32): Promise<string> {
+  const { bot, mcData } = ctx;
+  let dir = normalizeName(direction).replace(/_/g, '');
+  dir = DIR_ALIASES[dir] ?? dir;
+  if (dir === 'random' || !DIRECTIONS[dir]) {
+    const keys = Object.keys(DIRECTIONS);
+    dir = keys[Math.floor(Math.random() * keys.length)]!;
+  }
+  const dist = Math.max(8, Math.min(Number(distance) || 32, 128));
+  const [dx, dz] = DIRECTIONS[dir]!;
+  const start = bot.entity.position.clone();
+  const tx = Math.round(start.x + dx * dist);
+  const tz = Math.round(start.z + dz * dist);
+  let note = '';
+  try {
+    await gotoGoal(ctx, new goals.GoalXZ(tx, tz));
+  } catch (err) {
+    checkAbort(ctx);
+    note = ` (stopped early: ${(err as Error).message})`;
+  }
+  const end = bot.entity.position;
+  const moved = Math.round(Math.hypot(end.x - start.x, end.z - start.z));
+  const scan = scanBlocks(bot, mcData, 16);
+  const notable = [...scan.nearest.entries()]
+    .filter(([n]) => isNotableBlock(n))
+    .sort((a, b) => a[1].dist - b[1].dist)
+    .slice(0, 10)
+    .map(([n, v]) => `${n} ${Math.round(v.dist)}m`);
+  return `Explored ${dir}: moved ${moved} blocks to (${Math.floor(end.x)}, ${Math.floor(end.y)}, ${Math.floor(end.z)})${note}. Notable nearby: ${notable.join(', ') || 'nothing'}`;
+}
+
+// ---------------------------------------------------------------- gathering
+
+const NEIGHBOURS = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 1, 0), new Vec3(0, -1, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+
+/**
+ * How far below the water's surface a block sits: the height of the highest water block within 16
+ * straight above it (0 if none). Through solid blocks such as a shipwreck's deck, and through the air
+ * pockets a wreck's cabins can hold. 4 or more is a dive the bot can't finish on one breath.
+ */
+export function waterAbove(ctx: SkillContext, p: Vec3): number {
+  let top = 0;
+  for (let dy = 1; dy <= 16; dy++) {
+    const n = ctx.bot.blockAt(p.offset(0, dy, 0))?.name;
+    if (n === 'water' || n === 'bubble_column' || n === 'seagrass' || n === 'tall_seagrass' || n === 'kelp' || n === 'kelp_plant') top = dy;
+  }
+  return top;
+}
+
+/** Distance plus penalties for blocks that are slow or risky to reach. Infinity = skip. */
+function miningCost(ctx: SkillContext, p: Vec3, me: Vec3): number {
+  let water = 0;
+  let open = 0;
+  for (const d of NEIGHBOURS) {
+    const b = ctx.bot.blockAt(p.plus(d));
+    const n = b?.name ?? 'air';
+    if (n === 'lava') return Infinity;
+    if (n === 'water' || n === 'bubble_column') water++;
+    else if (!isSolid(b)) open++;
+  }
+  let cost = p.distanceTo(me) + 2 * Math.max(0, p.y - me.y - 1);
+  if (water > 0) cost += 24; // under or beside water
+  if (open === 0 && water === 0) cost += 3; // buried: has to be dug to
+  return cost;
+}
+
+/** Blocks the bot ran low on air going for, per bot: not worth another dive this session. */
+const diveFailed = new WeakMap<Bot, Set<string>>();
+
+async function mineBlock(ctx: SkillContext, name: string, count = 1): Promise<string> {
+  const { bot } = ctx;
+  const want = Math.max(1, Math.floor(Number(count) || 1));
+  const names = resolveBlockNames(ctx, name);
+  const ids = blockIds(ctx, names);
+  // Progress is what reaches the inventory (stone → cobblestone), not blocks broken: drops that
+  // fall into water or lava don't count. Blocks with no fixed drop (leaves) count as broken.
+  const dropIds = new Set<number>(ids.flatMap((id) => (ctx.mcData.blocks[id]?.drops ?? []).filter((d): d is number => typeof d === 'number')));
+  const held = () => bot.inventory.items().reduce((n, i) => (dropIds.has(i.type) ? n + i.count : n), 0);
+  const heldAtStart = held();
+  let broken = 0;
+  let lostDrops = 0;
+  const got = () => (dropIds.size ? held() - heldAtStart : broken);
+  const failed = new Set<string>();
+  const deep = new Set<string>();
+  let dives = diveFailed.get(bot);
+  if (!dives) diveFailed.set(bot, (dives = new Set()));
+  const errors: string[] = [];
+  let stoppedEarly = '';
+
+  while (got() < want) {
+    checkAbort(ctx);
+    if (timeLeft(ctx) < 6000) {
+      stoppedEarly = ' (stopped early to stay within the time limit)';
+      break;
+    }
+    const positions = bot
+      .findBlocks({ matching: ids, maxDistance: 48, count: 64 })
+      .filter((p) => !failed.has(p.toString()));
+    if (!positions.length) {
+      if (got() === 0) {
+        const under = deep.size ? ` (${deep.size} more deep under water, too far down to dive for)` : '';
+        throw new SkillError(`No ${name} within 48 blocks${failed.size ? ' that the bot could reach' : ''}${under}. Try explore() first.`);
+      }
+      stoppedEarly = ` (no more ${name} nearby)`;
+      break;
+    }
+    // Nearest first, adjusted for how hard the block is to get to: one in the canopy means towering
+    // up, one under water means swimming down and digging blind, one next to lava is not worth it.
+    const me = bot.entity.position;
+    const scored = positions
+      .filter((p) => {
+        if (!dives.has(p.toString()) && waterAbove(ctx, p) < 4) return true;
+        deep.add(p.toString());
+        return false;
+      })
+      .map((p) => ({ p, cost: miningCost(ctx, p, me) }))
+      .filter((c) => Number.isFinite(c.cost))
+      .sort((a, b) => a.cost - b.cost);
+    if (!scored.length) {
+      for (const p of positions) failed.add(p.toString());
+      continue;
+    }
+    const block = bot.blockAt(scored[0]!.p);
+    log.debug(`mineBlock: ${block?.name} at ${scored[0]!.p} (cost ${scored[0]!.cost.toFixed(1)}, water above ${waterAbove(ctx, scored[0]!.p)}, ${deep.size} skipped as deep)`);
+    if (!block) {
+      failed.add(scored[0]!.p.toString());
+      continue;
+    }
+    const harvest = (block as unknown as { harvestTools?: Record<string, boolean> }).harvestTools;
+    if (harvest) {
+      const toolIds = Object.keys(harvest).map(Number);
+      if (!bot.inventory.items().some((i) => toolIds.includes(i.type))) {
+        const toolNames = toolIds.map((id) => ctx.mcData.items[id]?.name).filter(Boolean);
+        const weakest = toolNames.find((n) => n?.startsWith('wooden_')) ?? toolNames[0];
+        throw new SkillError(`${block.name} drops nothing without the right tool (e.g. ${weakest}). Craft one first.`);
+      }
+    }
+    const before = got();
+    // collectBlock walks without gotoGoal's air check: a block whose only open sides are under water
+    // (the top of a shipwreck) would keep the bot down until the drowning reflex hauls it up.
+    let outOfAir = false;
+    const airWatch = setInterval(() => {
+      const air = readAir(bot);
+      if (outOfAir || air < 0 || air > 10 || !headUnderWater(bot)) return;
+      outOfAir = true;
+      bot.collectBlock.cancelTask().catch(() => {});
+      stopMotion(ctx);
+    }, 250);
+    try {
+      // One unreachable block must not eat the whole action's time budget.
+      const budget = Math.min(30_000, timeLeft(ctx) - 4000);
+      await abortableWithin(ctx, bot.collectBlock.collect(block, { ignoreNoPath: false }), budget, `Reaching ${block.name} at ${block.position}`, () => {
+        bot.collectBlock.cancelTask().catch(() => {});
+        stopMotion(ctx);
+      });
+      if (outOfAir) throw new SkillError('out of air');
+      broken++;
+      if (dropIds.size && got() <= before) {
+        await sleepCtx(ctx, 400); // the pickup packet can trail the dig by a tick or two
+        if (got() <= before) lostDrops++;
+      }
+    } catch (err) {
+      checkAbort(ctx);
+      failed.add(block.position.toString());
+      if (outOfAir) {
+        dives.add(block.position.toString());
+        await surface(ctx, Math.max(0, Math.min(10_000, timeLeft(ctx) - 2000)));
+        errors.push(`ran low on air under water going for the ${block.name} at ${block.position}`);
+      } else errors.push((err as Error).message);
+      if (errors.length >= 5) {
+        throw new SkillError(`Got ${got()}/${want} ${name}; gave up after 5 failures (last: ${errors.at(-1)})`);
+      }
+    } finally {
+      clearInterval(airWatch);
+    }
+    if (lostDrops >= 3 && got() === 0) {
+      throw new SkillError(`Broke ${broken} ${name} but none of the drops reached the inventory (in water or out of reach?). Mine somewhere dry.`);
+    }
+  }
+  if (got() === 0 && errors.length) {
+    throw new SkillError(`Could not mine any ${name}: ${[...new Set(errors)].slice(-3).join('; ')}. Try another spot (explore) or a different block.`);
+  }
+  const lost = lostDrops ? `; drops from ${lostDrops} block(s) were not picked up` : '';
+  return `Mined ${got()}/${want} ${name}${stoppedEarly}${lost}`;
+}
+
+// ---------------------------------------------------------------- crafting
+
+export interface RecipeLike {
+  result: { id: number; count: number };
+  delta: Array<{ id: number; count: number }>;
+  requiresTable: boolean;
+}
+
+/** Name for an ingredient that several recipe variants accept: "planks (any type)", "cobblestone or blackstone". */
+function alternativesLabel(names: string[]): string {
+  const uniq = [...new Set(names)];
+  if (uniq.length === 1) return uniq[0]!;
+  const fam = /_(planks|log|wool|slab|stairs)$/.exec(uniq[0]!)?.[1];
+  if (fam && uniq.every((n) => n.endsWith(`_${fam}`))) return `${fam} (any type)`;
+  return uniq.join(' or ');
+}
+
+function missingFor(ctx: SkillContext, recipe: RecipeLike, times: number): Array<{ id: number; need: number; has: number }> {
+  const inv = new Map<number, number>();
+  for (const i of ctx.bot.inventory.items()) inv.set(i.type, (inv.get(i.type) ?? 0) + i.count);
+  const out: Array<{ id: number; need: number; has: number }> = [];
+  for (const d of recipe.delta) {
+    if (d.count >= 0 || d.id === recipe.result.id) continue;
+    const need = -d.count * times;
+    const has = inv.get(d.id) ?? 0;
+    if (has < need) out.push({ id: d.id, need, has });
+  }
+  return out;
+}
+
+type Missing = Array<{ id: number; need: number; has: number }>;
+
+/** The recipe variant(s) needing the fewest extra items, with what each still lacks. */
+function closestMissing(ctx: SkillContext, recipes: RecipeLike[], want: number): Missing[] {
+  const options = recipes.map((r) => missingFor(ctx, r, Math.ceil(want / r.result.count)));
+  const total = (m: Missing) => m.reduce((n, x) => n + x.need - x.has, 0);
+  const best = Math.min(...options.map(total));
+  return options.filter((m) => total(m) === best);
+}
+
+/** "3 more cobblestone or cobbled_deepslate or blackstone (need 3, have 0)" for the closest recipe variant(s). */
+export function describeMissing(ctx: SkillContext, recipes: RecipeLike[], want: number): string {
+  const closest = closestMissing(ctx, recipes, want);
+  // Variants usually differ in one ingredient (planks type, stone type): pair each missing item of
+  // the first variant with the same item, or the same-sized substitute, in the others.
+  const first = closest[0]!;
+  const firstIds = new Set(first.map((f) => f.id));
+  return first
+    .map((m) => {
+      const ids = closest.map((c) => (c.find((x) => x.id === m.id) ?? c.find((x) => !firstIds.has(x.id) && x.need === m.need))?.id ?? m.id);
+      const names = ids.map((id) => ctx.mcData.items[id]?.name ?? String(id));
+      return `${m.need - m.has} more ${alternativesLabel(names)} (need ${m.need}, have ${m.has})`;
+    })
+    .join(', ');
+}
+
+/**
+ * Make missing planks (from logs) and sticks (from planks or logs) on the way, so "craft a wooden
+ * pickaxe" works with only logs in the inventory. Returns true if it crafted anything.
+ */
+async function craftIntermediates(ctx: SkillContext, recipes: RecipeLike[], want: number, itemName: string): Promise<boolean> {
+  if (itemName.endsWith('_planks')) return false;
+  const nameOf = (id: number) => ctx.mcData.items[id]?.name ?? '';
+  let crafted = false;
+  // Sticks first: they may use up planks, and the planks still needed are counted after that.
+  const sticks = (closestMissing(ctx, recipes, want)[0] ?? []).find((m) => nameOf(m.id) === 'stick');
+  if (sticks && itemName !== 'stick' && (have(ctx, 'planks') >= 2 || have(ctx, 'log') > 0)) {
+    await craftItem(ctx, 'stick', sticks.need - sticks.has);
+    crafted = true;
+  }
+  for (const m of closestMissing(ctx, recipes, want)[0] ?? []) {
+    const name = nameOf(m.id);
+    const short = m.need - m.has;
+    if (name.endsWith('_planks') && have(ctx, 'log') > 0) {
+      // Recipes take one kind of planks: top up that kind if there is a log of it, or else make a
+      // full set of the kind the logs we do have make (2 oak planks + a dark oak log: 4 dark oak).
+      const wood = name.slice(0, -'_planks'.length);
+      const ownLog = [`${wood}_log`, `${wood}_stem`].find((l) => ctx.mcData.itemsByName[l] && have(ctx, l) > 0);
+      if (ownLog) await craftItem(ctx, name, Math.min(short, have(ctx, ownLog) * 4));
+      else await craftItem(ctx, 'planks', Math.min(m.need, have(ctx, 'log') * 4));
+      crafted = true;
+    }
+  }
+  return crafted;
+}
+
+/** Crafting tables the bot walked to and still could not reach (up a tree, across a ravine), per bot. */
+const unreachableTables = new WeakMap<Bot, Set<string>>();
+
+/** Close enough to click: the server allows 4.5 blocks (plus a margin) from the eyes. */
+function withinReach(bot: Bot, pos: Vec3): boolean {
+  return bot.entity.position.offset(0, 1.62, 0).distanceTo(pos.offset(0.5, 0.5, 0.5)) <= 4.5;
+}
+
+async function ensureCraftingTable(ctx: SkillContext): Promise<Block> {
+  const { bot } = ctx;
+  let skip = unreachableTables.get(bot);
+  if (!skip) unreachableTables.set(bot, (skip = new Set()));
+  const ids = blockIds(ctx, ['crafting_table']);
+  const known = bot.findBlocks({ matching: ids, maxDistance: 32, count: 8 }).find((p) => !skip.has(p.toString()));
+  if (known) {
+    try {
+      await goNear(ctx, known, 2);
+    } catch (err) {
+      checkAbort(ctx);
+      ctx.log(`Could not get to the crafting table at ${known}: ${(err as Error).message}`);
+    }
+    if (withinReach(bot, known)) return bot.blockAt(known)!;
+    // Left up a tree or behind a cliff: make a new one here rather than fail on it every turn.
+    skip.add(known.toString());
+  }
+  if (have(ctx, 'crafting_table') === 0) {
+    if (have(ctx, 'planks') < 4 && have(ctx, 'log') > 0) await craftItem(ctx, 'planks', 4);
+    if (have(ctx, 'planks') < 4) {
+      const why = known ? `the one at ${known} is out of reach and` : 'there is none nearby or in inventory, and';
+      throw new SkillError(`This recipe needs a crafting table; ${why} there are no planks to make one (craft one from 4 planks).`);
+    }
+    await craftItem(ctx, 'crafting_table', 1);
+  }
+  await placeBlock(ctx, 'crafting_table');
+  const placed = bot.findBlocks({ matching: ids, maxDistance: 6, count: 8 }).find((p) => withinReach(bot, p));
+  if (!placed) throw new SkillError('Placed a crafting table but it is out of reach');
+  return bot.blockAt(placed)!;
+}
+
+async function craftItem(ctx: SkillContext, name: string, count = 1): Promise<string> {
+  const { bot, mcData } = ctx;
+  const want = Math.max(1, Math.floor(Number(count) || 1));
+  const itemName = resolveItemName(ctx, name);
+  const item = mcData.itemsByName[itemName]!;
+  const all = bot.recipesAll(item.id, null, true) as unknown as RecipeLike[];
+  if (!all.length) {
+    const smelt = /^(iron|gold|copper)_ingot$|^(charcoal|glass|stone|smooth_stone|cooked_\w+)$/.test(itemName);
+    throw new SkillError(`${itemName} has no crafting recipe${smelt ? '; it is made by smelting (smeltItem)' : ''}.`);
+  }
+  const perCraft = all[0]!.result.count;
+  const times = Math.ceil(want / perCraft);
+  const needsTable = all.every((r) => r.requiresTable);
+
+  // Check ingredients before walking anywhere.
+  const anyTable = needsTable ? true : null;
+  let ready = bot.recipesFor(item.id, null, want, anyTable) as unknown as RecipeLike[];
+  if (!ready.length && (await craftIntermediates(ctx, all, want, itemName))) {
+    ready = bot.recipesFor(item.id, null, want, anyTable) as unknown as RecipeLike[];
+  }
+  if (!ready.length) {
+    throw new SkillError(`Missing ingredients for ${want} ${itemName}: ${describeMissing(ctx, all, want) || 'unknown'}`);
+  }
+
+  const table = needsTable ? await ensureCraftingTable(ctx) : null;
+  const recipe = (bot.recipesFor(item.id, null, want, table ?? null) as unknown as RecipeLike[])[0];
+  if (!recipe) {
+    // Ingredients can change on the way to the table (used as scaffolding, dropped on death, ...).
+    throw new SkillError(`Ingredients for ${itemName} changed on the way to the crafting table: ${describeMissing(ctx, all, want) || 'unknown'}`);
+  }
+  checkAbort(ctx);
+  const made = await abortable(ctx, craftRecipe(bot, recipe as unknown as CraftRecipe, times, table, ctx.signal));
+  if (made <= 0) throw new SkillError(`Crafting ${itemName} produced nothing (the server rejected the layout)`);
+  return `Crafted ${made} ${itemName} (now have ${countItem(bot, itemName)})`;
+}
+
+// ---------------------------------------------------------------- placing
+
+async function placeBlock(ctx: SkillContext, name: string, pos?: unknown): Promise<string> {
+  const itemName = resolveItemName(ctx, name);
+  if (!ctx.bot.inventory.items().some((i) => i.name === itemName)) throw new SkillError(`No ${itemName} in inventory`);
+
+  if (pos !== undefined && pos !== null) return placeAt(ctx, itemName, toVec3(pos).floored());
+
+  // No position given: try the best few spots around the bot.
+  let spots = findPlacementSpots(ctx).slice(0, 3);
+  if (!spots.length) {
+    // Up a tree or on a ledge: get down to solid ground nearby first.
+    const ground = findGround(ctx);
+    if (ground) {
+      await gotoGoal(ctx, new goals.GoalBlock(ground.x, ground.y, ground.z), 20_000).catch(() => {});
+      checkAbort(ctx);
+      spots = findPlacementSpots(ctx).slice(0, 3);
+    }
+  }
+  if (!spots.length) throw new SkillError('No free spot with solid ground next to the bot; move somewhere flatter or pass a position');
+  const errors: string[] = [];
+  for (const spot of spots) {
+    try {
+      return await placeAt(ctx, itemName, spot);
+    } catch (err) {
+      checkAbort(ctx);
+      errors.push((err as Error).message);
+    }
+  }
+  throw new SkillError(`Could not place ${itemName} near the bot (${errors.join('; ')})`);
+}
+
+export async function placeAt(ctx: SkillContext, itemName: string, target: Vec3): Promise<string> {
+  const { bot, mcData } = ctx;
+  const existing = bot.blockAt(target);
+  if (!isPlaceableAt(existing)) {
+    throw new SkillError(`Cannot place at (${target.x}, ${target.y}, ${target.z}): occupied by ${existing?.name ?? 'unloaded chunk'}`);
+  }
+  const faces = [new Vec3(0, -1, 0), new Vec3(0, 1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  let reference: Block | null = null;
+  let face: Vec3 | null = null;
+  // Solid blocks first; leaves take a placed block too (up a tree they may be all there is).
+  for (const ok of [isSolid, (b: Block | null) => Boolean(b && b.boundingBox === 'block' && b.name.includes('leaves'))]) {
+    for (const f of faces) {
+      const b = bot.blockAt(target.plus(f));
+      if (ok(b)) {
+        reference = b;
+        face = f.scaled(-1); // from reference towards target
+        break;
+      }
+    }
+    if (reference) break;
+  }
+  if (!reference || !face) {
+    throw new SkillError(`Nothing solid next to (${target.x}, ${target.y}, ${target.z}) to place against`);
+  }
+
+  const reach = 4.5;
+  const center = target.offset(0.5, 0.5, 0.5);
+  const feet = bot.entity.position.floored();
+  const standingIn = feet.x === target.x && feet.z === target.z && (feet.y === target.y || feet.y + 1 === target.y);
+  if (standingIn || bot.entity.position.offset(0, 1.6, 0).distanceTo(center) > reach) {
+    await gotoGoal(ctx, new goals.GoalPlaceBlock(target, bot.world as never, { range: reach, LOS: true } as never));
+  }
+  const item = bot.inventory.items().find((i) => i.name === itemName);
+  if (!item) throw new SkillError(`No ${itemName} in inventory`);
+  await abortable(ctx, bot.equip(item, 'hand'));
+  const placedName = mcData.blocksByName[itemName] ? itemName : undefined;
+  try {
+    await abortable(ctx, bot.placeBlock(reference, face));
+  } catch (err) {
+    checkAbort(ctx);
+    // placeBlock sometimes times out waiting for the update even though the block was placed.
+    await sleepCtx(ctx, 300);
+    const now = bot.blockAt(target);
+    if (!now || isPlaceableAt(now)) throw new SkillError(`Failed to place ${itemName}: ${(err as Error).message}`);
+  }
+  const placed = bot.blockAt(target);
+  return `Placed ${placed?.name ?? placedName ?? itemName} at (${target.x}, ${target.y}, ${target.z})`;
+}
+
+// ---------------------------------------------------------------- smelting
+
+const FUEL_VALUE: Array<[RegExp, number]> = [
+  [/^coal_block$/, 80],
+  [/^lava_bucket$/, 100],
+  [/^blaze_rod$/, 12],
+  [/^(coal|charcoal)$/, 8],
+  [/_(log|wood|stem|hyphae)$|_planks$|^crafting_table$/, 1.5],
+  [/^stick$/, 0.5],
+];
+const fuelValue = (name: string) => FUEL_VALUE.find(([re]) => re.test(name))?.[1] ?? 0;
+
+function pickFuel(ctx: SkillContext): Item | undefined {
+  const items = ctx.bot.inventory.items().filter((i) => fuelValue(i.name) > 0 && i.name !== 'lava_bucket');
+  const rank = (i: Item) => (/^(coal|charcoal|coal_block)$/.test(i.name) ? 0 : /_planks$/.test(i.name) ? 1 : /_log$/.test(i.name) ? 2 : 3);
+  return items.sort((a, b) => rank(a) - rank(b) || b.count - a.count)[0];
+}
+
+async function ensureFurnace(ctx: SkillContext): Promise<Block> {
+  const { bot } = ctx;
+  let furnace = nearestBlock(ctx, ['furnace'], 32);
+  if (!furnace) {
+    if (have(ctx, 'furnace') === 0) {
+      const stones = have(ctx, 'cobblestone') + have(ctx, 'cobbled_deepslate') + have(ctx, 'blackstone');
+      if (stones < 8) {
+        throw new SkillError(
+          `No furnace within 32 blocks or in inventory, and crafting one needs 8 cobblestone (have ${stones}). ` +
+            `Mine stone first (mineBlock('stone', ${8 - stones})) or go back to a furnace you placed.`,
+        );
+      }
+      await craftItem(ctx, 'furnace', 1);
+    }
+    await placeBlock(ctx, 'furnace');
+    furnace = nearestBlock(ctx, ['furnace'], 8);
+    if (!furnace) throw new SkillError('Placed a furnace but cannot find it');
+  }
+  await goNear(ctx, furnace.position, 2);
+  return bot.blockAt(furnace.position) ?? furnace;
+}
+
+async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto', count = 1): Promise<string> {
+  const { bot, mcData } = ctx;
+  const want = Math.max(0, Math.floor(Number(count) || 0));
+  const inputName = resolveItemName(ctx, input);
+  const inputItem = mcData.itemsByName[inputName]!;
+  if (want > 0 && have(ctx, inputName) < want) {
+    throw new SkillError(`Need ${want} ${inputName} to smelt, have ${have(ctx, inputName)}`);
+  }
+  const block = await ensureFurnace(ctx);
+  const furnace = await abortable(ctx, bot.openFurnace(block));
+  let taken = 0;
+  let outputName = '';
+  try {
+    const collect = async () => {
+      const out = furnace.outputItem();
+      if (out) {
+        outputName = out.name;
+        const got = await abortable(ctx, furnace.takeOutput());
+        taken += got?.count ?? out.count;
+      }
+    };
+    await collect();
+    if (want > 0) {
+      const current = furnace.inputItem();
+      if (current && current.type !== inputItem.id) await abortable(ctx, furnace.takeInput());
+      await abortable(ctx, furnace.putInput(inputItem.id, null, want));
+      // Fuel: count what is already burning or loaded, top up as needed.
+      const loaded = furnace.fuelItem();
+      const loadedUnits = loaded ? fuelValue(loaded.name) * loaded.count : 0;
+      const neededUnits = Math.max(0, want - loadedUnits - (furnace.fuel > 0 ? 1 : 0));
+      if (neededUnits > 0) {
+        const fuelItem =
+          fuel && normalizeName(fuel) !== 'auto'
+            ? bot.inventory.items().find((i) => i.name === resolveItemName(ctx, fuel))
+            : pickFuel(ctx);
+        if (!fuelItem) throw new SkillError(`No fuel (coal, charcoal, planks or logs) in inventory`);
+        if (loaded && loaded.type !== fuelItem.type) {
+          throw new SkillError(`Furnace fuel slot holds ${loaded.name}; cannot add ${fuelItem.name}`);
+        }
+        const per = fuelValue(fuelItem.name);
+        const units = Math.min(fuelItem.count, Math.ceil(neededUnits / per));
+        await abortable(ctx, furnace.putFuel(fuelItem.type, null, units));
+      }
+    }
+    // Wait for output, leaving before the action deadline.
+    while (taken < want) {
+      checkAbort(ctx);
+      if (timeLeft(ctx) < 4000) break;
+      const before = taken;
+      await collect();
+      if (taken === before && !furnace.inputItem() && !furnace.outputItem()) break;
+      await sleepCtx(ctx, 1000);
+    }
+  } finally {
+    furnace.close();
+  }
+  const remaining = furnace.inputItem()?.count ?? 0;
+  const where = `(${block.position.x}, ${block.position.y}, ${block.position.z})`;
+  if (want === 0) return `Collected ${taken} ${outputName || 'items'} from the furnace at ${where}`;
+  return remaining > 0
+    ? `Smelted ${taken} ${outputName || 'items'} so far; ${remaining} ${inputName} still in the furnace at ${where}. Call smeltItem('${inputName}', 'auto', 0) later to collect.`
+    : `Smelted ${taken} ${outputName || inputName}`;
+}
+
+// ---------------------------------------------------------------- equipment, food, combat
+
+async function equipBest(ctx: SkillContext, category: string): Promise<string> {
+  const { bot } = ctx;
+  const c = normalizeName(category).replace(/s$/, '');
+  const items = bot.inventory.items();
+  if (c === 'armor' || c === 'armour') {
+    const done: string[] = [];
+    for (const [piece, dest] of ARMOR_SLOTS) {
+      const best = bestOf(items, piece, ARMOR_TIERS);
+      if (best) {
+        await abortable(ctx, bot.equip(best, dest));
+        done.push(best.name);
+      }
+    }
+    return done.length ? `Equipped ${done.join(', ')}` : 'No armor in inventory';
+  }
+  if (c === 'shield') {
+    const shield = items.find((i) => i.name === 'shield');
+    if (!shield) return 'No shield in inventory';
+    await abortable(ctx, bot.equip(shield, 'off-hand'));
+    return 'Equipped shield in off-hand';
+  }
+  if (c === 'food') {
+    const food = bestFood(ctx);
+    if (!food) return 'No food in inventory';
+    await abortable(ctx, bot.equip(food, 'hand'));
+    return `Holding ${food.name}`;
+  }
+  const kinds = c === 'weapon' ? ['sword', 'axe'] : [c];
+  if (!kinds.every((k) => ['pickaxe', 'axe', 'shovel', 'hoe', 'sword'].includes(k))) {
+    throw new SkillError(`Unknown category "${category}". Use pickaxe, axe, shovel, hoe, sword, weapon, armor, shield or food.`);
+  }
+  for (const kind of kinds) {
+    const best = bestOf(items, kind, TIERS);
+    if (best) {
+      await abortable(ctx, bot.equip(best, 'hand'));
+      return `Holding ${best.name}`;
+    }
+  }
+  return `No ${c} in inventory`;
+}
+
+function bestFood(ctx: SkillContext, allowBad = false): Item | undefined {
+  return bestFoodFor(ctx.bot, ctx.mcData, allowBad);
+}
+
+async function eat(ctx: SkillContext): Promise<string> {
+  const { bot } = ctx;
+  if (bot.food >= 20) return 'Not hungry (food 20/20)';
+  const food = bestFood(ctx) ?? (bot.food <= 6 ? bestFood(ctx, true) : undefined);
+  if (!food) throw new SkillError('No edible food in inventory');
+  await abortable(ctx, bot.equip(food, 'hand'));
+  await abortable(ctx, bot.consume());
+  return `Ate ${food.name} (food now ${bot.food}/20)`;
+}
+
+function findEntity(ctx: SkillContext, name: string, maxDistance = 32): Entity | undefined {
+  const { bot, mcData } = ctx;
+  const n = normalizeName(name);
+  const me = bot.entity.position;
+  return Object.values(bot.entities)
+    .filter((e) => e !== bot.entity && e.position.distanceTo(me) <= maxDistance)
+    .filter((e) =>
+      n === 'hostile' || n === 'monster'
+        ? isHostile(e, mcData)
+        : e.name === n || e.username?.toLowerCase() === n || normalizeName(e.displayName ?? '') === n,
+    )
+    .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
+}
+
+async function attack(ctx: SkillContext, entityName: string, maxSeconds = 30): Promise<string> {
+  const { bot } = ctx;
+  const target = findEntity(ctx, entityName);
+  if (!target) throw new SkillError(`No ${entityName} within 32 blocks`);
+  const label = target.name ?? entityName;
+  try {
+    await equipBest(ctx, 'weapon');
+  } catch {
+    /* fight bare-handed */
+  }
+  const startHealth = bot.health;
+  void bot.pvp.attack(target).catch(() => {});
+  const until = Date.now() + Math.min(Number(maxSeconds) * 1000 || 30_000, Math.max(0, timeLeft(ctx) - 3000));
+  let lastPos = target.position.clone();
+  try {
+    while (Date.now() < until) {
+      checkAbort(ctx);
+      if (!bot.entities[target.id] || !target.isValid) break;
+      lastPos = target.position.clone();
+      await sleepCtx(ctx, 250);
+    }
+  } finally {
+    bot.pvp.forceStop();
+  }
+  const dead = !bot.entities[target.id] || !target.isValid;
+  if (!dead) return `Fought ${label} but it is still alive (health ${Math.round(bot.health)}/20, was ${Math.round(startHealth)})`;
+  // Walk over the drops.
+  await sleepCtx(ctx, 400);
+  const drops = Object.values(bot.entities).filter((e) => e.name === 'item' && e.position.distanceTo(lastPos) < 6);
+  for (const d of drops.slice(0, 4)) {
+    if (timeLeft(ctx) < 4000) break;
+    try {
+      await gotoGoal(ctx, new goals.GoalNear(d.position.x, d.position.y, d.position.z, 0.5));
+    } catch {
+      /* drop unreachable */
+    }
+  }
+  return `Killed ${label} (health ${Math.round(bot.health)}/20)`;
+}
+
+// ---------------------------------------------------------------- small queries
+
+function countItemSkill(ctx: SkillContext, name: string): number {
+  return countItem(ctx.bot, name);
+}
+
+function findBlocks(ctx: SkillContext, name: string, maxDistance = 32, count = 10): Array<{ x: number; y: number; z: number; distance: number }> {
+  const ids = blockIds(ctx, resolveBlockNames(ctx, name));
+  const me = ctx.bot.entity.position;
+  return ctx.bot
+    .findBlocks({ matching: ids, maxDistance: Math.min(Number(maxDistance) || 32, 64), count: Math.min(Number(count) || 10, 100) })
+    .map((p) => ({ x: p.x, y: p.y, z: p.z, distance: Math.round(p.distanceTo(me) * 10) / 10 }))
+    .sort((a, b) => a.distance - b.distance);
+}
+
+// ---------------------------------------------------------------- registry entries
+
+export const BASE_SKILLS: SkillDef[] = [
+  {
+    name: 'mineBlock',
+    signature: 'mineBlock(name, count = 1)',
+    description: 'Find, walk to, dig and pick up `count` blocks. Accepts ids ("oak_log", "stone", "iron_ore") or families ("log", "coal", "iron").',
+    keywords: ['mine', 'dig', 'collect', 'gather', 'log', 'wood', 'stone', 'ore', 'chop'],
+    source: 'base',
+    run: mineBlock,
+  },
+  {
+    name: 'craftItem',
+    signature: 'craftItem(name, count = 1)',
+    description: 'Craft `count` items; finds or places a crafting table when needed and makes missing planks and sticks from logs on the way. "planks" picks the type your logs make.',
+    keywords: ['craft', 'make', 'build', 'planks', 'stick', 'table', 'pickaxe', 'tool'],
+    source: 'base',
+    run: craftItem,
+  },
+  {
+    name: 'smeltItem',
+    signature: "smeltItem(input, fuel = 'auto', count = 1)",
+    description: 'Smelt in a nearby furnace (places or crafts one). Returns early near the time limit; count 0 just collects output.',
+    keywords: ['smelt', 'furnace', 'cook', 'iron', 'ingot', 'charcoal'],
+    source: 'base',
+    run: smeltItem,
+  },
+  {
+    name: 'goTo',
+    signature: 'goTo(x, y, z)',
+    description: 'Pathfind to within 1 block of a position.',
+    keywords: ['go', 'move', 'walk', 'travel', 'position'],
+    source: 'base',
+    run: goTo,
+  },
+  {
+    name: 'goToBlock',
+    signature: 'goToBlock(name, maxDistance = 64)',
+    description: 'Walk next to the nearest block of that type.',
+    keywords: ['go', 'walk', 'find', 'block', 'table', 'furnace'],
+    source: 'base',
+    run: goToBlock,
+  },
+  {
+    name: 'placeBlock',
+    signature: 'placeBlock(name, pos?)',
+    description: 'Place a block from inventory at {x,y,z}, or on a free spot next to the bot if pos is omitted.',
+    keywords: ['place', 'put', 'build', 'table', 'furnace', 'torch'],
+    source: 'base',
+    run: placeBlock,
+  },
+  {
+    name: 'equipBest',
+    signature: 'equipBest(category)',
+    description: 'Equip the best item of a category: pickaxe, axe, shovel, hoe, sword, weapon, armor, shield or food.',
+    keywords: ['equip', 'hold', 'armor', 'weapon', 'tool'],
+    source: 'base',
+    run: equipBest,
+  },
+  {
+    name: 'eat',
+    signature: 'eat()',
+    description: 'Eat the best food in inventory (skips harmful foods unless starving).',
+    keywords: ['eat', 'food', 'hunger', 'heal'],
+    source: 'base',
+    run: eat,
+  },
+  {
+    name: 'attack',
+    signature: 'attack(entityName, maxSeconds = 30)',
+    description: 'Fight the nearest entity of that type ("zombie", "cow", or "hostile") with the best weapon, then grab drops.',
+    keywords: ['attack', 'kill', 'fight', 'hunt', 'mob', 'cow', 'pig', 'zombie'],
+    source: 'base',
+    run: attack,
+  },
+  {
+    name: 'explore',
+    signature: "explore(direction = 'random', distance = 32)",
+    description: 'Walk up to `distance` blocks north/south/east/west/northeast/... or random; reports notable blocks found.',
+    keywords: ['explore', 'search', 'find', 'wander', 'look'],
+    source: 'base',
+    run: explore,
+  },
+  {
+    name: 'countItem',
+    signature: 'countItem(name)',
+    description: 'How many of an item you hold (exact id or family like "log", "planks").',
+    keywords: ['count', 'have', 'inventory'],
+    source: 'base',
+    run: countItemSkill,
+  },
+  {
+    name: 'findBlocks',
+    signature: 'findBlocks(name, maxDistance = 32, count = 10)',
+    description: 'Positions of nearby blocks of a type, nearest first: [{x, y, z, distance}].',
+    keywords: ['find', 'locate', 'search', 'block'],
+    source: 'base',
+    run: findBlocks,
+  },
+];

@@ -1,0 +1,182 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import minecraftData from 'minecraft-data';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { advance, CURRICULUM, curriculumUntil, customGoalMilestone, hasPickaxe, hasTool, parseItemTarget, type CheckContext, type Milestone } from '../../src/goals/curriculum.js';
+import { ProgressStore } from '../../src/goals/progress.js';
+import { buildTurnPrompt } from '../../src/agent/prompts.js';
+import { BASE_SKILLS } from '../../src/skills/base.js';
+
+const mcData = minecraftData('26.1');
+
+function ctx(inv: Record<string, number>, nearby: string[] = [], extra: Partial<CheckContext> = {}): CheckContext {
+  const count = (name: string) => {
+    if (name === 'log') return Object.entries(inv).reduce((s, [k, v]) => (k.endsWith('_log') ? s + v : s), 0);
+    return inv[name] ?? 0;
+  };
+  let foodPoints = 0;
+  for (const [k, v] of Object.entries(inv)) if (mcData.foodsByName[k] && !['chicken', 'rotten_flesh'].includes(k)) foodPoints += mcData.foodsByName[k]!.foodPoints * v;
+  return {
+    bot: {} as never,
+    mcData,
+    inv,
+    count,
+    has: (n, k = 1) => count(n) >= k,
+    blockNearby: (n) => nearby.includes(n),
+    dimension: 'overworld',
+    worn: {},
+    foodPoints,
+    flags: {},
+    ...extra,
+  };
+}
+
+const M = (id: string) => CURRICULUM.find((m) => m.id === id)!;
+
+test('milestone checks use inventory and world state', () => {
+  const [wood, table, wooden, stone] = CURRICULUM;
+  assert.equal(wood!.check(ctx({ oak_log: 4 })), false);
+  assert.equal(wood!.check(ctx({ oak_log: 3, birch_log: 2 })), true);
+  assert.equal(table!.check(ctx({})), false);
+  assert.equal(table!.check(ctx({}, ['crafting_table'])), true);
+  assert.equal(wooden!.check(ctx({ wooden_pickaxe: 1 })), true);
+  assert.equal(stone!.check(ctx({ wooden_pickaxe: 1 })), false);
+  assert.equal(stone!.check(ctx({ iron_pickaxe: 1 })), true);
+  assert.equal(hasPickaxe(ctx({ golden_pickaxe: 1 }), 'stone'), false);
+});
+
+test('custom goals with an item amount are checked in code', () => {
+  assert.deepEqual(parseItemTarget('collect 10 cobblestone', mcData), { name: 'cobblestone', count: 10 });
+  assert.deepEqual(parseItemTarget('craft a stone pickaxe', mcData), { name: 'stone_pickaxe', count: 1 });
+  assert.deepEqual(parseItemTarget('get 5 oak logs', mcData), { name: 'oak_log', count: 5 });
+  assert.deepEqual(parseItemTarget('gather 8 logs', mcData), { name: 'log', count: 8 });
+  assert.equal(parseItemTarget('build a nice house', mcData), null);
+  const m = customGoalMilestone('collect 10 cobblestone', mcData);
+  assert.equal(m.check(ctx({ cobblestone: 9 })), false);
+  assert.equal(m.check(ctx({ cobblestone: 10 })), true);
+  assert.equal(customGoalMilestone('build a nice house', mcData).check(ctx({})), false);
+});
+
+test('progress persists and resumes; corrupt files are set aside', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mc-progress-'));
+  const a = ProgressStore.open(dir, undefined, false);
+  a.state.milestoneIndex = 2;
+  a.state.stats.llmCalls = 7;
+  a.save();
+  const b = ProgressStore.open(dir, undefined, false);
+  assert.equal(b.state.milestoneIndex, 2);
+  assert.equal(b.state.stats.llmCalls, 7);
+  assert.equal(b.state.stats.runs, 2);
+  assert.equal(ProgressStore.open(dir, undefined, true).state.milestoneIndex, 0);
+  assert.equal(ProgressStore.open(dir, 'collect 3 dirt', false).state.milestoneIndex, 0);
+  writeFileSync(path.join(dir, 'progress.json'), '{not json');
+  assert.equal(ProgressStore.open(dir, undefined, false).state.milestoneIndex, 0);
+});
+
+test('turn prompt has goal, observation, failure details and rethink', () => {
+  const prompt = buildTurnPrompt({
+    milestone: CURRICULUM[3]!,
+    milestoneNumber: 4,
+    milestoneTotal: 4,
+    subgoal: 'get cobblestone',
+    snapshot: 'Position: x=0 y=64 z=0',
+    recent: [{ turn: 9, subgoal: 'get cobblestone', ok: false, durationMs: 1200, error: 'SkillError: No stone within 48 blocks', inventoryDelta: 'no change', code: "await mineBlock('stone', 3)" }],
+    skills: BASE_SKILLS,
+    events: ['You died near (1, 2, 3)'],
+    rethink: { subgoal: 'get cobblestone', errors: ['a', 'b', 'c'] },
+  });
+  for (const needle of ['[milestone:stone_pickaxe]', 'Done when', 'LAST ACTION FAILED', "await mineBlock('stone', 3)", 'Rethink required', 'You died', 'mineBlock(name, count = 1)']) {
+    assert.ok(prompt.includes(needle), needle);
+  }
+});
+
+test('the curriculum runs from wood to the dragon, every milestone with a check', () => {
+  assert.deepEqual(CURRICULUM.map((m) => m.id), [
+    'wood', 'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'stone_sword', 'furnace', 'food', 'torches', 'iron_pickaxe',
+    'iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'enter_nether', 'blaze_rods', 'ender_pearls',
+    'eyes_of_ender', 'stronghold', 'end_portal', 'enter_end', 'ender_dragon',
+  ]);
+  const ids = new Set<string>();
+  for (const m of CURRICULUM) {
+    for (const k of m.implies ?? []) assert.ok(ids.has(k), `${m.id} implies ${k}, which must come before it`);
+    ids.add(m.id);
+    assert.equal(m.check(ctx({})), false, `${m.id} must not pass on an empty inventory`);
+  }
+  // Every item a check asks for exists in this game version.
+  for (const name of ['stone_sword', 'furnace', 'torch', 'iron_chestplate', 'shield', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'blaze_rod', 'blaze_powder', 'ender_pearl', 'ender_eye']) {
+    assert.ok(mcData.itemsByName[name], name);
+  }
+  for (const name of ['nether_portal', 'end_portal_frame', 'end_portal', 'dragon_egg']) assert.ok(mcData.blocksByName[name], name);
+});
+
+test('later milestone checks: tools, food, armour worn, dimensions, the dragon', () => {
+  assert.equal(M('stone_sword').check(ctx({ wooden_sword: 1 })), false);
+  assert.equal(M('stone_sword').check(ctx({ iron_sword: 1 })), true);
+  assert.equal(hasTool(ctx({ golden_sword: 1 }), 'sword', 'stone'), false);
+  assert.equal(M('furnace').check(ctx({}, ['furnace'])), true);
+  assert.equal(M('food').check(ctx({ cooked_beef: 2 })), false); // 16 points
+  assert.equal(M('food').check(ctx({ cooked_beef: 2, bread: 1 })), true); // 21
+  assert.equal(M('food').check(ctx({ chicken: 20, rotten_flesh: 20 })), false);
+  assert.equal(M('food').check(ctx({ cooked_beef: 3 })), true);
+  assert.equal(M('torches').check(ctx({ torch: 8 })), true);
+  assert.equal(M('iron_armor').check(ctx({ iron_chestplate: 1, shield: 1 })), false, 'carried, not worn');
+  assert.equal(M('iron_armor').check(ctx({ iron_chestplate: 1, shield: 1 }, [], { worn: { chest: 'iron_chestplate' } })), true);
+  assert.equal(M('iron_armor').check(ctx({ shield: 1 }, [], { worn: { chest: 'leather_chestplate' } })), false);
+  assert.equal(M('iron_armor').check(ctx({ shield: 1 }, [], { worn: { chest: 'diamond_chestplate' } })), true);
+  assert.equal(M('obsidian').check(ctx({ obsidian: 9 })), false);
+  assert.equal(M('obsidian').check(ctx({ obsidian: 10 })), true);
+  assert.equal(M('nether_portal').check(ctx({}, ['nether_portal'])), true);
+  assert.equal(M('enter_nether').check(ctx({}, [], { dimension: 'the_nether' })), true);
+  assert.equal(M('blaze_rods').check(ctx({ blaze_rod: 6, blaze_powder: 2 })), true);
+  assert.equal(M('ender_pearls').check(ctx({ ender_pearl: 8, ender_eye: 4 })), true);
+  assert.equal(M('eyes_of_ender').check(ctx({ ender_eye: 11 })), false);
+  assert.equal(M('stronghold').check(ctx({}, ['end_portal_frame'])), true);
+  assert.equal(M('end_portal').check(ctx({}, ['end_portal'])), true);
+  assert.equal(M('enter_end').check(ctx({}, [], { dimension: 'the_end' })), true);
+  assert.equal(M('ender_dragon').check(ctx({}, ['dragon_egg'])), false, 'an egg only counts in the End');
+  assert.equal(M('ender_dragon').check(ctx({}, ['dragon_egg'], { dimension: 'the_end' })), true);
+  assert.equal(M('ender_dragon').check(ctx({}, [], { flags: { dragonKilled: true } })), true);
+});
+
+test('milestones complete in order; a later one implies earlier ones only where it says so', () => {
+  const run = (index: number, pass: string[]) => advance(CURRICULUM, index, (m: Milestone) => pass.includes(m.id)).map((d) => `${CURRICULUM[d.index]!.id}${d.implied ? '*' : ''}`);
+  // A stone pickaxe implies the wood, the table and the wooden pickaxe (their items were used up).
+  assert.deepEqual(run(0, ['stone_pickaxe']), ['wood*', 'crafting_table*', 'wooden_pickaxe*', 'stone_pickaxe']);
+  // Several in a row complete at once, each by its own check...
+  assert.deepEqual(run(4, ['stone_sword', 'furnace', 'food']), ['stone_sword', 'furnace', 'food']);
+  // ...but an iron pickaxe found early does not skip food and torches.
+  assert.deepEqual(run(5, ['furnace', 'iron_pickaxe']), ['furnace']);
+  // Stumbling on a stronghold while still after blaze rods completes nothing.
+  assert.deepEqual(run(15, ['stronghold']), []);
+  // Entering the End implies the eyes, the stronghold and the portal.
+  assert.deepEqual(run(15, ['enter_end']), ['blaze_rods*', 'ender_pearls*', 'eyes_of_ender*', 'stronghold*', 'end_portal*', 'enter_end']);
+  // Building the portal out of the obsidian implies the obsidian (and the diamond pickaxe, for the bucket method).
+  assert.deepEqual(run(11, ['nether_portal']), ['diamond_pickaxe*', 'obsidian*', 'nether_portal']);
+  assert.deepEqual(run(21, ['ender_dragon']), ['ender_dragon']);
+  assert.deepEqual(run(22, ['ender_dragon']), []);
+});
+
+test('--until cuts the curriculum after a milestone', () => {
+  assert.equal(curriculumUntil(undefined).length, CURRICULUM.length);
+  assert.deepEqual(curriculumUntil('stone_pickaxe').map((m) => m.id), ['wood', 'crafting_table', 'wooden_pickaxe', 'stone_pickaxe']);
+  assert.throws(() => curriculumUntil('nope'), /Unknown milestone "nope"/);
+});
+
+test('the turn prompt says what comes next and shows places and notes', () => {
+  const p = buildTurnPrompt({
+    milestone: M('iron_pickaxe'),
+    milestoneNumber: 9,
+    milestoneTotal: 22,
+    upNext: ['Armour and shield', 'Water bucket'],
+    memory: '# Places you know\n- base: (1, 2, 3) in the Overworld',
+    snapshot: 'snap',
+    recent: [],
+    skills: BASE_SKILLS,
+    events: [],
+  });
+  assert.match(p, /Milestone 9\/22: Iron pickaxe/);
+  assert.match(p, /After that: Armour and shield, then Water bucket\./);
+  assert.match(p, /# Observation\nsnap\n\n# Places you know\n- base/);
+});

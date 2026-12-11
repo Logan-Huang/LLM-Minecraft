@@ -1,0 +1,609 @@
+// The reflex layer: fast, code-only reactions that keep the bot alive without asking the LLM.
+//
+// A 250 ms tick reads the senses and picks the most urgent reflex whose trigger fires. Urgent
+// reflexes interrupt the LLM's running action; the rest wait until no action is running (the LLM
+// is thinking, or the agent is paused for a usage limit). A reflex holds the ControlLock while it
+// runs, so the agent cannot start new code meanwhile, and a more urgent reflex preempts a less
+// urgent one. Each reflex leaves a one-line note for the LLM's next turn.
+//
+// Falls are handled separately on every physics tick (see fall.ts), deaths in deaths.ts.
+
+import type { Bot } from 'mineflayer';
+import type { IndexedData } from 'minecraft-data';
+import type { Entity } from 'prismarine-entity';
+import type { ControlLock } from '../agent/control.js';
+import { bestFood } from '../bot/gear.js';
+import { haltBot } from '../bot/halt.js';
+import type { DeathRecord } from '../goals/progress.js';
+import { log } from '../log/logger.js';
+import {
+  CLIMBERS,
+  digIn,
+  digOut,
+  eat,
+  escapeLava,
+  fight,
+  flee,
+  hitFromAbove,
+  holeSafeDistance,
+  inReachBelow,
+  leaveWater,
+  pillarPlan,
+  pillarUp,
+  putOutFire,
+  ReflexAborted,
+  shelterPlan,
+  type PillarPlan,
+  type ReflexCtx,
+  type Shelter,
+} from './behaviours.js';
+import { DeathTracker } from './deaths.js';
+import { FallGuard } from './fall.js';
+import { clearFireFlag, heavyNeutralNear, OUTRUN, senseAll, senseThreats, type Sense, type Threat } from './senses.js';
+
+/** What the reflexes need from the agent. The Agent class implements it. */
+export interface ReflexHost {
+  readonly control: ControlLock;
+  isActing(): boolean;
+  isPaused(): boolean;
+  interruptAction(reason: string): void;
+  note(text: string): void;
+  turnNumber(): number;
+  recordDeath(d: DeathRecord): void;
+  event?(type: string, data: Record<string, unknown>): void;
+}
+
+interface Reflex {
+  name: string;
+  /** Higher runs first and preempts lower. */
+  priority: number;
+  /** May stop the LLM's running action. Otherwise waits until no action runs. */
+  urgent: boolean;
+  maxMs: number;
+  /** A reason string when the reflex should run now. */
+  check(s: Sense): string | undefined;
+  run(c: ReflexCtx, s: Sense, reason: string): Promise<string | undefined>;
+}
+
+export interface ReflexOptions {
+  /** Turn off the behaviours (death bookkeeping stays on). */
+  enabled?: boolean;
+}
+
+const HEALTH_FLEE = 8;
+const TICK_MS = 250;
+
+export class Reflexes {
+  private timer?: NodeJS.Timeout;
+  private current?: { reflex: Reflex; abort: AbortController; started: number };
+  /** A chain of reflexes holds (or is waiting for) the control lock. */
+  private chain = false;
+  private lastFlee?: { at: number; safe: boolean };
+  private readonly cooldown = new Map<string, number>();
+  private readonly attackers = new Map<number, number>();
+  private readonly leaveAlone = new Map<number, number>();
+  /** When the reflexes last stopped the agent's code (newest last). */
+  private readonly interruptedAt: number[] = [];
+  private readonly list: Reflex[];
+  private readonly fleeMovements: unknown;
+  private readonly deaths: DeathTracker;
+  private readonly fall: FallGuard;
+  private shelter?: Shelter;
+  private corneredAt = 0;
+  private enabled: boolean;
+  /** Recent reflex runs, for tests and logs. */
+  readonly history: Array<{ name: string; reason: string; note?: string; error?: string; ms: number }> = [];
+
+  constructor(
+    private readonly bot: Bot,
+    private readonly mcData: IndexedData,
+    private readonly host: ReflexHost,
+    opts: ReflexOptions = {},
+  ) {
+    this.enabled = opts.enabled !== false;
+    const base = bot.pathfinder.movements as unknown as Record<string, unknown>;
+    const fm = Object.assign(Object.create(Object.getPrototypeOf(base) as object), base) as Record<string, unknown>;
+    fm.canDig = false;
+    fm.allow1by1towers = false;
+    fm.allowParkour = true;
+    this.fleeMovements = fm;
+
+    this.deaths = new DeathTracker(bot, {
+      turn: () => host.turnNumber(),
+      record: (d) => {
+        host.recordDeath(d);
+        host.event?.('death', { ...d });
+      },
+      note: (t) => host.note(t),
+      log: (t) => log.fail(t),
+    });
+    this.fall = new FallGuard(bot, {
+      interrupt: (r) => host.interruptAction(`Interrupted by reflex: ${r}`),
+      note: (t) => host.note(`Reflex: ${t}`),
+      log: (t) => log.reflex(t),
+    });
+    this.fall.setEnabled(this.enabled);
+
+    bot.on('entityHurt', (e: Entity, source?: Entity) => {
+      if (e === bot.entity && source && source !== bot.entity) this.attackers.set(source.id, Date.now());
+    });
+    bot.on('death', () => {
+      this.current?.abort.abort('the bot died');
+      this.shelter = undefined;
+    });
+    // The server doesn't always resend the "on fire" flag after a respawn: it would read as burning.
+    bot.on('spawn', () => clearFireFlag(bot));
+    this.list = this.buildList();
+  }
+
+  start(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      try {
+        this.tick();
+      } catch (err) {
+        log.warn(`Reflex tick failed: ${(err as Error).message}`);
+      }
+    }, TICK_MS);
+  }
+
+  stop(): void {
+    clearInterval(this.timer);
+    this.timer = undefined;
+    this.current?.abort.abort('reflexes stopped');
+  }
+
+  /** True while a reflex is running (or waiting for the action it interrupted to stop). */
+  get busy(): boolean {
+    return this.chain || this.current !== undefined;
+  }
+
+  get sheltered(): Shelter | undefined {
+    return this.shelter;
+  }
+
+  private sense(): Sense {
+    const s = senseAll(this.bot, this.mcData, this.attackers, { acting: this.host.isActing(), paused: this.host.isPaused() });
+    s.engaged = s.engaged.filter((t) => this.worthEngaging(t, s.now));
+    return s;
+  }
+
+  /**
+   * Mobs a fight couldn't reach, or that couldn't reach the bot, are ignored for a while, unless they
+   * start hitting us (or, for a creeper, get close enough to blow up).
+   */
+  private worthEngaging(t: Threat, now: number): boolean {
+    const until = this.leaveAlone.get(t.entity.id);
+    if (!until) return true;
+    if (t.kind === 'explosive' && t.dist < 5) return true;
+    if (until < now) {
+      this.leaveAlone.delete(t.entity.id);
+      return true;
+    }
+    return (this.attackers.get(t.entity.id) ?? 0) > now - 3000;
+  }
+
+  private threatsNow(): Threat[] {
+    const now = Date.now();
+    return senseThreats(this.bot, this.mcData, this.attackers, now).map((t) => (t.engage && !this.worthEngaging(t, now) ? { ...t, engage: false } : t));
+  }
+
+  /** The most urgent reflex whose trigger fires, ignoring whether code is running. */
+  private pick(s: Sense): { reflex: Reflex; reason: string } | undefined {
+    let best: { reflex: Reflex; reason: string } | undefined;
+    for (const r of this.list) {
+      if ((this.cooldown.get(r.name) ?? 0) > s.now) continue;
+      if (best && r.priority <= best.reflex.priority) continue;
+      const reason = r.check(s);
+      if (reason) best = { reflex: r, reason };
+    }
+    return best;
+  }
+
+  private tick(): void {
+    const bot = this.bot;
+    if (!bot.entity || bot.health <= 0) return;
+    this.deaths.sample();
+    if (!this.enabled) return;
+    // Out of the shelter (knocked off the pillar, the agent walked off, a death): forget it.
+    const sh = this.shelter;
+    if (sh && !this.chain) {
+      const p = bot.entity.position;
+      const out = sh.type === 'pillar' ? p.y < sh.cover.y + 0.5 || bot.blockAt(sh.cover)?.boundingBox !== 'block' : p.y >= sh.cover.y;
+      if (out || p.distanceTo(sh.cover) > 6) this.shelter = undefined;
+    }
+    const s = this.sense();
+    const best = this.pick(s);
+    if (this.current && Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) {
+      log.debug(`tick: running ${this.current.reflex.name}; best=${best?.reflex.name ?? '-'} engaged=${s.engaged.map((t) => `${t.name}@${t.dist.toFixed(1)}`).join(',')} health=${s.health}`);
+    }
+    if (!best) return;
+    if (this.chain) {
+      // The running chain picks the next reflex itself; just make room for a more urgent one.
+      if (this.current && best.reflex.priority > this.current.reflex.priority) this.current.abort.abort(`preempted by ${best.reflex.name}`);
+      return;
+    }
+    if (!best.reflex.urgent && (s.acting || !this.host.control.isFree())) return;
+    void this.runChain(best, s);
+  }
+
+  /**
+   * Take the control lock once and run reflexes back to back while any trigger fires, so the
+   * agent can't slip a new action in between (say) a fight and the flee that preempted it.
+   */
+  private async runChain(first: { reflex: Reflex; reason: string }, s0: Sense): Promise<void> {
+    this.chain = true;
+    let release: (() => void) | undefined;
+    try {
+      if (this.host.isActing()) {
+        this.host.interruptAction(`Interrupted by reflex: ${first.reason}`);
+        this.interruptedAt.push(Date.now());
+        if (this.interruptedAt.length > 10) this.interruptedAt.shift();
+      }
+      release = await this.host.control.acquire(`reflex:${first.reflex.name}`);
+      let job: { reflex: Reflex; reason: string } | undefined = first;
+      let s = s0;
+      let instant = 0;
+      for (let i = 0; job && i < 30; i++) {
+        if (!this.bot.entity || this.bot.health <= 0 || !this.timer) break;
+        const t0 = Date.now();
+        await this.runOne(job.reflex, job.reason, s);
+        // A reflex that keeps finishing at once has a trigger it can't act on: rest it a moment
+        // instead of spinning (and holding the lock).
+        instant = Date.now() - t0 < 100 ? instant + 1 : 0;
+        if (instant >= 2) {
+          log.warn(`Reflex ${job.reflex.name} keeps finishing at once (${job.reason}); resting it for 3 s`);
+          this.cooldown.set(job.reflex.name, Date.now() + 3000);
+          instant = 0;
+        }
+        s = this.sense();
+        job = this.pick(s);
+      }
+    } finally {
+      release?.();
+      this.chain = false;
+    }
+  }
+
+  private async runOne(r: Reflex, reason: string, s: Sense): Promise<void> {
+    const abort = new AbortController();
+    const started = Date.now();
+    this.current = { reflex: r, abort, started };
+    let note: string | undefined;
+    let error: string | undefined;
+    try {
+      log.reflex(`${r.name}: ${reason}`);
+      const timer = setTimeout(() => abort.abort(`${r.name} took longer than ${r.maxMs / 1000}s`), r.maxMs);
+      try {
+        const c: ReflexCtx = { bot: this.bot, mcData: this.mcData, signal: abort.signal, fleeMovements: this.fleeMovements };
+        note = await r.run(c, s, reason);
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      error = err instanceof ReflexAborted ? `stopped: ${err.message}` : (err as Error).message;
+      // Don't hammer a reflex that keeps failing.
+      if (!(err instanceof ReflexAborted)) this.cooldown.set(r.name, Date.now() + 10_000);
+    } finally {
+      haltBot(this.bot);
+      this.current = undefined;
+      const ms = Date.now() - started;
+      this.history.push({ name: r.name, reason, note, error, ms });
+      if (this.history.length > 50) this.history.shift();
+      if (note) {
+        log.reflex(note);
+        this.host.note(`Reflex: ${note}`);
+      } else if (error && !error.startsWith('stopped: the bot died')) {
+        log.reflex(`${r.name} failed: ${error}`);
+      }
+      this.host.event?.('reflex', { name: r.name, reason, note, error, ms });
+    }
+  }
+
+  /**
+   * In a covered hole, or on top of a pillar, with nothing hitting the bot up close: mobs can't
+   * reach it, so no fighting (beyond hitting down from the pillar) or fleeing.
+   */
+  private inShelter(): boolean {
+    const sh = this.shelter;
+    if (!sh) return false;
+    const p = this.bot.entity.position;
+    const over = Math.abs(p.x - (sh.cover.x + 0.5)) < 1 && Math.abs(p.z - (sh.cover.z + 0.5)) < 1;
+    const inside = sh.type === 'hole' ? p.y < sh.cover.y : p.y >= sh.cover.y + 0.9;
+    // Something got in (or climbed up) and is hitting: fight it after all.
+    return over && inside && !this.meleeHitWithin(3000);
+  }
+
+  /** Hit by something that isn't shooting from afar (a spider climbing the pillar, say). */
+  private meleeHitWithin(ms: number): boolean {
+    const now = Date.now();
+    for (const [id, at] of this.attackers) {
+      if (now - at > ms) continue;
+      const e = this.bot.entities[id];
+      if (!e || !['skeleton', 'stray', 'bogged', 'pillager', 'blaze', 'ghast', 'witch', 'drowned'].includes(e.name ?? '')) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Where to hide when cornered at low health: a covered hole if it can be dug before any melee
+   * mob gets there (otherwise they drop in after the bot), else a pillar out of their reach.
+   */
+  private hidePlan(): { type: 'hole' } | { type: 'pillar'; plan: PillarPlan } | undefined {
+    const bot = this.bot;
+    const feet = bot.entity.position.floored();
+    const threats = this.threatsNow();
+    // Creepers and the like: running is the only answer.
+    if (threats.some((t) => (t.kind === 'explosive' || t.kind === 'avoid') && t.dist < 10)) return undefined;
+    // Skeletons walk over once they lose sight of the bot, and drop into an open hole as zombies do.
+    const nearest = Math.min(Infinity, ...threats.map((t) => t.dist));
+    const hole = shelterPlan(bot, this.mcData, feet);
+    if (hole.ok && nearest >= holeSafeDistance(bot, hole.cells)) return { type: 'hole' };
+    // A pillar is for getting out of melee reach; against arrows alone it only makes a better target.
+    const melee = threats.filter((t) => t.kind === 'melee' && t.dist < 10);
+    if (!melee.length || melee.some((t) => CLIMBERS.has(t.name))) return undefined;
+    const pillar = pillarPlan(bot, this.mcData, feet);
+    return pillar.ok ? { type: 'pillar', plan: pillar.plan } : undefined;
+  }
+
+  /**
+   * Resolves once no reflex is running and nothing is threatening the bot (or it is in a shelter),
+   * or after maxMs. The agent calls this before each turn so it doesn't spend a model call on an
+   * observation that the next reflex would make moot.
+   */
+  async waitForCalm(maxMs: number): Promise<boolean> {
+    const start = Date.now();
+    let end = start + maxMs;
+    let quiet = 0;
+    while (Date.now() < end) {
+      if (!this.enabled || !this.timer) return true;
+      // Hiding at low health: wait for the reflexes to come back out (up to two minutes).
+      const hiding = this.shelter?.kind === 'emergency';
+      if (hiding) end = Math.max(end, this.shelter!.since + 120_000);
+      const s = this.sense();
+      // Low on health, or after the last few actions were all cut short, a mob still prowling in
+      // sight comes straight back once code starts, and the reflex that follows wastes the model
+      // call: wait until none is near, for up to two minutes (one when healthy).
+      const weak = s.health <= 6 && !this.inShelter();
+      const harried = this.interruptedAt.filter((t) => s.now - t < 90_000).length >= 3 && !this.inShelter();
+      if (weak || harried) end = Math.max(end, start + (weak ? 120_000 : 60_000));
+      const prowling = (weak || harried) && this.threatsNow().some((t) => t.dist < 16 && (t.visible || t.dist < 8) && this.worthEngaging(t, s.now));
+      const calm = !this.chain && !hiding && (this.inShelter() || (s.engaged.length === 0 && !prowling));
+      quiet = calm ? quiet + 1 : 0;
+      if (quiet >= (weak || harried ? 12 : 4)) return true;
+      await new Promise((r) => setTimeout(r, TICK_MS));
+    }
+    return false;
+  }
+
+  /** Fight or flee? undefined when nothing needs doing. */
+  private combatChoice(s: Sense): { action: 'fight' | 'flee'; why: string; target: Threat } | undefined {
+    const engaged = s.engaged;
+    if (!engaged.length) return undefined;
+    const nearest = engaged[0]!;
+    const scary = engaged.find((t) => t.kind === 'explosive' || t.kind === 'avoid');
+    const armed = this.bot.inventory.items().some((i) => /_(sword|axe)$/.test(i.name));
+    // Bare fists do 1 damage: one zombie is an even fight, two are not.
+    const maxFoes = armed ? 3 : 1;
+    const cornered = s.now - this.corneredAt < 10_000 && nearest.dist <= 3;
+    if (scary && !(cornered && scary.kind !== 'explosive')) return { action: 'flee', why: `${scary.name} nearby`, target: scary };
+    // A big neutral mob that turned on the bot: fists (or anything against an iron golem) lose.
+    const brute = engaged.find((t) => OUTRUN.has(t.name) && (!armed || t.name === 'iron_golem'));
+    if (brute && !cornered) return { action: 'flee', why: `${brute.name} attacking`, target: brute };
+    if (cornered) return { action: 'fight', why: `cornered by ${nearest.name}`, target: nearest };
+    if (s.health <= HEALTH_FLEE) return { action: 'flee', why: `low health (${Math.round(s.health)}/20)`, target: nearest };
+    // Archers back off and strafe; chasing one with bare fists just trades health for nothing.
+    if (!armed && engaged.every((t) => t.kind === 'ranged')) return { action: 'flee', why: `${nearest.name} shooting and no weapon`, target: nearest };
+    if (engaged.length > maxFoes) return { action: 'flee', why: `${engaged.length} hostile mobs`, target: nearest };
+    return { action: 'fight', why: `${nearest.name} ${nearest.attackedUs ? 'attacking' : `${Math.round(nearest.dist)} blocks away`}`, target: nearest };
+  }
+
+  private buildList(): Reflex[] {
+    const bot = this.bot;
+    const mcData = this.mcData;
+    const hasFood = (allowBad: boolean) => Boolean(bestFood(bot, mcData) ?? (allowBad ? bestFood(bot, mcData, true) : undefined));
+    return [
+      {
+        name: 'escape-lava',
+        priority: 100,
+        urgent: true,
+        maxMs: 15_000,
+        check: (s) => (s.inLava ? 'standing in lava' : undefined),
+        run: (c) => escapeLava(c),
+      },
+      {
+        name: 'surface',
+        priority: 90,
+        urgent: true,
+        maxMs: 30_000,
+        check: (s) => (s.headInWater && s.oxygen <= 6 ? `running out of air (${s.oxygen}/20)` : undefined),
+        run: (c) => leaveWater(c, 'Was running out of air'),
+      },
+      {
+        name: 'hide',
+        priority: 75,
+        urgent: true,
+        maxMs: 30_000,
+        check: (s) => {
+          if (this.shelter || s.health > 6 || !s.engaged.length || !s.onGround || s.inWater || s.inLava) return undefined;
+          // Running didn't work (or there's no time left to run): dig in where we stand.
+          const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
+          if (!ranAndFailed && s.health > 4) return undefined;
+          const plan = this.hidePlan();
+          if (!plan) return undefined;
+          return `cornered at low health (${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : 'building up out of reach'}`;
+        },
+        run: async (c) => {
+          const plan = this.hidePlan();
+          if (!plan) return undefined;
+          const r = plan.type === 'hole' ? await digIn(c, 'emergency') : await pillarUp(c, plan.plan, 'emergency');
+          this.shelter = r.shelter;
+          if (!r.shelter) this.cooldown.set('hide', Date.now() + 30_000);
+          return r.note;
+        },
+      },
+      {
+        // Below eating, which the bot needs to heal up there.
+        name: 'hit-from-pillar',
+        priority: 45,
+        urgent: true,
+        maxMs: 15_000,
+        check: () => {
+          if (this.shelter?.type !== 'pillar' || !this.inShelter()) return undefined;
+          const t = inReachBelow(bot, this.threatsNow(), 2.9)[0];
+          return t ? `${t.name} below the pillar` : undefined;
+        },
+        run: async (c) => (await hitFromAbove(c, (reach) => (this.inShelter() ? inReachBelow(bot, this.threatsNow(), reach) : []))).note,
+      },
+      {
+        name: 'flee',
+        priority: 70,
+        urgent: true,
+        maxMs: 15_000,
+        check: (s) => {
+          if (this.inShelter()) return undefined;
+          if (s.pvpBusy && s.acting && s.health > 6) return undefined;
+          const ch = this.combatChoice(s);
+          return ch?.action === 'flee' ? ch.why : undefined;
+        },
+        run: async (c, _s, reason) => {
+          const r = await flee(c, () => this.threatsNow().filter((t) => t.engage || t.dist < 12 || (t.kind === 'ranged' && t.attackedUs)), reason);
+          if (r.cornered) this.corneredAt = Date.now();
+          this.lastFlee = { at: Date.now(), safe: r.safe };
+          // Penned in where they can't reach either: let the agent get on with it instead of fleeing
+          // on the spot again and again (they count again the moment they come close or hit).
+          if (r.stuck) for (const e of r.targets) this.leaveAlone.set(e.id, Date.now() + 30_000);
+          return r.note;
+        },
+      },
+      {
+        name: 'fight',
+        priority: 60,
+        urgent: true,
+        maxMs: 25_000,
+        check: (s) => {
+          if (this.inShelter()) return undefined; // mobs on the roof can't get in; don't dig out to them
+          if (s.pvpBusy && s.acting) return undefined; // the LLM's code is already fighting
+          const ch = this.combatChoice(s);
+          return ch?.action === 'fight' ? ch.why : undefined;
+        },
+        run: async (c, s) => {
+          const ch = this.combatChoice(s) ?? this.combatChoice(this.sense());
+          if (!ch) return undefined;
+          const r = await fight(c, ch.target, () => this.threatsNow());
+          if (!r.killed && r.lost === 0) {
+            // Couldn't get at it (across water, up a cliff) and it isn't hurting us: stop chasing it.
+            for (const e of r.targets) this.leaveAlone.set(e.id, Date.now() + 20_000);
+            return undefined;
+          }
+          return r.note;
+        },
+      },
+      {
+        name: 'put-out-fire',
+        priority: 55,
+        urgent: true,
+        maxMs: 12_000,
+        check: (s) => (s.onFire && !s.inWater && !s.inLava && !s.engaged.length ? 'on fire' : undefined),
+        run: async (c) => {
+          if (await putOutFire(c)) return 'Put out the fire.';
+          // No bucket and no water in reach: it burns out by itself; don't hold the bot meanwhile.
+          this.cooldown.set('put-out-fire', Date.now() + 5000);
+          return undefined;
+        },
+      },
+      {
+        name: 'eat',
+        priority: 50,
+        urgent: true,
+        maxMs: 8000,
+        check: (s) => {
+          if (s.engaged.length || s.food >= 20) return undefined;
+          if (s.food <= 6 && hasFood(true)) return `starving (food ${s.food}/20)`;
+          if (s.health <= 10 && s.food < 18 && hasFood(false)) return `low health (${Math.round(s.health)}/20) and food ${s.food}/20`;
+          return undefined;
+        },
+        run: (c, s) => eat(c, s.food <= 6),
+      },
+      {
+        name: 'snack',
+        priority: 30,
+        urgent: false,
+        maxMs: 8000,
+        check: (s) => {
+          if (s.engaged.length || s.food >= 20 || !hasFood(false)) return undefined;
+          if (s.food <= 14) return `hungry (food ${s.food}/20)`;
+          if (s.health < 18 && s.food < 18) return `healing up (health ${Math.round(s.health)}/20)`;
+          return undefined;
+        },
+        run: (c) => eat(c, false),
+      },
+      {
+        name: 'leave-water',
+        priority: 40,
+        urgent: false,
+        maxMs: 30_000,
+        check: (s) => (s.headInWater && !s.acting ? 'idle under water' : undefined),
+        run: (c) => leaveWater(c, 'Was under water while idle'),
+      },
+      {
+        name: 'dig-in',
+        priority: 20,
+        urgent: false,
+        maxMs: 90_000,
+        check: (s) => {
+          if (!s.paused || this.shelter || s.engaged.length || !s.onGround || s.inWater) return undefined;
+          // Not while a zombie could follow the bot into the open hole; fight/flee deal with it first.
+          const plan = shelterPlan(bot, mcData, bot.entity.position.floored());
+          const need = plan.ok ? holeSafeDistance(bot, plan.cells) : 12;
+          if (this.threatsNow().some((t) => t.dist < need)) return undefined;
+          return 'usage-limit pause: hiding until it ends';
+        },
+        run: async (c) => {
+          const r = await digIn(c, 'pause');
+          this.shelter = r.shelter;
+          // One try per pause unless it worked; the cooldown stops retries.
+          if (!r.shelter) this.cooldown.set('dig-in', Date.now() + 10 * 60_000);
+          return r.note;
+        },
+      },
+      {
+        name: 'dig-out',
+        priority: 25,
+        urgent: false,
+        maxMs: 45_000,
+        check: (s) => {
+          const sh = this.shelter;
+          if (!sh || s.paused) return undefined;
+          if (sh.kind === 'pause') return 'pause is over';
+          // Getting down or out takes a few seconds; zombies circling at 6 blocks are back by then.
+          // After 90 s come out anyway, but not at night still badly hurt (no food to heal with).
+          const waited = s.now - sh.since > 90_000;
+          const recovered = s.health >= 14 || (waited && (s.health >= 8 || this.bot.time.isDay));
+          // A polar bear or wolf next to the shelter only attacks if provoked, but a bot coming down
+          // at 3 health can't take the one hit if it is.
+          const clear =
+            this.threatsNow().every((t) => t.dist > 8 || t.kind === 'ranged' || t.kind === 'avoid') &&
+            (s.health >= 14 || !heavyNeutralNear(this.bot, 8));
+          if (recovered && clear) return `safe to come out (${Math.round(s.health)}/20)`;
+          // Mobs that won't leave: at full health, come out and let fight/flee deal with them.
+          if (s.health >= 18 && s.now - sh.since > 30_000) return `healed up (${Math.round(s.health)}/20); mobs still around`;
+          return undefined;
+        },
+        run: async (c) => {
+          const sh = this.shelter!;
+          // Moved away since (a fight, a death): nothing to undo.
+          if (c.bot.entity.position.distanceTo(sh.cover) > 6) {
+            this.shelter = undefined;
+            return undefined;
+          }
+          try {
+            return await digOut(c, sh);
+          } finally {
+            this.shelter = undefined;
+          }
+        },
+      },
+    ];
+  }
+}

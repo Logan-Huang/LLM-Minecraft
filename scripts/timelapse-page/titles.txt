@@ -1,0 +1,22 @@
+wood	Get wood
+crafting_table	Crafting table
+wooden_pickaxe	Wooden pickaxe
+stone_pickaxe	Stone pickaxe
+stone_sword	A weapon
+furnace	Furnace
+food	Food supply
+torches	Torches
+iron_pickaxe	Iron pickaxe
+iron_armor	Armour and shield
+water_bucket	Water bucket
+diamond_pickaxe	Diamond pickaxe
+obsidian	Obsidian
+nether_portal	Nether portal
+enter_nether	Enter the Nether
+blaze_rods	Blaze rods
+ender_pearls	Ender pearls
+eyes_of_ender	Eyes of ender
+stronghold	Find the stronghold
+end_portal	Open the End portal
+enter_end	Enter the End
+ender_dragon	Defeat the Ender Dragon

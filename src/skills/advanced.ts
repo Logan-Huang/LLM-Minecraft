@@ -1,0 +1,291 @@
+// Built-in skills for the later milestones, where the raw Mineflayer calls are easy to get wrong:
+// using an item on a block (lighting a portal, filling an End portal frame), filling a bucket,
+// throwing an eye of ender and reading where it flew, and sleeping in a bed.
+
+import type { Bot } from 'mineflayer';
+import type { Block } from 'prismarine-block';
+import type { Entity } from 'prismarine-entity';
+import { Vec3 } from 'vec3';
+import pathfinderPkg from 'mineflayer-pathfinder';
+import { placeAt } from './base.js';
+import { abortable, abortableWithin, checkAbort, findPlacementSpots, goNear, gotoGoal, resolveItemName, sleepCtx, timeLeft, toVec3 } from './helpers.js';
+import { SkillError, type SkillContext, type SkillDef } from './types.js';
+
+const { goals } = pathfinderPkg;
+
+function fmt(p: { x: number; y: number; z: number }): string {
+  return `(${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})`;
+}
+
+async function equipNamed(ctx: SkillContext, name: string): Promise<void> {
+  const { bot } = ctx;
+  if (bot.heldItem?.name === name) return;
+  const item = bot.inventory.items().find((i) => i.name === name);
+  if (!item) throw new SkillError(`No ${name} in inventory`);
+  await abortable(ctx, bot.equip(item, 'hand'));
+}
+
+const isLiquid = (b: Block | null) => Boolean(b && (b.name === 'water' || b.name === 'lava' || b.name === 'bubble_column'));
+
+/** useItemOn(item, pos): hold the item and use it on the block at pos (right-click its top face). */
+async function useItemOn(ctx: SkillContext, itemName: string, a: unknown, b?: unknown, c?: unknown): Promise<string> {
+  const { bot } = ctx;
+  const name = resolveItemName(ctx, itemName);
+  const pos = toVec3(a, b, c).floored();
+  const block = bot.blockAt(pos);
+  if (!block) throw new SkillError(`The block at ${fmt(pos)} is not loaded; go closer first`);
+  if (block.name === 'air' || block.name === 'cave_air') throw new SkillError(`There is only air at ${fmt(pos)}; give the position of the block to use the item on`);
+  await goNear(ctx, pos, 3);
+  await equipNamed(ctx, name);
+  const before = bot.inventory.items().reduce((n, i) => (i.name === name ? n + i.count : n), 0);
+  if (isLiquid(block)) {
+    await abortable(ctx, bot.lookAt(pos.offset(0.5, 0.5, 0.5), true));
+    bot.activateItem();
+    await sleepCtx(ctx, 300);
+    bot.deactivateItem();
+  } else {
+    await abortableWithin(ctx, bot.activateBlock(block), 5000, `using ${name} on ${block.name}`);
+  }
+  await sleepCtx(ctx, 400);
+  const after = bot.inventory.items().reduce((n, i) => (i.name === name ? n + i.count : n), 0);
+  const now = bot.blockAt(pos)?.name;
+  const above = bot.blockAt(pos.offset(0, 1, 0))?.name;
+  const props = bot.blockAt(pos)?.getProperties?.() ?? {};
+  const extra = name === 'ender_eye' && block.name === 'end_portal_frame' ? `, frame has an eye: ${String((props as Record<string, unknown>).eye)}` : '';
+  return `used ${name} on ${block.name} at ${fmt(pos)}: block is now ${now}, above it ${above}${extra}; ${name} ${before} → ${after}`;
+}
+
+/** fillBucket(liquid = 'water'): fill an empty bucket from the nearest source block. */
+async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<string> {
+  const { bot, mcData } = ctx;
+  const kind = String(liquid).toLowerCase().includes('lava') ? 'lava' : 'water';
+  const full = `${kind}_bucket`;
+  if (!bot.inventory.items().some((i) => i.name === 'bucket')) throw new SkillError('No empty bucket (3 iron ingots in a V shape make one)');
+  const id = mcData.blocksByName[kind]!.id;
+  const here = bot.entity.position;
+  const sources = bot
+    .findBlocks({ matching: (blk: Block) => blk.type === id && Number(blk.getProperties().level ?? blk.metadata) === 0, maxDistance: 48, count: 40 })
+    .map((p) => ({ p, open: isOpenAbove(bot, p), d: p.distanceTo(here) }))
+    .sort((x, y) => Number(y.open) - Number(x.open) || x.d - y.d)
+    .slice(0, 4);
+  if (!sources.length) throw new SkillError(`No ${kind} source block within 48 blocks`);
+  const errors: string[] = [];
+  for (const { p } of sources) {
+    if (timeLeft(ctx) < 6000) break;
+    try {
+      await goNear(ctx, p, 2);
+      await equipNamed(ctx, 'bucket');
+      await abortable(ctx, bot.lookAt(p.offset(0.5, 0.7, 0.5), true));
+      bot.activateItem();
+      for (let i = 0; i < 10 && !bot.inventory.items().some((it) => it.name === full); i++) await sleepCtx(ctx, 100);
+      bot.deactivateItem();
+      if (bot.inventory.items().some((it) => it.name === full)) return `filled a bucket with ${kind} at ${fmt(p)}`;
+      errors.push(`${fmt(p)}: nothing happened`);
+    } catch (err) {
+      checkAbort(ctx);
+      errors.push(`${fmt(p)}: ${(err as Error).message}`);
+    }
+  }
+  throw new SkillError(`Could not fill the bucket (${errors.join('; ')})`);
+}
+
+function isOpenAbove(bot: Bot, p: Vec3): boolean {
+  const above = bot.blockAt(p.offset(0, 1, 0));
+  return Boolean(above && (above.name === 'air' || above.name === 'cave_air'));
+}
+
+// --- eyes of ender ------------------------------------------------------------------------------
+
+export interface EyeThrow {
+  from: { x: number; z: number };
+  dx: number;
+  dz: number;
+}
+
+const throwsByBot = new WeakMap<Bot, EyeThrow[]>();
+
+/** Where two throws' lines cross, if they are far enough apart and not nearly parallel. */
+export function triangulate(a: EyeThrow, b: EyeThrow): { x: number; z: number } | undefined {
+  const apart = Math.hypot(a.from.x - b.from.x, a.from.z - b.from.z);
+  const cross = a.dx * b.dz - a.dz * b.dx; // sin of the angle between them
+  if (apart < 20 || Math.abs(cross) < Math.sin((5 * Math.PI) / 180)) return undefined;
+  // a.from + t*a.d = b.from + s*b.d
+  const t = ((b.from.x - a.from.x) * b.dz - (b.from.z - a.from.z) * b.dx) / cross;
+  if (t < 0) return undefined; // behind the first throw
+  return { x: Math.round(a.from.x + t * a.dx), z: Math.round(a.from.z + t * a.dz) };
+}
+
+export function compass(dx: number, dz: number): string {
+  const names = ['south', 'south-west', 'west', 'north-west', 'north', 'north-east', 'east', 'south-east'];
+  // Minecraft: +z is south, +x is east. atan2(-dx, dz) is 0 for south, growing clockwise seen from above.
+  const angle = Math.atan2(-dx, dz);
+  const i = Math.round(angle / (Math.PI / 4));
+  return names[((i % 8) + 8) % 8]!;
+}
+
+/**
+ * throwEnderEye(): throw an eye of ender and watch it fly. Returns which way it went, whether it went
+ * down (the stronghold is right here), whether it was picked up again, and where the last two throws
+ * cross.
+ */
+async function throwEnderEye(ctx: SkillContext): Promise<Record<string, unknown>> {
+  const { bot } = ctx;
+  if (!bot.inventory.items().some((i) => i.name === 'ender_eye')) throw new SkillError('No eye of ender in inventory');
+  await equipNamed(ctx, 'ender_eye');
+  // Look up into the air: used on an End portal frame the eye would go into the frame instead.
+  await abortable(ctx, bot.look(bot.entity.yaw, 0.9, true));
+  const start = bot.entity.position.clone();
+  let eye: Entity | undefined;
+  const onSpawn = (e: Entity) => {
+    if (!eye && e.name === 'eye_of_ender' && e.position.distanceTo(start) < 4) eye = e;
+  };
+  bot.on('entitySpawn', onSpawn);
+  const samples: Vec3[] = [];
+  try {
+    bot.activateItem();
+    for (let i = 0; i < 20 && !eye; i++) await sleepCtx(ctx, 100);
+    if (!eye) throw new SkillError('The eye was not thrown (nothing flew off). Try again from an open spot.');
+    // It flies for about 4 seconds, then drops or breaks.
+    for (let i = 0; i < 45 && bot.entities[eye.id]; i++) {
+      samples.push(eye.position.clone());
+      await sleepCtx(ctx, 100);
+    }
+  } finally {
+    bot.removeListener('entitySpawn', onSpawn);
+  }
+  if (samples.length < 3) throw new SkillError('Lost sight of the eye straight away; try again');
+  const first = samples[0]!;
+  const last = samples.at(-1)!;
+  const dx = last.x - first.x;
+  const dz = last.z - first.z;
+  const flat = Math.hypot(dx, dz);
+  const peak = Math.max(...samples.map((p) => p.y));
+  const wentDown = flat < 3 || last.y < peak - 1.5;
+  const result: Record<string, unknown> = { from: fmt(start), flewBlocks: Math.round(flat * 10) / 10 };
+  if (flat >= 0.5) {
+    const t: EyeThrow = { from: { x: start.x, z: start.z }, dx: dx / flat, dz: dz / flat };
+    result.direction = compass(t.dx, t.dz);
+    result.vector = { dx: Math.round(t.dx * 100) / 100, dz: Math.round(t.dz * 100) / 100 };
+    const list = throwsByBot.get(bot) ?? [];
+    const prev = list.at(-1);
+    list.push(t);
+    throwsByBot.set(bot, list.slice(-10));
+    if (prev) {
+      const where = triangulate(prev, t);
+      result.estimate = where ? { x: where.x, z: where.z, note: 'where this throw and the previous one cross (rough)' } : 'previous throw too close or too parallel to cross';
+    }
+  }
+  result.wentDown = wentDown;
+  if (wentDown) result.note = 'The eye went down here: the stronghold is close, probably below. Dig down nearby.';
+
+  // Pick the eye up again if it dropped.
+  await sleepCtx(ctx, 400);
+  const drop = Object.values(bot.entities).find(
+    (e) => e.name === 'item' && e.position.distanceTo(last) < 5 && (e as Entity & { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name === 'ender_eye',
+  );
+  result.eyeDropped = Boolean(drop);
+  if (drop && timeLeft(ctx) > 8000) {
+    try {
+      await gotoGoal(ctx, new goals.GoalNear(drop.position.x, drop.position.y, drop.position.z, 0), Math.min(15_000, timeLeft(ctx) - 3000));
+      await sleepCtx(ctx, 500);
+      result.pickedUp = !bot.entities[drop.id];
+    } catch (err) {
+      checkAbort(ctx);
+      result.pickedUp = `no: ${(err as Error).message}`;
+    }
+  } else if (!drop) {
+    result.note = `${result.note ? `${result.note} ` : ''}The eye broke.`;
+  }
+  return result;
+}
+
+// --- beds ---------------------------------------------------------------------------------------
+
+/** sleepInBed(): sleep in the nearest bed (placing one from inventory if there is none) to skip the night. */
+async function sleepInBed(ctx: SkillContext): Promise<string> {
+  const { bot, mcData } = ctx;
+  if (bot.isSleeping) return 'already asleep';
+  const bedIds = Object.values(mcData.blocksByName)
+    .filter((b) => b.name.endsWith('_bed'))
+    .map((b) => b.id);
+  let bed = bot.findBlock({ matching: bedIds, maxDistance: 32 });
+  if (!bed) {
+    const item = bot.inventory.items().find((i) => i.name.endsWith('_bed'));
+    if (!item) throw new SkillError('No bed within 32 blocks and none in inventory (3 wool + 3 planks make one)');
+    const errors: string[] = [];
+    for (const spot of findPlacementSpots(ctx).slice(0, 6)) {
+      try {
+        await placeAt(ctx, item.name, spot);
+        bed = bot.findBlock({ matching: bedIds, maxDistance: 6 });
+        if (bed) break;
+      } catch (err) {
+        checkAbort(ctx);
+        errors.push((err as Error).message);
+      }
+    }
+    if (!bed) throw new SkillError(`Could not place the bed (${errors.slice(0, 3).join('; ') || 'no free spot'})`);
+  }
+  await goNear(ctx, bed.position, 2);
+  // A bed just placed reaches the bot one half at a time; mineflayer refuses "half a bed".
+  const isBed = (p: Vec3) => Boolean(bot.blockAt(p)?.name.endsWith('_bed'));
+  const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  for (let i = 0; i < 15 && !sides.some((d) => isBed(bed!.position.plus(d))); i++) await sleepCtx(ctx, 100);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await abortableWithin(ctx, bot.sleep(bot.blockAt(bed.position) ?? bed), 5000, 'getting into bed');
+      break;
+    } catch (err) {
+      checkAbort(ctx);
+      if (attempt < 2 && /half bed/.test((err as Error).message)) {
+        await sleepCtx(ctx, 500);
+        continue;
+      }
+      throw new SkillError(`Could not sleep: ${(err as Error).message}`);
+    }
+  }
+  // With every player in bed the night is skipped in about 5 seconds.
+  const woke = new Promise<void>((r) => bot.once('wake', () => r()));
+  await abortableWithin(ctx, woke, Math.max(1000, Math.min(15_000, timeLeft(ctx) - 2000)), 'waiting for morning').catch((err) => {
+    checkAbort(ctx);
+    if (!bot.isSleeping) return;
+    throw err;
+  });
+  return `slept in the bed at ${fmt(bed.position)}; it is ${bot.time.isDay ? 'day' : 'still night'} now, and the bed is your respawn point`;
+}
+
+export const ADVANCED_SKILLS: SkillDef[] = [
+  {
+    name: 'useItemOn',
+    signature: 'useItemOn(item, pos)',
+    description:
+      'Hold an item and use it on the block at {x,y,z} (its top face): flint_and_steel on a portal frame\'s bottom obsidian, ender_eye on an end_portal_frame, a bucket on water or lava, bone_meal...',
+    keywords: ['use', 'light', 'portal', 'flint', 'steel', 'ender', 'eye', 'frame', 'activate', 'bucket'],
+    source: 'base',
+    run: useItemOn,
+  },
+  {
+    name: 'fillBucket',
+    signature: "fillBucket(liquid = 'water')",
+    description: 'Fill an empty bucket from the nearest water (or lava) source block within 48 blocks.',
+    keywords: ['bucket', 'water', 'lava', 'fill'],
+    source: 'base',
+    run: fillBucket,
+  },
+  {
+    name: 'throwEnderEye',
+    signature: 'throwEnderEye()',
+    description:
+      'Throw an eye of ender towards the stronghold: {direction, vector, wentDown, estimate (where two throws cross), pickedUp}. It drops back 4 times in 5, or breaks.',
+    keywords: ['eye', 'ender', 'stronghold', 'throw', 'find', 'end', 'portal'],
+    source: 'base',
+    run: throwEnderEye,
+  },
+  {
+    name: 'sleepInBed',
+    signature: 'sleepInBed()',
+    description: 'Sleep in the nearest bed (or place one from inventory) to skip the night; only at night with no monsters close. Sets your respawn point.',
+    keywords: ['sleep', 'bed', 'night', 'spawn', 'respawn'],
+    source: 'base',
+    run: sleepInBed,
+  },
+];

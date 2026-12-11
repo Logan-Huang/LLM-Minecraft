@@ -1,0 +1,799 @@
+// The reflexes themselves. Each one is a short async routine that owns the bot until it returns
+// (or its signal aborts because a more urgent reflex took over). They return a one-line note that
+// the LLM sees on its next turn.
+
+import type { Bot } from 'mineflayer';
+import type { IndexedData } from 'minecraft-data';
+import type { Block } from 'prismarine-block';
+import type { Entity } from 'prismarine-entity';
+import { Vec3 } from 'vec3';
+import pathfinderPkg from 'mineflayer-pathfinder';
+import { bestFood, bestWeapon } from '../bot/gear.js';
+import { log } from '../log/logger.js';
+import { placeAt } from '../skills/base.js';
+import { gotoGoal } from '../skills/helpers.js';
+import type { SkillContext } from '../skills/types.js';
+import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, type Threat } from './senses.js';
+
+const { goals } = pathfinderPkg;
+
+export interface ReflexCtx {
+  bot: Bot;
+  mcData: IndexedData;
+  signal: AbortSignal;
+  /** Pathfinder movements that never dig (for fleeing). */
+  fleeMovements: unknown;
+}
+
+export class ReflexAborted extends Error {}
+
+export function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new ReflexAborted(String(signal.reason)));
+    const t = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(new ReflexAborted(String(signal.reason)));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** Await p, but give up when the signal aborts. */
+export function guard<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  p.catch(() => {});
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(new ReflexAborted(String(signal.reason)));
+    const onAbort = () => reject(new ReflexAborted(String(signal.reason)));
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** A SkillContext so reflexes can reuse skill helpers (gotoGoal's drowning and stuck guards, placeAt). */
+function skillCtx(c: ReflexCtx, ms: number): SkillContext {
+  return { bot: c.bot, mcData: c.mcData, signal: c.signal, deadline: Date.now() + ms, log: () => {} };
+}
+
+const at = (p: Vec3) => `(${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})`;
+const hp = (bot: Bot) => `health ${Math.round(bot.health)}/20`;
+
+/** Walk/swim/jump straight at a point with raw controls (pathfinder is useless inside lava). */
+async function scramble(c: ReflexCtx, target: Vec3, until: () => boolean, ms: number): Promise<boolean> {
+  const { bot } = c;
+  const end = Date.now() + ms;
+  try {
+    while (Date.now() < end) {
+      if (until()) return true;
+      await bot.lookAt(target.offset(0.5, 1.2, 0.5), true);
+      bot.setControlState('forward', true);
+      bot.setControlState('jump', true);
+      // Sprinting in water switches to the swimming pose, which can't climb out onto a bank.
+      const wet = Boolean((bot.entity as unknown as { isInWater?: boolean }).isInWater);
+      bot.setControlState('sprint', bot.food > 6 && !wet);
+      await sleep(100, c.signal);
+    }
+    return until();
+  } finally {
+    bot.clearControlStates();
+  }
+}
+
+// ---------------------------------------------------------------- lava and fire
+
+export async function escapeLava(c: ReflexCtx): Promise<string> {
+  const { bot } = c;
+  const start = bot.entity.position.clone();
+  const inLava = () => {
+    const p = bot.entity.position;
+    const e = bot.entity as unknown as { isInLava?: boolean };
+    return Boolean(e.isInLava) || isLava(bot.blockAt(p.floored())) || isLava(bot.blockAt(p.offset(0, 1, 0).floored()));
+  };
+  let escaped = !inLava();
+  if (!escaped) {
+    let spots = findSafeSpots(bot, 5, {}, 4);
+    if (!spots.length) spots = findSafeSpots(bot, 5, { avoidLava: false }, 4);
+    const out = () => !inLava() && bot.entity.onGround;
+    const end = Date.now() + 9000;
+    // Head for the nearest way out; if a 2 s push gets no closer (a lip too high, a snag on a
+    // corner), try the next one rather than burn there.
+    // At the edge already, it may just need another hop: give it a second push there first.
+    for (let i = 0, stalls = 0; i < spots.length && !escaped && Date.now() < end; ) {
+      const spot = spots[i]!;
+      const flat = (p: Vec3) => Math.hypot(p.x - spot.x - 0.5, p.z - spot.z - 0.5);
+      const before = flat(bot.entity.position);
+      escaped = await scramble(c, spot, out, Math.min(2000, end - Date.now()));
+      const after = flat(bot.entity.position);
+      log.debug(`escape-lava: toward ${spot} ${before.toFixed(1)} -> ${after.toFixed(1)}, at ${bot.entity.position.toString()}`);
+      stalls = before - after < 0.3 ? stalls + 1 : 0;
+      if (!escaped && stalls >= (after < 1.3 ? 2 : 1)) {
+        i++;
+        stalls = 0;
+      }
+    }
+    if (!spots.length) {
+      // No dry block in sight: swim up and forward and hope.
+      escaped = await scramble(c, bot.entity.position.offset(Math.sin(-bot.entity.yaw) * 3, 2, Math.cos(-bot.entity.yaw) * 3).floored(), () => !inLava(), 5000);
+    }
+  }
+  let extra = '';
+  if (escaped && (await putOutFire(c))) extra = ' and put the fire out';
+  return escaped
+    ? `Escaped lava near ${at(start)}${extra} (${hp(bot)}).`
+    : `Tried to get out of lava near ${at(start)} but could not (${hp(bot)}).`;
+}
+
+/** If burning: pour a water bucket at our feet, or run into water nearby. Returns true if it helped. */
+export async function putOutFire(c: ReflexCtx): Promise<boolean> {
+  const { bot } = c;
+  const burning = () => {
+    const meta = (bot.entity as unknown as { metadata?: Record<number, unknown> }).metadata;
+    return typeof meta?.[0] === 'number' && ((meta[0] as number) & 1) === 1;
+  };
+  await sleep(150, c.signal);
+  if (!burning()) return false;
+  const bucket = bot.inventory.items().find((i) => i.name === 'water_bucket');
+  if (bucket && bot.entity.onGround) {
+    await guard(bot.equip(bucket, 'hand'), c.signal);
+    await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
+    bot.activateItem();
+    // Take the water back so it isn't lost (the held item turns into an empty bucket first).
+    for (let i = 0; i < 10 && bot.heldItem?.name !== 'bucket'; i++) await sleep(100, c.signal);
+    await sleep(400, c.signal);
+    for (let i = 0; i < 3 && bot.heldItem?.name === 'bucket'; i++) {
+      await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
+      bot.activateItem();
+      await sleep(300, c.signal);
+    }
+    return !burning();
+  }
+  const waterId = c.mcData.blocksByName.water?.id;
+  const water = waterId === undefined ? null : bot.findBlock({ matching: waterId, maxDistance: 10 });
+  if (water) {
+    const ctx = skillCtx(c, 8000);
+    try {
+      await gotoGoal(ctx, new goals.GoalBlock(water.position.x, water.position.y, water.position.z), 8000);
+    } catch {
+      /* best effort */
+    }
+    return !burning();
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- water
+
+/** Swim up for air, then out of the water to the nearest dry ground. */
+export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
+  const { bot } = c;
+  const start = bot.entity.position.clone();
+  // 1. Air first.
+  bot.setControlState('jump', true);
+  let surfaced = false;
+  try {
+    const end = Date.now() + 4000;
+    while (Date.now() < end && headInWater(bot)) await sleep(100, c.signal);
+    surfaced = !headInWater(bot);
+    if (!surfaced) {
+      // Something above us (ice, a cave ceiling): head for the nearest pocket of air.
+      const pocket = findAirPocket(bot, 8);
+      if (pocket) surfaced = await scramble(c, pocket, () => !headInWater(bot), 6000);
+    }
+  } finally {
+    bot.setControlState('jump', false);
+  }
+  // 2. Then to land. The pathfinder swims fine but won't climb out onto a bank: get close with it,
+  //    then push into the bank while jumping. That depends on bobbing high enough, so try a few spots.
+  const wet = () => Boolean((bot.entity as unknown as { isInWater?: boolean }).isInWater);
+  const spots = findSafeSpots(bot, 12, { dry: true }, 12).filter((p, i, all) => all.findIndex((q) => q.distanceTo(p) < 2) === i).slice(0, 3);
+  let landed = false;
+  let problem = spots.length ? '' : ', no dry ground within 12 blocks';
+  for (const spot of spots) {
+    try {
+      if (bot.entity.position.distanceTo(spot.offset(0.5, 0, 0.5)) > 4) {
+        await gotoGoal(skillCtx(c, 20_000), new goals.GoalNear(spot.x, spot.y, spot.z, 2), 20_000).catch((err: unknown) => {
+          if (c.signal.aborted) throw err;
+        });
+      }
+      landed = await scramble(c, spot, () => !wet() && bot.entity.onGround, 5000);
+      if (landed) break;
+      problem = `, could not climb out at ${at(spot)}`;
+    } catch (err) {
+      if (err instanceof ReflexAborted || c.signal.aborted) throw err;
+      landed = !wet();
+      problem = `, could not reach dry ground at ${at(spot)}: ${(err as Error).message}`;
+      if (landed) break;
+    }
+  }
+  const where = landed ? `swam to dry ground at ${at(bot.entity.position)}` : surfaced ? `got back to the surface${problem}` : 'could not find air';
+  return `${why} near ${at(start)}: ${where} (${hp(bot)}, air ${bot.oxygenLevel ?? 20}/20).`;
+}
+
+function findAirPocket(bot: Bot, radius: number): Vec3 | undefined {
+  const base = bot.entity.position.floored();
+  let best: { p: Vec3; d: number } | undefined;
+  for (let dy = -1; dy <= 4; dy++)
+    for (let dx = -radius; dx <= radius; dx++)
+      for (let dz = -radius; dz <= radius; dz++) {
+        const p = base.offset(dx, dy, dz);
+        const d = Math.abs(dx) + Math.abs(dz) + Math.abs(dy);
+        if (best && d >= best.d) continue;
+        const b = bot.blockAt(p);
+        const above = bot.blockAt(p.offset(0, 1, 0));
+        if ((isWater(b) || isPassable(b)) && isPassable(above) && !isWater(above)) best = { p, d };
+      }
+  return best?.p;
+}
+
+// ---------------------------------------------------------------- mobs
+
+export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]): Promise<{ note: string; killed: number; lost: number; targets: Entity[] }> {
+  const { bot } = c;
+  const weapon = bestWeapon(bot);
+  if (weapon && bot.heldItem?.name !== weapon.name) await guard(bot.equip(weapon, 'hand'), c.signal);
+  // No sword or axe: fists. A pickaxe or shovel swings slower than it hurts (a wooden pickaxe does
+  // 2 damage per 0.83 s, a fist 1 per 0.25 s) and wears out on every hit.
+  else if (!weapon && bot.heldItem) await guard(bot.unequip('hand'), c.signal).catch(() => {});
+  const shield = bot.inventory.items().find((i) => i.name === 'shield');
+  if (shield && bot.inventory.slots[45]?.name !== 'shield') await guard(bot.equip(shield, 'off-hand'), c.signal).catch(() => {});
+  const startHealth = bot.health;
+  const alive = (e: Entity) => Boolean(bot.entities[e.id]) && (e as unknown as { isValid?: boolean }).isValid !== false;
+  let target = first.entity;
+  const targeted = new Set<Entity>([target]);
+  void bot.pvp.attack(target).catch(() => {});
+  let outcome = '';
+  // Hits either way count as progress; none for 8 s means it can't get at the mob (across water,
+  // up a ledge) and the mob isn't getting at the bot either.
+  let progress = Date.now();
+  const onHurt = (e: Entity) => {
+    if (e === bot.entity || targeted.has(e)) progress = Date.now();
+  };
+  bot.on('entityHurt', onHurt);
+  try {
+    const end = Date.now() + 20_000;
+    while (Date.now() < end) {
+      await sleep(150, c.signal);
+      if (Date.now() - progress > 8000) {
+        outcome = 'could not get at it';
+        break;
+      }
+      // Keep after the current target until it is 16 blocks off, even when it ducks out of sight.
+      const near = threats().filter((t) => (t.engage || (t.entity === target && t.dist < 16)) && t.kind !== 'explosive' && t.kind !== 'avoid');
+      log.debug(`fight #${target.id}: alive=${alive(target)} near=${near.map((t) => `${t.name}@${t.dist.toFixed(1)}`).join(',')} health=${bot.health}`);
+      if (!near.length) break;
+      // Hit whatever is closest, preferring what's hitting us: a knocked-back target can wait.
+      const best = near.find((t) => t.attackedUs && t.dist <= 3.5) ?? near[0]!;
+      const cur = near.find((t) => t.entity === target);
+      if (!alive(target) || !cur || best.dist + 1.5 < cur.dist) {
+        if (best.entity !== target) {
+          target = best.entity;
+          targeted.add(target);
+          void bot.pvp.attack(target).catch(() => {});
+        }
+      }
+      if (!bot.pvp.target && alive(target)) void bot.pvp.attack(target).catch(() => {});
+    }
+    if (Date.now() >= end) outcome = 'gave up after 20s';
+  } finally {
+    bot.removeListener('entityHurt', onHurt);
+    bot.pvp.forceStop();
+  }
+  const lost = Math.max(0, Math.round(startHealth - bot.health));
+  const killed = [...targeted].filter((e) => !alive(e)).map((e) => e.name ?? 'mob');
+  const summary = killed.length ? `killed ${summarize(killed)}` : 'nothing killed';
+  return {
+    note: `Fought ${first.name === target.name ? `a ${first.name}` : 'hostile mobs'}${weapon ? ` with ${weapon.name}` : ' bare-handed'}: ${summary}${outcome ? `, ${outcome}` : ''} (lost ${lost} health, ${hp(bot)}).`,
+    killed: killed.length,
+    lost,
+    targets: [...targeted],
+  };
+}
+
+export async function flee(
+  c: ReflexCtx,
+  threats: () => Threat[],
+  why: string,
+): Promise<{ note: string; cornered: boolean; safe: boolean; stuck: boolean; targets: Entity[] }> {
+  const { bot } = c;
+  const first = threats();
+  const names = summarize(first.map((t) => t.name), 'a ');
+  const start = bot.entity.position.clone();
+  let hurt = false;
+  let hurtAt = 0;
+  const onHurt = (e: Entity) => {
+    if (e !== bot.entity) return;
+    hurt = true;
+    hurtAt = Date.now();
+  };
+  bot.on('entityHurt', onHurt);
+  const saved = bot.pathfinder.movements;
+  const SAFE = 12;
+  const SAFE_RANGED = 22;
+  bot.pathfinder.setMovements(c.fleeMovements as typeof saved);
+  let safe = false;
+  let target: Vec3 | undefined;
+  let setAt = 0;
+  // Boxed in (inside a tree trunk, in a pit): after 3 s without moving a block, allow digging.
+  let digging = false;
+  let lastPos = bot.entity.position.clone();
+  let lastMove = Date.now();
+  try {
+    const end = Date.now() + 12_000;
+    while (Date.now() < end) {
+      if (bot.entity.position.distanceTo(lastPos) > 1) {
+        lastPos = bot.entity.position.clone();
+        lastMove = Date.now();
+      } else if (Date.now() - lastMove > 2500 && hurtAt > lastMove) {
+        // Pinned (a cliff edge, a corner) and being hit: standing here trying to run only loses
+        // health. Stop, so the cornered rule can fight back or hide.
+        log.debug('flee: pinned and being hit; giving up the run');
+        break;
+      } else if (!digging && Date.now() - lastMove > 3000) {
+        digging = true;
+        bot.pathfinder.setMovements(saved);
+        target = undefined;
+        log.debug('flee: not moving; letting the pathfinder dig and build');
+      }
+      // Clear once nothing would set the flee trigger off again, with a margin: an archer that has
+      // been shooting and can still see the bot counts until it is well past its 16-block range
+      // (skeletons drop their target beyond 16), or it just steps back into range.
+      const t = threats().filter(
+        (x) => x.engage || (x.kind === 'ranged' ? x.attackedUs && x.visible && x.dist < SAFE_RANGED : x.dist < SAFE),
+      );
+      if (!t.length) {
+        safe = true;
+        break;
+      }
+      // A fixed waypoint away from the threats, replaced when reached, stale or no longer away. Never
+      // while the pathfinder is mid-dig: a new goal cancels the dig, and a log takes 3 s by hand.
+      const working = bot.pathfinder.isMining() || bot.pathfinder.isBuilding();
+      const stale =
+        !target ||
+        (!working && Date.now() - setAt > (digging ? 6000 : 3000)) ||
+        (!working && !bot.pathfinder.isMoving()) ||
+        t.some((x) => x.entity.position.distanceTo(target!) < x.entity.position.distanceTo(bot.entity.position));
+      if (stale) {
+        const next = escapePoint(bot, t);
+        if (next) {
+          target = next;
+          setAt = Date.now();
+          bot.pathfinder.setGoal(new goals.GoalNear(next.x, next.y, next.z, 1));
+        } else {
+          // No standable spot that way (all leaves, water, a cliff): head for the column instead.
+          const away = awayFrom(bot, t);
+          target = bot.entity.position.offset(Math.cos(away) * 10, 0, Math.sin(away) * 10).floored();
+          setAt = Date.now();
+          bot.pathfinder.setGoal(new goals.GoalXZ(target.x, target.z));
+        }
+      }
+      await sleep(200, c.signal);
+    }
+  } finally {
+    bot.removeListener('entityHurt', onHurt);
+    bot.pathfinder.setGoal(null);
+    bot.pathfinder.setMovements(saved);
+  }
+  const close = threats().filter((t) => t.dist <= 3);
+  const moved = Math.round(bot.entity.position.distanceTo(start));
+  // Couldn't move in 12 s, yet nothing did any harm: they can't get at the bot here either (a
+  // shaft in a tree trunk, a ledge), however close they stand.
+  const stuck = !safe && moved < 2 && !hurt;
+  const outcome = safe
+    ? `got clear after running ${moved} blocks`
+    : stuck
+      ? 'could not move from here, but they could not get at the bot either'
+      : close.length
+        ? `still cornered by ${close[0]!.name}`
+        : `moved ${moved} blocks`;
+  return {
+    note: `Ran from ${names} (${why}): ${outcome} (${hp(bot)}).`,
+    cornered: !safe && !stuck && close.length > 0,
+    safe,
+    stuck,
+    targets: first.map((t) => t.entity),
+  };
+}
+
+/** The direction (radians in the x/z plane) most away from the threats, nearer ones weighing more. */
+function awayFrom(bot: Bot, threats: Threat[]): number {
+  const me = bot.entity.position;
+  let ax = 0;
+  let az = 0;
+  for (const t of threats) {
+    const dx = me.x - t.entity.position.x;
+    const dz = me.z - t.entity.position.z;
+    const d = Math.max(0.5, Math.hypot(dx, dz));
+    ax += dx / d / d;
+    az += dz / d / d;
+  }
+  if (Math.hypot(ax, az) < 1e-6) return bot.entity.yaw;
+  return Math.atan2(az, ax);
+}
+
+/** A dry, standable spot about 10 blocks from here, in the direction most away from the threats. */
+function escapePoint(bot: Bot, threats: Threat[]): Vec3 | undefined {
+  const me = bot.entity.position;
+  const away = awayFrom(bot, threats);
+  // Straight away first, then fanning out to either side.
+  const offsets = [0, 1, -1, 2, -2, 3, -3, 4, -4].map((k) => (k * Math.PI) / 8);
+  for (const radius of [10, 7, 4]) {
+    for (const off of offsets) {
+      const a = away + off;
+      const p = me.offset(Math.cos(a) * radius, 0, Math.sin(a) * radius).floored();
+      for (let dy = 3; dy >= -4; dy--) {
+        const feet = p.offset(0, dy, 0);
+        if (!isPassable(bot.blockAt(feet)) || !isPassable(bot.blockAt(feet.offset(0, 1, 0)))) continue;
+        if (!isStandable(bot.blockAt(feet.offset(0, -1, 0)))) continue;
+        if (isWater(bot.blockAt(feet)) || lavaAround(bot, feet)) break;
+        if (threats.every((t) => t.entity.position.distanceTo(feet) > t.entity.position.distanceTo(me) + radius / 2)) return feet;
+        break;
+      }
+    }
+  }
+  return undefined;
+}
+
+function summarize(names: string[], one = ''): string {
+  const counts = new Map<string, number>();
+  for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1);
+  return [...counts].map(([n, k]) => (k > 1 ? `${k} ${n}s` : `${one || 'a '}${n}`)).join(', ') || 'danger';
+}
+
+// ---------------------------------------------------------------- food
+
+export async function eat(c: ReflexCtx, allowBad: boolean): Promise<string> {
+  const { bot, mcData } = c;
+  const food = bestFood(bot, mcData) ?? (allowBad ? bestFood(bot, mcData, true) : undefined);
+  if (!food) throw new Error('no food');
+  const before = bot.food;
+  const prevHeld = bot.heldItem?.name;
+  await guard(bot.equip(food, 'hand'), c.signal);
+  try {
+    await guard(bot.consume(), c.signal);
+  } finally {
+    // Put the tool back in hand so a half-finished job can carry on.
+    if (prevHeld && prevHeld !== food.name) {
+      const item = bot.inventory.items().find((i) => i.name === prevHeld);
+      if (item) await bot.equip(item, 'hand').catch(() => {});
+    }
+  }
+  return `Ate ${food.name} (food ${before} → ${bot.food}/20, ${hp(bot)}).`;
+}
+
+// ---------------------------------------------------------------- shelters (usage-limit pauses, low health)
+
+export interface Shelter {
+  /** Hole: a covered 1x1 hole three deep. Pillar: three blocks straight up, out of melee reach. */
+  type: 'hole' | 'pillar';
+  /** Where the bot stood before digging in or building up. */
+  origin: Vec3;
+  /** Hole: the block placed over its head. Pillar: the top block of the pillar. */
+  cover: Vec3;
+  /** Made for a usage-limit pause, or to get away from mobs at low health. */
+  kind: 'pause' | 'emergency';
+  since: number;
+}
+
+/** Mobs that climb walls: a pillar is no escape from them. */
+export const CLIMBERS = new Set(['spider', 'cave_spider']);
+
+/** Blocks safe to use as a roof: full cubes that don't fall and aren't worth keeping. */
+const COVER_PREFERENCE = ['dirt', 'cobblestone', 'netherrack', 'cobbled_deepslate', 'andesite', 'diorite', 'granite', 'tuff', 'stone', 'deepslate', 'blackstone', 'basalt', 'coarse_dirt', 'mud_bricks', 'end_stone'];
+const NOT_COVER = /sand$|gravel|concrete_powder|anvil|crafting_table|furnace|chest|barrel|table|tnt|_ore$|scaffolding|leaves|glass|ice$|_bed$|torch|shulker|spawner|beacon/;
+
+export function coverItem(bot: Bot, mcData: IndexedData): string | undefined {
+  const items = bot.inventory.items();
+  for (const n of COVER_PREFERENCE) if (items.some((i) => i.name === n)) return n;
+  const any = items.find((i) => {
+    const b = mcData.blocksByName[i.name];
+    return b && b.boundingBox === 'block' && !NOT_COVER.test(i.name) && !i.name.endsWith('_log') && !i.name.endsWith('_planks');
+  });
+  return any?.name ?? items.find((i) => i.name.endsWith('_planks') || i.name.endsWith('_log'))?.name;
+}
+
+/**
+ * Check whether the bot can dig a 1x1 hole three deep where it stands and roof it over:
+ * solid floor below, solid walls, no liquids, nothing too hard to dig.
+ */
+export function shelterPlan(bot: Bot, mcData: IndexedData, feet: Vec3): { ok: true; cells: Vec3[] } | { ok: false; why: string } {
+  const cells = [feet.offset(0, -1, 0), feet.offset(0, -2, 0), feet.offset(0, -3, 0)];
+  const floor = bot.blockAt(feet.offset(0, -4, 0));
+  if (!isStandable(floor)) return { ok: false, why: 'no solid floor 4 blocks down' };
+  for (const p of cells) {
+    const b = bot.blockAt(p);
+    if (!b || b.boundingBox !== 'block' || !b.diggable || b.name === 'bedrock') return { ok: false, why: `cannot dig ${b?.name ?? 'unloaded block'}` };
+    if (bot.digTime(b) > 6000) return { ok: false, why: `${b.name} takes too long to dig by hand` };
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const w = bot.blockAt(p.offset(dx, 0, dz));
+      if (!w || isWater(w) || isLava(w)) return { ok: false, why: 'liquid next to the hole' };
+      if (w.boundingBox !== 'block') return { ok: false, why: 'the hole would have an open side' };
+    }
+  }
+  // Something to roof it with: a block already carried, or what digging the top cell will drop.
+  if (!coverItem(bot, mcData)) {
+    const top = bot.blockAt(cells[0]!)!;
+    const drops = (mcData.blocks[top.type] as unknown as { drops?: number[] }).drops ?? [];
+    const canHarvest = !top.harvestTools || bot.inventory.items().some((i) => top.harvestTools![i.type]);
+    const dropsBlock = drops.some((id) => mcData.items[id] && mcData.blocksByName[mcData.items[id]!.name]?.boundingBox === 'block');
+    if (!canHarvest || !dropsBlock) return { ok: false, why: 'no block to roof the hole with' };
+  }
+  return { ok: true, cells };
+}
+
+/** Fastest time to break a block with anything the bot carries (or bare hands), in ms. */
+export function fastestDigMs(bot: Bot, b: Block): number {
+  const effects = (bot.entity as unknown as { effects?: Record<string, unknown> }).effects ?? {};
+  const time = (type: number | null) => (b as unknown as { digTime: (...a: unknown[]) => number }).digTime(type, false, false, false, [], effects);
+  let best = time(null);
+  for (const it of bot.inventory.items()) best = Math.min(best, time(it.type));
+  return best;
+}
+
+/**
+ * How far away (blocks) every melee mob must be for the bot to dig the hole and roof it before
+ * one can follow it in: a zombie covers about 2.5 blocks a second, and one that reaches the hole
+ * while it's open drops in on top of the bot.
+ */
+export function holeSafeDistance(bot: Bot, cells: Vec3[]): number {
+  let ms = 1500; // falling into each cell, picking up drops, placing the roof
+  for (const p of cells) {
+    const b = bot.blockAt(p);
+    if (b && b.boundingBox === 'block') ms += fastestDigMs(bot, b) + 400;
+  }
+  return 2 + (2.5 * ms) / 1000;
+}
+
+export interface PillarPlan {
+  item: string;
+  height: number;
+}
+
+/** Can the bot jump-place blocks straight up from here? Needs 2+ blocks and open air above. */
+export function pillarPlan(bot: Bot, mcData: IndexedData, feet: Vec3): { ok: true; plan: PillarPlan } | { ok: false; why: string } {
+  if (!isStandable(bot.blockAt(feet.offset(0, -1, 0)))) return { ok: false, why: 'not standing on a solid block' };
+  const here = bot.blockAt(feet);
+  if (!here || isWater(here) || isLava(here)) return { ok: false, why: 'standing in liquid' };
+  const counts = new Map<string, number>();
+  for (const i of bot.inventory.items()) {
+    const b = mcData.blocksByName[i.name];
+    if (b && b.boundingBox === 'block' && !NOT_COVER.test(i.name)) counts.set(i.name, (counts.get(i.name) ?? 0) + i.count);
+  }
+  const ranked = [...counts].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]);
+  const pick = ranked.find(([, n]) => n >= 3) ?? ranked.find(([, n]) => n >= 2);
+  if (!pick) return { ok: false, why: 'fewer than 2 blocks to build with' };
+  const height = Math.min(3, pick[1]);
+  for (let dy = 2; dy <= height + 1; dy++) {
+    const b = bot.blockAt(feet.offset(0, dy, 0));
+    if (!isPassable(b) || isWater(b) || isLava(b)) return { ok: false, why: 'no headroom to build up' };
+  }
+  return { ok: true, plan: { item: pick[0], height } };
+}
+
+function rank(name: string): number {
+  const i = COVER_PREFERENCE.indexOf(name);
+  if (i >= 0) return i;
+  return name.endsWith('_planks') || name.endsWith('_log') ? 200 : 100;
+}
+
+/**
+ * Jump and place a block under the bot, `height` times. Two blocks up is already out of a
+ * zombie's reach (its attack box doesn't grow upwards); the third is margin for its jumps.
+ */
+export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['kind']): Promise<{ note: string; shelter?: Shelter }> {
+  const { bot, mcData } = c;
+  const origin = bot.entity.position.floored();
+  const id = mcData.itemsByName[plan.item]?.id;
+  let placed = 0;
+  try {
+    for (let i = 0; i < plan.height; i++) {
+      const cell = origin.offset(0, i, 0);
+      const below = bot.blockAt(cell.offset(0, -1, 0));
+      if (!isStandable(below)) throw new Error(`nothing solid under ${at(cell)}`);
+      const item = bot.inventory.items().find((it) => it.type === id);
+      if (!item) throw new Error(`ran out of ${plan.item}`);
+      if (bot.heldItem?.type !== id) await guard(bot.equip(item, 'hand'), c.signal);
+      await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
+      let ok = false;
+      for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+        await waitUntil(c, () => bot.entity.onGround, 1500);
+        bot.setControlState('jump', true);
+        const high = await waitUntil(c, () => bot.entity.position.y >= cell.y + 1.05, 1000);
+        bot.setControlState('jump', false);
+        if (!high) continue;
+        try {
+          await guard(bot.placeBlock(below!, new Vec3(0, 1, 0)), c.signal);
+        } catch (err) {
+          if (err instanceof ReflexAborted) throw err;
+        }
+        ok = Boolean(bot.blockAt(cell) && bot.blockAt(cell)!.boundingBox === 'block');
+      }
+      if (!ok) throw new Error(`could not place ${plan.item} at ${at(cell)} (a mob in the way?)`);
+      placed++;
+      await waitUntil(c, () => bot.entity.onGround, 1500);
+      const p = bot.entity.position;
+      if (Math.abs(p.x - (origin.x + 0.5)) > 0.9 || Math.abs(p.z - (origin.z + 0.5)) > 0.9 || p.y < cell.y + 0.9) {
+        throw new Error('got knocked off the pillar');
+      }
+    }
+  } catch (err) {
+    if (err instanceof ReflexAborted) throw err;
+    if (placed < 2) return { note: `Tried to build up out of reach at ${at(origin)} but ${(err as Error).message}.` };
+  } finally {
+    bot.clearControlStates();
+  }
+  const top = origin.offset(0, placed - 1, 0);
+  const shelter: Shelter = { type: 'pillar', origin, cover: top, kind, since: Date.now() };
+  return {
+    note:
+      `Built a ${placed}-block ${plan.item} pillar at ${at(origin)} and stood on it, out of melee reach (${hp(bot)}). ` +
+      'The reflexes hit mobs below from up there and come down once health is 14 (or after 90 s, if health is 8 or it is day) and no mob is within 8 blocks, or at full health after 30 s; spiders, arrows and witches can still reach the bot. Health only comes back with food 18 or more.',
+    shelter,
+  };
+}
+
+/** Mobs below the bot that it can hit from the top of a pillar. */
+export function inReachBelow(bot: Bot, threats: Threat[], reach: number): Threat[] {
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  return threats
+    .filter((t) => t.kind !== 'explosive' && t.entity.position.y < bot.entity.position.y - 1)
+    .filter((t) => {
+      const e = t.entity;
+      const w = (e.width ?? 0.6) / 2;
+      const h = e.height ?? 1.8;
+      const dx = Math.max(e.position.x - w - eye.x, 0, eye.x - (e.position.x + w));
+      const dy = Math.max(e.position.y - eye.y, 0, eye.y - (e.position.y + h));
+      const dz = Math.max(e.position.z - w - eye.z, 0, eye.z - (e.position.z + w));
+      return Math.hypot(dx, dy, dz) <= reach;
+    });
+}
+
+/**
+ * Hit mobs below for up to 10 s (from a pillar they can't hit back), waiting while they circle
+ * just out of reach.
+ */
+export async function hitFromAbove(c: ReflexCtx, targets: (reach: number) => Threat[]): Promise<{ note?: string }> {
+  const { bot } = c;
+  const weapon = bestWeapon(bot);
+  if (weapon && bot.heldItem?.type !== weapon.type) await guard(bot.equip(weapon, 'hand'), c.signal).catch(() => {});
+  // Wait out the attack cooldown so each hit does full damage.
+  const cooldown = !weapon ? 300 : weapon.name.endsWith('_axe') ? 1100 : 650;
+  const hit = new Map<number, string>();
+  const end = Date.now() + 10_000;
+  while (Date.now() < end) {
+    const t = targets(2.9)[0];
+    if (!t) {
+      if (!targets(4.5).length) break;
+      await sleep(100, c.signal);
+      continue;
+    }
+    hit.set(t.entity.id, t.name);
+    await guard(bot.lookAt(t.entity.position.offset(0, (t.entity.height ?? 1.8) * 0.8, 0), true), c.signal);
+    bot.attack(t.entity);
+    await sleep(cooldown, c.signal);
+  }
+  const killed = [...hit].filter(([id]) => !bot.entities[id] || !bot.entities[id]!.isValid).map(([, n]) => n);
+  if (!killed.length) return {};
+  return { note: `From the pillar, killed ${count(killed)} that could not hit back (${hp(bot)}).` };
+}
+
+function count(names: string[]): string {
+  const m = new Map<string, number>();
+  for (const n of names) m.set(n, (m.get(n) ?? 0) + 1);
+  return [...m].map(([n, k]) => (k === 1 ? `a ${n}` : `${k} ${n}s`)).join(', ');
+}
+
+async function waitUntil(c: ReflexCtx, cond: () => boolean, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) return false;
+    await sleep(50, c.signal);
+  }
+  return true;
+}
+
+export async function digIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note: string; shelter?: Shelter }> {
+  const { bot, mcData } = c;
+  if (!bot.entity.onGround || (bot.entity as unknown as { isInWater?: boolean }).isInWater) return { note: 'Could not dig in: not standing on dry ground.' };
+  let feet = bot.entity.position.floored();
+  let plan = shelterPlan(bot, mcData, feet);
+  if (!plan.ok && kind === 'emergency') return { note: `Could not hide at ${at(feet)}: ${plan.why}.` };
+  if (!plan.ok) {
+    // Look for a better spot close by.
+    const near = candidateSpots(bot, 5).find((p) => shelterPlan(bot, mcData, p).ok);
+    if (!near) return { note: `Could not dig in near ${at(feet)}: ${plan.why}. Staying put; reflexes still fight, flee and eat.` };
+    await gotoGoal(skillCtx(c, 15_000), new goals.GoalBlock(near.x, near.y, near.z), 15_000);
+    feet = bot.entity.position.floored();
+    plan = shelterPlan(bot, mcData, feet);
+    if (!plan.ok) return { note: `Could not dig in near ${at(feet)}: ${plan.why}.` };
+  }
+  for (const p of plan.cells) {
+    const b = bot.blockAt(p);
+    if (!b || b.boundingBox !== 'block') continue;
+    await guard(bot.tool.equipForBlock(b, {}), c.signal).catch(() => {});
+    await guard(bot.dig(b, true), c.signal);
+    const end = Date.now() + 2000;
+    while (Date.now() < end && bot.entity.position.y > p.y + 0.1) await sleep(100, c.signal);
+  }
+  const cover = plan.cells[0]!;
+  if (!coverItem(bot, mcData)) await sleep(600, c.signal); // let the drops get picked up
+  const item = coverItem(bot, mcData);
+  if (!item) return { note: `Dug a hole at ${at(feet)} but had nothing to roof it with.` };
+  await placeAt(skillCtx(c, 10_000), item, cover);
+  const shelter: Shelter = { type: 'hole', origin: feet, cover, kind, since: Date.now() };
+  return kind === 'pause'
+    ? { note: `Dug into a covered hole 3 blocks down at ${at(feet)} (roofed with ${item}) to stay safe while paused.`, shelter }
+    : {
+        note:
+          `Hid from mobs in a covered hole 3 blocks down at ${at(feet)} (roofed with ${item}, ${hp(bot)}). ` +
+          'The reflexes climb back out once health is 14 (or after 90 s, if health is 8 or it is day) and no mob is within 8 blocks, or at full health after 30 s; moving away sooner digs through the roof. Health only comes back with food 18 or more.',
+        shelter,
+      };
+}
+
+function candidateSpots(bot: Bot, radius: number): Vec3[] {
+  const base = bot.entity.position.floored();
+  const out: Vec3[] = [];
+  for (let dx = -radius; dx <= radius; dx++)
+    for (let dz = -radius; dz <= radius; dz++)
+      for (let dy = -2; dy <= 2; dy++) {
+        const p = base.offset(dx, dy, dz);
+        if (isPassable(bot.blockAt(p)) && isPassable(bot.blockAt(p.offset(0, 1, 0))) && isStandable(bot.blockAt(p.offset(0, -1, 0)))) out.push(p);
+      }
+  return out.sort((a, b) => a.distanceTo(base) - b.distanceTo(base));
+}
+
+export async function digOut(c: ReflexCtx, s: Shelter): Promise<string> {
+  const { bot } = c;
+  if (s.type === 'pillar') return climbDown(c, s);
+  const roof = bot.blockAt(s.cover);
+  if (roof && roof.boundingBox === 'block' && bot.entity.position.distanceTo(s.cover) < 4) {
+    await guard(bot.tool.equipForBlock(roof, {}), c.signal).catch(() => {});
+    await guard(bot.dig(roof, true), c.signal);
+  }
+  try {
+    await gotoGoal(skillCtx(c, 25_000), new goals.GoalBlock(s.origin.x, s.origin.y, s.origin.z), 25_000);
+    return `Climbed out of the shelter back to ${at(s.origin)}.`;
+  } catch (err) {
+    return `Opened the shelter roof at ${at(s.cover)} but could not climb out (${(err as Error).message}); the bot is in a 3-deep hole.`;
+  }
+}
+
+/** Dig the pillar back down from the top (getting the blocks back), or step off it if that's slow. */
+async function climbDown(c: ReflexCtx, s: Shelter): Promise<string> {
+  const { bot } = c;
+  if (bot.entity.position.y < s.origin.y + 0.5) return `Off the pillar at ${at(s.origin)}; it is still standing.`;
+  let dug = 0;
+  for (let y = s.cover.y; y >= s.origin.y; y--) {
+    const cell = new Vec3(s.origin.x, y, s.origin.z);
+    const b = bot.blockAt(cell);
+    const p = bot.entity.position;
+    if (!b || b.boundingBox !== 'block') continue;
+    const onIt = Math.abs(p.x - (cell.x + 0.5)) < 0.9 && Math.abs(p.z - (cell.z + 0.5)) < 0.9 && p.y >= y + 0.9 && p.y < y + 1.5;
+    if (!onIt || fastestDigMs(bot, b) > 2000) break;
+    await guard(bot.tool.equipForBlock(b, {}), c.signal).catch(() => {});
+    await guard(bot.dig(b, true), c.signal);
+    dug++;
+    await waitUntil(c, () => bot.entity.onGround && bot.entity.position.y < y + 0.5, 1500);
+  }
+  if (bot.entity.position.y > s.origin.y + 0.5) {
+    try {
+      await gotoGoal(skillCtx(c, 15_000), new goals.GoalNear(s.origin.x, s.origin.y, s.origin.z, 2), 15_000);
+    } catch (err) {
+      return `Could not get down from the pillar at ${at(s.origin)} (${(err as Error).message}).`;
+    }
+    return `Stepped down off the pillar at ${at(s.origin)}${dug ? ` (dug ${dug} of its blocks back)` : ''}; the rest of it is still standing.`;
+  }
+  return `Came down from the pillar at ${at(s.origin)} and took its blocks back.`;
+}

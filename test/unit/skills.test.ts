@@ -1,0 +1,90 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import minecraftData from 'minecraft-data';
+import { describeMissing, type RecipeLike } from '../../src/skills/base.js';
+import type { SkillContext } from '../../src/skills/types.js';
+
+const require = createRequire(import.meta.url);
+const VERSION = '26.1';
+const mcData = minecraftData(VERSION);
+const { Recipe } = require('prismarine-recipe')(VERSION);
+
+function ctxWith(items: Record<string, number>): SkillContext {
+  const list = Object.entries(items).map(([name, count]) => ({ type: mcData.itemsByName[name]!.id, name, count }));
+  return { bot: { inventory: { items: () => list } }, mcData } as unknown as SkillContext;
+}
+
+function recipes(name: string): RecipeLike[] {
+  return Recipe.find(mcData.itemsByName[name]!.id, null) as RecipeLike[];
+}
+
+test('missing stone for a stone pickaxe names every stone the recipe accepts', () => {
+  const msg = describeMissing(ctxWith({ stick: 2 }), recipes('stone_pickaxe'), 1);
+  assert.match(msg, /^3 more /);
+  assert.match(msg, /cobblestone/);
+  assert.match(msg, /cobbled_deepslate/);
+  assert.doesNotMatch(msg, /stick/);
+});
+
+test('missing sticks are reported on their own, not merged with the stone', () => {
+  const msg = describeMissing(ctxWith({ cobblestone: 3 }), recipes('stone_pickaxe'), 1);
+  assert.equal(msg, '2 more stick (need 2, have 0)');
+});
+
+test('plank variants collapse to "planks (any type)"', () => {
+  const msg = describeMissing(ctxWith({}), recipes('crafting_table'), 1);
+  assert.equal(msg, '4 more planks (any type) (need 4, have 0)');
+});
+
+test('flowers and torches block placement; grass and air do not', async () => {
+  const { isPlaceableAt } = await import('../../src/skills/helpers.js');
+  const block = (name: string) => ({ name, boundingBox: mcData.blocksByName[name]!.boundingBox }) as never;
+  for (const name of ['air', 'short_grass', 'tall_grass', 'snow', 'water']) assert.equal(isPlaceableAt(block(name)), true, name);
+  for (const name of ['dandelion', 'poppy', 'oak_sapling', 'torch', 'stone', 'lava']) assert.equal(isPlaceableAt(block(name)), false, name);
+  assert.equal(isPlaceableAt(null), false);
+});
+
+// mineflayer-pathfinder's goto() resolves on an empty path (boxed in) as if the bot had arrived.
+function walkingBot(at: [number, number, number], goto: (bot: NodeJS.EventEmitter) => Promise<void>) {
+  const { EventEmitter } = require('node:events') as typeof import('node:events');
+  const { Vec3 } = require('vec3') as typeof import('vec3');
+  const bot = new EventEmitter() as NodeJS.EventEmitter & Record<string, unknown>;
+  Object.assign(bot, {
+    entity: { position: new Vec3(...at) },
+    oxygenLevel: 20,
+    blockAt: () => null,
+    stopDigging: () => {},
+    clearControlStates: () => {},
+    pathfinder: { goto: () => goto(bot), stop: () => {}, setGoal: () => {}, isMining: () => false, isBuilding: () => false },
+  });
+  return { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 60_000, log: () => {} } as unknown as SkillContext;
+}
+
+test('gotoGoal fails when the pathfinder "arrives" without moving (empty path)', async () => {
+  const { gotoGoal } = await import('../../src/skills/helpers.js');
+  const { goals } = (await import('mineflayer-pathfinder')).default;
+  const ctx = walkingBot([0, 64, 0], async () => {});
+  await assert.rejects(gotoGoal(ctx, new goals.GoalNear(0, 77, 0, 2)), /Found no way there/);
+});
+
+test('gotoGoal succeeds on goal_reached, or when already at the goal', async () => {
+  const { gotoGoal } = await import('../../src/skills/helpers.js');
+  const { goals } = (await import('mineflayer-pathfinder')).default;
+  const reached = walkingBot([0, 64, 0], async (bot) => void bot.emit('goal_reached'));
+  await gotoGoal(reached, new goals.GoalNear(0, 77, 0, 2));
+  const there = walkingBot([0.5, 64, 0.5], async () => {});
+  await gotoGoal(there, new goals.GoalNear(1, 64, 0, 2));
+});
+
+test('waterAbove sees through a wreck deck and the air pocket under it', async () => {
+  const { waterAbove } = await import('../../src/skills/base.js');
+  const { Vec3 } = require('vec3') as typeof import('vec3');
+  // A log at y 54 in a wreck: air pocket at 55, deck at 56, sea from 57 to 62, air from 63.
+  const column = (y: number) => (y === 55 ? 'air' : y === 56 ? 'spruce_planks' : y >= 57 && y <= 62 ? 'water' : y >= 63 ? 'air' : 'spruce_log');
+  const ctx = { bot: { blockAt: (p: { y: number }) => ({ name: column(p.y) }) } } as unknown as SkillContext;
+  assert.equal(waterAbove(ctx, new Vec3(0, 54, 0)), 8);
+  // A tree trunk on land: no water over it.
+  const land = { bot: { blockAt: (p: { y: number }) => ({ name: p.y < 70 ? 'oak_log' : 'air' }) } } as unknown as SkillContext;
+  assert.equal(waterAbove(land, new Vec3(0, 64, 0)), 0);
+});

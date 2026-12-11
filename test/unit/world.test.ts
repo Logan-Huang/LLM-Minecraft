@@ -1,0 +1,172 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import minecraftData from 'minecraft-data';
+import { Vec3 } from 'vec3';
+import { WorldMemory } from '../../src/agent/world.js';
+import { ProgressStore } from '../../src/goals/progress.js';
+import { compass, triangulate } from '../../src/skills/advanced.js';
+import { demoScript } from '../../src/llm/scripted.js';
+
+const mcData = minecraftData('26.1');
+
+function fakeBot(blocks: Record<string, Vec3[]> = {}) {
+  const bot = new EventEmitter() as EventEmitter & Record<string, unknown>;
+  bot._client = new EventEmitter();
+  bot.game = { dimension: 'minecraft:overworld' };
+  bot.entity = { position: new Vec3(100, 64, 200) };
+  const byId = (id: number) => Object.entries(blocks).find(([name]) => mcData.blocksByName[name]?.id === id)?.[1] ?? [];
+  bot.findBlock = ({ matching }: { matching: number }) => {
+    const p = byId(matching)[0];
+    return p ? { position: p } : null;
+  };
+  bot.findBlocks = ({ matching }: { matching: number }) => byId(matching);
+  return bot;
+}
+
+function setup(blocks: Record<string, Vec3[]> = {}) {
+  const bot = fakeBot(blocks);
+  const progress = ProgressStore.open(mkdtempSync(path.join(tmpdir(), 'world-')), undefined, true);
+  const notes: string[] = [];
+  const world = new WorldMemory(bot as never, mcData, progress, { note: (t) => notes.push(t), event: () => {} }).start();
+  return { bot, progress, notes, world };
+}
+
+const move = (bot: ReturnType<typeof fakeBot>, x: number, y: number, z: number) => {
+  (bot.entity as { position: Vec3 }).position = new Vec3(x, y, z);
+  bot.emit('move');
+};
+
+test('going through a nether portal saves both ends; dying in the Nether does not', () => {
+  const { bot, progress, notes } = setup();
+  move(bot, 10.5, 70, 20.5);
+  bot.game = { dimension: 'minecraft:the_nether' };
+  bot.emit('respawn');
+  move(bot, 1.2, 40, 2.7);
+  bot.emit('forcedMove');
+  const places = progress.state.places;
+  assert.deepEqual([places['nether portal (overworld)']?.x, places['nether portal (overworld)']?.z], [10, 20]);
+  assert.deepEqual([places['nether portal (the_nether)']?.x, places['nether portal (the_nether)']?.y], [1, 40]);
+  assert.match(notes.at(-1)!, /Went from the Overworld to the Nether/);
+
+  // Death in the Nether: respawn in the Overworld is not a portal.
+  bot.emit('death');
+  bot.game = { dimension: 'minecraft:overworld' };
+  bot.emit('respawn');
+  assert.equal(Object.keys(places).length, 2);
+});
+
+test('leaving the End alive, or the credits, means the dragon is dead', () => {
+  const a = setup();
+  a.bot.game = { dimension: 'minecraft:the_end' };
+  a.bot.emit('respawn');
+  a.bot.emit('forcedMove');
+  assert.equal(a.progress.state.flags.dragonKilled, undefined);
+  a.bot.game = { dimension: 'minecraft:overworld' };
+  a.bot.emit('respawn');
+  assert.equal(a.progress.state.flags.dragonKilled, true);
+
+  const b = setup();
+  (b.bot._client as EventEmitter).emit('game_state_change', { reason: 'win_game', gameMode: 1 });
+  assert.equal(b.progress.state.flags.dragonKilled, true);
+});
+
+test('the turn scan finds landmarks and the open exit portal', () => {
+  const s = setup({ end_portal_frame: [new Vec3(500, 30, -700)] });
+  s.world.scan();
+  assert.equal(s.progress.state.places['stronghold portal room']?.x, 500);
+  assert.match(s.notes[0]!, /stronghold/);
+  s.world.scan();
+  assert.equal(s.notes.length, 1, 'noted once');
+
+  const end = setup({ end_portal: [new Vec3(40, 60, 40)] });
+  end.bot.game = { dimension: 'minecraft:the_end' };
+  end.world.scan();
+  assert.equal(end.progress.state.flags.exitPortalOpen, undefined, 'the End portal blocks must be at the exit portal in the middle');
+  const open = setup({ end_portal: [new Vec3(0, 61, -2)] });
+  open.bot.game = { dimension: 'minecraft:the_end' };
+  open.world.scan();
+  assert.equal(open.progress.state.flags.dragonKilled, true);
+});
+
+test('remember, recall and forget notes and places; they show in the prompt', () => {
+  const { bot, world, progress } = setup();
+  move(bot, 5.5, 70, -3.5);
+  assert.match(world.remember('base'), /saved place "base" at \(5, 70, -4\)/);
+  world.remember('iron', { x: 30, y: 12, z: 40 });
+  world.remember('plan', 'strip mine at y -58 going east');
+  assert.deepEqual(world.recall('base'), { x: 5, y: 70, z: -4, dimension: 'overworld' });
+  assert.equal(world.recall('plan'), 'strip mine at y -58 going east');
+  const text = world.describe();
+  assert.match(text, /# Places you know[^\n]*\n- base: \(5, 70, -4\) in the Overworld, here\n- iron: \(30, 12, 40\) in the Overworld, \d+ blocks away/);
+  assert.match(text, /# Your notes\n- plan: strip mine at y -58 going east/);
+  assert.equal(world.forget('plan'), 'forgot "plan"');
+  assert.equal(world.forget('plan'), 'nothing saved under "plan"');
+  assert.throws(() => world.remember(''), /key must be a non-empty string/);
+  // They are part of the saved progress.
+  assert.equal(progress.state.places.iron?.z, 40);
+});
+
+test('eye of ender throws: compass names and where two throws cross', () => {
+  assert.equal(compass(0, -1), 'north');
+  assert.equal(compass(1, 0), 'east');
+  assert.equal(compass(0, 1), 'south');
+  assert.equal(compass(-1, 0), 'west');
+  assert.equal(compass(0.7, -0.7), 'north-east');
+  // Stronghold at (1000, 500): thrown from (0, 0) and from (0, 1000).
+  const norm = (x: number, z: number) => ({ dx: x / Math.hypot(x, z), dz: z / Math.hypot(x, z) });
+  const a = { from: { x: 0, z: 0 }, ...norm(1000, 500) };
+  const b = { from: { x: 0, z: 1000 }, ...norm(1000, -500) };
+  assert.deepEqual(triangulate(a, b), { x: 1000, z: 500 });
+  assert.equal(triangulate(a, { from: { x: 5, z: 5 }, ...norm(1000, 495) }), undefined, 'too close together');
+  assert.equal(triangulate(a, { from: { x: 0, z: 300 }, ...norm(1000, 500) }), undefined, 'parallel');
+});
+
+test('the scripted provider sends a helper skill along with the skill that needs it', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const first = JSON.parse(demoScript(req('[milestone:iron_pickaxe]\n# Your learned skills\nNone yet.'), 0));
+  assert.deepEqual(first.skills.map((s: { name: string }) => s.name), ['getIronIngots', 'makeIronPickaxe']);
+  const later = JSON.parse(demoScript(req('[milestone:water_bucket]\n# Your learned skills (all 2)\n- getIronIngots(n) — ...\n- makeIronPickaxe() — ...'), 1));
+  assert.deepEqual(later.skills.map((s: { name: string }) => s.name), ['makeWaterBucket']);
+});
+
+test('the scripted provider fetches logs when a recipe needs a crafting table and there are no planks', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const failed = 'LAST ACTION FAILED: SkillError: This recipe needs a crafting table; there is none nearby or in inventory, and there are no planks to make one (craft one from 4 planks).';
+  const r = JSON.parse(demoScript(req(`[milestone:iron_pickaxe]\n${failed}\n# Your learned skills\nNone yet.`), 5));
+  assert.match(r.code, /mineBlock\('log'/);
+});
+
+test('the scripted provider makes a new furnace when it walked away from its own and has no cobblestone', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const failed = "LAST ACTION FAILED: SkillError: No furnace within 32 blocks or in inventory, and crafting one needs 8 cobblestone (have 0). Mine stone first (mineBlock('stone', 8)) or go back to a furnace you placed.";
+  const r = JSON.parse(demoScript(req(`[milestone:food]\n${failed}\n# Your learned skills (all 1)\n- makeFurnace() — ...`), 9));
+  assert.match(r.code, /makeFurnace\(\)/);
+});
+
+test('the scripted provider moves on when asked to rethink an error it has no rule for', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = '[milestone:iron_armor]\nLAST ACTION FAILED: SkillError: something odd\n# Rethink required\nYour last 3 attempts at "iron armour" failed:\n1. x\n# Your learned skills\nNone yet.';
+  assert.match(JSON.parse(demoScript(req(p), 3)).code, /explore\('random'/);
+});
+
+test('the scripted provider remakes a stone pickaxe (not just a wooden one) when ore needs a better tool', async () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const failed = 'LAST ACTION FAILED: SkillError: iron_ore drops nothing without the right tool (e.g. copper_pickaxe). Craft one first.';
+  const code: string = JSON.parse(demoScript(req(`[milestone:iron_armor]\n${failed}\n# Your learned skills\nNone yet.`), 7)).code;
+  // Run the reply's code against a fake inventory: no tools, no cobblestone, one log.
+  const inv: Record<string, number> = { log: 1 };
+  const calls: string[] = [];
+  const add = (k: string, n: number) => (inv[k] = (inv[k] ?? 0) + n);
+  const api = {
+    countItem: (k: string) => inv[k] ?? 0,
+    mineBlock: async (k: string, n: number) => (calls.push(`mine ${k} ${n}`), add(k === 'stone' ? 'cobblestone' : k, n)),
+    craftItem: async (k: string, n: number) => (calls.push(`craft ${k}`), add(k, n)),
+  };
+  const run = new Function(...Object.keys(api), `return (async () => {\n${code}\n})();`);
+  await run(...Object.values(api));
+  assert.deepEqual(calls, ['mine log 2', 'craft wooden_pickaxe', 'mine stone 3', 'craft stick', 'craft stone_pickaxe']);
+});

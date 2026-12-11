@@ -1,0 +1,389 @@
+// Milestones in order, from a fresh world to the Ender Dragon. Completion is always decided by
+// check() against inventory or world state, never by what the LLM says.
+
+import type { Bot } from 'mineflayer';
+import type { IndexedData } from 'minecraft-data';
+import { countItem, inventoryCounts, normalizeName } from '../bot/inventory.js';
+// Food that hurts (or risks hurting) when eaten is not counted as a food supply.
+import { BAD_FOOD } from '../bot/gear.js';
+
+export interface CheckContext {
+  bot: Bot;
+  mcData: IndexedData;
+  inv: Record<string, number>;
+  count(name: string): number;
+  has(name: string, n?: number): boolean;
+  /** Is a block of this type within `radius` blocks of the bot? */
+  blockNearby(name: string, radius?: number): boolean;
+  /** "overworld", "the_nether" or "the_end". */
+  dimension: string;
+  /** Armour worn: head, chest, legs, feet (item name or undefined). */
+  worn: { head?: string; chest?: string; legs?: string; feet?: string };
+  /** Hunger points of the safe food carried (raw chicken, rotten flesh and the like excluded). */
+  foodPoints: number;
+  /** Things the agent saw happen (src/agent/world.ts), e.g. dragonKilled. */
+  flags: Record<string, unknown>;
+}
+
+export interface Milestone {
+  id: string;
+  title: string;
+  /** Instruction shown to the LLM. */
+  goal: string;
+  /** Human-readable description of check(), shown to the LLM. */
+  doneWhen: string;
+  check(c: CheckContext): boolean;
+  /**
+   * Earlier milestones this one being done implies, even if their own checks fail now: the items
+   * they asked for get used up on the way (logs become planks, obsidian becomes a portal, eyes of
+   * ender go into the portal frame).
+   */
+  implies?: string[];
+}
+
+const ARMOR = { head: 5, chest: 6, legs: 7, feet: 8 } as const;
+
+export function dimensionOf(bot: Bot): string {
+  return String(bot.game?.dimension ?? 'overworld').replace(/^minecraft:/, '');
+}
+
+export function makeCheckContext(bot: Bot, mcData: IndexedData, flags: Record<string, unknown> = {}): CheckContext {
+  const inv = inventoryCounts(bot);
+  const slot = (i: number) => bot.inventory?.slots?.[i]?.name ?? undefined;
+  let foodPoints = 0;
+  for (const [name, n] of Object.entries(inv)) {
+    const food = mcData.foodsByName?.[name];
+    if (food && !BAD_FOOD.has(name)) foodPoints += food.foodPoints * n;
+  }
+  return {
+    bot,
+    mcData,
+    inv,
+    count: (name) => countItem(bot, name),
+    has: (name, n = 1) => countItem(bot, name) >= n,
+    blockNearby: (name, radius = 32) => {
+      const id = mcData.blocksByName[name]?.id;
+      return id !== undefined && bot.findBlock({ matching: id, maxDistance: radius }) !== null;
+    },
+    dimension: dimensionOf(bot),
+    worn: { head: slot(ARMOR.head), chest: slot(ARMOR.chest), legs: slot(ARMOR.legs), feet: slot(ARMOR.feet) },
+    foodPoints,
+    flags,
+  };
+}
+
+const PICKAXE_RANK: Record<string, number> = { wooden: 1, golden: 1, stone: 2, iron: 3, diamond: 4, netherite: 5 };
+const MATERIAL_RANK: Record<string, number> = { wooden: 1, golden: 1, leather: 1, chainmail: 2, stone: 2, copper: 2, iron: 3, diamond: 4, netherite: 5 };
+
+/** Has a pickaxe at least as good as `tier`. */
+export function hasPickaxe(c: CheckContext, tier: keyof typeof PICKAXE_RANK): boolean {
+  return hasTool(c, 'pickaxe', tier);
+}
+
+/** Has a tool or armour piece of this kind ("sword", "chestplate"...) of at least this material. */
+export function hasTool(c: CheckContext, kind: string, tier: string): boolean {
+  const need = MATERIAL_RANK[tier] ?? 99;
+  const re = new RegExp(`^(\\w+?)_${kind}$`);
+  return Object.keys(c.inv).some((name) => {
+    const m = re.exec(name);
+    return m !== null && (MATERIAL_RANK[m[1]!] ?? 0) >= need;
+  });
+}
+
+function wearsAtLeast(c: CheckContext, part: keyof CheckContext['worn'], tier: string): boolean {
+  const item = c.worn[part];
+  const m = item ? /^(\w+?)_(helmet|chestplate|leggings|boots)$/.exec(item) : null;
+  return m !== null && (MATERIAL_RANK[m[1]!] ?? 0) >= (MATERIAL_RANK[tier] ?? 99);
+}
+
+const START = ['wood', 'crafting_table', 'wooden_pickaxe'];
+const EYES = ['blaze_rods', 'ender_pearls', 'eyes_of_ender'];
+
+/**
+ * The curriculum, from a fresh world to the Ender Dragon. Milestones are done in order; each check
+ * looks at the inventory or the world, never at what the LLM says.
+ */
+export const CURRICULUM: Milestone[] = [
+  {
+    id: 'wood',
+    title: 'Get wood',
+    goal: 'Collect at least 5 logs from trees.',
+    doneWhen: 'inventory has 5 or more logs of any wood type',
+    check: (c) => c.count('log') >= 5,
+  },
+  {
+    id: 'crafting_table',
+    title: 'Crafting table',
+    goal: 'Craft a crafting table (logs → planks → crafting table).',
+    doneWhen: 'a crafting_table is in inventory or placed within 32 blocks',
+    check: (c) => c.has('crafting_table') || c.blockNearby('crafting_table', 32),
+    implies: ['wood'],
+  },
+  {
+    id: 'wooden_pickaxe',
+    title: 'Wooden pickaxe',
+    goal: 'Craft a wooden pickaxe.',
+    doneWhen: 'inventory has a wooden pickaxe or any better pickaxe',
+    check: (c) => hasPickaxe(c, 'wooden'),
+    implies: ['wood', 'crafting_table'],
+  },
+  {
+    id: 'stone_pickaxe',
+    title: 'Stone pickaxe',
+    goal: 'Mine cobblestone with the wooden pickaxe and craft a stone pickaxe.',
+    doneWhen: 'inventory has a stone pickaxe or any better pickaxe',
+    check: (c) => hasPickaxe(c, 'stone'),
+    implies: START,
+  },
+  {
+    id: 'stone_sword',
+    title: 'A weapon',
+    goal: 'Craft a stone sword (2 cobblestone and a stick) so fights end quickly. Keep some spare cobblestone too.',
+    doneWhen: 'inventory has a stone or better sword',
+    check: (c) => hasTool(c, 'sword', 'stone'),
+  },
+  {
+    id: 'furnace',
+    title: 'Furnace',
+    goal: 'Craft a furnace from 8 cobblestone (at a crafting table). Keep it with you or place it at your base.',
+    doneWhen: 'a furnace is in inventory or placed within 32 blocks',
+    check: (c) => c.has('furnace') || c.blockNearby('furnace', 32),
+  },
+  {
+    id: 'food',
+    title: 'Food supply',
+    goal:
+      'Build up food: hunt cows, pigs, sheep or chickens (attack("cow")...) and cook the meat in a furnace (smeltItem("beef")), ' +
+      'or gather bread, apples, carrots or potatoes. Cooked meat restores much more hunger than raw.',
+    doneWhen: 'the safe food carried adds up to 20 or more hunger points (cooked beef is 8, bread 5; raw chicken and rotten flesh do not count)',
+    check: (c) => c.foodPoints >= 20,
+  },
+  {
+    id: 'torches',
+    title: 'Torches',
+    goal:
+      'Make at least 8 torches (a stick on top of coal or charcoal gives 4). Coal ore is common in stone near the surface; ' +
+      'charcoal comes from smelting logs. Light up caves and your shelter so mobs do not spawn there.',
+    doneWhen: 'inventory has 8 or more torches',
+    check: (c) => c.count('torch') >= 8,
+  },
+  {
+    id: 'iron_pickaxe',
+    title: 'Iron pickaxe',
+    goal:
+      'Mine at least 3 iron ore (with a stone pickaxe; it is common in caves, around y 16 and in mountains; deepslate iron ore below y 0), ' +
+      'smelt the raw iron into ingots and craft an iron pickaxe. Get extra iron while you are there: the next milestones need 12 more.',
+    doneWhen: 'inventory has an iron or better pickaxe',
+    check: (c) => hasPickaxe(c, 'iron'),
+  },
+  {
+    id: 'iron_armor',
+    title: 'Armour and shield',
+    goal:
+      'Craft and wear an iron chestplate (8 iron ingots) and craft a shield (1 iron ingot and 6 planks). Put on any other armour you can make ' +
+      '(equipBest("armor")) and hold the shield in your off-hand (equipBest("shield")).',
+    doneWhen: 'an iron or better chestplate is worn and a shield is carried',
+    check: (c) => wearsAtLeast(c, 'chest', 'iron') && c.has('shield'),
+  },
+  {
+    id: 'water_bucket',
+    title: 'Water bucket',
+    goal:
+      'Craft a bucket (3 iron ingots) and fill it from a water source block (fillBucket("water")). It breaks long falls, puts out fire, ' +
+      'and turns lava into obsidian.',
+    doneWhen: 'inventory has a water bucket',
+    check: (c) => c.has('water_bucket'),
+  },
+  {
+    id: 'diamond_pickaxe',
+    title: 'Diamond pickaxe',
+    goal:
+      'Find at least 3 diamonds and craft a diamond pickaxe (it is the only pickaxe that mines obsidian). Diamond ore is deep: the best ' +
+      'level is around y -58 (bedrock starts at -64). Dig down in a staircase, never straight down, then mine along a tunnel at that level. ' +
+      'Lava pools are common down there: carry the water bucket, and do not dig into blocks you cannot see behind. Mark your way back.',
+    doneWhen: 'inventory has a diamond or netherite pickaxe',
+    check: (c) => hasPickaxe(c, 'diamond'),
+  },
+  {
+    id: 'obsidian',
+    title: 'Obsidian',
+    goal:
+      'Collect 10 obsidian with the diamond pickaxe (enough for a portal frame without corners). Obsidian forms where water meets a lava ' +
+      'source: pour water from your bucket onto still lava (lava pools at the bottom of caves around y -54 and lower, or on the surface), then mine it. ' +
+      'Mining obsidian takes about 9 seconds per block.',
+    doneWhen: 'inventory has 10 or more obsidian (or a lit nether portal is within 16 blocks)',
+    check: (c) => c.count('obsidian') >= 10 || c.blockNearby('nether_portal', 16),
+    implies: ['diamond_pickaxe'],
+  },
+  {
+    id: 'nether_portal',
+    title: 'Nether portal',
+    goal:
+      'Build a nether portal and light it. The frame is obsidian, 4 wide and 5 tall, standing upright, with a 2 by 3 opening (the 4 corners may be left out): ' +
+      'two blocks along the bottom, three up each side, two along the top. Light it with flint and steel (iron ingot + flint; flint drops from gravel) ' +
+      'on the inside of the bottom frame: useItemOn("flint_and_steel", bottomBlockPosition).',
+    doneWhen: 'a lit nether portal is within 16 blocks (or you are in the Nether)',
+    check: (c) => c.blockNearby('nether_portal', 16) || c.dimension === 'the_nether',
+    implies: ['diamond_pickaxe', 'obsidian'],
+  },
+  {
+    id: 'enter_nether',
+    title: 'Enter the Nether',
+    goal:
+      'Stand in the portal for a few seconds to travel to the Nether. The agent records where the portal is on both sides. ' +
+      'In the Nether, water cannot be placed, beds explode, and ghasts shoot fireballs: hit them back or hide behind blocks.',
+    doneWhen: 'you are in the Nether',
+    check: (c) => c.dimension === 'the_nether',
+    implies: ['diamond_pickaxe', 'obsidian', 'nether_portal'],
+  },
+  {
+    id: 'blaze_rods',
+    title: 'Blaze rods',
+    goal:
+      'Get 7 blaze rods by killing blazes. Blazes live in nether fortresses, built of dark nether bricks, often over lava; they spawn around ' +
+      'blaze spawners. Explore the Nether along one direction to find a fortress. Blazes fly and shoot fireballs: use the shield, fight from ' +
+      'cover, and keep your health up.',
+    doneWhen: 'inventory has 7 or more blaze rods (blaze powder counts as half a rod)',
+    check: (c) => c.count('blaze_rod') + c.count('blaze_powder') / 2 >= 7,
+  },
+  {
+    id: 'ender_pearls',
+    title: 'Ender pearls',
+    goal:
+      'Get 12 ender pearls. Endermen drop them: they are common in warped forests in the Nether and walk around at night in the Overworld. ' +
+      'Do not look at their faces until you are ready to fight; they teleport and hit hard. Piglins also barter pearls for gold ingots.',
+    doneWhen: 'inventory has 12 or more ender pearls (eyes of ender count too)',
+    check: (c) => c.count('ender_pearl') + c.count('ender_eye') >= 12,
+  },
+  {
+    id: 'eyes_of_ender',
+    title: 'Eyes of ender',
+    goal: 'Craft 12 eyes of ender: a blaze rod makes 2 blaze powder, and 1 blaze powder + 1 ender pearl make an eye of ender.',
+    doneWhen: 'inventory has 12 or more eyes of ender',
+    check: (c) => c.count('ender_eye') >= 12,
+    implies: ['blaze_rods', 'ender_pearls'],
+  },
+  {
+    id: 'stronghold',
+    title: 'Find the stronghold',
+    goal:
+      'Find the stronghold with the End portal, in the Overworld. throwEnderEye() throws an eye: it flies towards the stronghold and says which ' +
+      'way it went (and where two throws from different places cross). Travel a few hundred blocks that way, throw again, and when the eye ' +
+      'goes down instead of away, the portal room is below: dig down there. Eyes sometimes break, so keep at least 12 for the portal.',
+    doneWhen: 'an end portal frame is within 48 blocks (or you are in the End)',
+    check: (c) => c.blockNearby('end_portal_frame', 48) || c.dimension === 'the_end',
+    // No implies: stumbling on a stronghold while still after blaze rods must not count as having the eyes.
+  },
+  {
+    id: 'end_portal',
+    title: 'Open the End portal',
+    goal:
+      'Put an eye of ender into every empty frame of the portal: useItemOn("ender_eye", framePosition). bot.blockAt(pos).getProperties().eye ' +
+      'tells whether a frame already has one. Kill the silverfish spawner nearby if there is one. Before jumping in, be ready: full health and ' +
+      'food, iron or better armour, a stack of blocks, a bow and arrows if you have them, and the water bucket.',
+    doneWhen: 'an active End portal is within 16 blocks (or you are in the End)',
+    check: (c) => c.blockNearby('end_portal', 16) || c.dimension === 'the_end',
+    implies: [...EYES, 'stronghold'],
+  },
+  {
+    id: 'enter_end',
+    title: 'Enter the End',
+    goal: 'Jump into the End portal. You arrive on an obsidian platform; there is no way back until the dragon is dead or you die.',
+    doneWhen: 'you are in the End',
+    check: (c) => c.dimension === 'the_end',
+    implies: [...EYES, 'stronghold', 'end_portal'],
+  },
+  {
+    id: 'ender_dragon',
+    title: 'Defeat the Ender Dragon',
+    goal:
+      'Kill the Ender Dragon. First destroy the end crystals on top of the obsidian pillars (they heal the dragon): shoot them, or pillar up ' +
+      'and hit them, and back away from the explosion; some are in iron cages. Then hit the dragon when it swoops low or perches on the portal ' +
+      'in the middle. Endermen are everywhere: do not look at them. Its breath leaves purple clouds that hurt: move out of them.',
+    doneWhen: 'the dragon is dead (the exit portal in the middle opens and the dragon egg appears)',
+    check: (c) =>
+      c.flags.dragonKilled === true || (c.dimension === 'the_end' && (c.blockNearby('dragon_egg', 160) || c.flags.exitPortalOpen === true)),
+    implies: ['enter_end'],
+  },
+];
+
+/**
+ * Advance through milestones from `index`: the furthest milestone whose check passes and which
+ * implies all the ones before it (or the current one alone) is completed, then the next ones are
+ * tried in turn, so several can complete at once (a bot that already has a furnace and food).
+ */
+export function advance(curriculum: Milestone[], index: number, passes: (m: Milestone) => boolean): Array<{ index: number; implied: boolean }> {
+  const done: Array<{ index: number; implied: boolean }> = [];
+  let i = index;
+  while (i < curriculum.length) {
+    let reach = -1;
+    for (let j = curriculum.length - 1; j >= i; j--) {
+      const m = curriculum[j]!;
+      const coversGap = curriculum.slice(i, j).every((k) => m.implies?.includes(k.id));
+      if (coversGap && passes(m)) {
+        reach = j;
+        break;
+      }
+    }
+    if (reach < 0) break;
+    for (let k = i; k <= reach; k++) done.push({ index: k, implied: k < reach });
+    i = reach + 1;
+  }
+  return done;
+}
+
+/** The curriculum up to and including milestone `untilId` (all of it when undefined). */
+export function curriculumUntil(untilId: string | undefined): Milestone[] {
+  if (!untilId) return CURRICULUM;
+  const i = CURRICULUM.findIndex((m) => m.id === untilId);
+  if (i < 0) throw new Error(`Unknown milestone "${untilId}". Milestones: ${CURRICULUM.map((m) => m.id).join(', ')}`);
+  return CURRICULUM.slice(0, i + 1);
+}
+
+/**
+ * Turn a --goal string into a milestone. If it names an amount of an item ("collect 10 cobblestone",
+ * "craft a stone pickaxe", "get 5 oak logs") completion is checked against the inventory; otherwise
+ * there is no code check and the run continues until --max-turns.
+ */
+export function customGoalMilestone(text: string, mcData: IndexedData): Milestone {
+  const target = parseItemTarget(text, mcData);
+  if (target) {
+    return {
+      id: 'custom',
+      title: 'Custom goal',
+      goal: text,
+      doneWhen: `inventory has ${target.count} or more ${target.name}`,
+      check: (c) => c.count(target.name) >= target.count,
+    };
+  }
+  return {
+    id: 'custom',
+    title: 'Custom goal',
+    goal: text,
+    doneWhen: 'not checkable in code; the run continues until --max-turns',
+    check: () => false,
+  };
+}
+
+const NUMBER_WORDS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, sixteen: 16 };
+const FAMILY_NAMES = new Set(['log', 'logs', 'planks', 'wool', 'coal']);
+
+export function parseItemTarget(text: string, mcData: IndexedData): { name: string; count: number } | null {
+  const words = text.toLowerCase().replace(/[^a-z0-9_ ]/g, ' ').split(/\s+/).filter(Boolean);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    const n = /^\d+$/.test(w) ? Number(w) : NUMBER_WORDS[w];
+    if (n === undefined) continue;
+    for (let len = 3; len >= 1; len--) {
+      const phrase = words.slice(i + 1, i + 1 + len);
+      if (phrase.length < len) continue;
+      const candidates = [phrase.join('_'), phrase.join('_').replace(/s$/, ''), phrase.join('_').replace(/es$/, '')];
+      for (const cand of candidates) {
+        const name = normalizeName(cand);
+        if (mcData.itemsByName[name]) return { name, count: n };
+        if (FAMILY_NAMES.has(name)) return { name: name.replace(/s$/, '') === 'plank' ? 'planks' : name.replace(/^logs$/, 'log'), count: n };
+      }
+    }
+  }
+  return null;
+}
