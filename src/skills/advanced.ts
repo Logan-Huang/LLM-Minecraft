@@ -309,8 +309,17 @@ async function sleepInBed(ctx: SkillContext): Promise<string> {
     if (!b?.name.endsWith('_bed')) return '';
     try {
       await abortableWithin(ctx, bot.dig(b, true), 5000, 'picking the bed up');
-      for (let i = 0; i < 20 && !bot.inventory.items().some((it) => it.name.endsWith('_bed')); i++) {
-        if (i === 4) await goNear(ctx, bed!.position, 0).catch(() => {});
+      const hasBed = () => bot.inventory.items().some((it) => it.name.endsWith('_bed'));
+      for (let i = 0; i < 24 && !hasBed(); i++) {
+        // The bed drops from its head half, a block on from the half found, and can roll further:
+        // walk onto the drop itself (one bot left its bed lying there after a night's sleep).
+        if (i === 3 || i === 12) {
+          const drop = Object.values(bot.entities).find(
+            (e) => e.name === 'item' && e.position.distanceTo(bed!.position) < 6 && Boolean((e as Entity & { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name.endsWith('_bed')),
+          );
+          if (drop) await gotoGoal(ctx, new goals.GoalNear(drop.position.x, drop.position.y, drop.position.z, 0.3), 5000).catch(() => {});
+          else await goNear(ctx, bed!.position, 0).catch(() => {});
+        }
         await sleepCtx(ctx, 150);
       }
       return bot.inventory.items().some((it) => it.name.endsWith('_bed')) ? ' Picked the bed up again to carry it on.' : ' Broke the bed but did not get it back.';
