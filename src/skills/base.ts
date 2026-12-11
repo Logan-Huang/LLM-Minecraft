@@ -732,8 +732,7 @@ const TOOL_TIERS = ['wooden', 'stone', 'golden', 'iron', 'diamond', 'netherite']
  * plank does 1.5, so a bot that put its last plank in for two mutton waited out the turn on the
  * second), else the cheapest kind there is.
  */
-export function pickFuel(ctx: SkillContext, need = 0): Item | undefined {
-  const items = ctx.bot.inventory.items();
+export function pickFuel(ctx: SkillContext, need = 0, items: Item[] = ctx.bot.inventory.items()): Item | undefined {
   const better = (tool: string) => {
     const kind = tool.replace(/^wooden_/, '');
     return items.some((i) => i.name.endsWith(`_${kind}`) && TOOL_TIERS.indexOf(i.name.split('_')[0]!) > 0);
@@ -821,8 +820,12 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
   let taken = 0;
   let outputName = '';
   let outOfFuel = false;
-  const chooseFuel = (need: number) =>
-    fuel && normalizeName(fuel) !== 'auto' ? bot.inventory.items().find((i) => i.name === resolveItemName(ctx, fuel)) : pickFuel(ctx, need);
+  // From the furnace window's own copy of the inventory: bot.inventory lags while it is open (a
+  // top-up went for a plank already burnt).
+  const chooseFuel = (need: number) => {
+    const items = furnace.items();
+    return fuel && normalizeName(fuel) !== 'auto' ? items.find((i) => i.name === resolveItemName(ctx, fuel)) : pickFuel(ctx, need, items);
+  };
   // The fire went out with items still to cook: put more in, as a player does, rather than wait.
   const topUp = async (): Promise<boolean> => {
     const left = furnace.inputItem()?.count ?? 0;

@@ -113,15 +113,17 @@ const last = D.milestones.at(-1);
 // "an iron pickaxe", but "obsidian", "torches", and "a bed" as it is.
 const article = (t) =>
   /^(a|an|the) /i.test(t) || /^(obsidian|torches|food supply|blaze rods|ender pearls|eyes of ender|armour and shield|bow and arrows)$/i.test(t) ? '' : /^[aeiou]/i.test(t) ? 'an ' : 'a ';
-if (last && D.milestones.length < D.untilCount) $('headline').textContent = `A Minecraft bot, from nothing to ${article(last.title)}${last.title.toLowerCase()}`;
+const furthest = D.furthest ?? last?.title;
+if (furthest && D.milestones.length < D.untilCount) $('headline').textContent = `A Minecraft bot, from nothing to ${article(furthest)}${furthest.toLowerCase()}`;
 const reached = D.milestones.length >= D.untilCount
   ? `all ${D.untilCount} milestones up to “${esc(D.until)}”`
   : `${D.milestones.length} of the ${D.untilCount} milestones it was set (up to “${esc(D.until)}”)`;
 $('every').textContent = D.interval === 0.5 ? 'every half second' : D.interval === 1 ? 'every second' : `every ${D.interval} s`;
-const ending = !D.stuckOn ? ''
+const skipped = (D.skipped ?? []).length ? ` It put ${D.skipped.map((t) => `“${esc(t)}”`).join(' and ')} off for later and did not get back to ${D.skipped.length === 1 ? 'it' : 'them'}.` : '';
+const ending = skipped + (!D.stuckOn ? ''
   : D.ended === 'max-turns' ? ` It ran out of its ${D.maxTurns} turns while working on “${esc(D.stuckOn)}”.`
   : D.ended === 'stopped' ? ` It was stopped by hand after ${D.turns} turns, while working on “${esc(D.stuckOn)}”${D.note ? `: ${esc(D.note)}` : ''}.`
-  : '';
+  : '');
 $('lede').innerHTML = `One run of the agent, from a new player with an empty inventory through ${reached}, played <b>×${D.speed}</b>: ${esc(clock(D.realSeconds))} of real time in ${Math.round(D.videoSeconds)} seconds. Each turn it looks around, plans, writes Mineflayer code, runs it and checks the result.${ending} The full curriculum has ${D.curriculumCount} milestones, ending with the Ender Dragon.`;
 $('vnote').textContent = `Minecraft ${D.mc} survival, Easy · started at ${D.start} · recorded ${D.date}`;
 $('honest').innerHTML = D.scripted
@@ -135,7 +137,7 @@ let prev = 0;
 D.milestones.forEach((m, i) => {
   const left = (prev / total) * 100, width = Math.max(0.6, ((m.at - prev) / total) * 100);
   rows.push(`<button class="row" type="button" data-i="${i}" data-at="${m.at}" aria-label="${esc(m.title)}, reached at ${clock(m.at)}: play from there">
-    <span class="n">${i + 1}</span><span class="t">${esc(m.title)}</span>
+    <span class="n">${i + 1}</span><span class="t">${esc(m.title)}${m.late ? ' <small>(put off, made later)</small>' : ''}</span>
     <span class="track"><span class="bar" style="left:${left}%;width:${width}%"></span></span>
     <span class="at">${clock(m.at)}</span><span class="d">+${clock(m.at - prev)}</span></button>`);
   prev = m.at;

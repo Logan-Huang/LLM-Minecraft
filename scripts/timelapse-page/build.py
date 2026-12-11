@@ -26,7 +26,8 @@ calls_ok = sum(1 for t in turns for c in (t.get('skillCalls') or []) if c.get('o
 calls_failed = sum(1 for t in turns for c in (t.get('skillCalls') or []) if not c.get('ok'))
 saved = sum(1 for r in recs if r.get('kind') == 'skill_saved')
 reflexes = sum(1 for r in recs if r.get('kind') == 'reflex' and r.get('note'))
-milestones = [{'id': c['id'], 'title': TITLES.get(c['id'], c['id']), 'at': round(datetime.fromisoformat(c['at'].replace('Z', '+00:00')).timestamp() - start, 1)}
+milestones = [{'id': c['id'], 'title': TITLES.get(c['id'], c['id']), 'at': round(datetime.fromisoformat(c['at'].replace('Z', '+00:00')).timestamp() - start, 1),
+               **({'late': True} if c.get('afterSetAside') else {})}
               for c in prog['completed']]
 dur = float(subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video]).decode().strip())
 tl = open(sys.argv[4]).read() if len(sys.argv) > 4 else ''
@@ -45,10 +46,15 @@ order = list(TITLES)
 until = os.environ.get('TL_UNTIL', 'water_bucket')
 run_end = next(r for r in recs if r.get('kind') == 'run_end')
 done_ids = {c['id'] for c in prog['completed']}
+# Milestones can be set aside (a bed with no sheep about) and done later, or never: the run is as far
+# as the furthest one done, and was working on the first one not done after it.
+furthest = max((order.index(i) for i in done_ids if i in order), default=-1)
 data.update({
+    'furthest': TITLES[order[furthest]] if furthest >= 0 else None,
+    'skipped': [TITLES[k] for k in order[:max(furthest, 0)] if k not in done_ids],
     'until': TITLES[until], 'untilCount': order.index(until) + 1, 'curriculumCount': len(order),
     'ended': run_end['outcome']['reason'], 'maxTurns': run_end['outcome']['turns'],
-    'stuckOn': next((TITLES[k] for k in order[:order.index(until) + 1] if k not in done_ids), None),
+    'stuckOn': next((TITLES[k] for k in order[furthest + 1:order.index(until) + 1] if k not in done_ids), None),
     'note': os.environ.get('TL_NOTE', ''),
     'caveat': os.environ.get('TL_CAVEAT', ''),
 })

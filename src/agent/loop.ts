@@ -9,7 +9,7 @@ import { formatDelta, inventoryCounts, inventoryDelta } from '../bot/inventory.j
 import { haltBot } from '../bot/halt.js';
 import { ControlLock } from './control.js';
 import { buildSnapshot } from '../bot/observe.js';
-import { advance, makeCheckContext, regearTarget, type Milestone } from '../goals/curriculum.js';
+import { advance, makeCheckContext, regearTarget, trackStall, type CheckContext, type Milestone, type StallTrack } from '../goals/curriculum.js';
 import { WorldMemory } from './world.js';
 import type { ActionSummary, DeathRecord, ProgressState, ProgressStore, UsagePause } from '../goals/progress.js';
 import { LLMAuthError, UsageLimitError, type LLMProvider, type LLMRequest, type LLMResponse } from '../llm/types.js';
@@ -184,6 +184,21 @@ export class Agent {
       this.rethink = undefined;
       this.d.progress.save();
     }
+    // Put off earlier and done on the way since (wool from sheep killed for food): mark them now.
+    for (const id of [...(st.setAside ?? [])]) {
+      const m = curriculum.find((x) => x.id === id);
+      if (m && !passes(m)) continue;
+      st.setAside = (st.setAside ?? []).filter((x) => x !== id);
+      if (this.resumed === id) this.resumed = undefined;
+      if (!m) continue;
+      const entry = { id: m.id, at: new Date().toISOString(), turn: st.turn, llmCalls: st.stats.llmCallsByMilestone[m.id] ?? 0, afterSetAside: true };
+      st.completed.push(entry);
+      log.goal(`Milestone complete: ${m.title} (${m.id}) [set aside earlier] after ${entry.llmCalls} LLM calls`);
+      this.d.turnLog.event('milestone', entry);
+      this.note(`Milestone complete: ${m.title}.`);
+      this.d.progress.save();
+    }
+    if (st.milestoneIndex >= curriculum.length) return null;
     const current = curriculum[st.milestoneIndex] ?? null;
     // Lost the basics (a death far from the items): make them again first.
     const again = current
@@ -202,7 +217,81 @@ export class Agent {
         this.d.turnLog.event('regear', { milestone: again.id, before: current!.id });
       }
     }
-    return again ?? current;
+    if (again) return again;
+    const pick = this.resumable(cc) ?? current;
+    if (!pick?.setAside) {
+      this.stall = undefined;
+      return pick;
+    }
+    let progress = 0;
+    try {
+      progress = pick.setAside.progress(cc);
+    } catch {
+      /* counts as none */
+    }
+    const { track, stalled } = trackStall(this.stall, pick.id, progress, pick.setAside.afterTurns);
+    this.stall = track;
+    if (!stalled) return pick;
+    this.putAside(pick, track.turns - 1);
+    return this.updateMilestones();
+  }
+
+  /** The milestone being worked on that is past its turns without progress (Milestone.setAside). */
+  private stall?: StallTrack;
+  /** A set-aside milestone taken up again, worked on until it is done or stalls again. */
+  private resumed?: string;
+  /** Turn before which a set-aside milestone isn't taken up again (it just stalled). */
+  private readonly resumeAfter = new Map<string, number>();
+
+  private resumable(cc: CheckContext): Milestone | undefined {
+    const st = this.state;
+    const ids = st.setAside ?? [];
+    if (this.resumed && ids.includes(this.resumed)) return this.d.curriculum.find((m) => m.id === this.resumed);
+    this.resumed = undefined;
+    for (const id of ids) {
+      const m = this.d.curriculum.find((x) => x.id === id);
+      if (!m?.setAside || (this.resumeAfter.get(id) ?? 0) > st.turn) continue;
+      let ready = false;
+      try {
+        ready = m.setAside.resumeWhen(cc);
+      } catch {
+        /* not yet */
+      }
+      if (!ready) continue;
+      this.resumed = id;
+      log.goal(`Back to "${m.title}", set aside earlier: ${m.setAside.resumeText}`);
+      this.d.turnLog.event('resume', { milestone: id });
+      this.note(`Back to "${m.title}" (set aside earlier): ${m.setAside.resumeText}.`);
+      this.clearSubgoal();
+      return m;
+    }
+    return undefined;
+  }
+
+  /** Put a stalled milestone off: the next one is taken up, and this one again later (Milestone.setAside). */
+  private putAside(m: Milestone, turns: number): void {
+    const st = this.state;
+    const next = this.resumed === m.id ? undefined : this.d.curriculum[st.milestoneIndex + 1];
+    if (this.resumed === m.id) this.resumed = undefined;
+    else {
+      st.setAside = [...(st.setAside ?? []).filter((x) => x !== m.id), m.id];
+      st.milestoneIndex += 1;
+    }
+    // Not straight back to it: the sheep it couldn't reach may still be in sight.
+    this.resumeAfter.set(m.id, st.turn + 12);
+    this.stall = undefined;
+    const then = next ? `on to "${next.title}"` : 'back to the milestone before it';
+    log.goal(`Setting "${m.title}" aside after ${turns} turns without progress (${m.setAside!.why}): ${then}; back to it when ${m.setAside!.resumeText}`);
+    this.d.turnLog.event('set_aside', { milestone: m.id, turns, why: m.setAside!.why });
+    this.note(`Set "${m.title}" aside for now (${m.setAside!.why} in ${turns} turns): ${then}. It comes back when ${m.setAside!.resumeText}.`);
+    this.clearSubgoal();
+    this.d.progress.save();
+  }
+
+  private clearSubgoal(): void {
+    this.state.subgoal = undefined;
+    this.failStreak = { subgoal: '', errors: [] };
+    this.rethink = undefined;
   }
 
   private regearing?: string;
@@ -283,9 +372,10 @@ export class Agent {
     const learnedShown = library.forPrompt(skillQuery, { turn, milestone: milestone.id });
     const prompt = buildTurnPrompt({
       milestone,
-      milestoneNumber: st.milestoneIndex + 1,
+      // A set-aside milestone taken up again shows its own number, and the one it was put off for next.
+      milestoneNumber: (this.resumed === milestone.id ? this.d.curriculum.findIndex((m) => m.id === milestone.id) : st.milestoneIndex) + 1,
       milestoneTotal: this.d.curriculum.length,
-      upNext: this.d.curriculum.slice(st.milestoneIndex + 1, st.milestoneIndex + 3).map((m) => m.title),
+      upNext: this.d.curriculum.slice(st.milestoneIndex + (this.resumed === milestone.id ? 0 : 1), st.milestoneIndex + (this.resumed === milestone.id ? 2 : 3)).map((m) => m.title),
       memory: this.world.describe(),
       subgoal: subgoalBefore,
       snapshot,

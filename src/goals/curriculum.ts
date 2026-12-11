@@ -47,6 +47,47 @@ export interface Milestone {
   keep?(c: CheckContext): boolean;
   /** The last milestone (by id) for which `keep` matters; it is not re-made for later ones. */
   keepUntil?: string;
+  /**
+   * A milestone a player puts off when the world doesn't offer it yet (no sheep about for a bed).
+   * After `afterTurns` turns or more, the last 3 of them with `progress` not going up, it is set
+   * aside and the next one taken up. It is taken up again once `resumeWhen` holds (sheep in sight,
+   * 3 wool), and marked done whenever its check passes.
+   */
+  setAside?: {
+    afterTurns: number;
+    /** Why it stalls, for the log and the model ("no sheep found"). */
+    why: string;
+    /** When it is taken up again, for the log and the model. */
+    resumeText: string;
+    progress(c: CheckContext): number;
+    resumeWhen(c: CheckContext): boolean;
+  };
+}
+
+/** Turns spent on one milestone, and how its progress went (for Milestone.setAside). */
+export interface StallTrack {
+  id: string;
+  /** Times it has been picked as the milestone to work on, this one included. */
+  turns: number;
+  best: number;
+  /** Picks since its progress last went up. */
+  sinceRise: number;
+}
+
+/**
+ * Count one more pick of milestone `id`, whose progress now reads `progress`. `stalled` once it has
+ * had `afterTurns` turns or more and the last `window` of them didn't raise the progress.
+ */
+export function trackStall(track: StallTrack | undefined, id: string, progress: number, afterTurns: number, window = 3): { track: StallTrack; stalled: boolean } {
+  if (!track || track.id !== id) return { track: { id, turns: 1, best: progress, sinceRise: 0 }, stalled: false };
+  const rose = progress > track.best;
+  const next = { id, turns: track.turns + 1, best: Math.max(track.best, progress), sinceRise: rose ? 0 : track.sinceRise + 1 };
+  return { track: next, stalled: next.sinceRise >= window && next.turns - 1 >= afterTurns };
+}
+
+/** The most wool of one colour carried. */
+function woolOfOneColour(c: CheckContext): number {
+  return Math.max(0, ...Object.entries(c.inv).filter(([n]) => n.endsWith('_wool')).map(([, n]) => n));
 }
 
 const ARMOR = { head: 5, chest: 6, legs: 7, feet: 8 } as const;
@@ -188,6 +229,20 @@ export const CURRICULUM: Milestone[] = [
       'the night is skipped instead of fought through, and the bed becomes your respawn point.',
     doneWhen: 'a bed is in the inventory (one left standing in a village stays behind when you move on)',
     check: (c) => Object.keys(c.inv).some((n) => n.endsWith('_bed')),
+    // No sheep about: go on to the iron and make the bed when sheep turn up (one bot spent 6 turns
+    // exploring for its last 2 wool).
+    setAside: {
+      afterTurns: 3,
+      why: 'no sheep found',
+      resumeText: 'sheep are in sight or 3 wool of one colour are carried',
+      progress: (c) => woolOfOneColour(c),
+      resumeWhen: (c) => {
+        if (c.dimension !== 'overworld') return false;
+        if (woolOfOneColour(c) >= 3) return true;
+        const me = c.bot.entity?.position;
+        return Boolean(me && Object.values(c.bot.entities ?? {}).some((e) => e.name === 'sheep' && e.position.distanceTo(me) < 24));
+      },
+    },
   },
   {
     id: 'iron_pickaxe',

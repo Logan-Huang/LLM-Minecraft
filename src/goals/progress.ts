@@ -54,7 +54,9 @@ export interface ProgressState {
   updatedAt: string;
   goalKey: string;
   milestoneIndex: number;
-  completed: Array<{ id: string; at: string; turn: number; llmCalls: number; implied?: boolean }>;
+  completed: Array<{ id: string; at: string; turn: number; llmCalls: number; implied?: boolean; afterSetAside?: boolean }>;
+  /** Milestones put off for now (Milestone.setAside), by id, behind milestoneIndex. */
+  setAside?: string[];
   turn: number;
   subgoal?: string;
   recentResults: ActionSummary[];

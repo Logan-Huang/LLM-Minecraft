@@ -4,7 +4,7 @@ import minecraftData from 'minecraft-data';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { advance, CURRICULUM, curriculumUntil, customGoalMilestone, hasPickaxe, hasTool, parseItemTarget, regearTarget, type CheckContext, type Milestone } from '../../src/goals/curriculum.js';
+import { advance, CURRICULUM, curriculumUntil, customGoalMilestone, hasPickaxe, hasTool, parseItemTarget, regearTarget, trackStall, type CheckContext, type Milestone } from '../../src/goals/curriculum.js';
 import { ProgressStore } from '../../src/goals/progress.js';
 import { buildTurnPrompt } from '../../src/agent/prompts.js';
 import { BASE_SKILLS } from '../../src/skills/base.js';
@@ -211,4 +211,39 @@ test('after losing everything in the Overworld, the basics come back before the 
   // Not in the Nether or the End, and not for milestones not reached yet.
   assert.equal(regearTarget(CURRICULUM, at, 'the_nether', holds(empty)), undefined);
   assert.equal(regearTarget(CURRICULUM, CURRICULUM.findIndex((m) => m.id === 'stone_sword'), 'overworld', holds(ctx({ stone_pickaxe: 1 }))), undefined);
+});
+
+test('a milestone that stalls is set aside: 3 turns or more, the last 3 with no progress', () => {
+  let t = trackStall(undefined, 'bed', 0, 3);
+  assert.equal(t.stalled, false);
+  // Wool 0 -> 1 on the first turn, then nothing for three.
+  for (const [wool, stalled] of [[1, false], [1, false], [1, false], [1, true]] as Array<[number, boolean]>) {
+    t = trackStall(t.track, 'bed', wool, 3);
+    assert.equal(t.stalled, stalled, `wool ${wool} at pick ${t.track.turns}`);
+  }
+  // Progress resets the count; another milestone starts a fresh one.
+  let u = trackStall(undefined, 'bed', 0, 3);
+  for (const wool of [0, 0, 1, 1, 1]) u = trackStall(u.track, 'bed', wool, 3);
+  assert.equal(u.stalled, false);
+  assert.deepEqual(trackStall(u.track, 'iron_pickaxe', 0, 3).track, { id: 'iron_pickaxe', turns: 1, best: 0, sinceRise: 0 });
+});
+
+test('the bed is set aside for want of sheep and taken up again when sheep or 3 wool turn up', () => {
+  const bed = CURRICULUM.find((m) => m.id === 'bed')!;
+  assert.ok(bed.setAside);
+  const ctx = (inv: Record<string, number>, sheepAt?: number, dimension = 'overworld') =>
+    ({
+      inv,
+      dimension,
+      bot: {
+        entity: { position: { distanceTo: () => 0 } },
+        entities: sheepAt === undefined ? {} : { 7: { name: 'sheep', position: { distanceTo: () => sheepAt } } },
+      },
+    }) as unknown as CheckContext;
+  assert.equal(bed.setAside.progress(ctx({ white_wool: 2, black_wool: 1 })), 2);
+  assert.equal(bed.setAside.resumeWhen(ctx({ white_wool: 1 })), false);
+  assert.equal(bed.setAside.resumeWhen(ctx({ white_wool: 1 }, 40)), false);
+  assert.equal(bed.setAside.resumeWhen(ctx({ white_wool: 1 }, 12)), true);
+  assert.equal(bed.setAside.resumeWhen(ctx({ white_wool: 3 })), true);
+  assert.equal(bed.setAside.resumeWhen(ctx({ white_wool: 3 }, 5, 'the_nether')), false);
 });
