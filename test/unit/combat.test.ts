@@ -126,3 +126,26 @@ test('a flee does not run at another hostile mob it was not fleeing yet', async 
   assert.ok(round.distanceTo(new Vec3(14, 64, 0)) >= 8, `not toward the wither skeleton: ${round}`);
   for (const c of cubes) assert.ok((c as { entity: { position: Vec3 } }).entity.position.distanceTo(round) > 4, `still away from the cubes: ${round}`);
 });
+
+test('putOutFire punches out fire within reach and leaves the rest', async () => {
+  const { putOutFire } = await import('../../src/skills/helpers.js');
+  const fires = new Map([
+    ['1,64,2', true],
+    ['9,64,0', true],
+  ]);
+  const dug: string[] = [];
+  const bot = {
+    entity: { position: new Vec3(0.5, 64, 0.5) },
+    findBlocks: () => [...fires.keys()].map((k) => new Vec3(...(k.split(',').map(Number) as [number, number, number]))),
+    blockAt: (p: Vec3) => (fires.get(`${p.x},${p.y},${p.z}`) ? { type: 7, name: 'fire', position: p } : { type: 0, name: 'air', position: p }),
+    canDigBlock: () => true,
+    dig: async (b: { position: Vec3 }) => {
+      dug.push(b.position.toString());
+      fires.delete(`${b.position.x},${b.position.y},${b.position.z}`);
+    },
+    stopDigging: () => {},
+  };
+  const ctx = { bot, mcData: { blocksByName: { fire: { id: 7 }, soul_fire: { id: 8 } } }, signal: new AbortController().signal, deadline: Date.now() + 60_000, log: () => {} };
+  assert.equal(await putOutFire(ctx as never), 1);
+  assert.deepEqual(dug, ['(1, 64, 2)'], 'only the one in reach');
+});

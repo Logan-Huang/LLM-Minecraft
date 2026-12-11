@@ -399,6 +399,9 @@ going forward until it lands, so a parkour jump over a gap isn't cut short into 
 pathfinder may fill a hole a block or two deep to walk over it, but it doesn't bridge over a deeper
 drop, the void or lava: it places the floor block without sneaking, and when the placement fails it
 has often stepped off already (a bot walked off that way 37 blocks above the Nether's floor).
+The pathfinder won't walk through fire either, and fire on netherrack never burns out, so a patch of
+it on a one-block bridge or in a tunnel shuts the way: with no way there and fire within reach,
+`gotoGoal` punches it out, as a player does, and tries once more.
 
 ### Starting over after a death
 
@@ -431,7 +434,7 @@ Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/neth
 | `makeFlintAndSteel()` | Breaks gravel (placing its own and breaking it again) until flint drops, then crafts the flint and steel. |
 | `buildNetherPortal()` | Builds the 4x5 frame two blocks ahead (trying the four directions for room), corners from any block, and lights it. |
 | `enterPortal()` | Steps into the portal and waits for the other side. |
-| `findFortress(direction)` | In the Nether: keeps to one direction, walking where it can and tunnelling where it can't, turning when lava blocks the way, until fortress bricks are in sight, then goes there. |
+| `findFortress(direction)` | In the Nether: keeps to one direction, walking where it can and tunnelling where it can't, turning when lava blocks the way, until fortress bricks are in sight, then goes there. Low on blocks to bridge with (under 16), it first digs netherrack out of the walls and ceiling round about (never the floor it walks on), walking back to rock if there is none in reach. |
 | `killBlazes(n)` | Waits by a blaze spawner (walking on through the fortress to find one) and fights blazes until n more rods are in the inventory; stops to report when health runs low. |
 | `travelTo(x, y, z)` | Goes to a far place (a remembered portal, a base) in legs of up to 64 blocks, walking where it can and tunnelling where it can't; says how far is left when a call runs out of time. |
 | `restUp(health)` | Stands still and lets health come back, eating to keep food at 18 or more (health only regenerates then); stops if a hostile mob comes close. The hunting skills rest like this between fights instead of giving up. |
@@ -690,11 +693,11 @@ batch; the fixes are in the last column.
 | Obsidian (cast with two buckets) | 3 of 8 runs; 3 of the last 4 | All about filling the lava bucket: it stayed empty (its reach, and the tool data: fixed), and lava pools seen from a shore were out of reach (fixed). The last miss found only deep lava lakes with no dry spot to stand beside within its 25 turns |
 | Nether portal: build, light, walk in | 1/1 | |
 | Stronghold, End portal, into the End (from 350 blocks out) | 2 of 3 (a fourth hit a full server) | Missed the portal frames by searching too small a range (fixed); 8 turns in the last run |
-| Blaze rods (7) | 0 of 16 | Early runs died on the way or to fireballs and lava (fixed: no chasing flyers over lava, fighting from firm ground, stepping under blazes, digging in to rest, the shield raised against them, fleeing two at once). By the last batch a bot killed about six blazes losing 0 to 4 health each and held 3 rods at once. Then it died to a wither skeleton it stood beside for seven seconds without a swing (mineflayer-pvp had stalled: fixed). Another came back from its death unable to walk anywhere (a dig cut short by the death: fixed) |
-| Ender pearls (12) | 0 of 5 | Falls in the Nether: the last one off a pathfinder bridge 37 blocks up (fixed: no bridging over drops). After a death in the Overworld by day there are no endermen about and no portal to go back through |
+| Blaze rods (7) | 0 of 18 | Early runs died on the way or to fireballs and lava (fixed: no chasing flyers over lava, fighting from firm ground, stepping under blazes, digging in to rest, the shield raised against them, fleeing two at once). By the last batch a bot killed about six blazes losing 0 to 4 health each and held 3 rods at once. Then it died to a wither skeleton it stood beside for seven seconds without a swing (mineflayer-pvp had stalled: fixed). Another came back from its death unable to walk anywhere (a dig cut short by the death: fixed). In the next batch one stopped running from a blaze 13 blocks off, still in its sight, and burned (fixed: a blaze or ghast in sight counts until it is 22 blocks off or out of sight, and it hides from a volley); another ran from a swarm of magma cubes into a blaze and a wither skeleton (fixed: the flee looks where it runs) |
+| Ender pearls (12) | 0 of 6 | Falls in the Nether: the last one off a pathfinder bridge 37 blocks up (fixed: no bridging over drops). After a death in the Overworld by day there are no endermen about and no portal to go back through. The next one, fighting an enderman on a ledge, was knocked into the lava sea (fixed: `attack` steps onto firm ground first) |
 | The dragon | 0 of 6 | An enderman killed a bot during an 8-second freeze (fixed: block searches); the dragon's breath, on a tower by a caged crystal and at the fountain (fixed: breath checks sized to the cloud, a leave-breath reflex, waiting outside the perched dragon's breath, backing off to heal at 10 health). In the last two runs it destroyed all ten crystals, the two caged ones through cages it opened. The fifth died to the dragon after that. The sixth was still at full health when its 20 turns ran out: the leave-breath reflex had stopped the fight in 15 of them, and each turn started it over (fixed: the fight steps out of the breath itself and walks round the clouds) |
 | Shooting check (pillars 16 to 24 blocks out, one 30 high) | 4/4 | |
-| Reflex scenarios | 23/23, twice | |
+| Reflex scenarios | 23/23, three times | |
 
 ### Results (stages 3 and 4)
 

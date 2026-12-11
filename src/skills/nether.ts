@@ -32,9 +32,56 @@ function fortressInSight(ctx: SkillContext, range = 128) {
     .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
 }
 
+const FILLER = /^(netherrack|cobblestone|cobbled_deepslate|dirt|blackstone|basalt|andesite|diorite|granite|tuff)$/;
+
 /** Throwaway blocks to stand on or bridge with. */
 function filler(ctx: SkillContext) {
-  return ctx.bot.inventory.items().find((i) => /^(netherrack|cobblestone|cobbled_deepslate|dirt|blackstone|basalt|andesite|diorite|granite|tuff)$/.test(i.name));
+  return ctx.bot.inventory.items().find((i) => FILLER.test(i.name));
+}
+
+export function fillerCount(ctx: SkillContext): number {
+  return ctx.bot.inventory
+    .items()
+    .filter((i) => FILLER.test(i.name))
+    .reduce((n, i) => n + i.count, 0);
+}
+
+/**
+ * Low on blocks to bridge with: dig netherrack out of the rock round about, as a player tops up
+ * before going on over open lava. Only walls and ceiling, never the floor it stands or walks on (on
+ * a bridge that is the bridge); when none is in reach it walks to the nearest rock it can get to.
+ * Needs a pickaxe (netherrack dug by hand drops nothing). Returns how many blocks it has now.
+ */
+export async function restockFiller(ctx: SkillContext, want = 48): Promise<number> {
+  const { bot } = ctx;
+  const id = ctx.mcData.blocksByName.netherrack?.id;
+  if (id === undefined || !bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'))) return fillerCount(ctx);
+  const tried: Vec3[] = [];
+  for (let round = 0; round < 6 && fillerCount(ctx) < want && timeLeft(ctx) > 12_000; round++) {
+    const feet = bot.entity.position.floored();
+    const eye = bot.entity.position.offset(0, 1.62, 0);
+    const spots = bot
+      .findBlocks({ matching: id, maxDistance: 32, count: 300 })
+      .filter((p) => p.y >= feet.y && digSafety(bot, p).ok)
+      .sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet));
+    if (!spots.length) break;
+    const inReach = spots.filter((p) => eye.distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4.3);
+    if (!inReach.length) {
+      // Walk to rock: the nearest, then (if that can't be reached: across lava, say) the nearest
+      // somewhere else, up to three places.
+      const t = spots.find((p) => tried.every((q) => q.distanceTo(p) > 8));
+      if (!t || tried.length >= 3) break;
+      tried.push(t);
+      await gotoGoal(ctx, new goals.GoalNear(t.x, t.y, t.z, 2), 15_000).catch(() => {});
+      continue;
+    }
+    for (const p of inReach.slice(0, Math.max(1, want - fillerCount(ctx)))) {
+      if (timeLeft(ctx) < 10_000) break;
+      await digAt(ctx, p).catch(() => {});
+    }
+    await pickUpNearby(ctx, 5, ['netherrack']).catch(() => {});
+  }
+  return fillerCount(ctx);
 }
 
 /**
@@ -103,6 +150,7 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
       await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 2), Math.min(15_000, timeLeft(ctx) - 4000)).catch(() => {});
       return bot.entity.position.distanceTo(target) <= 5;
     }
+    if (fillerCount(ctx) < 16) await restockFiller(ctx);
     const dirs = towards(me, target);
     const left = Math.max(Math.abs(target.x - me.x), Math.abs(target.z - me.z));
     const moved = await netherLeg(ctx, dirs[stuck % 2]!, Math.min(12, Math.max(2, Math.floor(left) - 3)), target.y + 1);
@@ -137,6 +185,7 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
     checkAbort(ctx);
     if (timeLeft(ctx) < 10_000) break;
     heading.set(bot, dirName);
+    if (fillerCount(ctx) < 16) await restockFiller(ctx);
     const along = await netherLeg(ctx, dirName, 16);
     if (along < 2 && Math.abs(bot.entity.position.y - start.y) < 1) {
       // Blocked: turn a quarter, alternating sides, so the overall way stays roughly the same.

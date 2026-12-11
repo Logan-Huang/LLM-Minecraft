@@ -92,13 +92,43 @@ export async function surface(ctx: SkillContext, ms: number): Promise<void> {
 }
 
 /**
+ * Punch out fire within reach, as a player does: it goes out at a touch. Fire on netherrack never
+ * burns out by itself, and the pathfinder won't walk through it, so a patch of it on a one-block
+ * bridge or in a tunnel shuts the way. Returns how many went out.
+ */
+export async function putOutFire(ctx: SkillContext, reach = 4.5): Promise<number> {
+  const { bot, mcData } = ctx;
+  const ids = ['fire', 'soul_fire'].map((n) => mcData.blocksByName[n]?.id).filter((x): x is number => x !== undefined);
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  const fires = bot
+    .findBlocks({ matching: ids, maxDistance: Math.ceil(reach) + 1, count: 16 })
+    .filter((p) => eye.distanceTo(p.offset(0.5, 0.5, 0.5)) <= reach)
+    .sort((a, b) => eye.distanceTo(a) - eye.distanceTo(b));
+  let out = 0;
+  for (const p of fires) {
+    checkAbort(ctx);
+    const b = bot.blockAt(p);
+    if (!b || !ids.includes(b.type) || !bot.canDigBlock(b)) continue;
+    try {
+      await abortableWithin(ctx, bot.dig(b, true), 2000, 'Putting out fire', () => bot.stopDigging());
+      out++;
+    } catch {
+      /* out of sight after all */
+    }
+  }
+  return out;
+}
+
+/**
  * Walk to a pathfinder goal. Stops 3 s before the action's deadline (SkillError) if not there yet,
  * and stops and swims up if the route runs under water and the bot is running out of air.
- * `stopIf` is checked four times a second: a reason from it stops the walk (SkillError).
+ * `stopIf` is checked four times a second: a reason from it stops the walk (SkillError). With no
+ * way there and fire within reach, it puts the fire out and tries once more.
  */
-export async function gotoGoal(ctx: SkillContext, goal: Goal, maxMs = Infinity, opts: { stopIf?: () => string | undefined } = {}): Promise<void> {
+export async function gotoGoal(ctx: SkillContext, goal: Goal, maxMs = Infinity, opts: { stopIf?: () => string | undefined; firedOut?: boolean } = {}): Promise<void> {
   checkAbort(ctx);
   const { bot } = ctx;
+  const started = Date.now();
   const budget = Math.min(maxMs, timeLeft(ctx) - 3000);
   if (budget <= 0) throw new SkillError('No time left in this action to walk anywhere; continue next turn.');
   let drowning = false;
@@ -152,6 +182,11 @@ export async function gotoGoal(ctx: SkillContext, goal: Goal, maxMs = Infinity, 
   }
   checkAbort(ctx);
   if (!reached && !atGoal(bot, goal)) {
+    // Fire in the way (it never burns out on netherrack): put it out and try once more.
+    if (!opts.firedOut && timeLeft(ctx) > 6000 && (await putOutFire(ctx).catch(() => 0)) > 0) {
+      const left = maxMs === Infinity ? Infinity : maxMs - (Date.now() - started);
+      if (left > 1000) return gotoGoal(ctx, goal, left, { ...opts, firedOut: true });
+    }
     throw new SkillError(`Found no way there from ${bot.entity.position.floored()} (boxed in, or the spot is cut off). Try somewhere else or dig out first.`);
   }
 }
