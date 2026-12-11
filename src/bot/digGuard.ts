@@ -1,0 +1,49 @@
+// A player doesn't dig out the block under their own feet over a drop they can't see the bottom of.
+// The skills dig through mineflayer-collectblock and the pathfinder as well as by hand, so the check
+// sits on bot.dig itself: one bot in a big cave mined the ore it stood on and fell 24 blocks.
+
+import type { Bot } from 'mineflayer';
+import { Vec3 } from 'vec3';
+
+type BlockLike = { name: string; boundingBox: string } | null;
+
+/**
+ * How far the bot would fall if the block at `pos` were dug out from under it, or 0 when it isn't
+ * standing on that block alone (on top of it, with no other block under its feet), or would land in
+ * water. Lava under it counts as a long fall.
+ */
+export function dropIfDug(blockAt: (p: Vec3) => BlockLike, feet: Vec3, pos: Vec3): number {
+  if (Math.abs(feet.y - (pos.y + 1)) > 0.1) return 0;
+  const half = 0.3;
+  const xs = [Math.floor(feet.x - half), Math.floor(feet.x + half)];
+  const zs = [Math.floor(feet.z - half), Math.floor(feet.z + half)];
+  if (!xs.includes(pos.x) || !zs.includes(pos.z)) return 0;
+  // Another block under its feet still holds it up.
+  for (const x of new Set(xs)) {
+    for (const z of new Set(zs)) {
+      if (x === pos.x && z === pos.z) continue;
+      if (blockAt(new Vec3(x, pos.y, z))?.boundingBox === 'block') return 0;
+    }
+  }
+  for (let y = pos.y - 1; y >= pos.y - 40; y--) {
+    const b = blockAt(new Vec3(pos.x, y, pos.z));
+    if (!b) return 0; // not loaded: no telling
+    if (b.name === 'water' || b.name === 'bubble_column') return 0;
+    if (b.name === 'lava') return 99;
+    if (b.boundingBox === 'block') return pos.y - y;
+  }
+  return 99;
+}
+
+/** Make bot.dig refuse to dig the block under the bot's feet where that would be a fall of 4 or more. */
+export function installDigGuard(bot: Bot): void {
+  const dig = bot.dig.bind(bot);
+  (bot as unknown as { dig: typeof bot.dig }).dig = ((block: { position: Vec3; name: string }, ...rest: unknown[]) => {
+    const drop = bot.entity ? dropIfDug((p) => bot.blockAt(p) as BlockLike, bot.entity.position, block.position) : 0;
+    if (drop > 3) {
+      const what = drop >= 99 ? 'lava or a long drop' : `a drop of ${drop} blocks`;
+      return Promise.reject(new Error(`Not digging the ${block.name} the bot stands on: ${what} below it. Dig it from the side.`));
+    }
+    return (dig as (...a: unknown[]) => Promise<void>)(block, ...rest);
+  }) as typeof bot.dig;
+}

@@ -11,6 +11,7 @@ import { cliffEdge } from './combat.js';
 import { installFastBlockSearch } from './fastSearch.js';
 import { installGazeGuard } from './gaze.js';
 import { installDigWatchdog } from './digWatch.js';
+import { installDigGuard } from './digGuard.js';
 import { trackAir } from './water.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
@@ -193,6 +194,8 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   bot.loadPlugin(pvpPkg.plugin);
   // bot.look only exists once the physics plugin is in, after login.
   bot.once('spawn', () => installGazeGuard(bot));
+  // bot.dig too comes with a plugin mineflayer loads after the version is known.
+  bot.once('spawn', () => installDigGuard(bot));
   installDigWatchdog(bot);
 
   await new Promise<void>((resolve, reject) => {

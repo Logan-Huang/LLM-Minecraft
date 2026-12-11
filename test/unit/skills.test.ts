@@ -174,3 +174,30 @@ test('undergroundIn: under rock in the overworld, not on the surface, in a ravin
   assert.equal(undergroundIn(at(70, 0)), false, 'above y 56 (under trees or a roof)');
   assert.equal(undergroundIn(at(42, 0, 'the_nether')), false);
 });
+
+test('the bot does not dig out the block under its feet over a long drop', async () => {
+  const { Vec3 } = await import('vec3');
+  const { dropIfDug } = await import('../../src/bot/digGuard.js');
+  const solid = { name: 'stone', boundingBox: 'block' };
+  const air = { name: 'air', boundingBox: 'empty' };
+  const world = (blocks: Record<string, { name: string; boundingBox: string }>) => (p: InstanceType<typeof Vec3>) =>
+    blocks[`${p.x},${p.y},${p.z}`] ?? (p.y < -100 ? null : air);
+  // Standing on an ore in the middle of a cave with the floor 24 below.
+  const cave = world({ '10,33,10': { name: 'iron_ore', boundingBox: 'block' }, '10,9,10': solid });
+  assert.equal(dropIfDug(cave, new Vec3(10.5, 34, 10.5), new Vec3(10, 33, 10)), 24);
+  // The block next to it: not the one it stands on.
+  assert.equal(dropIfDug(cave, new Vec3(10.5, 34, 10.5), new Vec3(11, 33, 10)), 0);
+  // A block at head height.
+  assert.equal(dropIfDug(cave, new Vec3(10.5, 34, 10.5), new Vec3(10, 34, 10)), 0);
+  // Straddling two blocks: the other one still holds it up.
+  const ledge = world({ '10,33,10': solid, '11,33,10': solid, '10,9,10': solid });
+  assert.equal(dropIfDug(ledge, new Vec3(10.95, 34, 10.5), new Vec3(10, 33, 10)), 0);
+  // A short drop of 2 is fine to take.
+  const step = world({ '10,33,10': solid, '10,31,10': solid });
+  assert.equal(dropIfDug(step, new Vec3(10.5, 34, 10.5), new Vec3(10, 33, 10)), 2);
+  // Water below breaks the fall; lava doesn't.
+  const pool = world({ '10,33,10': solid, '10,20,10': { name: 'water', boundingBox: 'empty' } });
+  assert.equal(dropIfDug(pool, new Vec3(10.5, 34, 10.5), new Vec3(10, 33, 10)), 0);
+  const lava = world({ '10,33,10': solid, '10,31,10': { name: 'lava', boundingBox: 'empty' } });
+  assert.equal(dropIfDug(lava, new Vec3(10.5, 34, 10.5), new Vec3(10, 33, 10)), 99);
+});
