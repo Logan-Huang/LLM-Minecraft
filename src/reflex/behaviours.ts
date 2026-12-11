@@ -881,6 +881,17 @@ function rank(name: string): number {
  * Jump and place a block under the bot, `height` times. Two blocks up is already out of a
  * zombie's reach (its attack box doesn't grow upwards); the third is margin for its jumps.
  */
+/** A mob (not an item or a projectile) whose box reaches into the block cell `cell`. */
+export function pressedAgainst(bot: Bot, cell: Vec3): Entity | undefined {
+  return Object.values(bot.entities).find((e) => {
+    if (e === bot.entity || !e.position || !['hostile', 'mob', 'animal', 'passive', 'player'].includes(String(e.type))) return false;
+    const w = (e.width ?? 0.6) / 2;
+    const h = e.height ?? 1.8;
+    const p = e.position;
+    return p.x + w > cell.x && p.x - w < cell.x + 1 && p.z + w > cell.z && p.z - w < cell.z + 1 && p.y < cell.y + 1 && p.y + h > cell.y;
+  });
+}
+
 export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['kind']): Promise<{ note: string; shelter?: Shelter }> {
   const { bot, mcData } = c;
   const origin = bot.entity.position.floored();
@@ -898,6 +909,14 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
       let ok = false;
       for (let attempt = 0; attempt < 2 && !ok; attempt++) {
         await waitUntil(c, () => bot.entity.onGround, 1500);
+        // A mob pressed up against the bot pokes into the cell the block goes in, and the block won't
+        // go there (two wither skeletons beside a bot kept its pillar from going up): knock it back
+        // with a hit first, as a player does.
+        const pressed = pressedAgainst(bot, cell);
+        if (pressed) {
+          bot.attack(pressed);
+          await sleep(150, c.signal);
+        }
         bot.setControlState('jump', true);
         const high = await waitUntil(c, () => bot.entity.position.y >= cell.y + 1.05, 1000);
         bot.setControlState('jump', false);

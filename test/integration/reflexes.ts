@@ -142,8 +142,11 @@ async function reset(c: Ctx): Promise<void> {
   const leftovers = () => Object.values(c.bot.entities).some((e) => e !== c.bot.entity && e.type !== 'player' && e.name !== 'item' && e.position.distanceTo(c.bot.entity.position) < 40);
   // Leftovers from the last scenario must be gone, and any reflex done with them, before the bot is
   // put back in place: a fight still running would walk it off the spot again.
-  cmd(`kill @e[type=!player,x=${CX},y=${P},z=${CZ},distance=..80]`);
-  await waitFor(() => !c.reflexes.busy && !leftovers(), 10_000);
+  // Again until none are left: a killed slime or magma cube splits into smaller ones.
+  for (let i = 0; i < 5; i++) {
+    cmd(`kill @e[type=!player,x=${CX},y=${P},z=${CZ},distance=..80]`);
+    if (await waitFor(() => !c.reflexes.busy && !leftovers(), i < 4 ? 2500 : 10_000)) break;
+  }
   buildArena();
   cmd(`clear ${n}`);
   cmd(`effect clear ${n}`);
@@ -606,12 +609,14 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     for (const [dx, dz] of [[4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, -3]]) cmd(`summon magma_cube ${CX + dx} ${P + 1} ${CZ + dz} {Size:1}`);
     const cubes = () => Object.values(c.bot.entities).filter((e) => e.name === 'magma_cube').length;
     await waitFor(() => cubes() >= 6, 5000);
+    await sleep(300);
+    const sizes = Object.values(c.bot.entities).filter((e) => e.name === 'magma_cube').map((e) => String((e.metadata as unknown[] | undefined)?.[16]));
     const killed = await waitFor(() => cubes() === 0 || c.host.deaths.length > 0, 60_000);
     await waitFor(() => !c.reflexes.busy, 5000);
     const runs = c.reflexes.history.filter((h) => h.name === 'flee').length;
     return {
       ok: killed && cubes() === 0 && runs === 0 && c.host.deaths.length === 0,
-      detail: `${c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`).join(' / ')} | health ${c.bot.health}`,
+      detail: `${c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`).join(' / ')} | health ${c.bot.health} | sizes seen ${sizes.join(',')}`,
     };
   },
 

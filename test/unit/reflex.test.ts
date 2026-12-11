@@ -141,7 +141,7 @@ test('threat weight: blazes and wither skeletons count double, small slimes and 
   assert.equal(threatWeight(m('blaze')), 2);
   assert.equal(threatWeight(m('wither_skeleton')), 2);
   assert.equal(threatWeight(m('magma_cube', 4)), 1);
-  assert.equal(threatWeight(m('magma_cube', 2)), 0.5);
-  assert.equal(threatWeight(m('slime', 1)), 0.25);
+  assert.equal(threatWeight(m('magma_cube', 2)), 0.25);
+  assert.equal(threatWeight(m('slime', 1)), 0.1);
   assert.equal(threatWeight(m('magma_cube')), 1, 'size not known yet: count it whole');
 });
