@@ -46,6 +46,7 @@ export async function shootAt(ctx: SkillContext, target: Vec3): Promise<boolean>
   const dist = Math.hypot(dx, dz);
   // The flat shot if nothing is in its way, else the lob over it (onto a crystal on a tall pillar
   // the flat one hits the pillar's edge).
+  const blockers: string[] = [];
   const clear = (arc: Arc): boolean => {
     let px = 0;
     let py = 0;
@@ -57,15 +58,25 @@ export async function shootAt(ctx: SkillContext, target: Vec3): Promise<boolean>
         const at = new Vec3(eye.x + (dx / (dist || 1)) * h, eye.y + v, eye.z + (dz / (dist || 1)) * h);
         if (at.distanceTo(target) < 1.5) return true;
         // An arrow is half a block across: keep that much clear of edges above and below.
-        for (const dy of [-0.3, 0, 0.3]) if (bot.blockAt(at.offset(0, dy, 0).floored())?.boundingBox === 'block') return false;
+        for (const dy of [-0.3, 0, 0.3]) {
+          const b = bot.blockAt(at.offset(0, dy, 0).floored());
+          if (b?.boundingBox === 'block') {
+            blockers.push(`${b.name} at ${fmt(b.position)} (pitch ${((arc.pitch * 180) / Math.PI).toFixed(1)})`);
+            return false;
+          }
+        }
       }
       px = x;
       py = y;
     }
     return true;
   };
-  const sol = solveArcs(l.p, dist, target.y - eye.y).find(clear);
-  if (!sol) return false;
+  const arcs = solveArcs(l.p, dist, target.y - eye.y);
+  const sol = arcs.find(clear);
+  if (!sol) {
+    ctx.log(arcs.length ? `No clear shot: ${blockers.join('; ')}` : `Out of range (${dist.toFixed(0)} blocks out, ${(target.y - eye.y).toFixed(0)} up)`);
+    return false;
+  }
   const item = bot.inventory.items().find((i) => i.name === l.item)!;
   await abortable(ctx, bot.equip(item, 'hand'));
   const yaw = Math.atan2(-dx, -dz);
@@ -129,6 +140,122 @@ export async function shootMoving(ctx: SkillContext, e: Entity, aim: Vec3): Prom
   return true;
 }
 
+const BUILD_BLOCKS = ['cobblestone', 'cobbled_deepslate', 'dirt', 'netherrack', 'end_stone', 'stone', 'deepslate', 'blackstone', 'andesite', 'diorite', 'granite', 'tuff'];
+
+function buildBlocks(ctx: SkillContext): number {
+  return ctx.bot.inventory.items().filter((i) => BUILD_BLOCKS.includes(i.name)).reduce((n, i) => n + i.count, 0);
+}
+
+async function waitFor(ctx: SkillContext, ok: () => boolean, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (ok()) return true;
+    await sleepCtx(ctx, 50);
+  }
+  return ok();
+}
+
+/** Jump and put a block underfoot, again and again, until the feet are at y `top`. */
+async function towerTo(ctx: SkillContext, top: number): Promise<void> {
+  const { bot } = ctx;
+  try {
+    for (let n = 0; n < 80 && bot.entity.position.y < top - 0.05; n++) {
+      checkAbort(ctx);
+      const cell = bot.entity.position.floored();
+      const below = bot.blockAt(cell.offset(0, -1, 0));
+      if (below?.boundingBox !== 'block') throw new SkillError(`Nothing solid to build up from at ${fmt(cell)}`);
+      if (bot.blockAt(cell.offset(0, 2, 0))?.boundingBox === 'block') throw new SkillError(`No room to build up at ${fmt(cell)}`);
+      const item = bot.inventory.items().find((i) => BUILD_BLOCKS.includes(i.name));
+      if (!item) throw new SkillError('Ran out of blocks to build up with');
+      if (bot.heldItem?.type !== item.type) await abortable(ctx, bot.equip(item, 'hand'));
+      await abortable(ctx, bot.look(bot.entity.yaw, -Math.PI / 2, true));
+      await waitFor(ctx, () => bot.entity.onGround, 1500);
+      bot.setControlState('jump', true);
+      const high = await waitFor(ctx, () => bot.entity.position.y >= cell.y + 1.05, 1000);
+      bot.setControlState('jump', false);
+      if (!high) continue;
+      await abortable(ctx, bot.placeBlock(below, new Vec3(0, 1, 0))).catch(() => {});
+      await waitFor(ctx, () => bot.entity.onGround, 1500);
+    }
+  } finally {
+    bot.setControlState('jump', false);
+  }
+}
+
+/** Dig the tower it stands on back down, a block at a time, to feet at y `bottom`. */
+async function digTowerDown(ctx: SkillContext, bottom: number): Promise<void> {
+  const { bot } = ctx;
+  for (let n = 0; n < 80 && bot.entity.position.y > bottom + 0.5; n++) {
+    checkAbort(ctx);
+    const under = bot.blockAt(bot.entity.position.floored().offset(0, -1, 0));
+    if (!under || under.boundingBox !== 'block') {
+      await waitFor(ctx, () => bot.entity.onGround, 1500);
+      continue;
+    }
+    try {
+      await abortable(ctx, bot.tool.equipForBlock(under, {}));
+    } catch {
+      /* by hand */
+    }
+    await abortable(ctx, bot.dig(under));
+    await waitFor(ctx, () => bot.entity.onGround, 1500);
+  }
+}
+
+/** Crystals whose cage has a window broken in it, and the side it faces (a unit step in x or z). */
+const opened = new Map<number, { sx: number; sz: number }>();
+
+/**
+ * Open a crystal's cage: build a tower on the island side of its pillar up to the crystal, break a
+ * 3x3 window in the bars there, and dig the tower back down. Not standing next to it: an end
+ * crystal explodes when hit, hard enough to kill. destroyCrystals then shoots it through the window.
+ */
+export async function openCage(ctx: SkillContext, c: Entity): Promise<string> {
+  const { bot } = ctx;
+  const cx = Math.floor(c.position.x);
+  const cy = Math.floor(c.position.y);
+  const cz = Math.floor(c.position.z);
+  // The side facing the middle of the island: land under the tower, not the void.
+  const ang = Math.atan2(-cz, -cx);
+  const [sx, sz] = Math.abs(Math.cos(ang)) >= Math.abs(Math.sin(ang)) ? [Math.sign(Math.cos(ang)), 0] : [0, Math.sign(Math.sin(ang))];
+  // The cage's bars ring the crystal 2 blocks out; the tower goes just outside them.
+  const col = new Vec3(cx + sx * 3, cy, cz + sz * 3);
+  let ground: number | undefined;
+  for (let y = cy; y > cy - 60; y--) {
+    const b = bot.blockAt(new Vec3(col.x, y - 1, col.z));
+    if (!b) break;
+    if (b.boundingBox === 'block') {
+      ground = y;
+      break;
+    }
+  }
+  if (ground === undefined) throw new SkillError(`No ground beside the caged crystal at ${fmt(c.position)} to build up from`);
+  if (buildBlocks(ctx) < cy - ground + 2) throw new SkillError(`Need ${cy - ground + 2} blocks to build up to the caged crystal at ${fmt(c.position)} (have ${buildBlocks(ctx)})`);
+  await gotoGoal(ctx, new goals.GoalBlock(col.x, ground, col.z), Math.min(20_000, timeLeft(ctx) - 30_000));
+  await towerTo(ctx, cy);
+  if (bot.entity.position.y < cy - 0.5) throw new SkillError(`Could not build up to the caged crystal at ${fmt(c.position)}`);
+  // The window: the bars between the tower and the crystal, three wide and three high.
+  let broken = 0;
+  for (let k = -1; k <= 1; k++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      checkAbort(ctx);
+      const p = new Vec3(cx + sx * 2 + (sz !== 0 ? k : 0), cy + dy, cz + sz * 2 + (sx !== 0 ? k : 0));
+      const b = bot.blockAt(p);
+      if (b?.name !== 'iron_bars' || !bot.canDigBlock(b)) continue;
+      try {
+        await abortable(ctx, bot.tool.equipForBlock(b, {}));
+      } catch {
+        /* by hand */
+      }
+      await abortable(ctx, bot.dig(b));
+      broken++;
+    }
+  }
+  opened.set(c.id, { sx, sz });
+  await digTowerDown(ctx, ground);
+  return `opened the cage at ${fmt(c.position)} (${broken} bars)`;
+}
+
 /** A crystal inside an iron cage: projectiles can't get at it. */
 function caged(ctx: SkillContext, c: Entity): boolean {
   const p = c.position.floored();
@@ -149,22 +276,39 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
   let destroyed = 0;
   const skipped = new Set<number>();
   const cagedIds = new Set<number>();
+  const notes: string[] = [];
   for (;;) {
     checkAbort(ctx);
     if (timeLeft(ctx) < 10_000) break;
     if (!launcher(ctx)) break;
-    const c = entities(ctx, 'end_crystal').find((e) => !skipped.has(e.id) && !cagedIds.has(e.id));
-    if (!c) break;
-    if (caged(ctx, c)) {
+    let c = entities(ctx, 'end_crystal').find((e) => !skipped.has(e.id) && !cagedIds.has(e.id));
+    if (c && !opened.has(c.id) && caged(ctx, c)) {
       cagedIds.add(c.id);
       continue;
     }
+    if (!c) {
+      // Only caged ones left: open one, as players do, if there is the time, the health and the blocks.
+      const cage = entities(ctx, 'end_crystal').find((e) => cagedIds.has(e.id) && !opened.has(e.id) && !skipped.has(e.id));
+      if (!cage || timeLeft(ctx) < 45_000 || bot.health < 14 || !bot.inventory.items().some((i) => /_pickaxe$/.test(i.name))) break;
+      try {
+        notes.push(await openCage(ctx, cage));
+        cagedIds.delete(cage.id);
+      } catch (err) {
+        checkAbort(ctx);
+        notes.push(`could not open the cage at ${fmt(cage.position)}: ${(err as Error).message}`);
+        skipped.add(cage.id);
+        continue;
+      }
+      c = cage;
+    }
+    const window = opened.get(c.id);
     let hit = false;
     for (let attempt = 0; attempt < 5 && !hit && timeLeft(ctx) > 15_000; attempt++) {
       // A spot on the island side of the pillar (beyond it is the void), further out and a little
       // to one side each try: from further off the line to the top of a tall pillar is flatter.
-      const toCentre = Math.atan2(-c.position.z, -c.position.x);
-      const away = toCentre + [0, 0.45, -0.45, 0.8, -0.8][attempt]!;
+      // An opened cage: straight out from its window, through which the shot has to go.
+      const toCentre = window ? Math.atan2(window.sz, window.sx) : Math.atan2(-c.position.z, -c.position.x);
+      const away = toCentre + (window ? [0, 0.12, -0.12, 0.06, -0.06] : [0, 0.45, -0.45, 0.8, -0.8])[attempt]!;
       const r = 18 + attempt * 6;
       const spot = c.position.offset(Math.cos(away) * r, 0, Math.sin(away) * r);
       await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 3), Math.min(20_000, timeLeft(ctx) - 6000)).catch(() => {});
@@ -181,8 +325,16 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
   }
   const left = entities(ctx, 'end_crystal').length;
   const ammo = launcher(ctx) ? '' : '; out of arrows, snowballs and eggs';
-  const cagedNote = cagedIds.size ? `; ${cagedIds.size} in iron cages (pillar up beside it, break the bars, then hit it and drop away: it explodes)` : '';
-  return `Destroyed ${destroyed} end crystal${destroyed === 1 ? '' : 's'}; ${left} left in sight${cagedNote}${ammo}`;
+  const cagedNote = cagedIds.size ? `; ${cagedIds.size} in iron cages (call again to open one: it builds up beside it and breaks a window in the bars)` : '';
+  const done = notes.length ? `; ${notes.join('; ')}` : '';
+  return `Destroyed ${destroyed} end crystal${destroyed === 1 ? '' : 's'}; ${left} left in sight${cagedNote}${done}${ammo}`;
+}
+
+/** The dragon's health as the server last sent it (entity data 9), out of 200. */
+function dragonHealth(dragon: Entity): number | undefined {
+  const md = (dragon as unknown as { metadata?: unknown[] }).metadata;
+  const v = Array.isArray(md) ? md[9] : undefined;
+  return typeof v === 'number' ? v : undefined;
 }
 
 /** The top of the bedrock fountain in the middle of the island, where the dragon perches. */
@@ -213,6 +365,9 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   }
   let lastSwing = 0;
   let closest = Infinity;
+  let headSide = 1;
+  let headTries = 0;
+  let healthAtTry: number | undefined;
   while (timeLeft(ctx) > 6000) {
     checkAbort(ctx);
     const dragon = entities(ctx, 'ender_dragon')[0];
@@ -236,12 +391,26 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
     closest = Math.min(closest, d.distanceTo(me));
     const perched = Math.hypot(d.x - top.x, d.z - top.z) < 8 && d.y < top.y + 6;
     if (perched) {
-      if (Math.hypot(me.x - d.x, me.z - d.z) > 4) {
-        await gotoGoal(ctx, new goals.GoalNear(d.x, top.y, d.z, 3), 4000).catch(() => {});
+      // The head takes full damage, the rest of it a quarter (plus one): stand by the head and hit
+      // that. The game numbers the dragon's parts after it, head first, and the head sits about 6.5
+      // blocks out in front. Which way is in front is a guess from its yaw; if a few head hits do
+      // nothing (out of reach: the guess was the tail), try the other end, then the body.
+      const head = headSide !== 0 ? d.offset(Math.sin(dragon.yaw) * 6.5 * headSide, 1, Math.cos(dragon.yaw) * 6.5 * headSide) : undefined;
+      const aim = head ?? d.offset(0, 1.5, 0);
+      if (Math.hypot(me.x - aim.x, me.z - aim.z) > 3) {
+        await gotoGoal(ctx, new goals.GoalNear(aim.x, top.y, aim.z, 2), 4000).catch(() => {});
       }
       if (Date.now() - lastSwing > 650) {
-        await abortable(ctx, bot.lookAt(d.offset(0, 1.5, 0), true));
-        bot.attack(dragon);
+        await abortable(ctx, bot.lookAt(aim, true));
+        if (head && bot.entity.position.offset(0, 1.62, 0).distanceTo(head) <= 5.5) {
+          bot.attack({ id: dragon.id + 1 } as unknown as Entity);
+          headTries++;
+          if (headTries % 4 === 0) {
+            const now = dragonHealth(dragon);
+            if (now !== undefined && healthAtTry !== undefined && now >= healthAtTry) headSide = headSide === 1 ? -1 : 0;
+            healthAtTry = now;
+          }
+        } else bot.attack(dragon);
         lastSwing = Date.now();
         hits++;
       }
@@ -265,8 +434,8 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
     }
     await sleepCtx(ctx, 250);
   }
-  const health = (entities(ctx, 'ender_dragon')[0] as unknown as { metadata?: unknown[] } | undefined)?.metadata;
-  const hp = Array.isArray(health) ? health.find((v, i) => i === 9 && typeof v === 'number') : undefined;
+  const left = entities(ctx, 'ender_dragon')[0];
+  const hp = left ? dragonHealth(left) : undefined;
   const came = Number.isFinite(closest) ? `; it came within ${Math.round(closest)} blocks` : '';
   return `Fought the dragon at the fountain ${fmt(top)}: ${hits} swings, ${shots} shots${hp !== undefined ? `; its health ${Math.round(Number(hp))}/200` : ''}${came}${note}`;
 }
