@@ -372,15 +372,17 @@ export class Reflexes {
     const p = this.bot.entity.position;
     const over = Math.abs(p.x - (sh.cover.x + 0.5)) < 1 && Math.abs(p.z - (sh.cover.z + 0.5)) < 1;
     const inside = sh.type === 'pillar' ? p.y >= sh.cover.y + 0.9 : p.y < sh.cover.y;
-    // Something got in (or climbed up) and is hitting: fight it after all.
-    return over && inside && !this.meleeHitWithin(3000);
+    // Something got in (or climbed up) and is hitting: fight it after all. Only hits since the
+    // shelter was up: a wither skeleton's hit while the pillar went up under it counted, and the bot
+    // ran off its finished pillar from the pair at 6 health and died.
+    return over && inside && !this.meleeHitWithin(3000, sh.since);
   }
 
-  /** Hit by something that isn't shooting from afar (a spider climbing the pillar, say). */
-  private meleeHitWithin(ms: number): boolean {
+  /** Hit by something that isn't shooting from afar (a spider climbing the pillar, say), since `after`. */
+  private meleeHitWithin(ms: number, after = 0): boolean {
     const now = Date.now();
     for (const [id, at] of this.attackers) {
-      if (now - at > ms) continue;
+      if (now - at > ms || at < after) continue;
       const e = this.bot.entities[id];
       if (!e || !['skeleton', 'stray', 'bogged', 'pillager', 'blaze', 'ghast', 'witch', 'drowned'].includes(e.name ?? '')) return true;
     }

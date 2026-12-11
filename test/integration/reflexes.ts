@@ -165,17 +165,48 @@ async function reset(c: Ctx): Promise<void> {
   c.reflexes.history.length = 0;
 }
 
+async function witherPair(c: Ctx, dist: number): Promise<{ ok: boolean; detail: string }> {
+  // Two wither skeletons on a bot at 11 health, with an iron sword, a shield and iron armour (a
+  // fortress): fighting the pair took one bot from 11 health to dead in ten seconds. A player
+  // builds up three blocks, out of their reach, and hits them from there.
+  cmd(`give ${c.name} iron_sword`);
+  cmd(`give ${c.name} shield`);
+  cmd(`give ${c.name} netherrack 16`);
+  // No saturation left, and food under 18, so it can't heal its way out of the scenario.
+  cmd(`effect give ${c.name} hunger 10 255 true`);
+  await waitFor(() => c.bot.food <= 17, 10_000);
+  cmd(`effect clear ${c.name} hunger`);
+  cmd(`damage ${c.name} 9 minecraft:generic`);
+  await waitFor(() => c.bot.health <= 11 && countItem(c.bot, 'netherrack') === 16, 3000);
+  for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await sleep(500);
+  const h0 = c.bot.health;
+  cmd(`summon wither_skeleton ${CX + dist} ${P + 1} ${CZ}`);
+  cmd(`summon wither_skeleton ${CX - dist} ${P + 1} ${CZ}`);
+  const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar', 15_000);
+  const hUp = c.bot.health;
+  const skels = () => Object.values(c.bot.entities).filter((e) => e.name === 'wither_skeleton').length;
+  const killed = await waitFor(() => skels() === 0 || c.host.deaths.length > 0, 60_000);
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+  return {
+    ok: up && killed && skels() === 0 && c.host.deaths.length === 0,
+    detail: `${notes.join(' / ')} | health ${h0}→${hUp} on the pillar→${c.bot.health}, food ${c.bot.food}`,
+  };
+}
+
 /** Wait, logging the bot, its shelter and nearby mobs every half second (with DEBUG=1). */
 async function trace(c: Ctx, ms: number): Promise<void> {
   const end = Date.now() + ms;
   while (Date.now() < end && c.host.deaths.length === 0) {
-    await sleep(500);
-    if (!process.env.DEBUG) continue;
-    const sh = c.reflexes.sheltered;
-    const mobs = Object.values(c.bot.entities)
-      .filter((e) => e !== c.bot.entity && e.type !== 'player' && e.name !== 'item' && e.position.distanceTo(c.bot.entity.position) < 16)
-      .map((e) => `${e.name}(${e.position.x.toFixed(1)},${e.position.y.toFixed(1)},${e.position.z.toFixed(1)})`);
-    log.debug(`trace: bot ${c.bot.entity.position.toString()} hp ${c.bot.health.toFixed(1)} shelter ${sh ? `${sh.type}@${sh.cover}` : '-'} busy ${c.reflexes.busy} ${mobs.join(' ')}`);
+  await sleep(500);
+  if (!process.env.DEBUG) continue;
+  const sh = c.reflexes.sheltered;
+  const mobs = Object.values(c.bot.entities)
+    .filter((e) => e !== c.bot.entity && e.type !== 'player' && e.name !== 'item' && e.position.distanceTo(c.bot.entity.position) < 16)
+    .map((e) => `${e.name}(${e.position.x.toFixed(1)},${e.position.y.toFixed(1)},${e.position.z.toFixed(1)})`);
+  log.debug(`trace: bot ${c.bot.entity.position.toString()} hp ${c.bot.health.toFixed(1)} shelter ${sh ? `${sh.type}@${sh.cover}` : '-'} busy ${c.reflexes.busy} ${mobs.join(' ')}`);
   }
 }
 
@@ -584,34 +615,13 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   },
 
   async 'wither-pair'(c) {
-    // Two wither skeletons on a bot at 11 health, with an iron sword, a shield and iron armour (a
-    // fortress): fighting the pair took one bot from 11 health to dead in ten seconds. A player
-    // builds up three blocks, out of their reach, and hits them from there.
-    cmd(`give ${c.name} iron_sword`);
-    cmd(`give ${c.name} shield`);
-    cmd(`give ${c.name} netherrack 16`);
-    // No saturation left, and food under 18, so it can't heal its way out of the scenario.
-    cmd(`effect give ${c.name} hunger 10 255 true`);
-    await waitFor(() => c.bot.food <= 17, 10_000);
-    cmd(`effect clear ${c.name} hunger`);
-    cmd(`damage ${c.name} 9 minecraft:generic`);
-    await waitFor(() => c.bot.health <= 11 && countItem(c.bot, 'netherrack') === 16, 3000);
-    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
-      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
-    }
-    await sleep(500);
-    const h0 = c.bot.health;
-    cmd(`summon wither_skeleton ${CX + 5} ${P + 1} ${CZ}`);
-    cmd(`summon wither_skeleton ${CX - 5} ${P + 1} ${CZ}`);
-    const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar', 15_000);
-    const hUp = c.bot.health;
-    const skels = () => Object.values(c.bot.entities).filter((e) => e.name === 'wither_skeleton').length;
-    const killed = await waitFor(() => skels() === 0 || c.host.deaths.length > 0, 60_000);
-    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
-    return {
-      ok: up && killed && skels() === 0 && c.host.deaths.length === 0,
-      detail: `${notes.join(' / ')} | health ${h0}→${hUp} on the pillar→${c.bot.health}, food ${c.bot.food}`,
-    };
+    return witherPair(c, 5);
+  },
+
+  async 'wither-pair-close'(c) {
+    // The same with them 2 blocks off, so they hit it while the pillar goes up: a hit taken then
+    // made the reflexes think something had climbed up, and the bot ran off its pillar and died.
+    return witherPair(c, 2);
   },
 
   async 'hide-from-skeleton'(c) {
