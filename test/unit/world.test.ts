@@ -170,3 +170,25 @@ test('the scripted provider remakes a stone pickaxe (not just a wooden one) when
   await run(...Object.values(api));
   assert.deepEqual(calls, ['mine log 2', 'craft wooden_pickaxe', 'mine stone 3', 'craft stick', 'craft stone_pickaxe']);
 });
+
+test('the scripted provider makes a new iron pickaxe when it wore out or is wearing out before diamonds', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const plan = (p: string) => JSON.parse(demoScript(req(`[milestone:diamond_pickaxe]\n${p}\n# Your learned skills\nNone yet.`), 3));
+  const broke = plan('Inventory (20 empty slots): stone_pickaxe x1, cobblestone x30\nLAST ACTION FAILED: SkillError: Diamond ore needs an iron pickaxe or better');
+  assert.match(broke.code, /makeIronPickaxe\(\)/);
+  assert.match(plan('Inventory (20 empty slots): stone_pickaxe x1, cobblestone x30').code, /makeIronPickaxe\(\)/, 'none left');
+  const wearing = 'Inventory (20 empty slots): iron_pickaxe x1\nWearing out: iron_pickaxe (20/250 uses left); make another before it breaks';
+  assert.match(plan(wearing).code, /makeIronPickaxe\(\)/);
+  assert.doesNotMatch(plan('Inventory (20 empty slots): iron_pickaxe x2\nWearing out: iron_pickaxe (20/250 uses left)').code, /makeIronPickaxe\(\)/, 'a spare is held');
+  assert.doesNotMatch(plan('Inventory (20 empty slots): iron_pickaxe x1').code, /makeIronPickaxe\(\)/);
+});
+
+test('tools with a fifth or less of their uses left show as wearing out', async () => {
+  const { wearingOut } = await import('../../src/bot/inventory.js');
+  const tool = (name: string, max: number, used: number) => ({ name, maxDurability: max, durabilityUsed: used, count: 1 });
+  const bot = { inventory: { items: () => [tool('iron_pickaxe', 250, 230), tool('stone_sword', 131, 10), { name: 'dirt', count: 5 }, tool('shears', 238, 200)], slots: [] } };
+  assert.deepEqual(
+    wearingOut(bot as never).map((w) => `${w.name} ${w.left}/${w.max}`),
+    ['iron_pickaxe 20/250', 'shears 38/238'],
+  );
+});

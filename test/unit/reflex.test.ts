@@ -72,3 +72,43 @@ test('threat classes', () => {
   assert.equal(classify('creeper'), 'explosive');
   assert.equal(classify('warden'), 'avoid');
 });
+
+test('a skill that claims a mob (killBlazes) keeps the fight and flee reflexes off it while health holds', async () => {
+  const { Reflexes } = await import('../../src/reflex/index.js');
+  const { claim } = await import('../../src/bot/claims.js');
+  const mcData = (await import('minecraft-data')).default('1.21.4');
+  const noop = () => {};
+  const bot = {
+    registry: mcData,
+    pathfinder: { movements: {} },
+    on: noop,
+    _client: { on: noop },
+    game: { dimension: 'the_nether' },
+    inventory: { items: () => [{ name: 'iron_sword' }, { name: 'shield' }], slots: [] },
+  };
+  const host = { control: new ControlLock(), isActing: () => true, isPaused: () => false, interruptAction: noop, note: noop, turnNumber: () => 1, recordDeath: noop };
+  const reflexes = new Reflexes(bot as never, mcData as never, host as never);
+  const choose = (s: object) => (reflexes as unknown as { combatChoice(s: object): { action: string } | undefined }).combatChoice(s);
+  const blaze = (id: number, dist: number) => ({ entity: { id }, name: 'blaze', kind: 'ranged', dist, visible: true, attackedUs: false, engage: true });
+  const sense = (over: object = {}) => ({ now: Date.now(), health: 18, withering: 0, onFire: false, inWater: false, acting: true, engaged: [blaze(1, 4), blaze(2, 6), blaze(3, 7)], ...over });
+  // Three blazes are too many to take on unasked: run.
+  assert.equal(choose(sense())?.action, 'flee');
+  const release = claim(bot, 'mob:blaze');
+  try {
+    assert.equal(choose(sense())?.action, 'flee', 'three are still too many');
+    assert.equal(choose(sense({ engaged: [blaze(1, 4), blaze(2, 6)] })), undefined, 'the skill fights them');
+    assert.equal(choose(sense({ engaged: [blaze(1, 4)] })), undefined);
+    assert.equal(choose(sense({ health: 7, engaged: [blaze(1, 4)] }))?.action, 'flee', 'low health still runs');
+    assert.equal(choose(sense({ acting: false, engaged: [blaze(1, 4)] }))?.action, 'fight', 'only while the skill runs');
+    const skeleton = { entity: { id: 9 }, name: 'wither_skeleton', kind: 'melee', dist: 3, visible: true, attackedUs: true, engage: true };
+    assert.equal(choose(sense({ engaged: [skeleton, blaze(1, 4)] }))?.action, 'fight', 'another mob is the reflexes’ business');
+    assert.equal(choose(sense({ engaged: [skeleton, blaze(1, 4), blaze(2, 5)] }))?.action, 'flee');
+    assert.equal(choose(sense({ engaged: [skeleton] }))?.action, 'fight');
+    // Withering counts against health for running, but a wither skeleton close by is fought, not run from.
+    assert.equal(choose(sense({ engaged: [skeleton], health: 12, withering: 5 }))?.action, 'fight');
+    assert.equal(choose(sense({ engaged: [skeleton], health: 6, withering: 5 }))?.action, 'flee');
+  } finally {
+    release();
+  }
+  assert.equal(choose(sense({ engaged: [blaze(1, 4)] }))?.action, 'fight');
+});

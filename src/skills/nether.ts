@@ -3,11 +3,12 @@
 
 import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Entity } from 'prismarine-entity';
+import { claim } from '../bot/claims.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { fightEntity } from './base.js';
 import { restUp } from './survival.js';
-import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft } from './helpers.js';
+import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { Vec3 } from 'vec3';
 import { placeAt } from './base.js';
 import { COMPASS, COMPASS_ORDER, digAt, digSafety, facing, fmt, heading, passable, pickUpNearby, stairStep, standable, tunnel } from './progression.js';
@@ -218,10 +219,13 @@ function nearestBlaze(ctx: SkillContext, range: number, ok: (e: Entity) => boole
 
 /** Walk until no blaze is within `range` blocks (up to 15 s), to rest out of their reach. */
 async function backOff(ctx: SkillContext, range: number): Promise<void> {
-  const blaze = nearestBlaze(ctx, range);
-  if (!blaze) return;
-  const p = blaze.position;
-  await gotoGoal(ctx, new goals.GoalInvert(new goals.GoalNear(p.x, p.y, p.z, range)), Math.min(15_000, timeLeft(ctx) - 8000)).catch(() => {});
+  const me = ctx.bot.entity.position;
+  // Away from all of them at once: backing off from the nearest alone walked a bot at 6 health
+  // into the range of the others, which burned it to death.
+  const blazes = Object.values(ctx.bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(me) < range);
+  if (!blazes.length) return;
+  const near = blazes.map((b) => new goals.GoalNear(b.position.x, b.position.y, b.position.z, range));
+  await gotoGoal(ctx, new goals.GoalInvert(new goals.GoalCompositeAny(near)), Math.min(15_000, timeLeft(ctx) - 8000)).catch(() => {});
 }
 
 /**
@@ -250,81 +254,104 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   const unreachable = new Set<string>();
   // Worth a try: not yet missed twice, or close enough now to hit.
   const fresh = (e: Entity) => (misses.get(e.id) ?? 0) < 2 || e.position.distanceTo(bot.entity.position) < 5;
-  while (got() < want) {
-    checkAbort(ctx);
-    if (timeLeft(ctx) < 10_000) {
-      note = '; stopped to stay within the time limit';
-      break;
-    }
-    if (bot.health < 14) {
-      // As a player does: back off out of the blazes' range (they shoot from 20 blocks or more and
-      // set the bot alight, and there is no water here to put it out), heal, then go back in.
-      await backOff(ctx, 28);
-      await restUp(ctx, 18, 40);
-      if (bot.health < 12) {
-        note = `; stopped with health ${Math.round(bot.health)}/20: back off out of sight of the blazes and rest before fighting on`;
+  // Fighting blazes is this skill's job: the fight and flee reflexes leave lone blazes to it (they
+  // still step in at low health, for a creeper or a wither skeleton, or to dig in from a volley),
+  // instead of stopping it each time one comes close, after which the next turn starts it over.
+  let release = claim(bot, 'mob:blaze');
+  try {
+    return await blazeLoop();
+  } finally {
+    release();
+  }
+
+  async function blazeLoop(): Promise<string> {
+    while (got() < want) {
+      checkAbort(ctx);
+      if (timeLeft(ctx) < 10_000) {
+        note = '; stopped to stay within the time limit';
+        break;
+      }
+      if (bot.health < 14) {
+        // As a player does: back off out of the blazes' range (they shoot from 20 blocks or more and
+        // set the bot alight, and there is no water here to put it out), heal, then go back in.
+        // Meanwhile the reflexes look after any blaze that follows.
+        release();
+        await backOff(ctx, 28);
+        await restUp(ctx, 18, 40);
+        release = claim(bot, 'mob:blaze');
+        if (bot.health < 12) {
+          note = `; stopped with health ${Math.round(bot.health)}/20: back off out of sight of the blazes and rest before fighting on`;
+          break;
+        }
+      }
+      // Rods dropped by a blaze the reflexes killed.
+      if (Object.values(bot.entities).some((e) => e.name === 'item' && e.position.distanceTo(bot.entity.position) < 12)) {
+        await pickUpNearby(ctx, 12, ['blaze_rod']).catch(() => {});
+      }
+      const blaze = nearestBlaze(ctx, 24, fresh);
+      if (blaze) {
+        const d = Math.round(blaze.position.distanceTo(bot.entity.position));
+        const r = await fightEntity(ctx, blaze, Math.min(20, (timeLeft(ctx) - 6000) / 1000));
+        ctx.log(`blaze ${d} blocks off: ${r}`);
+        if (/^Killed/.test(r)) kills++;
+        // One hovering out of reach (over lava or a drop): leave it after two tries.
+        else misses.set(blaze.id, (misses.get(blaze.id) ?? 0) + 1);
+        await pickUpNearby(ctx, 8, ['blaze_rod']);
+        continue;
+      }
+      const me = bot.entity.position;
+      const spawner = bot
+        .findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: 128, count: 8 })
+        .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+      if (!spawner) {
+        // Walk on through the fortress: to its far end, where the corridors go on.
+        // Corridor floors (bricks with room to stand) near its own level, not a wall across the lava.
+        const floor = (p: Vec3) => passable(bot.blockAt(p.offset(0, 1, 0))) && passable(bot.blockAt(p.offset(0, 2, 0)));
+        const far = bot
+          .findBlocks({ matching: blockIds(ctx, ['nether_bricks']), maxDistance: 96, count: 600 })
+          .filter((p) => !explored.has(p.toString()) && Math.abs(p.y + 1 - me.y) <= 6 && floor(p))
+          .sort((a, b) => b.distanceTo(me) - a.distanceTo(me))
+          .slice(0, 3);
+        if (!far.length) throw new SkillError('No blaze, blaze spawner or fortress nearby: findFortress() first');
+        for (const p of far) explored.add(p.toString());
+        const to = far[0]!;
+        ctx.log(`no spawner in sight: on through the fortress to ${fmt(to)}`);
+        await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, fresh)), (c) => gotoGoal(c, new goals.GoalNear(to.x, to.y + 1, to.z, 3), Math.min(30_000, timeLeft(ctx) - 8000))).catch(() => {});
+        continue;
+      }
+      if (spawner.distanceTo(me) > 7) {
+        ctx.log(`to the spawner at ${fmt(spawner)}, ${Math.round(spawner.distanceTo(me))} blocks off`);
+        // Through the rock if it is far, the last blocks on foot; stay a few blocks off the cage.
+        if (spawner.distanceTo(me) > 16) await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, fresh)), (c) => approach(c, spawner)).catch(() => {});
+        if (nearestBlaze(ctx, 20, fresh)) continue;
+        await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, fresh)), (c) => gotoGoal(c, new goals.GoalNear(spawner.x, spawner.y, spawner.z, 5), Math.min(20_000, timeLeft(ctx) - 8000))).catch(() => {});
+        if (nearestBlaze(ctx, 20, fresh)) continue;
+        // Blazes only spawn with a player within 16 blocks of the spawner.
+        const left = bot.entity.position.distanceTo(spawner);
+        if (left > 12) {
+          if (unreachable.has(spawner.toString())) {
+            note = `; could not get near the spawner at ${fmt(spawner)} (${Math.round(left)} blocks off)`;
+            break;
+          }
+          unreachable.add(spawner.toString());
+          continue;
+        }
+      }
+      // Blazes spawn within a few blocks of the spawner while a player is near, 10 to 40 s apart:
+      // wait out the longest gap, as a player at a spawner does.
+      ctx.log(`waiting by the spawner at ${fmt(spawner)}`);
+      const waitUntil = Date.now() + Math.min(40_000, timeLeft(ctx) - 8000);
+      while (Date.now() < waitUntil && !nearestBlaze(ctx, 24, fresh)) await sleepCtx(ctx, 400);
+      if (!nearestBlaze(ctx, 24, fresh)) {
+        const away = Object.values(bot.entities).filter((e) => e.name === 'blaze' && !fresh(e)).length;
+        note = away
+          ? `; waited by the spawner at ${fmt(spawner)}, but the ${away} blaze${away === 1 ? '' : 's'} there kept out of reach`
+          : `; waited by the spawner at ${fmt(spawner)} but no blaze came`;
         break;
       }
     }
-    // Rods dropped by a blaze the reflexes killed.
-    if (Object.values(bot.entities).some((e) => e.name === 'item' && e.position.distanceTo(bot.entity.position) < 12)) {
-      await pickUpNearby(ctx, 12, ['blaze_rod']).catch(() => {});
-    }
-    const blaze = nearestBlaze(ctx, 24, fresh);
-    if (blaze) {
-      const r = await fightEntity(ctx, blaze, Math.min(20, (timeLeft(ctx) - 6000) / 1000));
-      if (/^Killed/.test(r)) kills++;
-      // One hovering out of reach (over lava or a drop): leave it after two tries.
-      else misses.set(blaze.id, (misses.get(blaze.id) ?? 0) + 1);
-      await pickUpNearby(ctx, 8, ['blaze_rod']);
-      continue;
-    }
-    const me = bot.entity.position;
-    const spawner = bot
-      .findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: 128, count: 8 })
-      .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
-    if (!spawner) {
-      // Walk on through the fortress: to its far end, where the corridors go on.
-      // Corridor floors (bricks with room to stand) near its own level, not a wall across the lava.
-      const floor = (p: Vec3) => passable(bot.blockAt(p.offset(0, 1, 0))) && passable(bot.blockAt(p.offset(0, 2, 0)));
-      const far = bot
-        .findBlocks({ matching: blockIds(ctx, ['nether_bricks']), maxDistance: 96, count: 600 })
-        .filter((p) => !explored.has(p.toString()) && Math.abs(p.y + 1 - me.y) <= 6 && floor(p))
-        .sort((a, b) => b.distanceTo(me) - a.distanceTo(me))
-        .slice(0, 3);
-      if (!far.length) throw new SkillError('No blaze, blaze spawner or fortress nearby: findFortress() first');
-      for (const p of far) explored.add(p.toString());
-      await gotoGoal(ctx, new goals.GoalNear(far[0]!.x, far[0]!.y + 1, far[0]!.z, 3), Math.min(30_000, timeLeft(ctx) - 8000)).catch(() => {});
-      continue;
-    }
-    if (spawner.distanceTo(me) > 7) {
-      // Through the rock if it is far, the last blocks on foot; stay a few blocks off the cage.
-      if (spawner.distanceTo(me) > 16) await approach(ctx, spawner);
-      await gotoGoal(ctx, new goals.GoalNear(spawner.x, spawner.y, spawner.z, 5), Math.min(20_000, timeLeft(ctx) - 8000)).catch(() => {});
-      // Blazes only spawn with a player within 16 blocks of the spawner.
-      const left = bot.entity.position.distanceTo(spawner);
-      if (left > 12) {
-        if (unreachable.has(spawner.toString())) {
-          note = `; could not get near the spawner at ${fmt(spawner)} (${Math.round(left)} blocks off)`;
-          break;
-        }
-        unreachable.add(spawner.toString());
-        continue;
-      }
-    }
-    // Blazes spawn within a few blocks of the spawner while a player is near, 10 to 40 s apart:
-    // wait out the longest gap, as a player at a spawner does.
-    const waitUntil = Date.now() + Math.min(40_000, timeLeft(ctx) - 8000);
-    while (Date.now() < waitUntil && !nearestBlaze(ctx, 24, fresh)) await sleepCtx(ctx, 400);
-    if (!nearestBlaze(ctx, 24, fresh)) {
-      const away = Object.values(bot.entities).filter((e) => e.name === 'blaze' && !fresh(e)).length;
-      note = away
-        ? `; waited by the spawner at ${fmt(spawner)}, but the ${away} blaze${away === 1 ? '' : 's'} there kept out of reach`
-        : `; waited by the spawner at ${fmt(spawner)} but no blaze came`;
-      break;
-    }
+    return `Killed ${kills} blaze${kills === 1 ? '' : 's'}: +${got()} blaze rods (have ${countItem(bot, 'blaze_rod')})${note}`;
   }
-  return `Killed ${kills} blaze${kills === 1 ? '' : 's'}: +${got()} blaze rods (have ${countItem(bot, 'blaze_rod')})${note}`;
 }
 
 export const NETHER_SKILLS: SkillDef[] = [

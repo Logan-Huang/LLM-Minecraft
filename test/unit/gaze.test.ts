@@ -27,3 +27,12 @@ test('a level walk towards a far enderman is tipped down just enough, and other 
   assert.equal(safePitch(me, -Math.PI / 2, 0, [eye]), 0);
   assert.equal(safePitch(me, 0, 0, []), 0);
 });
+
+test('looking an enderman in the eye on purpose lands inside the stare cone', async () => {
+  const { lookAngles, staresAt } = await import('../../src/bot/gaze.js');
+  const from = { x: 0.5, y: 65.62, z: 0.5 };
+  for (const eye of [{ x: 20.5, y: 66.55, z: -7.5 }, { x: -40, y: 80, z: 10 }, { x: 3, y: 60, z: 30 }]) {
+    const { yaw, pitch } = lookAngles(from, eye);
+    assert.ok(staresAt(from, yaw, pitch, [eye]), JSON.stringify(eye));
+  }
+});

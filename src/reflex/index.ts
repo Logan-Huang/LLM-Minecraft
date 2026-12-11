@@ -233,6 +233,11 @@ export class Reflexes {
     if (this.chain) {
       // The running chain picks the next reflex itself; just make room for a more urgent one.
       if (this.current && best.reflex.priority > this.current.reflex.priority) this.current.abort.abort(`preempted by ${best.reflex.name}`);
+      // Running (from blazes, say) with a wither skeleton on its heels, which a bot can't outrun:
+      // turn and fight it once the fight is the better choice, rather than take its hits in the back.
+      else if (this.current?.reflex.name === 'flee' && best.reflex.name === 'fight' && s.engaged.some((t) => t.name === 'wither_skeleton' && t.dist <= 3)) {
+        this.current.abort.abort('turned to fight the wither skeleton');
+      }
       return;
     }
     if (!best.reflex.urgent && (s.acting || !this.host.control.isFree())) return;
@@ -348,7 +353,9 @@ export class Reflexes {
     // Creepers and the like: running is the only answer.
     if (threats.some((t) => (t.kind === 'explosive' || t.kind === 'avoid') && t.dist < 10)) return undefined;
     // Skeletons walk over once they lose sight of the bot, and drop into an open hole as zombies do.
-    const nearest = Math.min(Infinity, ...threats.map((t) => t.dist));
+    // Blazes and ghasts don't: they keep shooting from the air, and a hole is what breaks their line
+    // of sight (one bot, boxed in among seven blazes, never dug in because one hovered 3 blocks off).
+    const nearest = Math.min(Infinity, ...threats.filter((t) => !FIREBALLERS.has(t.name)).map((t) => t.dist));
     const hole = shelterPlan(bot, this.mcData, feet);
     if (hole.ok && nearest >= holeSafeDistance(bot, hole.cells)) return { type: 'hole' };
     // A pillar is for getting out of melee reach; against arrows alone it only makes a better target.
@@ -409,6 +416,11 @@ export class Reflexes {
     // Alight in the Nether, with no water to put it out, the fire takes about a health a second
     // for several seconds more (and a blaze's next fireball lights it again): count it like withering.
     const burn = s.onFire && !s.inWater && /nether/.test(String(this.bot.game?.dimension ?? '')) ? 4 : 0;
+    // A wither skeleton keeps up with a running bot and every hit withers it again: running took one
+    // bot from 12 health to 3 over 42 blocks. With a sword, turn and kill it (three or four hits) while
+    // health holds, as a player does, unless more than one other mob is on the bot.
+    const witherSkel = engaged.find((t) => t.name === 'wither_skeleton' && t.dist <= 6);
+    if (witherSkel && armed && s.health > 6 && engaged.length <= 2) return { action: 'fight', why: `wither_skeleton ${Math.round(witherSkel.dist)} blocks away`, target: witherSkel };
     if (s.health - s.withering - burn <= HEALTH_FLEE) {
       const why = s.withering > 0 ? `low health (${Math.round(s.health)}/20, withering)` : burn ? `low health (${Math.round(s.health)}/20, burning)` : `low health (${Math.round(s.health)}/20)`;
       return { action: 'flee', why, target: nearest };
@@ -418,6 +430,10 @@ export class Reflexes {
     // A blaze (fireballs that set the bot alight) or a wither skeleton (withering) is worth two zombies.
     const load = engaged.reduce((n, t) => n + (t.name === 'blaze' || t.name === 'wither_skeleton' ? 2 : 1), 0);
     if (load > maxFoes) return { action: 'flee', why: `${engaged.length} hostile mobs`, target: nearest };
+    // A running skill that fights these mobs itself (killBlazes at the spawner, huntEndermen): leave
+    // the fight to it rather than stop it, which only makes the next turn start it over. Too many of
+    // them, or low health, still bring the flee (and the hide) in, above.
+    if (s.acting && engaged.every((t) => claimed(this.bot, `mob:${t.name}`))) return undefined;
     return { action: 'fight', why: `${nearest.name} ${nearest.attackedUs ? 'attacking' : `${Math.round(nearest.dist)} blocks away`}`, target: nearest };
   }
 

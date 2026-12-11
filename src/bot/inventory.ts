@@ -15,6 +15,27 @@ export function inventoryCounts(bot: Bot): Record<string, number> {
   return counts;
 }
 
+/**
+ * Tools (pickaxes, swords, shears, bows, a shield...) with `below` or less of their uses left, worst
+ * first: an iron pickaxe worn out mid-mine left one bot unable to mine diamonds for 20 turns.
+ */
+export function wearingOut(bot: Bot, below = 0.2): Array<{ name: string; left: number; max: number }> {
+  const out: Array<{ name: string; left: number; max: number }> = [];
+  for (const item of [...bot.inventory.items(), bot.inventory.slots[OFFHAND_SLOT]]) {
+    const max = (item as { maxDurability?: number } | null | undefined)?.maxDurability;
+    if (!item || !max) continue;
+    let used = 0;
+    try {
+      used = Number((item as { durabilityUsed?: number }).durabilityUsed) || 0;
+    } catch {
+      continue; // no wear recorded in a form this version knows
+    }
+    const left = max - used;
+    if (left / max <= below) out.push({ name: item.name, left, max });
+  }
+  return out.sort((a, b) => a.left / a.max - b.left / b.max);
+}
+
 /** Generic names the LLM tends to use for families of items. */
 const FAMILIES: Record<string, (name: string) => boolean> = {
   log: (n) => n.endsWith('_log') || n.endsWith('_stem'),

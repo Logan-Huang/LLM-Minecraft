@@ -19,6 +19,31 @@ export function checkAbort(ctx: SkillContext): void {
 
 export const timeLeft = (ctx: SkillContext) => ctx.deadline - Date.now();
 
+/**
+ * Run a walk that stops early, without failing, once `stop()` holds (checked four times a second):
+ * a mob worth fighting came close, say, and the caller's fight loop takes it from there, as a
+ * player turns to face one rather than walk on being shot at.
+ */
+export async function walkUntil(ctx: SkillContext, stop: () => boolean, walk: (c: SkillContext) => Promise<unknown>): Promise<void> {
+  if (stop()) return;
+  const ac = new AbortController();
+  const pass = () => ac.abort(ctx.signal.reason);
+  if (ctx.signal.aborted) pass();
+  else ctx.signal.addEventListener('abort', pass, { once: true });
+  const timer = setInterval(() => {
+    if (!ac.signal.aborted && stop()) ac.abort(new SkillError('stopped walking: something to deal with came close'));
+  }, 250);
+  try {
+    await walk({ ...ctx, signal: ac.signal });
+  } catch (err) {
+    if (ctx.signal.aborted || !ac.signal.aborted) throw err;
+    haltBot(ctx.bot);
+  } finally {
+    clearInterval(timer);
+    ctx.signal.removeEventListener('abort', pass);
+  }
+}
+
 /** Await `p`, but reject as soon as the action is stopped (running `onAbort` to halt the bot). */
 /** Like abortable(), but also gives up after `ms` (calling onStop either way). */
 export function abortableWithin<T>(ctx: SkillContext, p: Promise<T>, ms: number, what: string, onStop?: () => void): Promise<T> {

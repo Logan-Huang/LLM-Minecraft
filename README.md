@@ -338,6 +338,24 @@ towards the three-failures rethink, and the reflex leaves a note such as
 Neutral mobs (endermen, zombified piglins, spiders in daylight, wolves...) are left alone unless
 they attack, and a mob a fight couldn't reach is ignored for 20 seconds unless it starts hitting.
 
+A skill whose job is fighting one kind of mob says so while it runs (`claim(bot, 'mob:blaze')` in
+`killBlazes`, `mob:enderman` in `huntEndermen`): the fight reflex then leaves those mobs to it. More
+of them than it should take on, low health, a volley of blazes (dig in) or any other mob still bring
+the flee and hide reflexes in. The skill's own walks stop as soon as one comes in range, so it turns
+to fight instead of walking on being shot at. Before this, the fight reflex stopped the blaze skill
+whenever a blaze came within 7 blocks of the spawner: 20 of 25 turns in one test ended that way, each
+followed by a new turn starting the skill over. With it, two bots killed four blazes each in their
+first minutes at the spawner. (A first version kept the flee reflex off too: three endermen a bot had
+stared at, which didn't come at once, then arrived together and killed it.)
+
+A wither skeleton within 4 blocks is fought, not run from, while the bot has a sword and more than 6
+health (and at most one other mob is on it), even with withering counted against its health: one
+keeps up with a running bot and every hit withers it again. Two bots that ran lost 9 health each
+over 40 blocks and died. Blazes and ghasts don't count towards the distance a covered hole needs
+from the nearest mob before the bot digs in: they shoot rather than drop in after it, and the hole is
+what breaks their line of sight. One bot, boxed in among seven blazes, never dug in because one
+hovered 3 blocks off.
+
 Deaths are read from the server's death message. Each one is saved in `data/progress.json` (time,
 turn, cause, position, items lost), and the next prompt says what happened:
 `You died: was slain by Zombie, at (112, 64, -30). Lost: 3 cobblestone, 1 wooden_pickaxe. ...`
@@ -474,7 +492,7 @@ Eyes of ender, the stronghold and the dragon (`src/skills/endgame.ts`, `src/skil
 
 | Skill | What it does |
 | --- | --- |
-| `huntEndermen(n)` | Fights endermen for pearls: in the Nether it heads for a warped forest, where they are common, and walks about in it while none is in sight (they spawn all over it) rather than leave it; after a dozen empty walks it tries elsewhere; in the Overworld it waits for night. Leaves one it cannot get at after two tries, and stops when health runs low. |
+| `huntEndermen(n)` | Fights endermen for pearls: in the Nether it heads for a warped forest, where they are common, and walks about in it while none is in sight (they spawn all over it) rather than leave it; after a dozen empty walks it tries elsewhere; in the Overworld it waits for night. Leaves one it cannot get at after two tries, and stops when health runs low. One with a clear line from the bot's eyes to its head is looked in the eye on purpose, as a player hunting them does: it turns on the bot and comes to it, rather than being chased over rough ground (one at a time; angry ones in reach come first). |
 | `findStronghold()` | Throws an eye of ender, follows it about 220 blocks, throws again; when an eye goes down, or points back the way it came, the stronghold is close, and it digs down until the end portal frames are in sight. Long trips take several calls. |
 | `fillEndPortal()` | Puts an eye into every empty frame and says when the portal opens. |
 | `destroyCrystals()` | Shoots the end crystals on the pillars with a bow (or throws snowballs), aiming above them by as much as the shot will drop on the way, from 16 to 22 blocks out and from a new side after a miss, never from a spot under breath; it steps out of a cloud itself, and its walks go round them. When only caged ones are left, it opens a cage as players do: builds a tower beside the pillar up to the crystal, breaks a 3x3 window in the iron bars (not the crystal itself: it explodes), digs the tower back down and shoots through the window. Caught by the dragon's breath up there, it digs three blocks down out of the cloud, waits for it to fade and climbs back. |
@@ -493,7 +511,11 @@ to fight on. Its tunnels put no torches near a mob spawner, which only works in 
 It doesn't look endermen in the eye. The pathfinder walks with the head level, which now and then
 lines up with the eyes of an enderman 20 to 40 blocks away and turns it hostile; any look that would
 meet an enderman's eyes is tipped down a little instead, as players look at the ground when they walk
-in the End (`src/bot/gaze.ts`). Shots at end crystals take the lob over a pillar's edge when the
+in the End (`src/bot/gaze.ts`), except when `huntEndermen` stares at one on purpose (`stareAt`). A
+probe checked that a stare works: from the floor of a warped forest none of 19 endermen within 40
+blocks had a clear line to the bot (the trees are in the way), so the hunt stares only at one in
+plain view; from open ground the one stared at turned angry and came within a block in 1 to 5 s.
+Shots at end crystals take the lob over a pillar's edge when the
 flat shot would hit the pillar.
 
 `mineBlock` also mines like a player: once it has broken a block, the next one it takes is one next

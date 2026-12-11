@@ -5,14 +5,16 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
-import { cliffEdge } from '../bot/combat.js';
+import { claim } from '../bot/claims.js';
+import { cliffEdge, riskyFooting, safeFooting } from '../bot/combat.js';
+import { stareAt } from '../bot/gaze.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { throwEnderEye, useItemOn, compass } from './advanced.js';
 import { fightEntity } from './base.js';
 import { restUp } from './survival.js';
 import { approach } from './nether.js';
-import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft } from './helpers.js';
+import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { digDown, fmt, pickUpNearby, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -55,6 +57,49 @@ export function forestSpot(ctx: SkillContext, me: Vec3): Vec3 | undefined {
   return spots[Math.floor(Math.random() * spots.length)];
 }
 
+/** An enderman that has turned on someone (the game's "creepy" flag: it shakes and screams). */
+export function angry(bot: Bot, e: Entity): boolean {
+  const keys = (bot.registry?.entitiesByName?.enderman as { metadataKeys?: string[] } | undefined)?.metadataKeys;
+  const i = keys?.indexOf('creepy') ?? -1;
+  return i >= 0 && (e.metadata as unknown[] | undefined)?.[i] === true;
+}
+
+/** Nothing solid between the bot's eyes and the enderman's. */
+function inView(bot: Bot, e: Entity): boolean {
+  const from = bot.entity.position.offset(0, 1.62, 0);
+  const to = e.position.offset(0, 2.55, 0);
+  const d = to.distanceTo(from);
+  if (d < 1) return true;
+  const world = bot.world as unknown as { raycast?: (from: Vec3, dir: Vec3, range: number) => unknown };
+  return typeof world.raycast !== 'function' || !world.raycast(from, to.minus(from).scaled(1 / d), d);
+}
+
+/**
+ * As a player hunting endermen does: look one in the eye (with a clear line to its head) until it
+ * turns on the bot, then hold firm ground and let it come, rather than chase it over rough ground.
+ */
+async function provoke(ctx: SkillContext, target: Entity): Promise<void> {
+  const { bot } = ctx;
+  const near = () => !bot.entities[target.id] || target.position.distanceTo(bot.entity.position) <= 4;
+  // A stare needs a clear line to its head (under the trees of a warped forest most have none), and
+  // one at a time: a bot that stared at three, which turned angry but didn't come at once, had all
+  // three on it together a minute later.
+  if (angry(bot, target) || !inView(bot, target)) return;
+  const me = bot.entity.position;
+  if (Object.values(bot.entities).some((e) => e.id !== target.id && e.name === 'enderman' && e.position.distanceTo(me) < 32 && angry(bot, e))) return;
+  if (riskyFooting(bot)) {
+    const spot = safeFooting(bot, 5);
+    if (spot) await gotoGoal(ctx, new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch(() => {});
+  }
+  const stareUntil = Date.now() + 2000;
+  while (Date.now() < stareUntil && !near()) {
+    await stareAt(bot, target).catch(() => {});
+    await sleepCtx(ctx, 100);
+  }
+  const comeBy = Date.now() + 5000;
+  while (Date.now() < comeBy && !near()) await sleepCtx(ctx, 250);
+}
+
 /**
  * huntEndermen(n = 12): fight endermen until n more ender pearls are in the inventory. Endermen are
  * common in warped forests in the Nether and walk about at night in the Overworld. Heads for a warped
@@ -70,71 +115,106 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   const misses = new Map<number, number>();
   // One way per call when looking about, rather than back and forth.
   const dir = Math.random() < 0.5 ? 1 : -1;
-  while (got() < want) {
-    checkAbort(ctx);
-    if (timeLeft(ctx) < 10_000) {
-      note = note || '; stopped to stay within the time limit';
-      break;
-    }
-    if (bot.health <= 10) {
-      // Heal before the next one, as a player would; give up only if that doesn't work here.
-      await restUp(ctx, 16, 30);
-      if (bot.health <= 10) {
-        note = `; stopped with health ${Math.round(bot.health)}/20: get away from the mobs and rest before the next one`;
-        break;
-      }
-    }
-    const target = nearest(ctx, 'enderman', dimensionOf(bot) === 'the_nether' ? 40 : 30, (e) => (misses.get(e.id) ?? 0) < 2);
-    if (target) {
-      emptyWalks.delete(bot);
-      const r = await fightEntity(ctx, target, Math.min(25, (timeLeft(ctx) - 6000) / 1000));
-      if (/^Killed/.test(r)) kills++;
-      // One out of reach (up a cliff, across lava): leave it after two tries.
-      else misses.set(target.id, (misses.get(target.id) ?? 0) + 1);
-      await pickUpNearby(ctx, 8, ['ender_pearl']);
-      continue;
-    }
-    const dim = dimensionOf(bot);
-    if (dim === 'the_nether') {
-      // Warped forests: blue-green ground, full of endermen.
-      const me = bot.entity.position;
-      const forest = bot
-        .findBlocks({ matching: blockIds(ctx, ['warped_nylium']), maxDistance: 128, count: 16 })
-        .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
-      if (forest && forest.distanceTo(me) > 12) {
-        await gotoGoal(ctx, new goals.GoalNear(forest.x, forest.y + 1, forest.z, 4), Math.min(35_000, timeLeft(ctx) - 8000)).catch(() => {});
-        continue;
-      }
-      if (forest && (emptyWalks.get(bot) ?? 0) < 12) {
-        // In the forest with none in sight: they spawn all over it, so walk about in it and look,
-        // rather than leave it (and walk all the way back next time round). After a dozen empty
-        // walks (across turns), try somewhere else.
-        emptyWalks.set(bot, (emptyWalks.get(bot) ?? 0) + 1);
-        const spot = forestSpot(ctx, me);
-        if (spot) await gotoGoal(ctx, new goals.GoalNear(spot.x, spot.y + 1, spot.z, 2), Math.min(15_000, timeLeft(ctx) - 8000)).catch(() => {});
-        await sleepCtx(ctx, 1500);
-        continue;
-      }
-      emptyWalks.delete(bot);
-      const moved = await travel(ctx, 1, 0, 40);
-      if (moved < 4) {
-        note = '; no endermen or warped forest in sight here';
-        break;
-      }
-      continue;
-    }
-    // In the Overworld: look about (they spawn in the dark, so caves by day, everywhere at night).
-    const day = dim === 'overworld' && bot.time.timeOfDay < 12500;
-    const moved = await travel(ctx, dir, 0, 32);
-    if (moved < 4) {
-      note = day
-        ? '; no endermen in sight: by day they keep to caves in the Overworld (they come out at night, and warped forests in the Nether are full of them)'
-        : '; no endermen in sight';
-      break;
-    }
-    if (day && !note) note = '; by day few endermen are out in the Overworld (more at night, and in warped forests in the Nether)';
+  const range = () => (dimensionOf(bot) === 'the_nether' ? 40 : 30);
+  const fresh = (e: Entity) => (misses.get(e.id) ?? 0) < 2;
+  // Walks stop for an enderman in range: the loop goes for it.
+  const seen = () => Boolean(nearest(ctx, 'enderman', range(), fresh));
+  // Fighting endermen is this skill's job: the reflexes leave them to it (as killBlazes does blazes)
+  // rather than stop it each time one turns on the bot, after which the next turn starts it over.
+  let release = claim(bot, 'mob:enderman');
+  try {
+    return await hunt();
+  } finally {
+    release();
   }
-  return `Killed ${kills} ender${kills === 1 ? 'man' : 'men'}: +${got()} ender pearls (have ${countItem(bot, 'ender_pearl')})${note}`;
+
+  async function hunt(): Promise<string> {
+    while (got() < want) {
+      checkAbort(ctx);
+      if (timeLeft(ctx) < 10_000) {
+        note = note || '; stopped to stay within the time limit';
+        break;
+      }
+      if (bot.health <= 10) {
+        // Heal before the next one, as a player would; give up only if that doesn't work here.
+        release();
+        await restUp(ctx, 16, 30);
+        release = claim(bot, 'mob:enderman');
+        if (bot.health <= 10) {
+          note = `; stopped with health ${Math.round(bot.health)}/20: get away from the mobs and rest before the next one`;
+          break;
+        }
+      }
+      // An angry one first, then one the bot can get at or stare at (not one on a fungus top behind leaves).
+      const level = (e: Entity) => Math.abs(e.position.y - bot.entity.position.y) < 2;
+      const target =
+        nearest(ctx, 'enderman', 16, (e) => fresh(e) && angry(bot, e)) ??
+        nearest(ctx, 'enderman', range(), (e) => fresh(e) && (level(e) || inView(bot, e))) ??
+        nearest(ctx, 'enderman', range(), fresh);
+      if (target) {
+        emptyWalks.delete(bot);
+        const d = Math.round(target.position.distanceTo(bot.entity.position));
+        const dy = target.position.y - bot.entity.position.y;
+        // Out of sword reach (a few blocks off, or down on a fungus top): a stare brings it over.
+        if (d > 3 || Math.abs(dy) > 1.5) await provoke(ctx, target);
+        const r = await fightEntity(ctx, target, Math.min(25, (timeLeft(ctx) - 6000) / 1000));
+        ctx.log(`enderman ${d} blocks off: ${r}`);
+        if (/^Killed/.test(r)) kills++;
+        // One out of reach (up a cliff, across lava): leave it after two tries, or at once if it
+        // never turned on the bot (a calm one never comes, so waiting by it again gets nowhere).
+        else misses.set(target.id, (misses.get(target.id) ?? 0) + (target.isValid && !angry(bot, target) ? 2 : 1));
+        await pickUpNearby(ctx, 8, ['ender_pearl']);
+        continue;
+      }
+      const dim = dimensionOf(bot);
+      if (dim === 'the_nether') {
+        // Warped forests: blue-green ground, full of endermen.
+        const me = bot.entity.position;
+        const forest = bot
+          .findBlocks({ matching: blockIds(ctx, ['warped_nylium']), maxDistance: 128, count: 16 })
+          .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+        if (forest && forest.distanceTo(me) > 12) {
+          ctx.log(`making for the warped forest at ${fmt(forest)}, ${Math.round(forest.distanceTo(me))} blocks off`);
+          await walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(forest.x, forest.y + 1, forest.z, 4), Math.min(35_000, timeLeft(ctx) - 8000))).catch(() => {});
+          continue;
+        }
+        if (forest && (emptyWalks.get(bot) ?? 0) < 12) {
+          // In the forest with none in sight: they spawn all over it, so walk about in it and look,
+          // rather than leave it (and walk all the way back next time round). After a dozen empty
+          // walks (across turns), try somewhere else.
+          emptyWalks.set(bot, (emptyWalks.get(bot) ?? 0) + 1);
+          const spot = forestSpot(ctx, me);
+          if (spot) await walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(spot.x, spot.y + 1, spot.z, 2), Math.min(15_000, timeLeft(ctx) - 8000))).catch(() => {});
+          const waitUntil = Date.now() + 1500;
+          while (Date.now() < waitUntil && !seen()) await sleepCtx(ctx, 250);
+          continue;
+        }
+        emptyWalks.delete(bot);
+        ctx.log(forest ? 'no endermen in this warped forest for a while: travelling on' : 'no warped forest within 128 blocks: travelling on');
+        let moved = 0;
+        await walkUntil(ctx, seen, async (c) => (moved = await travel(c, 1, 0, 40))).catch(() => {});
+        if (seen()) continue;
+        if (moved < 4) {
+          note = '; no endermen or warped forest in sight here';
+          break;
+        }
+        continue;
+      }
+      // In the Overworld: look about (they spawn in the dark, so caves by day, everywhere at night).
+      const day = dim === 'overworld' && bot.time.timeOfDay < 12500;
+      let moved = 0;
+      await walkUntil(ctx, seen, async (c) => (moved = await travel(c, dir, 0, 32))).catch(() => {});
+      if (seen()) continue;
+      if (moved < 4) {
+        note = day
+          ? '; no endermen in sight: by day they keep to caves in the Overworld (they come out at night, and warped forests in the Nether are full of them)'
+          : '; no endermen in sight';
+        break;
+      }
+      if (day && !note) note = '; by day few endermen are out in the Overworld (more at night, and in warped forests in the Nether)';
+    }
+    return `Killed ${kills} ender${kills === 1 ? 'man' : 'men'}: +${got()} ender pearls (have ${countItem(bot, 'ender_pearl')})${note}`;
+  }
 }
 
 interface EyeTrail {

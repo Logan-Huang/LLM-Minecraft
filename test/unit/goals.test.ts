@@ -203,6 +203,11 @@ test('after losing everything in the Overworld, the basics come back before the 
   // A pickaxe back, then the weapon, then food; an axe counts as a weapon.
   assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(ctx({ stone_pickaxe: 1 })))!.id, 'stone_sword');
   assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(ctx({ stone_pickaxe: 1, stone_axe: 1 })))!.id, 'food');
+  // A worn-out iron pickaxe is made again while the diamonds are still to come, not later.
+  const noIron = holds(ctx({ stone_pickaxe: 1, iron_sword: 1, cooked_beef: 4 }));
+  const diamonds = CURRICULUM.findIndex((m) => m.id === 'diamond_pickaxe');
+  assert.equal(regearTarget(CURRICULUM, diamonds, 'overworld', noIron)!.id, 'iron_pickaxe');
+  assert.equal(regearTarget(CURRICULUM, at, 'overworld', noIron), undefined);
   // Not in the Nether or the End, and not for milestones not reached yet.
   assert.equal(regearTarget(CURRICULUM, at, 'the_nether', holds(empty)), undefined);
   assert.equal(regearTarget(CURRICULUM, CURRICULUM.findIndex((m) => m.id === 'stone_sword'), 'overworld', holds(ctx({ stone_pickaxe: 1 }))), undefined);

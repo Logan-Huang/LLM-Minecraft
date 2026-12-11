@@ -45,6 +45,8 @@ export interface Milestone {
    * player re-makes a pickaxe and a sword and finds food before anything else.
    */
   keep?(c: CheckContext): boolean;
+  /** The last milestone (by id) for which `keep` matters; it is not re-made for later ones. */
+  keepUntil?: string;
 }
 
 const ARMOR = { head: 5, chest: 6, legs: 7, feet: 8 } as const;
@@ -195,6 +197,9 @@ export const CURRICULUM: Milestone[] = [
       'smelt the raw iron into ingots and craft an iron pickaxe. Get extra iron while you are there: the next milestones need 12 more.',
     doneWhen: 'inventory has an iron or better pickaxe',
     check: (c) => hasPickaxe(c, 'iron'),
+    // Worn out (250 uses) or lost before the diamonds: diamond ore needs one. After that it isn't.
+    keep: (c) => hasPickaxe(c, 'iron'),
+    keepUntil: 'diamond_pickaxe',
   },
   {
     id: 'iron_armor',
@@ -371,7 +376,11 @@ export function regearTarget(curriculum: Milestone[], index: number, dimension: 
   if (dimension !== 'overworld') return undefined;
   const next = curriculum[index];
   if (!next) return undefined;
-  const lost = curriculum.slice(0, index).find((m) => m.keep && !holds(m));
+  const until = (m: Milestone) => {
+    const i = m.keepUntil ? curriculum.findIndex((x) => x.id === m.keepUntil) : -1;
+    return i < 0 ? Infinity : i;
+  };
+  const lost = curriculum.slice(0, index).find((m) => m.keep && index <= until(m) && !holds(m));
   if (!lost) return undefined;
   return {
     ...lost,

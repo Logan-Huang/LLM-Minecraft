@@ -875,6 +875,10 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   let lastSwing = 0;
   let lastStep = 0;
   let stepping = false;
+  // Holding ground for a mob that neither comes nor hurts (an enderman nobody provoked, one across a
+  // gap): give up after a while instead of standing there for the whole fight.
+  let closest = Infinity;
+  let closedInAt = Date.now();
   try {
     while (Date.now() < until) {
       checkAbort(ctx);
@@ -886,6 +890,10 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
         // footing: hold this ground and let the mob come.
         if (bot.pvp.target) bot.pvp.forceStop();
         const reach = bot.entity.position.offset(0, 1.62, 0).distanceTo(target.position.offset(0, (target.height ?? 1) / 2, 0));
+        if (reach <= 3 || reach < closest - 0.5) {
+          closest = Math.min(closest, reach);
+          closedInAt = Date.now();
+        } else if (!flyer && Date.now() - closedInAt > 8000 && bot.health >= startHealth) break;
         if (reach > 3 && Date.now() - lastStep > 2500) {
           lastStep = Date.now();
           const spot = standNear(bot, target);

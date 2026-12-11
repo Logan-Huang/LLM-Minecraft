@@ -247,6 +247,17 @@ export const demoScript: Script = (req) => {
       REMAKE_PICKAXE,
     );
   }
+  // The iron pickaxe wore out (or is about to) while diamonds are still to come: make another first,
+  // as a player keeps a spare rather than find out at the diamond ore.
+  const ironOrBetter = /(?:iron|diamond|netherite)_pickaxe x/.test(inventory);
+  const ironWearing = /Wearing out: [^\n]*iron_pickaxe/.test(req.prompt) && !/iron_pickaxe x[2-9]|(?:diamond|netherite)_pickaxe x/.test(inventory);
+  if (
+    /needs an iron pickaxe or better/i.test(lastFailure) ||
+    (milestone === 'diamond_pickaxe' && inventory !== '' && !ironOrBetter) ||
+    (['iron_armor', 'water_bucket', 'diamond_pickaxe'].includes(milestone) && ironWearing)
+  ) {
+    return viaSkill(req, 'My iron pickaxe is worn out (or nearly): make another before going on, since diamonds need one.', 'iron pickaxe', S.makeIronPickaxe, 'makeIronPickaxe()');
+  }
   if (/crafting one needs 8 cobblestone/i.test(lastFailure)) {
     // Walked away from the furnace (chasing animals): make another one here.
     return viaSkill(req, 'No furnace in reach and no cobblestone: mine stone and make a new furnace.', 'craft furnace', S.makeFurnace, 'makeFurnace()');

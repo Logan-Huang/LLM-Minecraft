@@ -3,7 +3,7 @@
 import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
-import { emptySlots, equipment, inventoryCounts } from './inventory.js';
+import { emptySlots, equipment, inventoryCounts, wearingOut } from './inventory.js';
 import type { IndexedData } from 'minecraft-data';
 
 const AIR = new Set(['air', 'cave_air', 'void_air']);
@@ -145,6 +145,10 @@ export function buildSnapshot(bot: Bot, mcData: IndexedData, opts: SnapshotOptio
   lines.push(
     `Inventory (${emptySlots(bot)} empty slots): ${inv.length ? inv.map(([k, v]) => `${k} x${v}`).join(', ') : 'empty'}`,
   );
+  const worn = wearingOut(bot);
+  if (worn.length) {
+    lines.push(`Wearing out: ${worn.map((w) => `${w.name} (${w.left}/${w.max} uses left)`).join(', ')}; make another before it breaks`);
+  }
 
   const scan = scanBlocks(bot, mcData, radius);
   const counts = [...scan.counts.entries()].sort((a, b) => b[1] - a[1]);

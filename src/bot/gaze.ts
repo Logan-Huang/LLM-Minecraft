@@ -47,11 +47,32 @@ export function safePitch(from: Eye, yaw: number, pitch: number, eyes: Eye[]): n
 }
 
 const guarded = new WeakSet<Bot>();
+/** bot.look as it was before the guard, for looking an enderman in the eye on purpose. */
+const unguarded = new WeakMap<Bot, Bot['look']>();
+
+/** The yaw and pitch (mineflayer's convention) from `from` to `to`. */
+export function lookAngles(from: Eye, to: Eye): { yaw: number; pitch: number } {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dz = to.z - from.z;
+  return { yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) };
+}
+
+/**
+ * Look an enderman in the eye on purpose: it turns on the bot and comes to it (teleporting close),
+ * which is how a player hunts them, instead of chasing one over rough ground it can step away from.
+ */
+export async function stareAt(bot: Bot, enderman: { position: Eye }): Promise<void> {
+  const me = bot.entity.position;
+  const { yaw, pitch } = lookAngles({ x: me.x, y: me.y + 1.62, z: me.z }, { x: enderman.position.x, y: enderman.position.y + EYE, z: enderman.position.z });
+  await (unguarded.get(bot) ?? bot.look.bind(bot))(yaw, pitch, true);
+}
 
 export function installGazeGuard(bot: Bot): void {
   if (guarded.has(bot) || typeof bot.look !== 'function') return;
   guarded.add(bot);
   const look = bot.look.bind(bot);
+  unguarded.set(bot, look);
   bot.look = (yaw: number, pitch: number, force?: boolean) => {
     const me = bot.entity?.position;
     if (!me) return look(yaw, pitch, force);

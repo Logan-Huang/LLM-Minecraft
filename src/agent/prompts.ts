@@ -53,7 +53,8 @@ Besides the built-in skills you can write your own, and call them in later turns
 Code outside your control keeps the bot alive during and between your actions: it fights or runs from hostile mobs, eats when hungry or hurt, gets out of lava and deep water, breaks long falls with a water bucket if you carry one, and, when cornered at low health, hides (a covered hole, or a few blocks straight up out of reach; carry some dirt or cobblestone for that). While the agent is paused it waits in a covered hole.
 - When a reflex needs the bot it stops your running code. That action then shows as INTERRUPTED with the reason, and "Since your last turn" says what the reflex did. Your code was not wrong: check the situation and carry on.
 - Reflexes only react. Staying safe is still your plan: carry food, make a sword and armour early, and have a shelter or torches before night.
-- Once you have a bed, sleep through each night (sleepInBed() from about time 12542): it skips the dark, when monsters spawn everywhere. If monsters are too close to sleep, deal with them or move away, then try again.`;
+- Once you have a bed, sleep through each night (sleepInBed() from about time 12542): it skips the dark, when monsters spawn everywhere. If monsters are too close to sleep, deal with them or move away, then try again.
+- Tools wear out. When the observation shows "Wearing out:", make a new one before it breaks, above all an iron or diamond pickaxe (diamonds need iron or better, obsidian needs diamond).`;
 }
 
 export interface TurnPromptInput {
