@@ -189,13 +189,14 @@ async function witherPair(c: Ctx, dist: number, count = 2, damage = 9): Promise<
   cmd(`summon wither_skeleton ${CX + dist} ${P + 1} ${CZ}`);
   if (count > 1) cmd(`summon wither_skeleton ${CX - dist} ${P + 1} ${CZ}`);
   // At full health it fights (one, or a pair until health drops under 16): no pillar is needed.
+  const skels = () => Object.values(c.bot.entities).filter((e) => e.name === 'wither_skeleton').length;
+  const seen = await waitFor(() => skels() >= count, 5000);
   const up = damage ? await waitFor(() => c.reflexes.sheltered?.type === 'pillar', 15_000) : true;
   const hUp = c.bot.health;
-  const skels = () => Object.values(c.bot.entities).filter((e) => e.name === 'wither_skeleton').length;
   const killed = await waitFor(() => skels() === 0 || c.host.deaths.length > 0, 60_000);
   const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
   return {
-    ok: up && killed && skels() === 0 && c.host.deaths.length === 0,
+    ok: seen && up && killed && skels() === 0 && c.host.deaths.length === 0,
     detail: `${notes.join(' / ')} | health ${h0}→${hUp} on the pillar→${c.bot.health}, food ${c.bot.food}`,
   };
 }
