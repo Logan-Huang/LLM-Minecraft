@@ -139,6 +139,10 @@ async function reset(c: Ctx): Promise<void> {
   const n = c.name;
   c.host.reset();
   c.reflexes.history.length = 0;
+  // First of all, before waiting on anything: a bot left withering on a pillar at 4 health by the
+  // last scenario died during the wait below, at the start of the next one.
+  cmd(`effect clear ${n}`);
+  cmd(`effect give ${n} instant_health 1 10`);
   const leftovers = () => Object.values(c.bot.entities).some((e) => e !== c.bot.entity && e.type !== 'player' && e.name !== 'item' && e.position.distanceTo(c.bot.entity.position) < 40);
   // Leftovers from the last scenario must be gone, and any reflex done with them, before the bot is
   // put back in place: a fight still running would walk it off the spot again.
