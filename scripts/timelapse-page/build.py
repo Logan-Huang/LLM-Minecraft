@@ -5,7 +5,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 from datetime import datetime
 
 run_dir, video, out = sys.argv[1], sys.argv[2], sys.argv[3]
-SPEED, INTERVAL, FPS, TITLE = 30, 0.5, 60, 3.5
+# One picture every TL_INTERVAL s of real time, played at TL_FPS: the long runs use --interval 1 (x60).
+INTERVAL, FPS, TITLE = float(os.environ.get('TL_INTERVAL', '0.5')), int(os.environ.get('TL_FPS', '60')), 3.5
+SPEED = round(FPS * INTERVAL)
 
 prog = json.load(open(os.path.join(run_dir, 'progress.json')))
 logs = sorted(os.listdir(os.path.join(run_dir, 'logs')))
@@ -55,6 +57,9 @@ html = open(os.path.join(HERE, 'template.html')).read().replace('__DATA__', json
 open(os.path.join(out, 'index.html'), 'w').write(html)
 if os.path.abspath(video) != os.path.abspath(os.path.join(out, 'timelapse.mp4')):
     shutil.copyfile(video, os.path.join(out, 'timelapse.mp4'))
+# The picture shown before the video plays: TL_POSTER seconds in (default: a third of the way).
+at = float(os.environ.get('TL_POSTER', dur / 3))
+subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(at), '-i', video, '-frames:v', '1', '-q:v', '4', os.path.join(out, 'poster.jpg')], check=True)
 print(json.dumps({k: v for k, v in data.items() if k != 'milestones'}, indent=1))
 for x in milestones:
     print(x)

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Minecraft agent timelapse</title>
-<meta name="claude:search" content="A timelapse video of an autonomous Minecraft bot playing from a new player with an empty inventory through wood, stone and iron tools, played thirty times faster. Below the video, a speedrun-style splits chart shows when each milestone was reached; clicking a milestone jumps the video there. Dark game-replay look with grass green and gold accents and a pixel-font title.">
+<meta name="claude:search" content="A timelapse video of an autonomous Minecraft bot playing from a new player with an empty inventory through wood, stone, iron and diamond tools to the obsidian for a nether portal, sped up sixty times. Below the video, a speedrun-style splits chart shows when each milestone was reached; clicking a milestone jumps the video there. Dark game-replay look with grass green and gold accents and a pixel-font title.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
@@ -97,7 +97,7 @@ pre{background:#0f1114;border:1px solid var(--line);border-radius:8px;padding:12
     </section>
     <section>
       <h2>How it was recorded</h2>
-      <p>The bot's browser viewer runs with a chase camera that swings round behind the bot as it walks and moves in when a block is in the way. Headless Chromium draws it in software and takes a picture every half second, the overlay is HTML on top, and ffmpeg joins the pictures at 60 frames a second. The viewer only knows blocks up to 1.21.4, so a few newer blocks show as stone; there is no day and night in it.</p>
+      <p>The bot's browser viewer runs with a chase camera that swings round behind the bot as it walks and moves in when a block is in the way. Headless Chromium draws it in software and takes a picture <span id="every">every half second</span>, the overlay is HTML on top, and ffmpeg joins the pictures at 60 frames a second. The viewer only knows blocks up to 1.21.4, so a few newer blocks show as stone; there is no day and night in it.</p>
       <pre id="cmd"></pre><button class="copy" id="copy" type="button">Copy</button>
     </section>
   </div>
@@ -110,11 +110,14 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;'
 const clock = (s) => { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60); return `${m}:${String(s % 60).padStart(2, '0')}`; };
 
 const last = D.milestones.at(-1);
-const article = (t) => (/^[aeiou]/i.test(t) ? 'an' : 'a');
-if (last && D.milestones.length < D.untilCount) $('headline').textContent = `A Minecraft bot, from nothing to ${article(last.title)} ${last.title.toLowerCase()}`;
+// "an iron pickaxe", but "obsidian", "torches", and "a bed" as it is.
+const article = (t) =>
+  /^(a|an|the) /i.test(t) || /^(obsidian|torches|food supply|blaze rods|ender pearls|eyes of ender|armour and shield|bow and arrows)$/i.test(t) ? '' : /^[aeiou]/i.test(t) ? 'an ' : 'a ';
+if (last && D.milestones.length < D.untilCount) $('headline').textContent = `A Minecraft bot, from nothing to ${article(last.title)}${last.title.toLowerCase()}`;
 const reached = D.milestones.length >= D.untilCount
-  ? `all ${D.untilCount} milestones up to the ${esc(D.until.toLowerCase())}`
-  : `${D.milestones.length} of the ${D.untilCount} milestones it was set (up to the ${esc(D.until.toLowerCase())})`;
+  ? `all ${D.untilCount} milestones up to “${esc(D.until)}”`
+  : `${D.milestones.length} of the ${D.untilCount} milestones it was set (up to “${esc(D.until)}”)`;
+$('every').textContent = D.interval === 0.5 ? 'every half second' : D.interval === 1 ? 'every second' : `every ${D.interval} s`;
 const ending = !D.stuckOn ? ''
   : D.ended === 'max-turns' ? ` It ran out of its ${D.maxTurns} turns while working on “${esc(D.stuckOn)}”.`
   : D.ended === 'stopped' ? ` It was stopped by hand after ${D.turns} turns, while working on “${esc(D.stuckOn)}”${D.note ? `: ${esc(D.note)}` : ''}.`
