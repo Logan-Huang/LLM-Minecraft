@@ -726,7 +726,9 @@ batch; the fixes are in the last column.
 | The dragon | 1 of 9 | An enderman killed a bot during an 8-second freeze (fixed: block searches); the dragon's breath, on a tower by a caged crystal and at the fountain (fixed: breath checks sized to the cloud, a leave-breath reflex, waiting outside the perched dragon's breath, backing off to heal at 10 health). In the last two runs it destroyed all ten crystals, the two caged ones through cages it opened. The fifth died to the dragon after that. The sixth was still at full health when its 20 turns ran out: the leave-breath reflex had stopped the fight in 15 of them, and each turn started it over (fixed: the fight steps out of the breath itself and walks round the clouds). The seventh fought whole turns at a time and took the dragon from 200 to 82 health in 17 turns, then walked onto the fountain while the dragon was landing and lost 19 health in 4 s (fixed: it reads the dragon's phase from the game and goes in only while it sits). After respawning it fell 50 blocks off a cliff hopping at the edge (fixed: no parkour jumps over deep gaps). The eighth lost 9 turns walking to its shooting spot through a fireball's cloud, being pulled out by the reflex and walking back in (fixed: walks go round clouds and the crystal shooting steps out of them itself). With the dragon's phase logged, most of each perch turned out to be its flame, 10 s at a time, which the bot waited out far off (fixed: it hits the head from under the neck, outside the flame). It died fighting an enderman inside a cloud: the leave-breath reflex never fired because the fight's jumps kept it off the ground (fixed). **The ninth killed the dragon** in 11 turns (7 minutes), with no deaths: four turns of crystals (all ten), then three perches. From under the neck it landed 30 swings in one perch (the dragon went from 144 to 53 health) and finished it on the next. The flame clouds were within 1° of where its yaw put the head |
 | Shooting check (pillars 16 to 24 blocks out, one 30 high) | 4/4 | |
 | Bow and 32 arrows | 0 of 2 | It had 7 of the 8 flint after three turns, then stood in water where there was no spot to set gravel down, for the rest of its 30 turns (fixed: it walks to dry ground first). The second made the bow (string from spiders) and 2 arrows, and found no chickens for feathers within its 30 turns |
-| Reflex scenarios | 23/23 four times, then 24/24 twice with the standing-in-fire scenario | |
+| A bed (wool from sheep), from a stone pickaxe and 4 logs | 1 of 3 | Twice the bot had 3 brown wool and crafting said a brown dye was missing: a coloured bed also has a dyeing recipe (a bed and a dye) that fits the 2x2 grid, which hid the wool one, and the ingredient check ranked the dye recipe closest (fixed: the table is chosen from the recipes there are ingredients for, and planks and sticks the logs in hand make count as nearly there). Then a bed in 3 turns |
+| Sleeping at night | 2/2 | Slept the night away in turn 1 each time, once in a bed standing nearby and once in its own, which it picked up again in the morning. The first try never went to bed: a parallel test set the world's clock to morning (one clock for the whole server; and the night only passes when every player on it sleeps, so this runs on its own) |
+| Reflex scenarios | 23/23 four times, then 24/24 twice with the standing-in-fire scenario; 23/24 once (hide-from-skeleton: the skeleton never shot; it passed twice on its own right after) | |
 
 ### Results (stages 3 and 4)
 
@@ -761,6 +763,12 @@ recording below: mineflayer 4.39 sets `bot.oxygenLevel` from the air of *any* en
 server sends, not only the bot's (a mob drowning nearby reads 0; a dolphin swimming nearby read as
 "air 286/20" while the bot itself drowned). The bot now keeps its own air from its own entity data
 (`trackAir` in `src/bot/water.ts`), and `bot.oxygenLevel` reads that.
+
+Then the long recordings, from nothing to the dragon or 4 hours, whichever comes first:
+
+| Recording | Result | What it showed, and the fix |
+| --- | --- | --- |
+| 7 | 10/23, 2 deaths, stopped by hand after 36 minutes | Torches in 5 minutes, then drowned getting iron (the dolphin air reading above), and respawned at the server's spawn 3,700 blocks away with nothing. From there it remade its tools, got the iron pickaxe, armour and a shield, then spent 30 turns hunting at night on a mountain (random exploring walked it back and forth), aimed at the same unreachable water for the bucket six times, and was shot off a pillar by a skeleton. Fixed: the bot's own air; the start as the spawn point; exploring for new ground; the bucket passes over water it can't reach; the iron step fetches fuel; and the bed milestone, so nights are slept through |
 
 ### Results (stage 2)
 
