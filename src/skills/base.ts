@@ -215,17 +215,24 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
 const NEIGHBOURS = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 1, 0), new Vec3(0, -1, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
 
 /**
- * How far below the water's surface a block sits: the height of the highest water block within 16
- * straight above it (0 if none). Through solid blocks such as a shipwreck's deck, and through the air
- * pockets a wreck's cabins can hold. 4 or more is a dive the bot can't finish on one breath.
+ * How deep under water a block sits, for a dive: the height of the highest water block within 16
+ * straight above it, through solid blocks such as a shipwreck's deck and the air pockets its cabins
+ * can hold, or the water standing anywhere in the 32 blocks above it, if more (a lake 10 deep over 20
+ * blocks of rock still means a shaft that floods or a swim down to dig: a bot drowned going for iron
+ * 20 blocks under a lake bed when this looked only 16 up). 0 if none. 4 or more is a dive the bot
+ * can't finish on one breath. A shallow stream far above is no matter.
  */
 export function waterAbove(ctx: SkillContext, p: Vec3): number {
   let top = 0;
-  for (let dy = 1; dy <= 16; dy++) {
+  let water = 0;
+  for (let dy = 1; dy <= 32; dy++) {
     const n = ctx.bot.blockAt(p.offset(0, dy, 0))?.name;
-    if (n === 'water' || n === 'bubble_column' || n === 'seagrass' || n === 'tall_seagrass' || n === 'kelp' || n === 'kelp_plant') top = dy;
+    if (n === 'water' || n === 'bubble_column' || n === 'seagrass' || n === 'tall_seagrass' || n === 'kelp' || n === 'kelp_plant') {
+      water++;
+      if (dy <= 16) top = dy;
+    }
   }
-  return top;
+  return Math.max(top, water);
 }
 
 /** Distance plus penalties for blocks that are slow or risky to reach. Infinity = skip. */
@@ -324,9 +331,11 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
     // collectBlock walks without gotoGoal's air check: a block whose only open sides are under water
     // (the top of a shipwreck) would keep the bot down until the drowning reflex hauls it up.
     let outOfAir = false;
+    // Ahead of the drowning reflex (it cuts in at 10 with no air close), so the dive is put down as
+    // failed here; cut short by the reflex, it went unrecorded and the next turn dived again.
     const airWatch = setInterval(() => {
       const air = readAir(bot);
-      if (outOfAir || air < 0 || air > 10 || !headUnderWater(bot)) return;
+      if (outOfAir || air < 0 || air > 12 || !headUnderWater(bot)) return;
       outOfAir = true;
       bot.collectBlock.cancelTask().catch(() => {});
       stopMotion(ctx);
@@ -354,10 +363,15 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         if (got() <= before) lostDrops++;
       }
     } catch (err) {
+      // Out of air under water, whatever stopped it (the drowning reflex too): not that block, nor the
+      // rest of the vein under the same water, again this session.
+      const air = readAir(bot);
+      if (outOfAir || (headUnderWater(bot) && air >= 0 && air <= 12)) {
+        for (const p of [block.position, ...positions.filter((q) => q.distanceTo(block.position) <= 6)]) dives.add(p.toString());
+      }
       checkAbort(ctx);
       failed.add(block.position.toString());
       if (outOfAir) {
-        dives.add(block.position.toString());
         await surface(ctx, Math.max(0, Math.min(10_000, timeLeft(ctx) - 2000)));
         errors.push(`ran low on air under water going for the ${block.name} at ${block.position}`);
       } else errors.push((err as Error).message);

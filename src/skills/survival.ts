@@ -59,11 +59,13 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
     clearDeathSpot(bot);
     throw new SkillError(`The death spot ${where} is ${Math.round(startDist)} blocks away: too far to get there before the items despawn`);
   }
-  if (startDist > 4) {
+  // Drowned: the drops float up, so make for the water's surface over the spot, not the bottom.
+  const centre = spot.surface ?? spot.pos;
+  if (bot.entity.position.distanceTo(centre) > 4) {
     try {
-      await gotoGoal(ctx, new goals.GoalNear(spot.pos.x, spot.pos.y, spot.pos.z, 2));
+      await gotoGoal(ctx, new goals.GoalNear(centre.x, centre.y, centre.z, 2));
     } catch (err) {
-      const now = bot.entity.position.distanceTo(spot.pos);
+      const now = bot.entity.position.distanceTo(centre);
       if (now > 12) {
         if (now < startDist - 8 && timeLeft(ctx) < 6000) {
           return `Walked ${Math.round(startDist - now)} blocks towards the death spot ${where}, ${Math.round(now)} to go: call recoverItems() again`;
@@ -76,7 +78,7 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   // to get to (down a hole, inside a wall, bobbing in a flooded cave) is left, as a player gives up on it.
   let misses = dropMisses.get(bot);
   if (!misses) dropMisses.set(bot, (misses = new Map()));
-  const reachable = () => dropsNear(ctx, spot.pos, 10).filter((d) => (misses!.get(d.id) ?? 0) < 2);
+  const reachable = () => dropsNear(ctx, centre, 10).filter((d) => (misses!.get(d.id) ?? 0) < 2);
   for (let pass = 0; pass < 3; pass++) {
     const drops = reachable();
     if (!drops.length) break;
@@ -90,7 +92,7 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
     await sleepCtx(ctx, 400);
   }
   const rest = reachable().length;
-  const unreachable = dropsNear(ctx, spot.pos, 10).length - rest;
+  const unreachable = dropsNear(ctx, centre, 10).length - rest;
   const got = gained(before, inventoryCounts(bot));
   if (rest === 0) clearDeathSpot(bot);
   if (rest === 0 && unreachable > 0) {

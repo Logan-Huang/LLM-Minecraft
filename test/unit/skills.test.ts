@@ -95,6 +95,12 @@ test('waterAbove sees through a wreck deck and the air pocket under it', async (
   // A tree trunk on land: no water over it.
   const land = { bot: { blockAt: (p: { y: number }) => ({ name: p.y < 70 ? 'oak_log' : 'air' }) } } as unknown as SkillContext;
   assert.equal(waterAbove(land, new Vec3(0, 64, 0)), 0);
+  // Iron 20 blocks under the bed of a lake 10 deep: deep, though the water is out of a 16-block look.
+  const lake = { bot: { blockAt: (p: { y: number }) => ({ name: p.y >= 53 && p.y <= 62 ? 'water' : p.y >= 63 ? 'air' : 'stone' }) } } as unknown as SkillContext;
+  assert.equal(waterAbove(lake, new Vec3(0, 33, 0)), 10);
+  // A stream 2 deep, 25 blocks up: no dive.
+  const stream = { bot: { blockAt: (p: { y: number }) => ({ name: p.y >= 61 && p.y <= 62 ? 'water' : p.y >= 63 ? 'air' : 'stone' }) } } as unknown as SkillContext;
+  assert.equal(waterAbove(stream, new Vec3(0, 36, 0)), 2);
 });
 
 test('ores and obsidian dig at pickaxe speed once the 26.1 tool data is fixed', async () => {
@@ -136,4 +142,13 @@ test('fuel: the cheapest kind with enough in one stack for the batch', async () 
   assert.equal(pickFuel(ctxWith([['lava_bucket', 1], ['obsidian', 10], ['oak_log', 2]]), 8)?.name, 'lava_bucket');
   // Nothing covers it all: still the cheapest kind, topped up as it burns.
   assert.equal(pickFuel(ctxWith([['oak_planks', 2], ['oak_log', 1]]), 8)?.name, 'oak_planks');
+});
+
+test('drowned at the bottom of a lake: the drops are fetched from the surface above', async () => {
+  const { waterSurfaceAbove } = await import('../../src/bot/deathSpot.js');
+  const { Vec3 } = require('vec3') as typeof import('vec3');
+  const lake = { blockAt: (p: { y: number }) => ({ name: p.y >= 53 && p.y <= 62 ? 'water' : p.y >= 63 ? 'air' : 'stone' }) } as never;
+  assert.equal(waterSurfaceAbove(lake, new Vec3(4.5, 56, 2.5))?.toString(), new Vec3(4, 62, 2).toString());
+  // On dry ground: none.
+  assert.equal(waterSurfaceAbove(lake, new Vec3(4.5, 64, 2.5)), undefined);
 });

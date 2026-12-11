@@ -11,6 +11,21 @@ export interface DeathSpot {
   lostForGood?: string;
   /** What was in the inventory before death, by item name. */
   items: Record<string, number>;
+  /**
+   * Died under water (drowned): the top of the water over the spot. What was dropped floats up
+   * there, and going back down to the bottom for it is how a bot nearly drowned a second time.
+   */
+  surface?: Vec3;
+}
+
+const WET = new Set(['water', 'bubble_column', 'seagrass', 'tall_seagrass', 'kelp', 'kelp_plant']);
+
+/** The last water block straight above `pos` (pos itself counts), or undefined if pos is dry. */
+export function waterSurfaceAbove(bot: Bot, pos: Vec3): Vec3 | undefined {
+  let p = pos.floored();
+  if (!WET.has(bot.blockAt(p)?.name ?? '')) return undefined;
+  for (let i = 0; i < 64 && WET.has(bot.blockAt(p.offset(0, 1, 0))?.name ?? ''); i++) p = p.offset(0, 1, 0);
+  return p;
 }
 
 const spots = new WeakMap<Bot, DeathSpot>();

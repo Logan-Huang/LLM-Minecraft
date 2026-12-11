@@ -5,7 +5,7 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import type { Vec3 } from 'vec3';
 import { inventoryCounts } from '../bot/inventory.js';
-import { setDeathSpot } from '../bot/deathSpot.js';
+import { setDeathSpot, waterSurfaceAbove } from '../bot/deathSpot.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import type { DeathRecord } from '../goals/progress.js';
 
@@ -81,7 +81,8 @@ export class DeathTracker {
     this.pending = { at: new Date(), pos, inv, message: this.earlyMessage, context: ctx.join(', ') };
     const minY = (bot.game as { minY?: number }).minY ?? -64;
     const lostForGood = e.isInLava ? 'they burned in the lava' : pos.y < minY ? 'they fell into the void' : undefined;
-    setDeathSpot(bot, { at: Date.now(), pos, dimension: dimensionOf(bot), lostForGood, items: inv });
+    const surface = lostForGood ? undefined : waterSurfaceAbove(bot, pos.offset(0, 1, 0)) ?? waterSurfaceAbove(bot, pos);
+    setDeathSpot(bot, { at: Date.now(), pos, dimension: dimensionOf(bot), lostForGood, items: inv, ...(surface ? { surface } : {}) });
     this.earlyMessage = undefined;
   }
 
