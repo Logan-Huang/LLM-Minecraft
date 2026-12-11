@@ -5,7 +5,7 @@ import collectBlockPkg from 'mineflayer-collectblock';
 import pvpPkg from 'mineflayer-pvp';
 import toolPkg from 'mineflayer-tool';
 import type { Config } from '../config.js';
-import type { Vec3 } from 'vec3';
+import { Vec3 } from 'vec3';
 import { installFastBlockSearch } from './fastSearch.js';
 import { installGazeGuard } from './gaze.js';
 import { installDigWatchdog } from './digWatch.js';
@@ -50,6 +50,20 @@ export function bridgeOverDrop(blockAt: (p: Vec3) => { name: string; boundingBox
     if (b.boundingBox === 'block' || b.name === 'water') return false;
   }
   return true;
+}
+
+/**
+ * A parkour jump of `dist` blocks from `from` along `dir` that crosses a deep gap: no floor within 3
+ * blocks under a column it jumps over, or lava there. A missed jump over a hole is a short drop; over
+ * a ravine or off a cliff it is a death (a bot that had just respawned hopped at a cliff edge and
+ * fell 50 blocks).
+ */
+export function parkourOverDrop(blockAt: (p: Vec3) => { name: string; boundingBox: string } | null, from: Vec3, dir: { x: number; z: number }, dist: number): boolean {
+  for (let d = 1; d < dist; d++) {
+    const gap = from.offset(dir.x * d, -1, dir.z * d);
+    if (blockAt(gap)?.name === 'lava' || bridgeOverDrop(blockAt, gap)) return true;
+  }
+  return false;
 }
 
 export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<typeof Movements> {
@@ -103,6 +117,19 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   (m as unknown as { exclusionAreasPlace: Array<(b: { position?: Vec3 } | null) => number> }).exclusionAreasPlace.push((block) =>
     block?.position && bridgeOverDrop((p) => bot.blockAt(p), block.position) ? 101 : 0,
   );
+  // Parkour only over gaps with a floor close below (see parkourOverDrop).
+  type Pt = { x: number; y: number; z: number };
+  const mm = m as unknown as { getMoveParkourForward: (node: Pt, dir: { x: number; z: number }, neighbors: Pt[]) => void };
+  const parkour = mm.getMoveParkourForward.bind(m);
+  mm.getMoveParkourForward = (node, dir, neighbors) => {
+    const n = neighbors.length;
+    parkour(node, dir, neighbors);
+    for (let i = neighbors.length - 1; i >= n; i--) {
+      const to = neighbors[i]!;
+      const dist = Math.max(Math.abs(to.x - node.x), Math.abs(to.z - node.z));
+      if (parkourOverDrop((p) => bot.blockAt(p), new Vec3(node.x, node.y, node.z), dir, dist)) neighbors.splice(i, 1);
+    }
+  };
   // No parkour jumps in the Nether or the End: a missed one lands in lava or the void (and on the
   // uneven caps of a nether forest's huge fungi they miss).
   const parkourHere = () => {

@@ -401,6 +401,8 @@ going forward until it lands, so a parkour jump over a gap isn't cut short into 
 pathfinder may fill a hole a block or two deep to walk over it, but it doesn't bridge over a deeper
 drop, the void or lava: it places the floor block without sneaking, and when the placement fails it
 has often stepped off already (a bot walked off that way 37 blocks above the Nether's floor).
+For the same reason it jumps (parkour) only over gaps with a floor within 3 blocks below, never
+across a ravine or off a cliff (a bot that had just respawned hopped at a cliff edge and fell 50 blocks).
 The pathfinder won't walk through fire either, and fire on netherrack never burns out, so a patch of
 it on a one-block bridge or in a tunnel shuts the way: with no way there and fire within reach,
 `gotoGoal` punches it out, as a player does, and tries once more.

@@ -161,3 +161,21 @@ test('fireAround finds fire at the feet or head, across the bot\'s width', async
   assert.equal(fireAround(bot(10.8) as never).length, 2);
   assert.equal(fireAround(bot(12.5) as never).length, 0);
 });
+
+test('parkour jumps only over gaps with a floor close below', async () => {
+  const { parkourOverDrop } = await import('../../src/bot/createBot.js');
+  // Standing at x 0 on y 64, jumping 3 blocks along +x to x 3 over columns 1 and 2.
+  const world = (gapFloor: number | undefined, fill = 'stone') => (p: Vec3) => {
+    const solid = ((p.x === 0 || p.x === 3) && p.y <= 64) || (gapFloor !== undefined && (p.x === 1 || p.x === 2) && p.y <= gapFloor);
+    const name = solid ? ((p.x === 1 || p.x === 2) ? fill : 'stone') : 'air';
+    return { name, boundingBox: name === 'air' || name === 'lava' ? 'empty' : 'block' };
+  };
+  const from = new Vec3(0, 65, 0);
+  const dir = { x: 1, z: 0 };
+  assert.equal(parkourOverDrop(world(62), from, dir, 3), false, 'a hole 2 deep');
+  assert.equal(parkourOverDrop(world(61), from, dir, 3), false, 'floor 3 under the gap');
+  assert.equal(parkourOverDrop(world(60), from, dir, 3), true, 'a 4-block drop');
+  assert.equal(parkourOverDrop(world(undefined), from, dir, 3), true, 'a cliff or ravine');
+  assert.equal(parkourOverDrop(world(62, 'lava'), from, dir, 3), true, 'lava in the gap');
+  assert.equal(parkourOverDrop(world(undefined), from, dir, 1), false, 'no gap to cross');
+});
