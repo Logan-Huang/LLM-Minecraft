@@ -192,3 +192,19 @@ test('tools with a fifth or less of their uses left show as wearing out', async 
     ['iron_pickaxe 20/250', 'shears 38/238'],
   );
 });
+
+test('the scripted provider gets wood before remaking a worn iron pickaxe, and never answers a rethink with the same subgoal', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const base = '[milestone:iron_armor]\nPosition: x=10 y=70 z=10 (overworld)\nInventory (5 kinds): iron_pickaxe x1, cobblestone x40\nWearing out: iron_pickaxe (12 uses left)\n';
+  const failed = 'LAST ACTION FAILED: SkillError: Missing ingredients for 4 stick: 2 more planks (any type) (need 2, have 0)\n';
+  const skills = '# Your learned skills (all 2)\n- getIronIngots(n) — ...\n- makeIronPickaxe() — ...';
+  // Worn pickaxe, no planks: logs first (it used to try the pickaxe again, 750 times).
+  assert.match(JSON.parse(demoScript(req(base + failed + skills), 4)).code, /mineBlock\('log'/);
+  // Worn pickaxe, nothing failed: remake it.
+  assert.match(JSON.parse(demoScript(req(base + skills), 5)).code, /makeIronPickaxe\(\)/);
+  // Asked to rethink "iron pickaxe" with no rule that fits better: somewhere new, not the same again.
+  const rethink = '# Rethink required\nYour last 3 attempts at "iron pickaxe" failed:\n1. x\n';
+  const r = JSON.parse(demoScript(req(base + 'LAST ACTION FAILED: SkillError: something odd\n' + rethink + skills), 6));
+  assert.notEqual(r.subgoal, 'iron pickaxe');
+  assert.match(r.code, /explore\('random'/);
+});

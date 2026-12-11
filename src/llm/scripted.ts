@@ -214,7 +214,19 @@ const BUILD_PORTAL = [
   `return await buildNetherPortal();`,
 ].join('\n');
 
-export const demoScript: Script = (req) => {
+export const demoScript: Script = (req, callIndex) => {
+  const out = demoRules(req, callIndex);
+  // Asked to rethink a subgoal, a rule that answers with that subgoal again only repeats what just
+  // failed (a worn iron pickaxe remade with no planks for sticks failed 750 times in 10 minutes,
+  // 268 of them with a rethink asked for). A plain model would try something else: go somewhere new.
+  const again = /^# Rethink required\nYour last \d+ attempts at "([^"]+)"/m.exec(req.prompt)?.[1];
+  if (again === undefined || (JSON.parse(out) as { subgoal?: string }).subgoal !== again) return out;
+  const posY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64);
+  if (/\(overworld/.test(req.prompt) && posY < 45) return reply(`"${again}" keeps failing down here: back up to the surface, then try again.`, 'climb to the surface', `return await climbUp(64);`);
+  return reply(`"${again}" keeps failing here: move somewhere new, then try again.`, 'move on', `return await explore('random', 32);`);
+};
+
+const demoRules: Script = (req) => {
   const milestone = /\[milestone:([a-z0-9_]+)\]/.exec(req.prompt)?.[1] ?? 'unknown';
   const lastFailure = /LAST ACTION FAILED: ([^\n]*)/.exec(req.prompt)?.[1] ?? '';
   // A plain model would move somewhere else when nothing is in range or mining keeps failing.
@@ -249,6 +261,19 @@ export const demoScript: Script = (req) => {
       REMAKE_PICKAXE,
     );
   }
+  // Short of wood or fuel: get that first, before any rule that would only try the same thing again
+  // (a worn iron pickaxe to remake with no planks for sticks failed 750 times over 10 minutes).
+  // Deep in a mine with nothing to burn or cut: back up to the surface, where the trees are.
+  const posY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64);
+  if (/\(overworld/.test(req.prompt) && posY < 45 && /No fuel|No (?:\w+_)?log within/i.test(lastFailure)) {
+    return reply('Nothing to burn and no trees down here: climb back up to the surface for wood.', 'climb to the surface', `return await climbUp(64);`);
+  }
+  if (/No fuel/i.test(lastFailure)) {
+    return reply('Nothing to burn in the furnace: mine coal if there is some close, else cut logs.', 'get fuel', `if (findBlocks('coal_ore', 32, 1).length) return await mineBlock('coal_ore', 3);\nreturn await mineBlock('log', 3);`);
+  }
+  if (/Mine some logs|Need logs|more planks|no planks to make one/i.test(lastFailure)) {
+    return reply('Out of wood; get more logs first.', 'collect logs', `return await mineBlock('log', 3);`);
+  }
   // The iron pickaxe wore out (or is about to) while diamonds are still to come: make another first,
   // as a player keeps a spare rather than find out at the diamond ore.
   const ironOrBetter = /(?:iron|diamond|netherite)_pickaxe x/.test(inventory);
@@ -269,17 +294,6 @@ export const demoScript: Script = (req) => {
   }
   if (/No wall nearby to dig a mould|No room for a portal here|No safe way down/i.test(lastFailure)) {
     return reply('Not a good spot for this; tunnel a few blocks on to solid rock and try again.', 'move on', `return await tunnel('ahead', 6);`);
-  }
-  // Deep in a mine with nothing to burn or cut: back up to the surface, where the trees are.
-  const posY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64);
-  if (/\(overworld/.test(req.prompt) && posY < 45 && /No fuel|No (?:\w+_)?log within/i.test(lastFailure)) {
-    return reply('Nothing to burn and no trees down here: climb back up to the surface for wood.', 'climb to the surface', `return await climbUp(64);`);
-  }
-  if (/No fuel/i.test(lastFailure)) {
-    return reply('Nothing to burn in the furnace: mine coal if there is some close, else cut logs.', 'get fuel', `if (findBlocks('coal_ore', 32, 1).length) return await mineBlock('coal_ore', 3);\nreturn await mineBlock('log', 3);`);
-  }
-  if (/Mine some logs|Need logs|more planks|no planks to make one/i.test(lastFailure)) {
-    return reply('Out of wood; get more logs first.', 'collect logs', `return await mineBlock('log', 3);`);
   }
 
   if (/findFortress\(\) first/.test(lastFailure) && /\(the_nether|\(nether/.test(req.prompt)) {
