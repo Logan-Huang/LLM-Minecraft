@@ -393,8 +393,11 @@ export class Reflexes {
     const nearest = engaged[0]!;
     const scary = engaged.find((t) => t.kind === 'explosive' || t.kind === 'avoid');
     const armed = this.bot.inventory.items().some((i) => /_(sword|axe)$/.test(i.name));
-    // Bare fists do 1 damage: one zombie is an even fight, two are not.
-    const maxFoes = armed ? 3 : 1;
+    // Bare fists do 1 damage: one zombie is an even fight, two are not. With a shield (it takes
+    // fireballs and arrows) and health to spare, two blazes are a fight a player takes at a spawner:
+    // running from them in the open only gives them more shots.
+    const shielded = this.bot.inventory.items().some((i) => i.name === 'shield') || this.bot.inventory.slots[45]?.name === 'shield';
+    const maxFoes = armed ? (shielded && s.health >= 14 ? 4 : 3) : 1;
     const cornered = s.now - this.corneredAt < 10_000 && nearest.dist <= 3;
     if (scary && !(cornered && scary.kind !== 'explosive')) return { action: 'flee', why: `${scary.name} nearby`, target: scary };
     // A big neutral mob that turned on the bot: fists (or anything against an iron golem) lose.
