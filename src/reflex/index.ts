@@ -90,7 +90,7 @@ export class Reflexes {
   private current?: { reflex: Reflex; abort: AbortController; started: number };
   /** A chain of reflexes holds (or is waiting for) the control lock. */
   private chain = false;
-  private lastFlee?: { at: number; safe: boolean };
+  private lastFlee?: { at: number; safe: boolean; pinned?: boolean };
   private readonly cooldown = new Map<string, number>();
   private readonly attackers = new Map<number, number>();
   private readonly leaveAlone = new Map<number, number>();
@@ -382,8 +382,11 @@ export class Reflexes {
     const nearestMelee = Math.min(Infinity, ...threats.filter((t) => t.kind === 'melee' && !FIREBALLERS.has(t.name)).map((t) => t.dist));
     // Not under four or more at once, though: ten blocks take ten seconds, and a bot at 13 health
     // with four blazes shooting had four of them up when it died. Running is quicker then.
+    // Unless it just tried to run and could not move a block: then walls are the only cover left (a
+    // bot in a pocket by a spawner, seven blazes round it, ran on the spot until it burned).
     const fireballers = threats.filter((t) => FIREBALLERS.has(t.name) && t.dist < 24).length;
-    if (fireballers > 0 && fireballers < 4 && nearest > 2 && nearestMelee > 8 && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
+    const pinned = Boolean(this.lastFlee?.pinned && Date.now() - this.lastFlee.at < 20_000);
+    if (fireballers > 0 && (fireballers < 4 || pinned) && nearest > 2 && nearestMelee > 8 && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
     // A pillar is for getting out of melee reach; against arrows alone it only makes a better target.
     const melee = threats.filter((t) => t.kind === 'melee' && t.dist < 10);
     if (!melee.length || melee.some((t) => CLIMBERS.has(t.name))) return undefined;
@@ -561,7 +564,7 @@ export class Reflexes {
         run: async (c, _s, reason) => {
           const r = await flee(c, () => this.threatsNow().filter((t) => t.engage || t.dist < 12 || (t.kind === 'ranged' && t.attackedUs)), reason);
           if (r.cornered) this.corneredAt = Date.now();
-          this.lastFlee = { at: Date.now(), safe: r.safe };
+          this.lastFlee = { at: Date.now(), safe: r.safe, pinned: r.pinned };
           // Penned in where they can't reach either: let the agent get on with it instead of fleeing
           // on the spot again and again (they count again the moment they come close or hit).
           if (r.stuck) for (const e of r.targets) this.leaveAlone.set(e.id, Date.now() + 30_000);

@@ -528,7 +528,7 @@ export async function flee(
   c: ReflexCtx,
   threats: () => Threat[],
   why: string,
-): Promise<{ note: string; cornered: boolean; safe: boolean; stuck: boolean; targets: Entity[] }> {
+): Promise<{ note: string; cornered: boolean; safe: boolean; stuck: boolean; pinned: boolean; targets: Entity[] }> {
   const { bot } = c;
   const first = threats();
   const names = summarize(first.map((t) => t.name), 'a ');
@@ -558,16 +558,19 @@ export async function flee(
       if (bot.entity.position.distanceTo(lastPos) > 1) {
         lastPos = bot.entity.position.clone();
         lastMove = Date.now();
-      } else if (Date.now() - lastMove > 2500 && hurtAt > lastMove) {
-        // Pinned (a cliff edge, a corner) and being hit: standing here trying to run only loses
-        // health. Stop, so the cornered rule can fight back or hide.
-        log.debug('flee: pinned and being hit; giving up the run');
-        break;
-      } else if (!digging && Date.now() - lastMove > 3000) {
+      } else if (!digging && Date.now() - lastMove > 1200) {
+        // Not getting anywhere on foot: let the pathfinder dig and build its way out. This comes
+        // before giving up: with the give-up first (at 2.5 s, being hit), a bot in a netherrack pocket
+        // among seven blazes never got to dig and stood still for 18 s until it burned.
         digging = true;
         bot.pathfinder.setMovements(saved);
         target = undefined;
         log.debug('flee: not moving; letting the pathfinder dig and build');
+      } else if (Date.now() - lastMove > 3500 && hurtAt > lastMove) {
+        // Pinned (a cliff edge, a corner) and being hit: standing here trying to run only loses
+        // health. Stop, so the cornered rule can fight back or hide.
+        log.debug('flee: pinned and being hit; giving up the run');
+        break;
       }
       // Clear once nothing would set the flee trigger off again, with a margin: an archer that has
       // been shooting and can still see the bot counts until it is well past its 16-block range
@@ -634,6 +637,7 @@ export async function flee(
     cornered: !safe && !stuck && close.length > 0,
     safe,
     stuck,
+    pinned: !safe && moved < 2 && hurt,
     targets: first.map((t) => t.entity),
   };
 }
