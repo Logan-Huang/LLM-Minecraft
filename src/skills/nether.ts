@@ -216,10 +216,18 @@ function nearestBlaze(ctx: SkillContext, range: number, ok: (e: Entity) => boole
     .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
 }
 
+/** Walk until no blaze is within `range` blocks (up to 15 s), to rest out of their reach. */
+async function backOff(ctx: SkillContext, range: number): Promise<void> {
+  const blaze = nearestBlaze(ctx, range);
+  if (!blaze) return;
+  const p = blaze.position;
+  await gotoGoal(ctx, new goals.GoalInvert(new goals.GoalNear(p.x, p.y, p.z, range)), Math.min(15_000, timeLeft(ctx) - 8000)).catch(() => {});
+}
+
 /**
  * killBlazes(n = 1): fight blazes until n more blaze rods are in the inventory. Goes to the nearest
  * blaze spawner and waits beside it for blazes to come, fighting with the shield up between swings.
- * Stops to report when health runs low.
+ * Under 14 health it backs off out of their range and heals to 18 first; stops to report if it can't.
  */
 /** Blazes the bot failed to reach, by entity id: kept across calls so a new turn doesn't try the same ones. */
 const blazeMisses = new WeakMap<object, Map<number, number>>();
@@ -248,9 +256,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       note = '; stopped to stay within the time limit';
       break;
     }
-    if (bot.health <= 10) {
-      await restUp(ctx, 16, 30);
-      if (bot.health <= 10) {
+    if (bot.health < 14) {
+      // As a player does: back off out of the blazes' range (they shoot from 20 blocks or more and
+      // set the bot alight, and there is no water here to put it out), heal, then go back in.
+      await backOff(ctx, 28);
+      await restUp(ctx, 18, 40);
+      if (bot.health < 12) {
         note = `; stopped with health ${Math.round(bot.health)}/20: back off out of sight of the blazes and rest before fighting on`;
         break;
       }
