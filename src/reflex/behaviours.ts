@@ -890,9 +890,9 @@ function rank(name: string): number {
  * Jump and place a block under the bot, `height` times. Two blocks up is already out of a
  * zombie's reach (its attack box doesn't grow upwards); the third is margin for its jumps.
  */
-/** A mob (not an item or a projectile) whose box reaches into the block cell `cell`. */
-export function pressedAgainst(bot: Bot, cell: Vec3): Entity | undefined {
-  return Object.values(bot.entities).find((e) => {
+/** Every mob (not an item or a projectile) whose box reaches into the block cell `cell`. */
+export function pressedAll(bot: Bot, cell: Vec3): Entity[] {
+  return Object.values(bot.entities).filter((e) => {
     if (e === bot.entity || !e.position || !['hostile', 'mob', 'animal', 'passive', 'player'].includes(String(e.type))) return false;
     const w = (e.width ?? 0.6) / 2;
     const h = e.height ?? 1.8;
@@ -918,18 +918,20 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
       let ok = false;
       for (let attempt = 0; attempt < 2 && !ok; attempt++) {
         await waitUntil(c, () => bot.entity.onGround, 1500);
-        // A mob pressed up against the bot pokes into the cell the block goes in, and the block won't
-        // go there (two wither skeletons beside a bot kept its pillar from going up): knock it back
-        // with a hit first, as a player does.
-        const pressed = pressedAgainst(bot, cell);
-        if (pressed) {
-          bot.attack(pressed);
-          await sleep(150, c.signal);
-        }
         bot.setControlState('jump', true);
         const high = await waitUntil(c, () => bot.entity.position.y >= cell.y + 1.05, 1000);
         bot.setControlState('jump', false);
         if (!high) continue;
+        // A mob pressed up against the bot pokes into the cell the block goes in, and the block won't
+        // go there (two wither skeletons beside a bot kept its pillar from going up). Knock each one
+        // back at the top of the jump and place the block the tick after, as a player does: hit
+        // before the jump, it walked back in before the bot was up, and a mob just hit shrugs off
+        // another hit (and its knock-back) for half a second.
+        const pressed = pressedAll(bot, cell);
+        if (pressed.length) {
+          for (const m of pressed) bot.attack(m);
+          await sleep(60, c.signal);
+        }
         try {
           await guard(bot.placeBlock(below!, new Vec3(0, 1, 0)), c.signal);
         } catch (err) {
