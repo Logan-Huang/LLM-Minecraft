@@ -165,7 +165,7 @@ async function reset(c: Ctx): Promise<void> {
   c.reflexes.history.length = 0;
 }
 
-async function witherPair(c: Ctx, dist: number): Promise<{ ok: boolean; detail: string }> {
+async function witherPair(c: Ctx, dist: number, count = 2, damage = 9): Promise<{ ok: boolean; detail: string }> {
   // Two wither skeletons on a bot at 11 health, with an iron sword, a shield and iron armour (a
   // fortress): fighting the pair took one bot from 11 health to dead in ten seconds. A player
   // builds up three blocks, out of their reach, and hits them from there.
@@ -176,16 +176,17 @@ async function witherPair(c: Ctx, dist: number): Promise<{ ok: boolean; detail: 
   cmd(`effect give ${c.name} hunger 10 255 true`);
   await waitFor(() => c.bot.food <= 17, 10_000);
   cmd(`effect clear ${c.name} hunger`);
-  cmd(`damage ${c.name} 9 minecraft:generic`);
-  await waitFor(() => c.bot.health <= 11 && countItem(c.bot, 'netherrack') === 16, 3000);
+  if (damage) cmd(`damage ${c.name} ${damage} minecraft:generic`);
+  await waitFor(() => c.bot.health <= 20 - damage && countItem(c.bot, 'netherrack') === 16, 3000);
   for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
     cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
   }
   await sleep(500);
   const h0 = c.bot.health;
   cmd(`summon wither_skeleton ${CX + dist} ${P + 1} ${CZ}`);
-  cmd(`summon wither_skeleton ${CX - dist} ${P + 1} ${CZ}`);
-  const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar', 15_000);
+  if (count > 1) cmd(`summon wither_skeleton ${CX - dist} ${P + 1} ${CZ}`);
+  // At full health it fights (one, or a pair until health drops under 16): no pillar is needed.
+  const up = damage ? await waitFor(() => c.reflexes.sheltered?.type === 'pillar', 15_000) : true;
   const hUp = c.bot.health;
   const skels = () => Object.values(c.bot.entities).filter((e) => e.name === 'wither_skeleton').length;
   const killed = await waitFor(() => skels() === 0 || c.host.deaths.length > 0, 60_000);
@@ -616,6 +617,17 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
 
   async 'wither-pair'(c) {
     return witherPair(c, 5);
+  },
+
+  async 'wither-one'(c) {
+    // One wither skeleton on a bot at full health, iron armour, sword and shield, no healing: a fight,
+    // fought shield up with critical hits. The detail line says how much health it cost.
+    return witherPair(c, 4, 1, 0);
+  },
+
+  async 'wither-pair-fight'(c) {
+    // Two at full health: it takes them on, and builds up out of reach if health drops under 16.
+    return witherPair(c, 4, 2, 0);
   },
 
   async 'wither-pair-close'(c) {

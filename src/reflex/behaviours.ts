@@ -417,6 +417,9 @@ export function findAirPocket(bot: Bot, radius: number, up = 4, surfaceOnly = fa
 
 // ---------------------------------------------------------------- mobs
 
+/** Mobs that hit hard up close, fought shield up rather than by mineflayer-pvp's swing-and-chase. */
+const HARD_HITTERS = new Set(['wither_skeleton', 'piglin_brute', 'vindicator']);
+
 export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]): Promise<{ note: string; killed: number; lost: number; targets: Entity[] }> {
   const { bot } = c;
   const weapon = bestWeapon(bot);
@@ -453,8 +456,11 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
     const end = Date.now() + 20_000;
     let lastSwing = 0;
     let lastStep = 0;
+    let jumpedAt = 0;
+    let tickMs = 150;
     while (Date.now() < end) {
-      await sleep(150, c.signal);
+      await sleep(tickMs, c.signal);
+      tickMs = 150;
       if (Date.now() - progress > 8000) {
         outcome = 'could not get at it';
         break;
@@ -473,7 +479,13 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
           if (!isFlyer(target)) void bot.pvp.attack(target).catch(() => {});
         }
       }
-      if (isFlyer(target) || unsafeToChase(bot, target) || riskyFooting(bot)) {
+      // A mob that hits hard up close (a wither skeleton: 2.5 health a hit through iron, and withering)
+      // with a shield to hand: fight it as a player does, shield up and facing it, dropping the shield
+      // only for each swing. mineflayer-pvp raises it again 150 ms after a swing and lowers it 100 ms
+      // before the next, and a raised shield only blocks after a quarter of a second, so it covered
+      // about a fifth of the time: two of them took a bot from 18 health to dead in ten seconds.
+      const guarding = HARD_HITTERS.has(target.name ?? '') && bot.inventory.slots[45]?.name === 'shield';
+      if (isFlyer(target) || unsafeToChase(bot, target) || riskyFooting(bot) || guarding) {
         // A blaze or ghast over lava, or standing by lava or an edge: hold this ground (shield up)
         // and hit it when it is in reach rather than follow it to the edge.
         if (bot.pvp.target) bot.pvp.forceStop();
@@ -487,15 +499,30 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
             stepping = true;
           }
         }
-        // A full-strength hit once the weapon has recharged (a sword takes about 0.6 s).
-        if (reach <= 3 && Date.now() - lastSwing > 650) {
+        // A full-strength hit once the weapon has recharged (a sword takes about 0.6 s). Guarding,
+        // every 0.8 s, so the shield is up and blocking for most of each round, and on the way down
+        // from a jump: a critical hit, half as hard again (three hits kill a wither skeleton, not four).
+        const every = guarding ? 800 : 650;
+        const since = Date.now() - lastSwing;
+        const now = Date.now();
+        const e = bot.entity as unknown as { onGround: boolean; velocity: Vec3; isInWater?: boolean };
+        if (guarding && reach <= 3.2 && since >= every - 400 && now - jumpedAt > 900 && e.onGround && !e.isInWater && bot.blockAt(bot.entity.position.offset(0, 2.1, 0))?.boundingBox !== 'block') {
+          jumpedAt = now;
+          bot.setControlState('jump', true);
+          setTimeout(() => bot.setControlState('jump', false), 80);
+        }
+        const falling = !e.onGround && e.velocity.y < -0.05;
+        const critReady = !guarding || falling || now - jumpedAt > 750;
+        if (reach <= 3 && since > every && critReady) {
           guardShield.lower();
           await bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
           bot.attack(target);
           lastSwing = Date.now();
-          log.debug(`fight: swing at ${target.name} #${target.id} (reach ${reach.toFixed(1)})`);
+          if (guarding) guardShield.raise(target);
+          log.debug(`fight: swing at ${target.name} #${target.id} (reach ${reach.toFixed(1)}${falling ? ', critical' : ''})`);
         } else if (stepping && bot.pathfinder.isMoving()) guardShield.lower();
         else guardShield.raise(target);
+        if (guarding) tickMs = 50;
         continue;
       }
       guardShield.lower();
