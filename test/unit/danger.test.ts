@@ -76,3 +76,43 @@ test('mob deaths and junk', () => {
   for (const n of ['dirt', 'cobblestone', 'leaf_litter', 'oak_leaves', 'wheat_seeds', 'rotten_flesh']) assert.equal(junk(n), true, n);
   for (const n of ['iron_pickaxe', 'raw_iron', 'oak_log', 'cooked_beef', 'torch', 'wooden_pickaxe']) assert.equal(junk(n), false, n);
 });
+
+test('with a stone pickaxe at hand, plain rock is dug with it and the iron one kept for ore', async () => {
+  const { wearPenalty, installToolEconomy } = await import('../../src/bot/toolEconomy.js');
+  const iron = { name: 'iron_pickaxe', type: 1 };
+  const stone = { name: 'stone_pickaxe', type: 2 };
+  assert.equal(wearPenalty('granite', iron, true), 3);
+  assert.equal(wearPenalty('deepslate', iron, true), 3);
+  assert.equal(wearPenalty('iron_ore', iron, true), 1);
+  assert.equal(wearPenalty('granite', iron, false), 1);
+  assert.equal(wearPenalty('granite', stone, true), 1);
+  // Seconds to dig granite: iron 0.4, stone 0.6. With both carried the stone one wins, in both choosers.
+  const times: Record<string, number> = { iron_pickaxe: 0.4, stone_pickaxe: 0.6 };
+  const granite = { name: 'granite', digTime: (type: number) => (type === 1 ? 0.4 : 0.6) };
+  const items = [iron, stone];
+  const zombie = { type: 'hostile', position: new Vec3(5, 64, 0) };
+  const entities: Record<number, unknown> = {};
+  const bot = {
+    entity: { position: new Vec3(0, 64, 0) },
+    entities,
+    inventory: { items: () => items },
+    tool: { getDigTime: (_b: unknown, i: { name: string }) => times[i.name]! },
+    pathfinder: { bestHarvestTool: (_b: unknown): { name: string; type: number } | null => iron },
+  };
+  installToolEconomy(bot as never);
+  assert.equal(bot.pathfinder.bestHarvestTool(granite as never), stone);
+  assert.ok(bot.tool.getDigTime(granite as never, stone) < bot.tool.getDigTime(granite as never, iron));
+  // Iron ore: the iron pickaxe, the faster one, as before.
+  const ore = { name: 'iron_ore', digTime: (type: number) => (type === 1 ? 0.75 : 1.15) };
+  assert.equal(bot.pathfinder.bestHarvestTool(ore as never), iron);
+  // A zombie 5 blocks off: digging in, the fastest pickaxe (the calm check is redone every 0.5 s).
+  entities[1] = zombie;
+  await new Promise((r) => setTimeout(r, 550));
+  assert.equal(bot.pathfinder.bestHarvestTool(granite as never), iron);
+  delete entities[1];
+  await new Promise((r) => setTimeout(r, 550));
+  assert.equal(bot.pathfinder.bestHarvestTool(granite as never), stone);
+  // No stone pickaxe left: back to the fastest.
+  items.pop();
+  assert.equal(bot.pathfinder.bestHarvestTool(granite as never), iron);
+});

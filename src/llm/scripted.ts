@@ -274,6 +274,17 @@ const demoRules: Script = (req) => {
   if (/Mine some logs|Need logs|more planks|no planks to make one/i.test(lastFailure)) {
     return reply('Out of wood; get more logs first.', 'collect logs', `return await mineBlock('log', 3);`);
   }
+  // Past the iron pickaxe, keep a stone one for plain rock (see toolEconomy.ts): the iron one lasts
+  // for the ore. Cheap with the cobblestone carried anyway.
+  const cobble = Number(/cobblestone x(\d+)/.exec(inventory)?.[1] ?? 0) + Number(/cobbled_deepslate x(\d+)/.exec(inventory)?.[1] ?? 0);
+  const wood = /(?:_planks|_log|stick) x/.test(inventory);
+  if (
+    ['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal'].includes(milestone) &&
+    /\(overworld/.test(req.prompt) && /iron_pickaxe x/.test(inventory) && !/stone_pickaxe x/.test(inventory) &&
+    cobble >= 3 && wood && !/stone_pickaxe|stick|planks|crafting/i.test(lastFailure)
+  ) {
+    return viaSkill(req, 'A stone pickaxe for the plain rock, so the iron one lasts for the ore.', 'spare stone pickaxe', S.craftStonePickaxe, 'craftStonePickaxe()');
+  }
   // The iron pickaxe wore out (or is about to) while diamonds are still to come: make another first,
   // as a player keeps a spare rather than find out at the diamond ore.
   const ironOrBetter = /(?:iron|diamond|netherite)_pickaxe x/.test(inventory);
