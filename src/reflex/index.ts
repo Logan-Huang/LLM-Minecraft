@@ -361,8 +361,14 @@ export class Reflexes {
     const nearest = Math.min(Infinity, ...threats.filter((t) => !FIREBALLERS.has(t.name)).map((t) => t.dist));
     const hole = shelterPlan(bot, this.mcData, feet);
     if (hole.ok && nearest >= holeSafeDistance(bot, hole.cells)) return { type: 'hole' };
-    // Shot at from the air where no hole can be dug (a fortress bridge): wall in where it stands.
-    if (threats.some((t) => FIREBALLERS.has(t.name)) && nearest > 2 && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
+    // A wither skeleton close by: walls take seconds to put up, and it hits through the gaps meanwhile
+    // (a bot at full health walling in from four blazes was killed by one before the roof was on).
+    // Fight it first.
+    if (threats.some((t) => t.name === 'wither_skeleton' && t.dist < 8)) return undefined;
+    // Shot at from the air where no hole can be dug (a fortress bridge): wall in where it stands, if
+    // nothing that hits up close can get there before the walls are up.
+    const nearestMelee = Math.min(Infinity, ...threats.filter((t) => t.kind === 'melee' && !FIREBALLERS.has(t.name)).map((t) => t.dist));
+    if (threats.some((t) => FIREBALLERS.has(t.name)) && nearest > 2 && nearestMelee > 8 && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
     // A pillar is for getting out of melee reach; against arrows alone it only makes a better target.
     const melee = threats.filter((t) => t.kind === 'melee' && t.dist < 10);
     if (!melee.length || melee.some((t) => CLIMBERS.has(t.name))) return undefined;
