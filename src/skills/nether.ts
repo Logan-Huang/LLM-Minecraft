@@ -154,8 +154,19 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
       }
       // Straight over it (or under it) in the rock: legs only go sideways, so let the pathfinder dig
       // its way down or up. A bot 26 blocks over a spawner went back and forth on the spot for 15 minutes.
+      // It needs blocks to bridge and pillar with: one out of them on its own bridge 33 blocks over a
+      // fortress found no way anywhere and spent its last four turns 0.1 s each.
+      if (fillerCount(ctx) < 16) await restockFiller(ctx, 32);
+      const y0 = me.y;
       await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 3), Math.min(30_000, timeLeft(ctx) - 4000)).catch(() => {});
-      return bot.entity.position.distanceTo(target) <= 6;
+      if (bot.entity.position.distanceTo(target) <= 6) return true;
+      // No way found: a staircase toward its level (each leg steps up to 8 blocks up or down), sideways
+      // in turn, then try again from there.
+      const before = bot.entity.position.y;
+      const dir = COMPASS_ORDER[stuck % 4]!;
+      await netherLeg(ctx, dir, 3, target.y + 1).catch(() => 0);
+      if (Math.abs(bot.entity.position.y - before) < 1 && Math.abs(bot.entity.position.y - y0) < 1 && ++stuck >= 4) return false;
+      continue;
     }
     if (fillerCount(ctx) < 16) await restockFiller(ctx);
     const dirs = towards(me, target);
@@ -276,11 +287,17 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
 
   async function blazeLoop(): Promise<string> {
     let retreated = 0;
+    let restocked = 0;
     while (got() < want) {
       checkAbort(ctx);
       if (timeLeft(ctx) < 10_000) {
         note = '; stopped to stay within the time limit';
         break;
+      }
+      // Blocks for walling in (10 to 13 a time) and bridging: from the rock, while no blaze is about.
+      if (fillerCount(ctx) < 16 && Date.now() - restocked > 60_000 && !nearestBlaze(ctx, 24)) {
+        restocked = Date.now();
+        await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, fresh)), (c) => restockFiller(c, 40)).catch(() => {});
       }
       // A crowd (two spawners, or blazes left to gather): a player falls back out of their range and
       // takes on the ones that follow one at a time, instead of standing in four volleys at once.
