@@ -444,7 +444,7 @@ Eyes of ender, the stronghold and the dragon (`src/skills/endgame.ts`, `src/skil
 
 | Skill | What it does |
 | --- | --- |
-| `huntEndermen(n)` | Fights endermen for pearls: in the Nether it heads for a warped forest, where they are common; in the Overworld it waits for night. Leaves one it cannot get at after two tries, and stops when health runs low. |
+| `huntEndermen(n)` | Fights endermen for pearls: in the Nether it heads for a warped forest, where they are common, and walks about in it while none is in sight (they spawn all over it) rather than leave it; after a dozen empty walks it tries elsewhere; in the Overworld it waits for night. Leaves one it cannot get at after two tries, and stops when health runs low. |
 | `findStronghold()` | Throws an eye of ender, follows it about 220 blocks, throws again; when an eye goes down, or points back the way it came, the stronghold is close, and it digs down until the end portal frames are in sight. Long trips take several calls. |
 | `fillEndPortal()` | Puts an eye into every empty frame and says when the portal opens. |
 | `destroyCrystals()` | Shoots the end crystals on the pillars with a bow (or throws snowballs), aiming above them by as much as the shot will drop on the way, from 16 to 22 blocks out and from a new side after a miss. When only caged ones are left, it opens a cage as players do: builds a tower beside the pillar up to the crystal, breaks a 3x3 window in the iron bars (not the crystal itself: it explodes), digs the tower back down and shoots through the window. Caught by the dragon's breath up there, it digs three blocks down out of the cloud, waits for it to fade and climbs back. |

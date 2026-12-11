@@ -42,6 +42,18 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number)
   return moved.x * dx + moved.z * dz;
 }
 
+/** Walks about a warped forest in a row with no enderman found, by bot (kept across turns). */
+const emptyWalks = new WeakMap<object, number>();
+
+/** A spot of warped nylium 8 to 32 blocks off with room to stand, picked at random: somewhere new in the forest. */
+export function forestSpot(ctx: SkillContext, me: Vec3): Vec3 | undefined {
+  const { bot } = ctx;
+  const spots = bot
+    .findBlocks({ matching: blockIds(ctx, ['warped_nylium']), maxDistance: 32, count: 200 })
+    .filter((p) => p.distanceTo(me) > 8 && bot.blockAt(p.offset(0, 1, 0))?.boundingBox === 'empty' && bot.blockAt(p.offset(0, 2, 0))?.boundingBox === 'empty');
+  return spots[Math.floor(Math.random() * spots.length)];
+}
+
 /**
  * huntEndermen(n = 12): fight endermen until n more ender pearls are in the inventory. Endermen are
  * common in warped forests in the Nether and walk about at night in the Overworld. Heads for a warped
@@ -71,8 +83,9 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         break;
       }
     }
-    const target = nearest(ctx, 'enderman', 30, (e) => (misses.get(e.id) ?? 0) < 2);
+    const target = nearest(ctx, 'enderman', dimensionOf(bot) === 'the_nether' ? 40 : 30, (e) => (misses.get(e.id) ?? 0) < 2);
     if (target) {
+      emptyWalks.delete(bot);
       const r = await fightEntity(ctx, target, Math.min(25, (timeLeft(ctx) - 6000) / 1000));
       if (/^Killed/.test(r)) kills++;
       // One out of reach (up a cliff, across lava): leave it after two tries.
@@ -91,6 +104,17 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         await gotoGoal(ctx, new goals.GoalNear(forest.x, forest.y + 1, forest.z, 4), Math.min(35_000, timeLeft(ctx) - 8000)).catch(() => {});
         continue;
       }
+      if (forest && (emptyWalks.get(bot) ?? 0) < 12) {
+        // In the forest with none in sight: they spawn all over it, so walk about in it and look,
+        // rather than leave it (and walk all the way back next time round). After a dozen empty
+        // walks (across turns), try somewhere else.
+        emptyWalks.set(bot, (emptyWalks.get(bot) ?? 0) + 1);
+        const spot = forestSpot(ctx, me);
+        if (spot) await gotoGoal(ctx, new goals.GoalNear(spot.x, spot.y + 1, spot.z, 2), Math.min(15_000, timeLeft(ctx) - 8000)).catch(() => {});
+        await sleepCtx(ctx, 1500);
+        continue;
+      }
+      emptyWalks.delete(bot);
       const moved = await travel(ctx, 1, 0, 40);
       if (moved < 4) {
         note = '; no endermen or warped forest in sight here';
