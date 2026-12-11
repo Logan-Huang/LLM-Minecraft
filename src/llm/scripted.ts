@@ -296,6 +296,12 @@ const demoRules: Script = (req) => {
     return reply('Not a good spot for this; tunnel a few blocks on to solid rock and try again.', 'move on', `return await tunnel('ahead', 6);`);
   }
 
+  // This fortress walked over with no spawner found: look for another part of it, or another one.
+  // (Plain findFortress() would stop at once at this one, and killBlazes fail again.)
+  if (/Walked this fortress over/.test(lastFailure) && /\(the_nether|\(nether/.test(req.prompt)) {
+    const dir = ['north', 'east', 'south', 'west'][Math.floor(Math.random() * 4)];
+    return reply(`No spawner anywhere in this part of the fortress: travel ${dir} for another part of it or another fortress.`, 'find another fortress', `return await findFortress('${dir}');`);
+  }
   if (/findFortress\(\) first/.test(lastFailure) && /\(the_nether|\(nether/.test(req.prompt)) {
     return reply('No fortress around here after all: travel on until one comes into sight.', 'find a nether fortress', `return await findFortress();`);
   }

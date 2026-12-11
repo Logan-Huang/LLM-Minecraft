@@ -28,8 +28,12 @@ function inNether(ctx: SkillContext): void {
 function fortressInSight(ctx: SkillContext, range = 128) {
   const { bot } = ctx;
   const me = bot.entity.position;
+  // Not the parts already walked over without finding a spawner (see killBlazes): finding those
+  // again, findFortress stopped at once and killBlazes failed at once, turn after turn.
+  const walked = walkedOf(bot).map((w) => w.p);
+  const fresh = (b: { position: Vec3 }) => !walked.some((w) => w.distanceTo(b.position) < 20);
   return bot
-    .findBlocks({ matching: blockIds(ctx, FORTRESS_BLOCKS), maxDistance: range, count: 24 })
+    .findBlocks({ matching: blockIds(ctx, FORTRESS_BLOCKS), maxDistance: range, count: 24, ...(walked.length ? { useExtraInfo: fresh } : {}) })
     .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
 }
 
@@ -253,6 +257,20 @@ async function backOff(ctx: SkillContext, range: number): Promise<void> {
 /** Spawners the bot could not get near, by position: after two calls it looks for another one. */
 const spawnerMisses = new WeakMap<object, Map<string, number>>();
 
+/**
+ * Fortress ground the bot has already been over looking for a spawner, kept across calls for 10
+ * minutes: a bot that only ruled out the exact blocks it walked to went back and forth inside one
+ * stretch of corridor 15 blocks long for minutes, and each new call started over.
+ */
+const fortressWalked = new WeakMap<object, Array<{ p: Vec3; at: number }>>();
+const WALKED_MS = 10 * 60_000;
+function walkedOf(bot: object): Array<{ p: Vec3; at: number }> {
+  const now = Date.now();
+  const list = (fortressWalked.get(bot) ?? []).filter((w) => now - w.at < WALKED_MS);
+  fortressWalked.set(bot, list);
+  return list;
+}
+
 /** Blazes the bot failed to reach, by entity id: kept across calls so a new turn doesn't try the same ones. */
 const blazeMisses = new WeakMap<object, Map<number, number>>();
 function missesOf(bot: object): Map<number, number> {
@@ -349,20 +367,34 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // Walk on through the fortress: to its far end, where the corridors go on.
         // Corridor floors (bricks with room to stand) near its own level, not a wall across the lava.
         const floor = (p: Vec3) => passable(bot.blockAt(p.offset(0, 1, 0))) && passable(bot.blockAt(p.offset(0, 2, 0)));
+        // The floor test runs inside the search, so the 600 found are all floors: filtered after it,
+        // the 600 nearest bricks were all walls and footings to a bot under the fortress, and it gave
+        // up 7 blocks below the floors, then went back and forth with findFortress for 14 turns.
+        const isFloor = (b: { position: Vec3 }) => floor(b.position);
+        // Onward: the farthest floor at its level that it hasn't been within 12 blocks of.
+        const walked = walkedOf(bot);
+        walked.push({ p: me.clone(), at: Date.now() });
         const far = bot
-          .findBlocks({ matching: blockIds(ctx, ['nether_bricks']), maxDistance: 96, count: 600 })
-          .filter((p) => !explored.has(p.toString()) && Math.abs(p.y + 1 - me.y) <= 6 && floor(p))
+          .findBlocks({ matching: blockIds(ctx, ['nether_bricks']), maxDistance: 96, count: 3000, useExtraInfo: isFloor })
+          .filter((p) => !explored.has(p.toString()) && Math.abs(p.y + 1 - me.y) <= 6 && !walked.some((w) => w.p.distanceTo(p) < 12))
           .sort((a, b) => b.distanceTo(me) - a.distanceTo(me))
           .slice(0, 3);
         if (!far.length) {
           // None at its own level: the fortress is over or under it. Throwing here made a bot alternate
           // a 1 s failure with a walk for 25 turns, 30 blocks from a fortress above it.
           const other = bot
-            .findBlocks({ matching: blockIds(ctx, FORTRESS_BLOCKS), maxDistance: 96, count: 600 })
-            .filter((p) => !explored.has(p.toString()) && floor(p))
+            .findBlocks({ matching: blockIds(ctx, FORTRESS_BLOCKS), maxDistance: 96, count: 3000, useExtraInfo: isFloor })
+            .filter((p) => !explored.has(p.toString()) && !walked.some((w) => w.p.distanceTo(p) < 12))
             .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
           if (!other) {
             if (kills || got()) break;
+            // All of it walked over in the last 10 minutes and still no spawner: say so, rather than
+            // send the planner to findFortress(), which finds this same fortress and stops at once.
+            if (bot.findBlocks({ matching: blockIds(ctx, FORTRESS_BLOCKS), maxDistance: 96, count: 1 }).length) {
+              throw new SkillError(
+                'Walked this fortress over and found no blaze spawner within 96 blocks: findFortress(\'<another direction>\') to look for another part of it or another fortress',
+              );
+            }
             throw new SkillError('No blaze, blaze spawner or fortress nearby: findFortress() first');
           }
           explored.add(other.toString());
@@ -380,6 +412,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         }
         for (const p of far) explored.add(p.toString());
         const to = far[0]!;
+        walked.push({ p: to.clone(), at: Date.now() });
         ctx.log(`no spawner in sight: on through the fortress to ${fmt(to)}`);
         await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, fresh)), (c) => gotoGoal(c, new goals.GoalNear(to.x, to.y + 1, to.z, 3), Math.min(30_000, timeLeft(ctx) - 8000))).catch(() => {});
         continue;
