@@ -368,8 +368,20 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
       dirName = COMPASS_ORDER[(COMPASS_ORDER.indexOf(dirName) + 1) % 4]!;
       continue;
     }
-    if (!standable(bot.blockAt(floor))) await placeAt(ctx, filler!.name, floor);
-    for (const c of cells) await digAt(ctx, c);
+    try {
+      if (!standable(bot.blockAt(floor))) {
+        // Over a cave: the step needs something to lean on, so first a block under it, against the floor.
+        if (passable(bot.blockAt(floor.offset(0, -1, 0)))) await placeAt(ctx, filler!.name, floor.offset(0, -1, 0));
+        await placeAt(ctx, filler!.name, floor);
+      }
+      for (const c of cells) await digAt(ctx, c);
+    } catch (err) {
+      checkAbort(ctx);
+      // This way won't take a step (nothing to build against, a block that won't break): turn.
+      if (++turns >= 4) throw new SkillError(`No way up from ${fmt(feet)} (${(err as Error).message}). Tunnel a few blocks on and try again.`);
+      dirName = COMPASS_ORDER[(COMPASS_ORDER.indexOf(dirName) + 1) % 4]!;
+      continue;
+    }
     await gotoGoal(ctx, new goals.GoalBlock(floor.x, floor.y + 1, floor.z), 5000).catch(() => {});
     if (bot.entity.position.y > feet.y + 0.5) {
       steps++;
