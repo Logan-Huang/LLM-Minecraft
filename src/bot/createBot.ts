@@ -36,6 +36,22 @@ export function fixToolData(mcData: IndexedData): number {
   return fixed;
 }
 
+/**
+ * A floor block placed over a drop: mineflayer-pathfinder bridges a gap by placing the block in front
+ * of it without sneaking, and when the placement fails it has often stepped off already. Over a hole
+ * a block or two deep that costs little; over a chasm, the void or lava it is a death (it walked off
+ * a bridge 37 blocks above the Nether's floor). True when there is no floor within 3 blocks under
+ * the spot, or lava first.
+ */
+export function bridgeOverDrop(blockAt: (p: Vec3) => { name: string; boundingBox: string } | null, p: Vec3): boolean {
+  for (let dy = 1; dy <= 3; dy++) {
+    const b = blockAt(p.offset(0, -dy, 0));
+    if (!b || b.name === 'lava') return true;
+    if (b.boundingBox === 'block' || b.name === 'water') return false;
+  }
+  return true;
+}
+
 export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<typeof Movements> {
   const m = new Movements(bot);
   m.allowSprinting = true;
@@ -82,6 +98,11 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
     };
     m.exclusionAreasStep.push((block) => (block?.position && besideLava(block.position) ? 40 : 0));
   }
+  // No bridging over chasms, the void or lava (the pathfinder skips a move costing over 100). Towers
+  // and holes with a floor close below are fine.
+  (m as unknown as { exclusionAreasPlace: Array<(b: { position?: Vec3 } | null) => number> }).exclusionAreasPlace.push((block) =>
+    block?.position && bridgeOverDrop((p) => bot.blockAt(p), block.position) ? 101 : 0,
+  );
   // No parkour jumps in the Nether or the End: a missed one lands in lava or the void (and on the
   // uneven caps of a nether forest's huge fungi they miss).
   const parkourHere = () => {

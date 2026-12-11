@@ -8,7 +8,7 @@ import { ARROW, SNOWBALL, solveArcs, type Arc, type Projectile } from '../bot/ai
 import { breathAt, breathOver, outOfCloud } from '../bot/breath.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
-import { equipBest } from './base.js';
+import { bestFood, eat, equipBest } from './base.js';
 import { abortable, checkAbort, gotoGoal, sleepCtx, timeLeft } from './helpers.js';
 import { fmt } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
@@ -415,6 +415,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   let headSide = 1;
   let headTries = 0;
   let healthAtTry: number | undefined;
+  let retreats = 0;
   while (timeLeft(ctx) > 6000) {
     checkAbort(ctx);
     const dragon = entities(ctx, 'ender_dragon')[0];
@@ -422,17 +423,35 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       note = '; the dragon is gone (dead?)';
       break;
     }
-    if (bot.health <= 8) {
-      note = `; stopped with health ${Math.round(bot.health)}/20: eat and back off`;
-      // Back off first: out of any breath and well away from the fountain, then eat.
+    if (bot.health <= 10) {
+      // As a player does: back well off the fountain, out of any breath, eat, and wait there for the
+      // health to come back (it does with food at 18 or more), then go back in.
+      retreats++;
       const me = bot.entity.position;
       const off = Math.hypot(me.x - top.x, me.z - top.z);
-      if (off < 18 || breathAt(bot, 1.5)) {
-        const k = off > 1 ? 22 / off : 0;
-        const spot = off > 1 ? new Vec3(top.x + (me.x - top.x) * k, me.y, top.z + (me.z - top.z) * k) : top.offset(22, 0, 0);
+      if (off < 20 || breathAt(bot, 1.5)) {
+        const k = off > 1 ? 24 / off : 0;
+        const spot = off > 1 ? new Vec3(top.x + (me.x - top.x) * k, me.y, top.z + (me.z - top.z) * k) : top.offset(24, 0, 0);
         await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 2), 8000).catch(() => {});
       }
-      break;
+      const until = Date.now() + Math.min(45_000, timeLeft(ctx) - 8000);
+      while (Date.now() < until && bot.health < 16) {
+        checkAbort(ctx);
+        if (bot.food < 20 && bestFood(ctx)) await eat(ctx).catch(() => {});
+        else if (bot.food < 18) break; // nothing to eat: no healing to wait for
+        const cloud = breathAt(bot, 1.5);
+        if (cloud) {
+          const away = outOfCloud(bot, cloud, 3);
+          await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 1), 4000).catch(() => {});
+        }
+        await sleepCtx(ctx, 500);
+      }
+      if (bot.health < 12) {
+        note = `; backed off with health ${Math.round(bot.health)}/20${bot.food < 18 && !bestFood(ctx) ? ' and nothing to eat' : ''}`;
+        break;
+      }
+      await equipBest(ctx, 'weapon').catch(() => {});
+      continue;
     }
     const me = bot.entity.position;
     // Its breath leaves clouds that hurt (the one it breathes while perched is 6 or more blocks
@@ -509,7 +528,8 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   const left = entities(ctx, 'ender_dragon')[0];
   const hp = left ? dragonHealth(left) : undefined;
   const came = Number.isFinite(closest) ? `; it came within ${Math.round(closest)} blocks` : '';
-  return `Fought the dragon at the fountain ${fmt(top)}: ${hits} swings, ${shots} shots${hp !== undefined ? `; its health ${Math.round(Number(hp))}/200` : ''}${came}${note}`;
+  const backed = retreats ? `; backed off to heal ${retreats} time${retreats > 1 ? 's' : ''}` : '';
+  return `Fought the dragon at the fountain ${fmt(top)}: ${hits} swings, ${shots} shots${hp !== undefined ? `; its health ${Math.round(Number(hp))}/200` : ''}${came}${backed}${note}`;
 }
 
 export const END_SKILLS: SkillDef[] = [
@@ -524,7 +544,7 @@ export const END_SKILLS: SkillDef[] = [
   {
     name: 'fightDragon',
     signature: 'fightDragon()',
-    description: 'In the End: wait by the fountain and hit the dragon when it perches there (shoot it with a bow when it flies near); dodges its breath; stops at low health.',
+    description: 'In the End: wait by the fountain and hit the dragon when it perches there (shoot it with a bow when it flies near); dodges its breath; at low health backs off, eats and heals, then goes in again.',
     keywords: ['dragon', 'fight', 'kill', 'end', 'perch', 'fountain'],
     source: 'base',
     run: (ctx) => fightDragon(ctx),

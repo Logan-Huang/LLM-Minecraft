@@ -193,6 +193,8 @@ for (let i = 0; i < runs; i++) {
             // in the middle are loaded.
             for (const c of [
               'kill @e[type=minecraft:ender_dragon]',
+              // What an earlier test bot dropped when it died here (chunks out of sight keep it).
+              'execute in minecraft:the_end run kill @e[type=minecraft:item,x=0,y=64,z=0,distance=..160]',
               'execute in minecraft:the_end run fill -4 30 -4 4 100 4 minecraft:air replace minecraft:end_portal',
               'execute in minecraft:the_end run fill -4 30 -4 4 100 4 minecraft:air replace minecraft:dragon_egg',
               // A summoned dragon starts hovering in place for good; phase 0 is the circling of a real fight.

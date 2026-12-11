@@ -393,7 +393,10 @@ Walking goes through `gotoGoal` (`src/skills/helpers.ts`), which also works arou
 mineflayer-pathfinder: its `goto()` resolves as if the bot had arrived when it finds no move at all
 (boxed in, or the goal cut off), so a walk only counts if the goal was reached; otherwise the skill
 says there is no way there. A walk stopped in mid-jump (time up, or a reflex taking over) keeps
-going forward until it lands, so a parkour jump over a gap isn't cut short into the gap.
+going forward until it lands, so a parkour jump over a gap isn't cut short into the gap. The
+pathfinder may fill a hole a block or two deep to walk over it, but it doesn't bridge over a deeper
+drop, the void or lava: it places the floor block without sneaking, and when the placement fails it
+has often stepped off already (a bot walked off that way 37 blocks above the Nether's floor).
 
 ### Starting over after a death
 
@@ -440,7 +443,7 @@ Eyes of ender, the stronghold and the dragon (`src/skills/endgame.ts`, `src/skil
 | `findStronghold()` | Throws an eye of ender, follows it about 220 blocks, throws again; when an eye goes down, or points back the way it came, the stronghold is close, and it digs down until the end portal frames are in sight. Long trips take several calls. |
 | `fillEndPortal()` | Puts an eye into every empty frame and says when the portal opens. |
 | `destroyCrystals()` | Shoots the end crystals on the pillars with a bow (or throws snowballs), aiming above them by as much as the shot will drop on the way, from 16 to 22 blocks out and from a new side after a miss. When only caged ones are left, it opens a cage as players do: builds a tower beside the pillar up to the crystal, breaks a 3x3 window in the iron bars (not the crystal itself: it explodes), digs the tower back down and shoots through the window. Caught by the dragon's breath up there, it digs three blocks down out of the cloud, waits for it to fade and climbs back. |
-| `fightDragon()` | Waits 13 blocks from the fountain (when the dragon lands there it breathes over everything in front of it), steps out of its breath, shoots it as it flies past (leading it by its speed over the bow's draw), and runs in while it perches: hits go to its head, which takes full damage (its body takes a quarter), and if the dragon's health doesn't drop after a few, it tries the other side and then the body. At low health it backs off 22 blocks from the fountain before it stops to report. |
+| `fightDragon()` | Waits 13 blocks from the fountain (when the dragon lands there it breathes over everything in front of it), steps out of its breath, shoots it as it flies past (leading it by its speed over the bow's draw), and runs in while it perches: hits go to its head, which takes full damage (its body takes a quarter), and if the dragon's health doesn't drop after a few, it tries the other side and then the body. While its breath covers the spot to hit it from, it waits outside the cloud. At 10 health or less it backs off 24 blocks from the fountain, eats, waits for its health to come back and goes in again; it stops to report only when it can't heal (nothing to eat). |
 
 In the Nether the bot keeps away from lava: the pathfinder charges a lot for any step next to lava
 (knock-back or a fireball there is death, with everything carried), the bot doesn't jump for
@@ -671,6 +674,25 @@ the CPU (SwiftShader), but only when it takes a picture: about a third of a core
 `scripts/timelapse-page/build.py <run-dir> <video.mp4> <out-dir> [timelapse.log]` turns one
 recording into a small web page with the video, the split time of each milestone and the run's
 numbers (`TL_COMMAND`, `TL_NOTE` and `TL_CAVEAT` in the environment add the command and notes).
+
+### Results (stage 5)
+
+Each late stage run on its own with the scripted provider (no Claude usage): a new player starts at
+that milestone, in the right dimension, with the kit a player would have by then (`--from` and
+`--give`; the dragon runs also get a bow, arrows and snowballs), one run per line unless it says
+otherwise, up to 25 turns. Every miss was looked into, and what stopped it was fixed before the next
+batch; the fixes are in the last column.
+
+| Stage | Reached | What stopped the misses, and the fix |
+| --- | --- | --- |
+| Obsidian (cast with two buckets) | 3 of 8 runs; 3 of the last 4 | All about filling the lava bucket: it stayed empty (its reach, and the tool data: fixed), and lava pools seen from a shore were out of reach (fixed). The last miss found only deep lava lakes with no dry spot to stand beside within its 25 turns |
+| Nether portal: build, light, walk in | 1/1 | |
+| Stronghold, End portal, into the End (from 350 blocks out) | 2 of 3 (a fourth hit a full server) | Missed the portal frames by searching too small a range (fixed); 8 turns in the last run |
+| Blaze rods (7) | 0 of 16 | Early runs died on the way or to fireballs and lava (fixed: no chasing flyers over lava, fighting from firm ground, stepping under blazes, digging in to rest, the shield raised against them, fleeing two at once). By the last batch a bot killed about six blazes losing 0 to 4 health each and held 3 rods at once. Then it died to a wither skeleton it stood beside for seven seconds without a swing (mineflayer-pvp had stalled: fixed). Another came back from its death unable to walk anywhere (a dig cut short by the death: fixed) |
+| Ender pearls (12) | 0 of 5 | Falls in the Nether: the last one off a pathfinder bridge 37 blocks up (fixed: no bridging over drops). After a death in the Overworld by day there are no endermen about and no portal to go back through |
+| The dragon | 0 of 5 | An enderman killed a bot during an 8-second freeze (fixed: block searches); the dragon's breath, on a tower by a caged crystal and at the fountain (fixed: breath checks sized to the cloud, a leave-breath reflex, waiting outside the perched dragon's breath, backing off to heal at 10 health). In the last batch it destroyed all ten crystals, the two caged ones through cages it opened, before the dragon killed it |
+| Shooting check (pillars 16 to 24 blocks out, one 30 high) | 4/4 | |
+| Reflex scenarios | 23/23, twice | |
 
 ### Results (stages 3 and 4)
 

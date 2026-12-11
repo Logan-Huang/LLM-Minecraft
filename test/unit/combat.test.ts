@@ -67,3 +67,18 @@ test('a pathfinder dig that will never end is cleared without changing the goal'
   assert.equal(goalChanges, 0);
   assert.equal(clearStuckDig(bot as unknown as Bot), false, 'nothing to clear');
 });
+
+test('the pathfinder may fill a shallow hole but not bridge a chasm, the void or lava', async () => {
+  const { bridgeOverDrop } = await import('../../src/bot/createBot.js');
+  const column = (names: string[]) => (p: Vec3) => {
+    const name = names[64 - p.y - 1] ?? 'air';
+    return { name, boundingBox: name === 'air' || name === 'lava' || name === 'water' ? 'empty' : 'block' };
+  };
+  const spot = new Vec3(0, 64, 0);
+  assert.equal(bridgeOverDrop(column(['stone']), spot), false, 'floor right under it');
+  assert.equal(bridgeOverDrop(column(['air', 'air', 'netherrack']), spot), false, 'floor 3 down');
+  assert.equal(bridgeOverDrop(column(['air', 'water']), spot), false, 'water to land in');
+  assert.equal(bridgeOverDrop(column(['air', 'air', 'air', 'stone']), spot), true, 'a 4-block drop');
+  assert.equal(bridgeOverDrop(column(['air', 'lava']), spot), true, 'lava under it');
+  assert.equal(bridgeOverDrop(() => null, spot), true, 'nothing loaded (the void)');
+});

@@ -723,7 +723,7 @@ export async function equipBest(ctx: SkillContext, category: string): Promise<st
   return `No ${c} in inventory`;
 }
 
-function bestFood(ctx: SkillContext, allowBad = false): Item | undefined {
+export function bestFood(ctx: SkillContext, allowBad = false): Item | undefined {
   return bestFoodFor(ctx.bot, ctx.mcData, allowBad);
 }
 
