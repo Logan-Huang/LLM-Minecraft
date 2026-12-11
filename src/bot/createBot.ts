@@ -8,6 +8,7 @@ import type { Config } from '../config.js';
 import type { Vec3 } from 'vec3';
 import { installFastBlockSearch } from './fastSearch.js';
 import { installGazeGuard } from './gaze.js';
+import { installDigWatchdog } from './digWatch.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
 
@@ -113,6 +114,7 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   bot.loadPlugin(pvpPkg.plugin);
   // bot.look only exists once the physics plugin is in, after login.
   bot.once('spawn', () => installGazeGuard(bot));
+  installDigWatchdog(bot);
 
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => fail(new Error('Timed out after 60s waiting to spawn')), 60_000);

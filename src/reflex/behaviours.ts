@@ -3,7 +3,7 @@
 // the LLM sees on its next turn.
 
 import type { Bot } from 'mineflayer';
-import { isFlyer, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
+import { isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import type { IndexedData } from 'minecraft-data';
 import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
@@ -264,6 +264,7 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
   if (!isFlyer(target)) void bot.pvp.attack(target).catch(() => {});
   const stopCrits = startCriticalHits(bot);
   const guardShield = new ShieldGuard(bot);
+  const watch = new PvpWatch(bot);
   let outcome = '';
   // Hits either way count as progress; none for 8 s means it can't get at the mob (across water,
   // up a ledge) and the mob isn't getting at the bot either.
@@ -323,11 +324,15 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
         continue;
       }
       guardShield.lower();
-      if (!bot.pvp.target && alive(target)) void bot.pvp.attack(target).catch(() => {});
+      if (!bot.pvp.target && alive(target)) {
+        void bot.pvp.attack(target).catch(() => {});
+        watch.started();
+      } else if (await watch.check(target)) log.debug(`fight: mineflayer-pvp stopped swinging at ${target.name} #${target.id}; hit it by hand`);
     }
     if (Date.now() >= end) outcome = 'gave up after 20s';
   } finally {
     bot.removeListener('entityHurt', onHurt);
+    watch.dispose();
     stopCrits();
     guardShield.lower();
     bot.pvp.forceStop();

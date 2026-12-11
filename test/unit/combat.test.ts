@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { test } from 'node:test';
+import { Vec3 } from 'vec3';
+import type { Bot } from 'mineflayer';
+import { PvpWatch } from '../../src/bot/combat.js';
+import { clearStuckDig } from '../../src/bot/digWatch.js';
+
+function fakeBot(targetAt: Vec3) {
+  const bot = new EventEmitter() as EventEmitter & Record<string, unknown>;
+  const target = { position: targetAt, height: 2.4 };
+  const hits: unknown[] = [];
+  bot.entity = { position: new Vec3(0, 64, 0) };
+  bot.pvp = { target, timeToNextAttack: -7 };
+  bot.lookAt = async () => {};
+  bot.attack = (e: unknown) => hits.push(e);
+  return { bot: bot as unknown as Bot, target, hits, pvp: bot.pvp as { timeToNextAttack: number } };
+}
+
+test('a stalled mineflayer-pvp gets a hand swing and its timer restarted, a working one is left alone', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const { bot, target, hits, pvp } = fakeBot(new Vec3(1.5, 64, 0));
+  const watch = new PvpWatch(bot);
+  watch.started();
+  assert.equal(await watch.check(target), false, 'too soon to call it stalled');
+  t.mock.timers.tick(1000);
+  (bot as unknown as EventEmitter).emit('attackedTarget');
+  t.mock.timers.tick(1000);
+  assert.equal(await watch.check(target), false, 'it swung 1 s ago');
+  t.mock.timers.tick(1000);
+  assert.equal(await watch.check(target), true);
+  assert.equal(hits.length, 1);
+  assert.equal(pvp.timeToNextAttack, 12);
+  assert.equal(watch.stalls, 1);
+  watch.dispose();
+  assert.equal((bot as unknown as EventEmitter).listenerCount('attackedTarget'), 0);
+});
+
+test('no hand swing at a mob out of reach', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const { bot, target, hits } = fakeBot(new Vec3(5, 64, 0));
+  const watch = new PvpWatch(bot);
+  t.mock.timers.tick(5000);
+  assert.equal(await watch.check(target), false);
+  assert.equal(hits.length, 0);
+  watch.dispose();
+});
+
+test('a pathfinder dig that will never end is cleared without changing the goal', () => {
+  // Stand-in for mineflayer-pathfinder's own handling: a path reset while its dig flag is set
+  // listens for 'diggingAborted' and clears the flag when it comes.
+  const bot = new EventEmitter() as EventEmitter & Record<string, unknown>;
+  let digging = true;
+  let goalChanges = 0;
+  const movements = {};
+  bot.pathfinder = {
+    movements,
+    isMining: () => digging,
+    setMovements: (m: unknown) => {
+      assert.equal(m, movements);
+      if (digging) bot.once('diggingAborted', () => (digging = false));
+    },
+    setGoal: () => goalChanges++,
+  };
+  assert.equal(clearStuckDig(bot as unknown as Bot), true);
+  assert.equal(digging, false);
+  assert.equal(goalChanges, 0);
+  assert.equal(clearStuckDig(bot as unknown as Bot), false, 'nothing to clear');
+});

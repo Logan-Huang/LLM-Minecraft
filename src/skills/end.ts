@@ -453,6 +453,18 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       // nothing (out of reach: the guess was the tail), try the other end, then the body.
       const head = headSide !== 0 ? d.offset(Math.sin(dragon.yaw) * 6.5 * headSide, 1, Math.cos(dragon.yaw) * 6.5 * headSide) : undefined;
       const aim = head ?? d.offset(0, 1.5, 0);
+      // While it breathes, the cloud spreads in front of its head: wait outside it, as players do,
+      // and go in once the flame is over (it roars and looks about for a while after).
+      if (breathOver(bot, new Vec3(aim.x, top.y + 1, aim.z), 2.5)) {
+        if (Math.hypot(me.x - aim.x, me.z - aim.z) < 10) {
+          const cloud = breathAt(bot, 6);
+          const off = Math.hypot(me.x - d.x, me.z - d.z) || 1;
+          const away = cloud ? outOfCloud(bot, cloud, 4) : new Vec3(me.x + ((me.x - d.x) / off) * 6, me.y, me.z + ((me.z - d.z) / off) * 6);
+          await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 1), 3000).catch(() => {});
+        }
+        await sleepCtx(ctx, 250);
+        continue;
+      }
       if (Math.hypot(me.x - aim.x, me.z - aim.z) > 3) {
         await gotoGoal(ctx, new goals.GoalNear(aim.x, top.y, aim.z, 2), 4000).catch(() => {});
       }

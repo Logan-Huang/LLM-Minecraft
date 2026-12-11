@@ -30,6 +30,7 @@
 // calls that worked (and failed). --skills-dir ./skills would write into the project's own library.
 
 import fs from 'node:fs';
+import { Vec3 } from 'vec3';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -198,6 +199,24 @@ for (let i = 0; i < runs; i++) {
               'execute in minecraft:the_end run summon minecraft:ender_dragon 0 110 0 {DragonPhase:0}',
             ]) fs.appendFileSync(cmdFile, `${c}\n`);
             await new Promise((r) => setTimeout(r, 1500));
+            // A crystal back on every pillar, as in a first fight (earlier runs shot them off): the ten
+            // pillars stand 42 blocks out, each with a bedrock block on top that the crystal sits on.
+            await Promise.race([bot.waitForChunksToLoad(), new Promise((r) => setTimeout(r, 10_000))]);
+            let placed = 0;
+            for (let i = 0; i < 10; i++) {
+              const a = 2 * (-Math.PI + (Math.PI / 10) * i);
+              const x = Math.floor(42 * Math.cos(a));
+              const z = Math.floor(42 * Math.sin(a));
+              let top: number | undefined;
+              for (let y = 130; y > 50 && top === undefined; y--) if (bot.blockAt(new Vec3(x, y, z))?.name === 'bedrock') top = y;
+              if (top === undefined) continue;
+              const has = Object.values(bot.entities).some((e) => e.name === 'end_crystal' && Math.hypot(e.position.x - (x + 0.5), e.position.z - (z + 0.5)) < 1.5);
+              if (has) continue;
+              fs.appendFileSync(cmdFile, `execute in minecraft:the_end run summon minecraft:end_crystal ${x + 0.5} ${top + 1} ${z + 0.5}\n`);
+              placed++;
+            }
+            log.info(`dragon fight set up: ${placed} crystals put back on their pillars`);
+            await new Promise((r) => setTimeout(r, 1000));
           }
         } else if (values.nether) {
           // Into the Nether, on solid ground under the roof, within --spread blocks of --at (default 0 0).

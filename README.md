@@ -20,20 +20,22 @@ This is being built in stages, each tested before the next:
 | 2 | Reflex layer: fight or flee mobs, hide when cornered, eat, escape lava and water, break falls, death causes and lost items, shelter during usage-limit pauses | done |
 | 3 | Learned skill library: the model writes its own skills, which are saved to `skills/` once they work and found again by keyword | done |
 | 4 | Full curriculum of 22 milestones up to the Ender Dragon, world memory (portals, stronghold, notes), skills for buckets, portals, eyes of ender and beds | done |
+| 5 | Playing the late game like a person: a scripted plan for every milestone, fortresses and blazes (shield up), endermen, strongholds, the End (crystals, caged ones too, the dragon's head, its breath), starting over after a death, a steadier camera, ideas from Wurst | tested stage by stage; see Results (stage 5) |
 
-All four stages were tested on a real 26.1 server without calling Claude: the scripted provider
+All stages were tested on a real 26.1 server without calling Claude: the scripted provider
 drives the same loop, sandbox and skills end to end, a scenario suite sets up fights, lava, deep
-water, falls, hunger, deaths and a usage-limit pause with server commands, and a curriculum test
-walks all 22 milestones (see Testing). The Claude provider itself is covered by unit tests against
-simulated SDK output; the first real runs with Claude are yours.
+water, falls, hunger, deaths and a usage-limit pause with server commands, a curriculum test walks
+all 22 milestones, and each late stage is run on its own: the bot starts at that milestone, in the
+right dimension, with the kit a player would have by then (`--from` with `--give`; see Testing).
+The Claude provider itself is covered by unit tests against simulated SDK output; the first real
+runs with Claude are yours.
 
-What has not been tested: a whole game played by Claude. The scripted provider only knows the way
-up to the water bucket; the curriculum test reaches the later milestones by giving the bot items
-with server commands, and the dragon in that test is killed with `/kill`, to check that its death
-is detected. How far Claude gets on its own (diamonds, the Nether, the fortress, the dragon fight)
-is the open question this project is for. In six recorded runs (see Timelapse recordings) the
-scripted provider reached the iron pickaxe three times but never the water bucket: deaths far from
-home and its fixed rules ran it out of turns or ideas, which is where a model should do better.
+What has not been tested: a whole game played by Claude, and a whole game from a fresh world to the
+dragon by the scripted stand-in (the long recorded run under Timelapse recordings is the attempt).
+Stage by stage, the stand-in got through obsidian and the stronghold to the End, broke the End
+crystals, caged ones included, and wore the dragon down a little, but has not yet killed it, nor
+collected all 7 blaze rods or 12 pearls in one run; see Results (stage 5) for what stopped it each
+time. How far Claude gets on its own is the open question this project is for.
 
 ## Requirements
 
@@ -302,8 +304,9 @@ food, air, fire, liquids and nearby mobs, and starts the most urgent reflex whos
 | escape lava | standing in lava | scrambles to the nearest safe block (the next nearest if a push gets it no closer), then puts out the fire (water bucket at its feet, or nearby water) |
 | surface | head under water and air at 5/20 or less | swims up (or to the nearest air pocket), then to dry land |
 | hide | health 4 or less with mobs on it, or 6 or less after running away didn't shake them | digs a covered 1x1 hole three deep if it can finish before any mob gets there (otherwise they drop in after it); with melee mobs closer than that, jump-places three blocks straight up instead, out of their reach. Comes back out at health 14 (or after 90 s, if health is at least 8 or it is day) once no mob is within 8 blocks (below health 14, no polar bear, wolf, iron golem or other hard-hitting neutral mob either), or at full health after 30 s. Not against creepers or spiders |
-| flee | a creeper or worse close by, health 8 or less, more mobs than it should fight (one without a weapon, three with a sword or axe), an archer shooting when it has no weapon, or a big neutral mob that turned on it (a polar bear or zombified piglin without a weapon; an iron golem always), all slower than a sprint | runs to a spot about 10 blocks directly away from them, re-picking it as they follow, until they are 12 blocks off (an archer that has been shooting: 22 blocks, or out of its sight). Runs without digging, unless it hasn't moved for 3 s (boxed in, say inside a tree trunk). If it can't move at all and nothing hit it in those 12 s, they can't get at it either: it leaves them be for 30 s so the agent can carry on (unless one hits it, or a creeper comes within 5 blocks) |
-| fight | a hostile mob within 7 blocks in view (3 if hidden), an archer within 6, or anything that just hit it | best sword or axe and shield (bare hands without one: a pickaxe or shovel swings too slowly to beat a fist), mineflayer-pvp, switches to whatever is hitting it, stops when they are dead or gone, or after 8 s without a hit landing either way (it can't get at them). Swings land as critical hits where there is headroom: it jumps just before the weapon has recharged and strikes on the way down, as players do |
+| flee | a creeper or worse close by, health 8 or less, more mobs than it should fight (one without a weapon, three with a sword or axe; a blaze or a wither skeleton counts as two), an archer shooting when it has no weapon, or a big neutral mob that turned on it (a polar bear or zombified piglin without a weapon; an iron golem always), all slower than a sprint | runs to a spot about 10 blocks directly away from them, re-picking it as they follow, until they are 12 blocks off (an archer that has been shooting: 22 blocks, or out of its sight). Runs without digging, unless it hasn't moved for 3 s (boxed in, say inside a tree trunk). If it can't move at all and nothing hit it in those 12 s, they can't get at it either: it leaves them be for 30 s so the agent can carry on (unless one hits it, or a creeper comes within 5 blocks) |
+| fight | a hostile mob within 7 blocks in view (3 if hidden), an archer within 6, or anything that just hit it | best sword or axe and shield (bare hands without one: a pickaxe or shovel swings too slowly to beat a fist), mineflayer-pvp, switches to whatever is hitting it, stops when they are dead or gone, or after 8 s without a hit landing either way (it can't get at them). Swings land as critical hits where there is headroom: it jumps just before the weapon has recharged and strikes on the way down, as players do. Flyers (blazes, ghasts, phantoms) it fights from the ground, shield raised and facing them (see the Nether below) |
+| leave breath | standing in a cloud of the ender dragon's breath (3 to 4 health a second), not on a one-block pillar | walks straight out from the middle of the cloud to a few blocks past its edge |
 | put out fire | burning, out of lava | as above; with no bucket and no water within 10 blocks, it lets the fire burn out and tries again 5 s later |
 | eat | food 6 or less, or health 10 or less with food under 18 | best safe food (rotten flesh and the like only when starving), then puts the tool back in hand |
 | hit from pillar | on a hide pillar with a mob below in reach | hits it with full-strength swings; it can't hit back |
@@ -317,7 +320,7 @@ Fall damage is checked on every physics tick instead: when a fall is going to hu
 carries a water bucket, it looks down, pours the water just before landing, and scoops it back up.
 
 The reflexes and the LLM's code share a lock (`src/agent/control.ts`). The urgent reflexes (the
-first eight) stop the running action; the rest wait until no code is running (the LLM is thinking,
+first nine) stop the running action; the rest wait until no code is running (the LLM is thinking,
 or the agent is paused). A more urgent reflex preempts a less urgent one, and the reflexes keep the
 lock from one to the next (a fight that turns into a flee, then a snack), so no new code starts in
 between. Before each turn the agent waits until no reflex is running and no mob is on the bot (up to
@@ -361,6 +364,27 @@ mineflayer ignored the pickaxe's speed on them: obsidian took 75 s with a diamon
 9.4, iron ore 4.5 s with a stone one instead of 1.1. The bot patches those entries to pickaxe blocks
 when it connects (`fixToolData` in `src/bot/createBot.ts`).
 
+Block searches: mineflayer's `findBlocks` skips a 16x16x16 chunk section whose palette doesn't hold the
+block, but reads all 4096 blocks of a section with no palette, and prismarine-chunk stores a uniform
+section (all air above ground and in the End's void, all stone deep down) without one. A 160-block
+search in the End read about seven million blocks and froze the bot for 8 seconds, long enough for an
+enderman to kill it while no reflex ran (found with Node's CPU profiler). Uniform sections get a
+one-entry palette when the bot starts (`src/bot/fastSearch.ts`).
+
+Two places where a mineflayer plugin stops for good, and the watch that gets it going again:
+
+- mineflayer-pvp swings on a tick counter, and when one of its swings fails part-way (its target
+  changed or was stopped between the shield coming down and the hit) the counter is left below zero
+  and never swings again for that target. The bot stood beside a wither skeleton for seven seconds
+  without hitting it and died. The fight now watches for its swings, and with the mob in reach and
+  none for 1.5 s it hits by hand and restarts the counter (`PvpWatch` in `src/bot/combat.ts`).
+- mineflayer-pathfinder waits for each block it breaks on its path before it takes another step, and
+  mineflayer drops a dig's listeners when the bot dies or changes dimension. A bot that died while
+  fleeing through a block came back in the Overworld unable to walk anywhere: every walk timed out
+  for the rest of the run. When the pathfinder says it is digging and nothing is being dug for 3 s,
+  the bot clears it (`src/bot/digWatch.ts`; reproduced against the server: stuck for good without it,
+  at the goal in 6 s with it).
+
 `craftItem` does not use mineflayer's `bot.craft()`: on 26.1 servers its predicted clicks drift out
 of step with the server and crafts produce nothing or strand items in the crafting grid. The agent's
 own version (`src/bot/crafting.ts`) waits for the server's state after every click.
@@ -370,6 +394,16 @@ mineflayer-pathfinder: its `goto()` resolves as if the bot had arrived when it f
 (boxed in, or the goal cut off), so a walk only counts if the goal was reached; otherwise the skill
 says there is no way there. A walk stopped in mid-jump (time up, or a reflex taking over) keeps
 going forward until it lands, so a parkour jump over a gap isn't cut short into the gap.
+
+### Starting over after a death
+
+A death far from the items leaves the bot at the world spawn with nothing. Some milestones say what
+must still hold once they are done (a stone or better pickaxe, a sword or axe, food worth 8 hunger
+points), and when one of those no longer holds in the Overworld, the agent works on that milestone
+again, worded as "(again)", before going on with the current one, as a player makes a pickaxe and
+a sword and finds food before anything else. The scripted plans start the pickaxe from wood when
+there is none, and a plan for the Nether with no portal on this side (none saved, as when a test
+starts in the Nether) builds a new one: obsidian cast with two buckets, flint and steel, the frame.
 
 ### Skills for the later milestones
 
@@ -405,14 +439,14 @@ Eyes of ender, the stronghold and the dragon (`src/skills/endgame.ts`, `src/skil
 | `huntEndermen(n)` | Fights endermen for pearls: in the Nether it heads for a warped forest, where they are common; in the Overworld it waits for night. Leaves one it cannot get at after two tries, and stops when health runs low. |
 | `findStronghold()` | Throws an eye of ender, follows it about 220 blocks, throws again; when an eye goes down, or points back the way it came, the stronghold is close, and it digs down until the end portal frames are in sight. Long trips take several calls. |
 | `fillEndPortal()` | Puts an eye into every empty frame and says when the portal opens. |
-| `destroyCrystals()` | Shoots the end crystals on the pillars with a bow (or throws snowballs), aiming above them by as much as the shot will drop on the way, from 16 to 22 blocks out and from a new side after a miss. Skips the caged ones, which projectiles can't reach. |
-| `fightDragon()` | Waits near the fountain, steps out of the dragon's breath, shoots the dragon when it comes close, and runs in and hits it while it perches on the fountain. Stops to report when health runs low. |
+| `destroyCrystals()` | Shoots the end crystals on the pillars with a bow (or throws snowballs), aiming above them by as much as the shot will drop on the way, from 16 to 22 blocks out and from a new side after a miss. When only caged ones are left, it opens a cage as players do: builds a tower beside the pillar up to the crystal, breaks a 3x3 window in the iron bars (not the crystal itself: it explodes), digs the tower back down and shoots through the window. Caught by the dragon's breath up there, it digs three blocks down out of the cloud, waits for it to fade and climbs back. |
+| `fightDragon()` | Waits 13 blocks from the fountain (when the dragon lands there it breathes over everything in front of it), steps out of its breath, shoots it as it flies past (leading it by its speed over the bow's draw), and runs in while it perches: hits go to its head, which takes full damage (its body takes a quarter), and if the dragon's health doesn't drop after a few, it tries the other side and then the body. At low health it backs off 22 blocks from the fountain before it stops to report. |
 
 In the Nether the bot keeps away from lava: the pathfinder charges a lot for any step next to lava
 (knock-back or a fireball there is death, with everything carried), the bot doesn't jump for
 critical hits near lava or an edge, and it does not chase a blaze or ghast hovering over lava, the
-void or a long drop: it steps to the firm spot nearest under it, keeps its shield up and hits it when
-it comes close. A floor a few blocks down (a spawner room below the stairs) doesn't count as a drop:
+void or a long drop: it steps to the firm spot nearest under it, keeps its shield raised and facing it
+(a raised shield takes a blaze's fireballs, fire and all) and lowers it only to swing and to walk. A floor a few blocks down (a spawner room below the stairs) doesn't count as a drop:
 it follows the blaze down to it. A fight that starts on a bridge or by
 lava starts with a step back onto firm ground. Against three blazes, or one with health down, it
 doesn't run (in the open they just keep shooting): it digs into a covered hole, heals, and comes out
@@ -460,7 +494,9 @@ src/
   reflex/            reflexes: senses, behaviours, fall guard, death tracker
   bot/               bot creation, observation, inventory and gear helpers, crafting, under-water checks,
                      housekeeping (armour, junk), combat (critical hits, safe footing, stepping under
-                     flyers), the last death spot, aiming shots, not staring at endermen
+                     flyers, the shield), the dragon's breath, the last death spot, aiming shots, not
+                     staring at endermen, fast block searches, unsticking mineflayer-pvp and the
+                     pathfinder
   goals/             curriculum and milestone checks, progress store
   viewer/            prismarine-viewer with 26.1 → 1.21.4 translation, chase camera
   log/               console logger, JSONL turn log
@@ -470,7 +506,7 @@ scripts/
   timelapse-page/    builds a web page for one recording (video, splits, numbers)
 docs/                images for this README
 test/unit/           sandbox, LLM provider, goals, skills, skill library, world memory, reflexes, camera, water,
-                     housekeeping, aiming, gaze
+                     housekeeping, aiming, gaze, block searches, combat watches
 test/integration/    end-to-end runs, reflex scenarios, the curriculum walk, crafting and shooting checks
                      against a real server
 ```
@@ -492,7 +528,8 @@ guard against mineflayer-pathfinder's empty paths, the reflexes' control lock an
 skill library (checks, saving only after a call works, loading the files back, search, the prompt
 list, learned skills calling each other in the sandbox), world memory (portals, the stronghold,
 the dragon's death, remember/recall), the viewer's chase camera (in a real prismarine world),
-under-water detection (waterlogged blocks, impossible air readings), and the scripted provider's
+under-water detection (waterlogged blocks, impossible air readings), the watches that restart a
+stalled mineflayer-pvp and clear a pathfinder dig that will never end, and the scripted provider's
 recovery rules.
 
 An end-to-end run without Claude: the `scripted` provider answers every turn with fixed code for the
@@ -529,8 +566,9 @@ console reading from `server/cmd.txt`:
 - `--at=x,z`: centre the `--spread` on that spot instead of 0,0 (use the `=` form; coordinates can
   be negative).
 - `--nether` / `--end`: start in the Nether (on the ground below y 110) or on the End island.
-- `--dragon` (with `--end`): close the exit portal, take the dragon egg away and summon a new
-  dragon, to test the fight in a world whose dragon is dead.
+- `--dragon` (with `--end`): close the exit portal, take the dragon egg away, summon a new dragon
+  (circling, as in a real fight) and put an end crystal back on every pillar that lost its own, to
+  test the fight in a world whose dragon is dead.
 - `--from <milestone>` with `--give "item n, item n, ..."`: start at a later milestone with the
   items for it, to test one stage at a time (for example `--nether --from blaze_rods --give
   "iron_sword, shield, cooked_beef 32"`).

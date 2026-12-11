@@ -99,6 +99,48 @@ export class ShieldGuard {
   }
 }
 
+/**
+ * mineflayer-pvp swings on a tick counter that stops for good when one of its swings fails part-way
+ * (the counter is left below zero and is only reset by a new target). Watch for its swings; when
+ * the mob is in reach and none has come for 1.5 s, hit it by hand and restart the counter.
+ */
+export class PvpWatch {
+  private last = Date.now();
+  stalls = 0;
+  private readonly onSwing = () => {
+    this.last = Date.now();
+  };
+
+  constructor(private readonly bot: Bot) {
+    (bot as unknown as NodeJS.EventEmitter).on('attackedTarget', this.onSwing);
+  }
+
+  /** Call when (re)starting mineflayer-pvp on a target. */
+  started(): void {
+    this.last = Date.now();
+  }
+
+  /** Swing by hand if mineflayer-pvp has stalled. Returns true if it did. */
+  async check(target: { position: Vec3; height?: number }): Promise<boolean> {
+    const pvp = (this.bot as unknown as { pvp?: { target?: unknown; timeToNextAttack?: number } }).pvp;
+    if (!pvp?.target) return false;
+    const mid = target.position.offset(0, (target.height ?? 1) / 2, 0);
+    if (this.bot.entity.position.offset(0, 1.62, 0).distanceTo(mid) > 3) return false;
+    if (Date.now() - this.last < 1500) return false;
+    this.last = Date.now();
+    this.stalls++;
+    await this.bot.lookAt(mid, true).catch(() => {});
+    this.bot.attack(pvp.target as never);
+    // About a sword's recharge before its next swing.
+    pvp.timeToNextAttack = 12;
+    return true;
+  }
+
+  dispose(): void {
+    (this.bot as unknown as NodeJS.EventEmitter).removeListener('attackedTarget', this.onSwing);
+  }
+}
+
 /** How far below its own feet a floor may be for the bot to follow a flyer down to it. */
 const MAX_CHASE_DROP = 5;
 

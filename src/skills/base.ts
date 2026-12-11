@@ -35,7 +35,7 @@ import {
   toVec3,
 } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
-import { isFlyer, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
+import { isFlyer, PvpWatch, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -774,6 +774,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   if (!flyer) void bot.pvp.attack(target).catch(() => {});
   const stopCrits = startCriticalHits(bot);
   const shield = new ShieldGuard(bot);
+  const watch = new PvpWatch(bot);
   const until = Date.now() + Math.min(Number(maxSeconds) * 1000 || 30_000, Math.max(0, timeLeft(ctx) - 3000));
   let lastPos = target.position.clone();
   let lastSwing = 0;
@@ -807,10 +808,12 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
         else shield.raise(target);
       } else if (!bot.pvp.target) {
         void bot.pvp.attack(target).catch(() => {});
-      }
+        watch.started();
+      } else if (await watch.check(target)) log.debug(`fightEntity: mineflayer-pvp stopped swinging at ${label}; hit it by hand`);
       await sleepCtx(ctx, 250);
     }
   } finally {
+    watch.dispose();
     stopCrits();
     bot.pvp.forceStop();
     shield.lower();

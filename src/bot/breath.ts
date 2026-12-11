@@ -31,21 +31,29 @@ export function breathOver(bot: Bot, p: Vec3, margin = 1): boolean {
   return clouds(bot).some((e) => Math.hypot(e.position.x - p.x, e.position.z - p.z) <= cloudRadius(e) + margin && e.position.y >= p.y - 1.5 && e.position.y <= p.y + 2);
 }
 
-/** A point on the ground plane a few blocks outside the cloud, straight away from its middle. */
+/**
+ * A point on the ground a few blocks outside the cloud: away from its middle and, with the dragon
+ * near (perched on the fountain, breathing), away from the dragon too, not round it onto the fountain.
+ */
 export function outOfCloud(bot: Bot, cloud: Entity, extra = 3): Vec3 {
   const me = bot.entity.position;
-  let dx = me.x - cloud.position.x;
-  let dz = me.z - cloud.position.z;
-  const len = Math.hypot(dx, dz);
-  if (len < 0.3) {
-    // Right in the middle: away from the dragon if it is in sight, else any way.
-    const dragon = Object.values(bot.entities).find((e) => e.name === 'ender_dragon');
-    dx = dragon ? me.x - dragon.position.x : 1;
-    dz = dragon ? me.z - dragon.position.z : 0;
+  const unit = (x: number, z: number): [number, number] => {
+    const n = Math.hypot(x, z);
+    return n < 1e-3 ? [0, 0] : [x / n, z / n];
+  };
+  let [ux, uz] = unit(me.x - cloud.position.x, me.z - cloud.position.z);
+  const dragon = Object.values(bot.entities).find((e) => e.name === 'ender_dragon' && e.position.distanceTo(me) < 24);
+  if (dragon) {
+    const [ax, az] = unit(me.x - dragon.position.x, me.z - dragon.position.z);
+    [ux, uz] = unit(ux + ax, uz + az);
   }
-  const n = Math.hypot(dx, dz) || 1;
-  const d = cloudRadius(cloud) + extra;
-  return new Vec3(cloud.position.x + (dx / n) * d, me.y, cloud.position.z + (dz / n) * d);
+  if (ux === 0 && uz === 0) {
+    // Right in the middle, or the dragon straight behind the cloud: go sideways.
+    const [cx, cz] = unit(me.x - cloud.position.x, me.z - cloud.position.z);
+    [ux, uz] = cx === 0 && cz === 0 ? [1, 0] : [-cz, cx];
+  }
+  const d = 2 * cloudRadius(cloud) + extra;
+  return new Vec3(me.x + ux * d, me.y, me.z + uz * d);
 }
 
 /** On a one-block pillar: nowhere to step to at this height. */
