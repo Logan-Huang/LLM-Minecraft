@@ -151,7 +151,7 @@ export const SCRIPT_SKILLS = {
     params: 'n',
     description: 'Make sure there are n iron ingots: mine iron ore (stone pickaxe or better) and smelt the raw iron. Throws if it runs out of time first.',
     keywords: ['iron', 'ingot', 'ore', 'smelt', 'raw'],
-    code: `if (countItem('iron_ingot') >= n) return countItem('iron_ingot');\nconst missing = n - countItem('iron_ingot') - countItem('raw_iron');\nif (missing > 0) await mineBlock('iron', missing);\n// Fuel for the furnace: coal close by, else logs.\nif (countItem('raw_iron') > 0 && countItem('coal') + countItem('charcoal') + countItem('planks') + countItem('log') === 0) {\n  if (findBlocks('coal_ore', 24, 1).length) await mineBlock('coal_ore', 2);\n  else await mineBlock('log', 2);\n}\nif (countItem('raw_iron') > 0) await smeltItem('raw_iron', 'auto', Math.min(countItem('raw_iron'), n - countItem('iron_ingot')));\nif (countItem('iron_ingot') < n) throw new Error('iron ingots so far: ' + countItem('iron_ingot') + ' of ' + n + ' (raw iron ' + countItem('raw_iron') + ')');\nreturn countItem('iron_ingot');`,
+    code: `if (countItem('iron_ingot') >= n) return countItem('iron_ingot');\nconst missing = n - countItem('iron_ingot') - countItem('raw_iron');\nif (missing > 0) await mineBlock('iron', missing);\n// Fuel for the furnace: coal close by, else logs.\nif (countItem('raw_iron') > 0 && countItem('coal') + countItem('charcoal') + countItem('planks') + countItem('log') === 0) {\n  if (findBlocks('coal_ore', 24, 1).length) await mineBlock('coal_ore', 2).catch(() => {});\n  else await mineBlock('log', 2).catch(() => {});\n}\n// Nothing to cut here (deep underground): smeltItem burns a spare wooden tool or lava bucket, or says what it lacks.\nif (countItem('raw_iron') > 0) await smeltItem('raw_iron', 'auto', Math.min(countItem('raw_iron'), n - countItem('iron_ingot')));\nif (countItem('iron_ingot') < n) throw new Error('iron ingots so far: ' + countItem('iron_ingot') + ' of ' + n + ' (raw iron ' + countItem('raw_iron') + ')');\nreturn countItem('iron_ingot');`,
   },
   makeIronPickaxe: {
     name: 'makeIronPickaxe',
@@ -270,6 +270,11 @@ export const demoScript: Script = (req) => {
   if (/No wall nearby to dig a mould|No room for a portal here|No safe way down/i.test(lastFailure)) {
     return reply('Not a good spot for this; tunnel a few blocks on to solid rock and try again.', 'move on', `return await tunnel('ahead', 6);`);
   }
+  // Deep in a mine with nothing to burn or cut: back up to the surface, where the trees are.
+  const posY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64);
+  if (/\(overworld/.test(req.prompt) && posY < 45 && /No fuel|No (?:\w+_)?log within/i.test(lastFailure)) {
+    return reply('Nothing to burn and no trees down here: climb back up to the surface for wood.', 'climb to the surface', `return await climbUp(64);`);
+  }
   if (/No fuel/i.test(lastFailure)) {
     return reply('Nothing to burn in the furnace: mine coal if there is some close, else cut logs.', 'get fuel', `if (findBlocks('coal_ore', 32, 1).length) return await mineBlock('coal_ore', 3);\nreturn await mineBlock('log', 3);`);
   }
@@ -284,6 +289,11 @@ export const demoScript: Script = (req) => {
   // Asked to rethink and no rule above fits: a plain model would at least try somewhere else.
   if (/^# Rethink required/m.test(req.prompt) && !nothingNearby) {
     return reply('The same plan keeps failing here; move somewhere new, then try again.', 'move on', `return await explore('random', 32);`);
+  }
+  // Nothing of the kind in range, again and again: down a mine, go up; on the surface, go and look.
+  if (/^# Rethink required/m.test(req.prompt) && /\(overworld/.test(req.prompt)) {
+    if (posY < 45) return reply('Nothing of what I need down here: back up to the surface.', 'climb to the surface', `return await climbUp(64);`);
+    return reply('Nothing of what I need in range: go and look somewhere new.', 'explore', `return await explore('random', 48);`);
   }
 
   switch (milestone) {

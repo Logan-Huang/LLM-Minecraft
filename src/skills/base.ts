@@ -680,13 +680,33 @@ const FUEL_VALUE: Array<[RegExp, number]> = [
   [/^(coal|charcoal)$/, 8],
   [/_(log|wood|stem|hyphae)$|_planks$|^crafting_table$/, 1.5],
   [/^stick$/, 0.5],
+  [/^wooden_(pickaxe|axe|shovel|hoe|sword)$/, 1],
 ];
 const fuelValue = (name: string) => FUEL_VALUE.find(([re]) => re.test(name))?.[1] ?? 0;
 
+const TOOL_TIERS = ['wooden', 'stone', 'golden', 'iron', 'diamond', 'netherite'];
+
+/**
+ * What to burn: coal first, then wood. As a player does when there is nothing else: a wooden tool
+ * that a better one of its kind has replaced, and a lava bucket once its lava has no other use (the
+ * 10 obsidian for the portal are cast). A bot 60 blocks down with raw iron and a lava bucket spent
+ * 7 minutes asking for logs.
+ */
 function pickFuel(ctx: SkillContext): Item | undefined {
-  const items = ctx.bot.inventory.items().filter((i) => fuelValue(i.name) > 0 && i.name !== 'lava_bucket');
-  const rank = (i: Item) => (/^(coal|charcoal|coal_block)$/.test(i.name) ? 0 : /_planks$/.test(i.name) ? 1 : /_log$/.test(i.name) ? 2 : 3);
-  return items.sort((a, b) => rank(a) - rank(b) || b.count - a.count)[0];
+  const items = ctx.bot.inventory.items();
+  const better = (tool: string) => {
+    const kind = tool.replace(/^wooden_/, '');
+    return items.some((i) => i.name.endsWith(`_${kind}`) && TOOL_TIERS.indexOf(i.name.split('_')[0]!) > 0);
+  };
+  const usable = items.filter((i) => {
+    if (fuelValue(i.name) <= 0) return false;
+    if (i.name === 'lava_bucket') return countItem(ctx.bot, 'obsidian') >= 10;
+    if (i.name.startsWith('wooden_')) return better(i.name);
+    return true;
+  });
+  const rank = (i: Item) =>
+    /^(coal|charcoal|coal_block)$/.test(i.name) ? 0 : /_planks$/.test(i.name) ? 1 : /_log$/.test(i.name) ? 2 : i.name === 'lava_bucket' ? 5 : i.name.startsWith('wooden_') ? 4 : 3;
+  return usable.sort((a, b) => rank(a) - rank(b) || b.count - a.count)[0];
 }
 
 /** Furnaces the bot put down itself: it carries them on once they are empty, as players do. */

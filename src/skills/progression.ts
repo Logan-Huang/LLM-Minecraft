@@ -331,6 +331,63 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
 }
 
 /**
+ * climbUp(y = 64): back up to level y (or open sky, whichever comes first) in a staircase, the way a
+ * player leaves a mine: dig the step ahead and the head room, put a block down where a step is
+ * missing, turn where lava, water or falling gravel is in the way. Call again to go on.
+ */
+export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> {
+  const { bot } = ctx;
+  const ty = Math.min(300, Math.floor(Number(targetY) || 64));
+  const start = bot.entity.position.floored();
+  if (start.y >= ty) return `Already at y ${start.y} (target ${ty})`;
+  let dirName = heading.get(bot) ?? facing(bot);
+  let turns = 0;
+  let steps = 0;
+  let lastTorch = start.y;
+  let note = '';
+  const sky = (p: Vec3) => ((bot.blockAt(p) as unknown as { skyLight?: number } | null)?.skyLight ?? 0) >= 14;
+  while (bot.entity.position.y < ty - 0.5) {
+    checkAbort(ctx);
+    if (timeLeft(ctx) < 6000) {
+      note = ' (stopped to stay within the time limit; call again to go on)';
+      break;
+    }
+    const feet = bot.entity.position.floored();
+    if (sky(feet.offset(0, 1, 0)) && steps > 0) {
+      note = ' (open sky overhead)';
+      break;
+    }
+    const d = COMPASS[dirName]!;
+    const floor = feet.plus(d);
+    const cells = [feet.offset(0, 2, 0), floor.offset(0, 1, 0), floor.offset(0, 2, 0)];
+    const unsafe = cells.map((c) => (passable(bot.blockAt(c)) ? { ok: true, why: '' } : digSafety(bot, c))).find((r) => !r.ok);
+    const filler = bot.inventory.items().find((i) => /^(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|blackstone)$/.test(i.name));
+    const stepOk = standable(bot.blockAt(floor)) || (Boolean(filler) && passable(bot.blockAt(floor)) && !/lava|water/.test(nameAt(bot, floor)));
+    if (unsafe || !stepOk) {
+      if (++turns >= 4) throw new SkillError(`No safe way up from ${fmt(feet)} (${unsafe?.why ?? 'nothing to step on'} every way). Tunnel a few blocks on and try again.`);
+      dirName = COMPASS_ORDER[(COMPASS_ORDER.indexOf(dirName) + 1) % 4]!;
+      continue;
+    }
+    if (!standable(bot.blockAt(floor))) await placeAt(ctx, filler!.name, floor);
+    for (const c of cells) await digAt(ctx, c);
+    await gotoGoal(ctx, new goals.GoalBlock(floor.x, floor.y + 1, floor.z), 5000).catch(() => {});
+    if (bot.entity.position.y > feet.y + 0.5) {
+      steps++;
+      turns = 0;
+      heading.set(bot, dirName);
+      if (bot.entity.position.y - lastTorch >= 6) {
+        await lightTheWay(ctx, feet);
+        lastTorch = bot.entity.position.y;
+      }
+    } else if (++turns >= 4) {
+      throw new SkillError(`Could not climb from ${fmt(feet)}: the steps did not take. Tunnel a few blocks on and try again.`);
+    } else dirName = COMPASS_ORDER[(COMPASS_ORDER.indexOf(dirName) + 1) % 4]!;
+  }
+  const end = bot.entity.position.floored();
+  return `Climbed from y ${start.y} to y ${end.y} at ${fmt(end)} (${steps} steps)${note}`;
+}
+
+/**
  * tunnel(direction, length): dig a 1x2 tunnel straight on (north, east, south, west or 'ahead'),
  * bridging small gaps with throwaway blocks, lighting it with torches, and stopping at lava, water
  * or deep drops. Returns how far it got.
@@ -910,6 +967,15 @@ export const PROGRESSION_SKILLS: SkillDef[] = [
     keywords: ['dig', 'down', 'descend', 'deep', 'staircase', 'diamond', 'level'],
     source: 'base',
     run: digDown,
+  },
+  {
+    name: 'climbUp',
+    signature: 'climbUp(y = 64)',
+    description:
+      'Go back up to level y (or open sky) in a staircase: out of a mine to the surface, for wood, animals or the sky. Stops before the time limit; call again to continue.',
+    keywords: ['climb', 'up', 'surface', 'ascend', 'staircase', 'out', 'mine'],
+    source: 'base',
+    run: climbUp,
   },
   {
     name: 'tunnel',
