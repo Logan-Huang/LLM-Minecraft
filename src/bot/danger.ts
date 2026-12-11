@@ -85,17 +85,17 @@ export function geared(bot: Bot): boolean {
   return weapon && worn + carried >= 2;
 }
 
-/** One line for the planner, or nothing. */
+/** One line for the planner, or nothing (nothing once geared: then it can face what is there). */
 export function describeDanger(bot: Bot, now = Date.now()): string | undefined {
   const here = bot.entity?.position;
   const list = dangerZones(bot, now);
-  if (!here || !list.length) return undefined;
+  if (!here || !list.length || geared(bot)) return undefined;
   const parts = list.map((z) => {
     const d = Math.round(z.pos.distanceTo(here));
     const mins = Math.max(1, Math.round((DANGER_MS - (now - z.at)) / 60_000));
     return `(${Math.round(z.pos.x)}, ${Math.round(z.pos.y)}, ${Math.round(z.pos.z)}) within ${z.radius}, ${d} blocks away: ${z.why} (for ${mins} more min)`;
   });
-  return `Dangerous places: ${parts.join('; ')}. Keep away${geared(bot) ? '' : ' until you have a sword and armour'}; get stone and wood elsewhere.`;
+  return `Dangerous places: ${parts.join('; ')}. Keep away until you have a sword and armour; get stone and wood elsewhere.`;
 }
 
 /** Extra cost for the pathfinder to step on a block inside a zone while the bot isn't geared. */

@@ -16,7 +16,7 @@ import { log } from '../log/logger.js';
 import { placeAt } from '../skills/base.js';
 import { gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
-import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, type Threat } from './senses.js';
+import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, threatWeight, type Threat } from './senses.js';
 import { markDanger } from '../bot/danger.js';
 
 const { goals } = pathfinderPkg;
@@ -568,7 +568,7 @@ export async function flee(
   const start = bot.entity.position.clone();
   // Running from three or more at once: somewhere to keep away from until geared.
   const hostile = first.filter((t) => t.kind !== 'avoid');
-  if (hostile.length >= 3) markDanger(bot, start, `swarmed by ${summarize(hostile.map((t) => t.name), 'a ')}`);
+  if (hostile.reduce((n, t) => n + threatWeight(t), 0) >= 3) markDanger(bot, start, `swarmed by ${summarize(hostile.map((t) => t.name), 'a ')}`);
   let hurt = false;
   let hurtAt = 0;
   const onHurt = (e: Entity) => {
