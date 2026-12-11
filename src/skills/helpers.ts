@@ -148,9 +148,15 @@ export async function putOutFire(ctx: SkillContext, reach = 4.5): Promise<number
  * Walk to a pathfinder goal. Stops 3 s before the action's deadline (SkillError) if not there yet,
  * and stops and swims up if the route runs under water and the bot is running out of air.
  * `stopIf` is checked four times a second: a reason from it stops the walk (SkillError). With no
- * way there and fire within reach, it puts the fire out and tries once more.
+ * way there and fire within reach, it puts the fire out and tries once more. `forAir`: the walk is
+ * itself the way to air (swimming through a flooded cave to a pocket), so low air doesn't stop it.
  */
-export async function gotoGoal(ctx: SkillContext, goal: Goal, maxMs = Infinity, opts: { stopIf?: () => string | undefined; firedOut?: boolean } = {}): Promise<void> {
+export async function gotoGoal(
+  ctx: SkillContext,
+  goal: Goal,
+  maxMs = Infinity,
+  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean } = {},
+): Promise<void> {
   checkAbort(ctx);
   const { bot } = ctx;
   const started = Date.now();
@@ -171,7 +177,7 @@ export async function gotoGoal(ctx: SkillContext, goal: Goal, maxMs = Infinity, 
   let anchorAt = Date.now();
   const watch = setInterval(() => {
     const air = readAir(bot);
-    if (air >= 0 && air <= 8 && headUnderWater(bot)) {
+    if (!opts.forAir && air >= 0 && air <= 8 && headUnderWater(bot)) {
       drowning = true;
       halt(new SkillError('Stopped walking: the route went under water and the bot was running out of air. Try another direction.'));
       return;

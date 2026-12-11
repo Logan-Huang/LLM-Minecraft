@@ -305,7 +305,7 @@ food, air, fire, liquids and nearby mobs, and starts the most urgent reflex whos
 | --- | --- | --- |
 | escape lava | standing in lava | scrambles to the nearest safe block (the next nearest if a push gets it no closer), then puts out the fire (water bucket at its feet, or nearby water) |
 | surface | head under water and air at 5/20 or less | swims up (or to the nearest air pocket), then to dry land |
-| hide | health 4 or less with mobs on it, or 6 or less after running away didn't shake them; against blazes or ghasts (they shoot from the air, so running in the open only gives them more shots), three of them at once, or one in sight within 22 blocks with health 12 or less | digs a covered 1x1 hole three deep if it can finish before any mob gets there (otherwise they drop in after it); with melee mobs closer than that, jump-places three blocks straight up instead, out of their reach. Comes back out at health 14 (or after 90 s, if health is at least 8 or it is day) once no mob is within 8 blocks (below health 14, no polar bear, wolf, iron golem or other hard-hitting neutral mob either), or at full health after 30 s. Not against creepers or spiders |
+| hide | health 4 or less with mobs on it, or 6 or less after running away didn't shake them; against blazes or ghasts (they shoot from the air, so running in the open only gives them more shots), three of them at once, or one in sight within 22 blocks with health 12 or less | digs a covered 1x1 hole three deep if it can finish before any mob gets there (otherwise they drop in after it); with melee mobs closer than that, jump-places three blocks straight up instead, out of their reach. Where no hole can be dug and blazes or ghasts are shooting (a fortress bridge over the lava sea), walls itself in where it stands: blocks on all four sides at feet and head height and a roof (their fireballs break no blocks), taken down again on the way out. Comes back out at health 14 (or after 90 s, if health is at least 8 or it is day) once no mob is within 8 blocks and no blaze or ghast within 20 (below health 14, no polar bear, wolf, iron golem or other hard-hitting neutral mob either), or at full health after 30 s. Not against creepers or spiders |
 | flee | a creeper or worse close by, health 8 or less (less what withering will still take: a wither skeleton's hit keeps hurting for 10 s; and 4 more while alight in the Nether, where there is no water to put it out), more mobs than it should fight (one without a weapon, three with a sword or axe, four with a shield as well and 14 health or more; a blaze or a wither skeleton counts as two, so a shielded bot takes on two blazes at a spawner), an archer shooting when it has no weapon, or a big neutral mob that turned on it (a polar bear or zombified piglin without a weapon; an iron golem always), all slower than a sprint | runs to a spot about 10 blocks directly away from them, re-picking it as they follow, until they are 12 blocks off (an archer that has been shooting, or any blaze or ghast: 22 blocks, or out of its sight). Looks where it runs: not toward another hostile mob it isn't fleeing yet (a wither skeleton round the corner of a fortress). Runs without digging, unless it hasn't moved for 3 s (boxed in, say inside a tree trunk). If it can't move at all and nothing hit it in those 12 s, they can't get at it either: it leaves them be for 30 s so the agent can carry on (unless one hits it, or a creeper comes within 5 blocks) |
 | fight | a hostile mob within 7 blocks in view (3 if hidden), an archer within 6, or anything that just hit it | best sword or axe and shield (bare hands without one: a pickaxe or shovel swings too slowly to beat a fist), mineflayer-pvp, switches to whatever is hitting it, stops when they are dead or gone, or after 8 s without a hit landing either way (it can't get at them). Swings land as critical hits where there is headroom: it jumps just before the weapon has recharged and strikes on the way down, as players do. Flyers (blazes, ghasts, phantoms) it fights from the ground, shield raised and facing them (see the Nether below) |
 | leave breath | standing in a cloud of the ender dragon's breath (3 to 4 health a second), mid-jump too (a fight's jumps once kept it from firing), not on a one-block pillar; during `fightDragon` and `destroyCrystals`, which step out of the breath themselves, only after 1.2 s in it | walks straight out from the middle of the cloud to a few blocks past its edge |
@@ -348,10 +348,14 @@ followed by a new turn starting the skill over. With it, two bots killed four bl
 first minutes at the spawner. (A first version kept the flee reflex off too: three endermen a bot had
 stared at, which didn't come at once, then arrived together and killed it.)
 
-A wither skeleton within 4 blocks is fought, not run from, while the bot has a sword and more than 6
+A wither skeleton within 6 blocks is fought, not run from, while the bot has a sword and more than 6
 health (and at most one other mob is on it), even with withering counted against its health: one
 keeps up with a running bot and every hit withers it again. Two bots that ran lost 9 health each
-over 40 blocks and died. Blazes and ghasts don't count towards the distance a covered hole needs
+over 40 blocks and died. A bot already running (from blazes, say) turns to fight one that catches up
+within 3 blocks: a third bot kept running while two of them hit it from behind, and died. When the
+blaze skill backs off to heal it now moves away from every blaze in range, not just the nearest: a
+bot at 6 health, just back from running, walked 13 blocks back into their fire on its next turn and
+burned to death. Blazes and ghasts don't count towards the distance a covered hole needs
 from the nearest mob before the bot digs in: they shoot rather than drop in after it, and the hole is
 what breaks their line of sight. One bot, boxed in among seven blazes, never dug in because one
 hovered 3 blocks off.
@@ -459,9 +463,13 @@ other water instead of the same cliff.
 `throwEnderEye()` throws an eye, follows it, and reports the direction it flew, whether it dropped or
 broke, and, from two throws at different spots, an estimate of where the stronghold is.
 `sleepInBed()` finds or places a bed and sleeps in it (the game allows that only at night, with no
-monsters close), and picks a bed it put down up again in the morning to carry on. Once there is a
+monsters close), and picks a bed it put down up again in the morning to carry on. A bed is two
+blocks long and its head goes the way the player faces, so it looks for a dry spot with room for
+both halves and places the bed from behind its foot; placed from the side it can point into a wall,
+and the server refuses it. Long run 4 lost 18 turns to that in a flooded cave. Once there is a
 bed (the `bed` milestone: wool from three sheep of one colour), the scripted plan sleeps as soon as
-night falls in the Overworld, and the prompt tells the model to do the same: a night skipped is a
+night falls in the Overworld (but not for three turns after the bed could not be placed: it works on
+and tries again somewhere else), and the prompt tells the model to do the same: a night skipped is a
 night not fought through in the dark.
 
 Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/nether.ts`):
@@ -479,7 +487,7 @@ Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/neth
 | `killBlazes(n)` | Waits by a blaze spawner up to 40 s, the longest gap between spawns (walking on through the fortress to find one), and fights blazes until n more rods are in the inventory. Under 14 health it backs off until no blaze is within 28 blocks (they shoot from 20 and more, and in the Nether there is no water to put the fire out) and heals to 18 before going back in; it stops to report if health stays under 12. |
 | `travelTo(x, y, z)` | Goes to a far place (a remembered portal, a base) in legs of up to 64 blocks, walking where it can and tunnelling where it can't; says how far is left when a call runs out of time. |
 | `restUp(health)` | Stands still and lets health come back, eating to keep food at 18 or more (health only regenerates then); stops if a hostile mob comes close. The hunting skills rest like this between fights instead of giving up. |
-| `recoverItems()` | After a death: walks back to where it died and picks the dropped items up before they despawn (5 minutes), over several calls if it is far; says so when they burned in lava or lie out of reach. The death note in the next prompt suggests it. |
+| `recoverItems()` | After a death: walks back to where it died and picks the dropped items up before they despawn (5 minutes), over several calls if it is far; says so when they burned in lava or lie out of reach. An item it has twice failed to get to (down a hole, bobbing in a flooded cave) is left, so the bot doesn't spend minutes on a few cobblestone. The death note in the next prompt suggests it. |
 
 A bow and arrows for the End (`src/skills/ranged.ts`):
 
@@ -492,7 +500,7 @@ Eyes of ender, the stronghold and the dragon (`src/skills/endgame.ts`, `src/skil
 
 | Skill | What it does |
 | --- | --- |
-| `huntEndermen(n)` | Fights endermen for pearls: in the Nether it heads for a warped forest, where they are common, and walks about in it while none is in sight (they spawn all over it) rather than leave it; after a dozen empty walks it tries elsewhere; in the Overworld it waits for night. Leaves one it cannot get at after two tries, and stops when health runs low. One with a clear line from the bot's eyes to its head is looked in the eye on purpose, as a player hunting them does: it turns on the bot and comes to it, rather than being chased over rough ground (one at a time; angry ones in reach come first). |
+| `huntEndermen(n)` | Fights endermen for pearls: in the Nether it heads for a warped forest, where they are common, and walks about in it while none is in sight (they spawn all over it) rather than leave it; after a dozen empty walks it tries elsewhere; in the Overworld it waits for night. Fights only one it can get at from where it stands (angry, about level with the bot, or close and in clear view) and walks down to the others (from a ledge above the forest, say); leaves one it cannot get at after two tries, or at once if it never turned on the bot; stops when health runs low. One with a clear line from the bot's eyes to its head is looked in the eye on purpose, as a player hunting them does: it turns on the bot and comes to it, rather than being chased over rough ground (one at a time; angry ones in reach come first). |
 | `findStronghold()` | Throws an eye of ender, follows it about 220 blocks, throws again; when an eye goes down, or points back the way it came, the stronghold is close, and it digs down until the end portal frames are in sight. Long trips take several calls. |
 | `fillEndPortal()` | Puts an eye into every empty frame and says when the portal opens. |
 | `destroyCrystals()` | Shoots the end crystals on the pillars with a bow (or throws snowballs), aiming above them by as much as the shot will drop on the way, from 16 to 22 blocks out and from a new side after a miss, never from a spot under breath; it steps out of a cloud itself, and its walks go round them. When only caged ones are left, it opens a cage as players do: builds a tower beside the pillar up to the crystal, breaks a 3x3 window in the iron bars (not the crystal itself: it explodes), digs the tower back down and shoots through the window. Caught by the dragon's breath up there, it digs three blocks down out of the cloud, waits for it to fade and climbs back. |
@@ -655,10 +663,12 @@ running, three zombies with a sword, two without, a creeper, low health, boxed i
 zombies outside, sealed in where two zombies can't get at it (one flee, then left alone), an angry polar bear with no
 weapon, a skeleton shooting at the
 bot when it has no weapon, a mob no hit lands on, a spider by day, hunger,
-starvation while code runs, a dip in lava, idling and drowning in deep water, drowning with the
+starvation while code runs, a dip in lava, idling and drowning in deep water, a flooded cave whose
+only air is a pocket 12 blocks off, drowning with the
 head in a waterlogged dripleaf stem (as in lush caves), falls with and
 without a water bucket, a death, hiding at low health (on a pillar from two zombies, in a hole
-from a skeleton), and a usage-limit pause next to zombies and a skeleton. Mob
+from a skeleton, walled in on a nether-brick bridge with three blazes around), and a usage-limit
+pause next to zombies and a skeleton. Mob
 spawning and the day/night cycle are switched off while they run and back on at the end.
 
 ```bash
@@ -795,6 +805,8 @@ Then the long recordings, from nothing to the dragon or 4 hours, whichever comes
 | Recording | Result | What it showed, and the fix |
 | --- | --- | --- |
 | 7 | 10/23, 2 deaths, stopped by hand after 36 minutes | Torches in 5 minutes, then drowned getting iron (the dolphin air reading above), and respawned at the server's spawn 3,700 blocks away with nothing. From there it remade its tools, got the iron pickaxe, armour and a shield, then spent 30 turns hunting at night on a mountain (random exploring walked it back and forth), aimed at the same unreachable water for the bucket six times, and was shot off a pillar by a skeleton. Fixed: the bot's own air; the start as the spawn point; exploring for new ground; the bucket passes over water it can't reach; the iron step fetches fuel; and the bed milestone, so nights are slept through |
+| 8 | 8/24, 0 deaths, stopped by hand after 16 minutes | Wood to torches in 6 minutes. Then the bed: with two white wool and no planks, crafting said a white bed lacked a white dye and a black bed (the recipe that dyes a bed another colour), and the bot spent the last 10 minutes exploring on the "make a bed" step. Fixed: an ingredient of the same kind as the result counts as hard to get, so the error names the planks, and the bed step cuts a log first when it has no wood |
+| 9 | 12/24, 0 deaths, stopped by hand after 28 minutes | A bed 7 minutes in, the iron pickaxe at 9, armour and a shield at 15, a water bucket at 19; slept through both nights and carried the bed on. Then the iron pickaxe wore out while mining, and without one the diamonds could not be mined: over 30 tries ended in "needs an iron pickaxe or better". Fixed: tools that are wearing out show in the observation, and a lost iron pickaxe is made again before the diamond pickaxe |
 
 ### Results (stage 2)
 

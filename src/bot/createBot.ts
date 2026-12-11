@@ -105,7 +105,8 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
       if (v === undefined) {
         v = false;
         for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-          for (const dy of [-1, 0]) {
+          // Head height too: lava beside a pit at that level flows down into it once the bot is in.
+          for (const dy of [-1, 0, 1]) {
             if ((dx || dz || dy) && bot.blockAt(p.offset(dx, dy, dz))?.type === lava) v = true;
           }
         }

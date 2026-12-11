@@ -8,7 +8,7 @@ import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { placeAt } from './base.js';
-import { abortable, abortableWithin, checkAbort, findPlacementSpots, goNear, gotoGoal, isUnreachable, markUnreachable, resolveItemName, sleepCtx, timeLeft, toVec3 } from './helpers.js';
+import { abortable, abortableWithin, checkAbort, findPlacementSpots, goNear, gotoGoal, isPlaceableAt, isSolid, isUnreachable, markUnreachable, resolveItemName, sleepCtx, timeLeft, toVec3 } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -218,6 +218,45 @@ export async function throwEnderEye(ctx: SkillContext): Promise<Record<string, u
 
 // --- beds ---------------------------------------------------------------------------------------
 
+const SIDES = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+
+/**
+ * Where a bed fits, nearest first: a free cell on solid ground for its foot, a free cell beside it for
+ * its head, and room to stand behind the foot. A bed's head goes the way the player faces, so placed
+ * from there it lies along that line (placed from anywhere else it can point into a wall, and the
+ * server refuses it).
+ */
+export function bedSpots(bot: Bot, radius = 4): Array<{ foot: Vec3; stand: Vec3 }> {
+  const feet = bot.entity.position.floored();
+  const fluid = (b: Block | null) => Boolean(b && /water|lava/.test(b.name));
+  const free = (p: Vec3) => {
+    const b = bot.blockAt(p);
+    return isPlaceableAt(b) && !fluid(b) && !fluid(bot.blockAt(p.offset(0, 1, 0)));
+  };
+  const open = (p: Vec3) => {
+    const b = bot.blockAt(p);
+    return Boolean(b && b.boundingBox === 'empty' && !fluid(b));
+  };
+  const out: Array<{ foot: Vec3; stand: Vec3; score: number }> = [];
+  for (let dx = -radius; dx <= radius; dx++) {
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dy = -2; dy <= 2; dy++) {
+        const foot = feet.offset(dx, dy, dz);
+        if (!free(foot) || !isSolid(bot.blockAt(foot.offset(0, -1, 0)))) continue;
+        for (const dir of SIDES) {
+          const head = foot.plus(dir);
+          const stand = foot.minus(dir);
+          if (head.equals(feet) || head.equals(feet.offset(0, 1, 0))) continue;
+          if (!free(head) || !open(stand) || !open(stand.offset(0, 1, 0)) || !isSolid(bot.blockAt(stand.offset(0, -1, 0)))) continue;
+          const score = stand.distanceTo(feet) + Math.abs(dy) * 2 + (isSolid(bot.blockAt(head.offset(0, -1, 0))) ? 0 : 3);
+          out.push({ foot, stand, score });
+        }
+      }
+    }
+  }
+  return out.sort((a, b) => a.score - b.score).map(({ foot, stand }) => ({ foot, stand }));
+}
+
 /**
  * sleepInBed(): sleep in the nearest bed (placing one from inventory if there is none) to skip the
  * night. A bed it put down is picked up again in the morning and carried on, as a player does.
@@ -234,9 +273,13 @@ async function sleepInBed(ctx: SkillContext): Promise<string> {
     const item = bot.inventory.items().find((i) => i.name.endsWith('_bed'));
     if (!item) throw new SkillError('No bed within 32 blocks and none in inventory (3 wool of one colour + 3 planks make one)');
     const errors: string[] = [];
-    for (const spot of findPlacementSpots(ctx).slice(0, 6)) {
+    const spots = bedSpots(bot);
+    // Stand behind the foot, facing the way the bed is to lie; any free spot only if none has room.
+    const tries: Array<{ foot: Vec3; stand?: Vec3 }> = spots.length ? spots.slice(0, 5) : findPlacementSpots(ctx).slice(0, 3).map((foot) => ({ foot }));
+    for (const { foot, stand } of tries) {
       try {
-        await placeAt(ctx, item.name, spot);
+        if (stand && !bot.entity.position.floored().equals(stand)) await gotoGoal(ctx, new goals.GoalBlock(stand.x, stand.y, stand.z), 15_000);
+        await placeAt(ctx, item.name, foot);
         bed = bot.findBlock({ matching: bedIds, maxDistance: 6 });
         if (bed) {
           placed = true;
@@ -247,7 +290,10 @@ async function sleepInBed(ctx: SkillContext): Promise<string> {
         errors.push((err as Error).message);
       }
     }
-    if (!bed) throw new SkillError(`Could not place the bed (${errors.slice(0, 3).join('; ') || 'no free spot'})`);
+    if (!bed) {
+      const why = spots.length ? errors.slice(0, 3).join('; ') : `no spot within 4 blocks with room for a bed (2 blocks long, dry, on solid ground)${errors.length ? `; ${errors[0]}` : ''}`;
+      throw new SkillError(`Could not place the bed (${why}). Move to open dry ground and try again.`);
+    }
   }
   await goNear(ctx, bed.position, 2);
   // A bed just placed reaches the bot one half at a time; mineflayer refuses "half a bed".

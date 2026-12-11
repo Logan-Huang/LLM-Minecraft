@@ -425,6 +425,30 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return { ok: /air/.test(reason) && c.bot.health >= 16, detail: `interrupt="${reason}" | ${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health}` };
   },
 
+  async 'flooded-cave'(c) {
+    // A sealed room full of water with the only air 12 blocks off, through a gap in the ceiling at the
+    // far end (a bot drowned in a flooded cave in a long run): it has to start for it early and swim
+    // there round the walls, not jump at the ceiling.
+    const x0 = CX - 26;
+    const y0 = P + 10;
+    const z0 = CZ - 20;
+    cmd(`fill ${x0} ${y0} ${z0 - 2} ${x0 + 16} ${y0 + 4} ${z0 + 2} stone hollow`);
+    cmd(`fill ${x0 + 1} ${y0 + 1} ${z0 - 1} ${x0 + 15} ${y0 + 3} ${z0 + 1} water`);
+    cmd(`setblock ${x0 + 14} ${y0 + 4} ${z0} air`);
+    await sleep(700);
+    const action = await c.host.startAction();
+    await tp(c, x0 + 2.5, y0 + 1, z0 + 0.5);
+    const reason = await Promise.race([action.interrupted, sleep(40_000).then(() => '')]);
+    action.stop();
+    await waitFor(() => !c.reflexes.busy && c.reflexes.history.some((h) => h.name === 'surface'), 40_000);
+    const h = c.reflexes.history.find((x) => x.name === 'surface');
+    await sleep(1500); // a death is only recorded a moment after it happens
+    const p = c.bot.entity.position.clone();
+    const alive = c.host.deaths.length === 0 && c.bot.health > 0 && Math.abs(p.x - (x0 + 8)) < 12 && Math.abs(p.y - y0) < 8;
+    cmd(`fill ${x0} ${y0} ${z0 - 2} ${x0 + 16} ${y0 + 5} ${z0 + 2} air`);
+    return { ok: alive && /air/.test(reason), detail: `interrupt="${reason}" | ${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health} | at ${p.floored()}` };
+  },
+
   async 'drowning-waterlogged'(c) {
     // Lush caves: the block at the eyes is a waterlogged dripleaf stem, not water, and it must
     // still count as water for the surface reflex.
@@ -534,6 +558,35 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return {
       ok: hid && feetY < P - 1 && c.host.deaths.length === 0 && out && c.bot.entity.position.y >= P + 0.9,
       detail: `${notes.join(' / ')} | sheltered feet y=${feetY.toFixed(1)} | health ${c.bot.health} | out y=${c.bot.entity.position.y.toFixed(1)}`,
+    };
+  },
+
+  async 'wall-in-on-bridge'(c) {
+    // Three blazes round a bot on a narrow bridge in the air (a fortress bridge over the lava sea):
+    // no hole can be dug and running gives them more shots, so it walls itself in where it stands.
+    const y = P + 20;
+    const x = CX + 12;
+    const z = CZ + 12;
+    cmd(`fill ${x - 1} ${y} ${z - 5} ${x + 1} ${y} ${z + 5} nether_bricks`);
+    cmd(`give ${c.name} iron_sword`);
+    cmd(`give ${c.name} netherrack 32`);
+    cmd(`effect give ${c.name} resistance 60 2 true`); // keep the test about the decision, not luck
+    await sleep(700);
+    // At the edge: one wall goes over the drop, on a block put under it first.
+    await tp(c, x + 1.5, y + 1, z + 0.5);
+    for (const [dx, dz] of [[5, 2], [-5, -2], [2, 6]]) cmd(`summon blaze ${x + dx} ${y + 3} ${z + dz}`);
+    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box' && !c.reflexes.busy, 25_000);
+    const at = c.bot.entity.position.clone();
+    await trace(c, 4000);
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    cmd(`effect give ${c.name} instant_health 1 2 true`);
+    const out = await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 90_000);
+    const notes = c.reflexes.history.filter((h) => ['hide', 'dig-out', 'flee', 'fight'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const left = countItem(c.bot, 'netherrack');
+    cmd(`fill ${x - 3} ${y} ${z - 6} ${x + 3} ${y + 3} ${z + 6} air`);
+    return {
+      ok: walled && c.host.deaths.length === 0 && out && Math.abs(at.y - (y + 1)) < 0.5 && Math.floor(at.x) === x + 1,
+      detail: `${notes.join(' / ')} | health ${c.bot.health} | netherrack ${left}`,
     };
   },
 

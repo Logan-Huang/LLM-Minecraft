@@ -100,6 +100,20 @@ async function provoke(ctx: SkillContext, target: Entity): Promise<void> {
   while (Date.now() < comeBy && !near()) await sleepCtx(ctx, 250);
 }
 
+/** Walk up to a calm enderman and hit it once, which turns it on the bot. */
+async function walkUpAndHit(ctx: SkillContext, target: Entity): Promise<void> {
+  const { bot } = ctx;
+  const close = () => !target.isValid || angry(bot, target) || target.position.distanceTo(bot.entity.position) < 3;
+  if (!close()) {
+    const p = target.position.clone();
+    await walkUntil(ctx, close, (c) => gotoGoal(c, new goals.GoalNear(p.x, p.y, p.z, 2), Math.min(12_000, timeLeft(ctx) - 8000))).catch(() => {});
+  }
+  if (!target.isValid || angry(bot, target) || target.position.distanceTo(bot.entity.position) > 3.5) return;
+  await bot.lookAt(target.position.offset(0, (target.height ?? 2.9) * 0.6, 0), true).catch(() => {});
+  bot.attack(target);
+  await sleepCtx(ctx, 300);
+}
+
 /**
  * huntEndermen(n = 12): fight endermen until n more ender pearls are in the inventory. Endermen are
  * common in warped forests in the Nether and walk about at night in the Overworld. Heads for a warped
@@ -117,8 +131,15 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   const dir = Math.random() < 0.5 ? 1 : -1;
   const range = () => (dimensionOf(bot) === 'the_nether' ? 40 : 30);
   const fresh = (e: Entity) => (misses.get(e.id) ?? 0) < 2;
-  // Walks stop for an enderman in range: the loop goes for it.
-  const seen = () => Boolean(nearest(ctx, 'enderman', range(), fresh));
+  // One the bot can get at from here: angry (it comes), about level with the bot, or close and in
+  // clear view (a stare brings it). Not one down among the fungi below a ledge: walk down to those.
+  const level = (e: Entity) => Math.abs(e.position.y - bot.entity.position.y) < 3;
+  const reachable = (e: Entity) => {
+    const d = e.position.distanceTo(bot.entity.position);
+    return angry(bot, e) ? d < 24 : (level(e) && d < 24) || (d < 16 && inView(bot, e));
+  };
+  // Walks stop for an enderman the bot can get at: the loop goes for it.
+  const seen = () => Boolean(nearest(ctx, 'enderman', range(), (e) => fresh(e) && reachable(e)));
   // Fighting endermen is this skill's job: the reflexes leave them to it (as killBlazes does blazes)
   // rather than stop it each time one turns on the bot, after which the next turn starts it over.
   let release = claim(bot, 'mob:enderman');
@@ -145,18 +166,17 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
           break;
         }
       }
-      // An angry one first, then one the bot can get at or stare at (not one on a fungus top behind leaves).
-      const level = (e: Entity) => Math.abs(e.position.y - bot.entity.position.y) < 2;
-      const target =
-        nearest(ctx, 'enderman', 16, (e) => fresh(e) && angry(bot, e)) ??
-        nearest(ctx, 'enderman', range(), (e) => fresh(e) && (level(e) || inView(bot, e))) ??
-        nearest(ctx, 'enderman', range(), fresh);
+      // An angry one first, then one the bot can get at or stare at.
+      const target = nearest(ctx, 'enderman', 16, (e) => fresh(e) && angry(bot, e)) ?? nearest(ctx, 'enderman', 24, (e) => fresh(e) && reachable(e));
       if (target) {
         emptyWalks.delete(bot);
         const d = Math.round(target.position.distanceTo(bot.entity.position));
         const dy = target.position.y - bot.entity.position.y;
         // Out of sword reach (a few blocks off, or down on a fungus top): a stare brings it over.
         if (d > 3 || Math.abs(dy) > 1.5) await provoke(ctx, target);
+        // Still calm (no clear view for a stare, or another angry one about): walk up and hit it, as
+        // a player would, rather than wait for one that never comes.
+        if (target.isValid && !angry(bot, target)) await walkUpAndHit(ctx, target);
         const r = await fightEntity(ctx, target, Math.min(25, (timeLeft(ctx) - 6000) / 1000));
         ctx.log(`enderman ${d} blocks off: ${r}`);
         if (/^Killed/.test(r)) kills++;
@@ -164,6 +184,17 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         // never turned on the bot (a calm one never comes, so waiting by it again gets nowhere).
         else misses.set(target.id, (misses.get(target.id) ?? 0) + (target.isValid && !angry(bot, target) ? 2 : 1));
         await pickUpNearby(ctx, 8, ['ender_pearl']);
+        continue;
+      }
+      // Some in range but none to get at from here (down below a ledge, say): go down to the nearest.
+      const below = nearest(ctx, 'enderman', range(), fresh);
+      if (below) {
+        const from = bot.entity.position.clone();
+        const p = below.position.clone();
+        ctx.log(`walking over to an enderman ${Math.round(p.distanceTo(from))} blocks off (${Math.round(p.y - from.y)} up)`);
+        await walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(p.x, p.y, p.z, 3), Math.min(20_000, timeLeft(ctx) - 8000))).catch(() => {});
+        // Got nowhere towards it: leave that one.
+        if (bot.entity.position.distanceTo(p) > from.distanceTo(p) - 2) misses.set(below.id, (misses.get(below.id) ?? 0) + 1);
         continue;
       }
       const dim = dimensionOf(bot);

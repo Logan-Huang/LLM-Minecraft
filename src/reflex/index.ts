@@ -20,11 +20,14 @@ import { armourUpgrades, dropJunk, freeSlots, junk, wearBest } from '../bot/hous
 import type { DeathRecord } from '../goals/progress.js';
 import { log } from '../log/logger.js';
 import {
+  boxIn,
+  boxPlan,
   CLIMBERS,
   digIn,
   digOut,
   eat,
   escapeLava,
+  findAirPocket,
   FIREBALLERS,
   fight,
   fireAround,
@@ -326,7 +329,7 @@ export class Reflexes {
     if (!sh) return false;
     const p = this.bot.entity.position;
     const over = Math.abs(p.x - (sh.cover.x + 0.5)) < 1 && Math.abs(p.z - (sh.cover.z + 0.5)) < 1;
-    const inside = sh.type === 'hole' ? p.y < sh.cover.y : p.y >= sh.cover.y + 0.9;
+    const inside = sh.type === 'pillar' ? p.y >= sh.cover.y + 0.9 : p.y < sh.cover.y;
     // Something got in (or climbed up) and is hitting: fight it after all.
     return over && inside && !this.meleeHitWithin(3000);
   }
@@ -346,7 +349,7 @@ export class Reflexes {
    * Where to hide when cornered at low health: a covered hole if it can be dug before any melee
    * mob gets there (otherwise they drop in after the bot), else a pillar out of their reach.
    */
-  private hidePlan(): { type: 'hole' } | { type: 'pillar'; plan: PillarPlan } | undefined {
+  private hidePlan(): { type: 'hole' } | { type: 'box' } | { type: 'pillar'; plan: PillarPlan } | undefined {
     const bot = this.bot;
     const feet = bot.entity.position.floored();
     const threats = this.threatsNow();
@@ -358,6 +361,8 @@ export class Reflexes {
     const nearest = Math.min(Infinity, ...threats.filter((t) => !FIREBALLERS.has(t.name)).map((t) => t.dist));
     const hole = shelterPlan(bot, this.mcData, feet);
     if (hole.ok && nearest >= holeSafeDistance(bot, hole.cells)) return { type: 'hole' };
+    // Shot at from the air where no hole can be dug (a fortress bridge): wall in where it stands.
+    if (threats.some((t) => FIREBALLERS.has(t.name)) && nearest > 2 && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
     // A pillar is for getting out of melee reach; against arrows alone it only makes a better target.
     const melee = threats.filter((t) => t.kind === 'melee' && t.dist < 10);
     if (!melee.length || melee.some((t) => CLIMBERS.has(t.name))) return undefined;
@@ -441,6 +446,8 @@ export class Reflexes {
     const bot = this.bot;
     const mcData = this.mcData;
     const hasFood = (allowBad: boolean) => Boolean(bestFood(bot, mcData) ?? (allowBad ? bestFood(bot, mcData, true) : undefined));
+    // Air within reach while under water; looked up at most once a second (only when air runs low).
+    let airSeen = { at: 0, near: true };
     // Water to step into within 10 blocks; looked up at most once a second (only while burning).
     let waterSeen = { at: 0, near: false };
     const waterNear = () => {
@@ -464,7 +471,13 @@ export class Reflexes {
         priority: 90,
         urgent: true,
         maxMs: 30_000,
-        check: (s) => (s.headInWater && s.oxygen <= 6 ? `running out of air (${s.oxygen}/20)` : undefined),
+        check: (s) => {
+          if (!s.headInWater || s.oxygen > 10) return undefined;
+          if (s.oxygen <= 6) return `running out of air (${s.oxygen}/20)`;
+          // No air within reach (a flooded cave): start for it sooner, while there is breath to get far.
+          if (Date.now() - airSeen.at > 1000) airSeen = { at: Date.now(), near: Boolean(findAirPocket(bot, 6, 4, true)) };
+          return airSeen.near ? undefined : `running low on air (${s.oxygen}/20) with none close`;
+        },
         run: (c) => leaveWater(c, 'Was running out of air'),
       },
       {
@@ -484,14 +497,16 @@ export class Reflexes {
           if (!volley && !ranAndFailed && s.health > 4) return undefined;
           const plan = this.hidePlan();
           if (!plan) return undefined;
-          if (volley && plan.type === 'hole') return `${flyers.length} ${flyers[0]!.name}${flyers.length === 1 ? '' : 's'} shooting (health ${Math.round(s.health)}/20): digging in out of sight`;
+          if (volley && plan.type !== 'pillar') {
+            return `${flyers.length} ${flyers[0]!.name}${flyers.length === 1 ? '' : 's'} shooting (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : 'walling in'} out of sight`;
+          }
           if (volley) return undefined; // up a pillar is no cover from something that flies
-          return `cornered at low health (${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : 'building up out of reach'}`;
+          return `cornered at low health (${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
         },
         run: async (c) => {
           const plan = this.hidePlan();
           if (!plan) return undefined;
-          const r = plan.type === 'hole' ? await digIn(c, 'emergency') : await pillarUp(c, plan.plan, 'emergency');
+          const r = plan.type === 'hole' ? await digIn(c, 'emergency') : plan.type === 'box' ? await boxIn(c, 'emergency') : await pillarUp(c, plan.plan, 'emergency');
           this.shelter = r.shelter;
           if (!r.shelter) this.cooldown.set('hide', Date.now() + 30_000);
           return r.note;
@@ -704,8 +719,10 @@ export class Reflexes {
           const recovered = s.health >= 14 || (waited && (s.health >= 8 || this.bot.time.isDay));
           // A polar bear or wolf next to the shelter only attacks if provoked, but a bot coming down
           // at 3 health can't take the one hit if it is.
+          // Archers are no reason to stay in, but blazes and ghasts shoot from 20 blocks: walls that
+          // came down at once (they count as ranged) only gave them their shots back.
           const clear =
-            this.threatsNow().every((t) => t.dist > 8 || t.kind === 'ranged' || t.kind === 'avoid') &&
+            this.threatsNow().every((t) => (FIREBALLERS.has(t.name) ? t.dist > 20 : t.dist > 8 || t.kind === 'ranged' || t.kind === 'avoid')) &&
             (s.health >= 14 || !heavyNeutralNear(this.bot, 8));
           if (recovered && clear) return `safe to come out (${Math.round(s.health)}/20)`;
           // Mobs that won't leave: at full health, come out and let fight/flee deal with them.

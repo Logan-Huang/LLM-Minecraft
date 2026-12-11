@@ -141,6 +141,26 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
   } catch (err) {
     checkAbort(ctx);
     note = ` (stopped early: ${(err as Error).message})`;
+    // The pathfinder ran out of time to plan the whole way (a flooded cave, a maze of tunnels): go on
+    // in short legs, each cheap to plan, as long as they get somewhere.
+    if (/to decide path/.test((err as Error).message)) {
+      let legs = 0;
+      for (let leg = 0; leg < Math.ceil(dist / 8); leg++) {
+        const p = bot.entity.position;
+        const left = Math.hypot(tx - p.x, tz - p.z);
+        if (left < 4 || timeLeft(ctx) < 8000) break;
+        const step = Math.min(8, left);
+        const before = p.clone();
+        try {
+          await gotoGoal(ctx, new goals.GoalNearXZ(p.x + ((tx - p.x) / left) * step, p.z + ((tz - p.z) / left) * step, 2), 15_000);
+        } catch {
+          checkAbort(ctx);
+        }
+        if (bot.entity.position.distanceTo(before) < 2) break;
+        legs++;
+      }
+      if (legs) note = ` (planned the way in ${legs} short leg${legs === 1 ? '' : 's'}: the whole way was too much to work out at once)`;
+    }
   }
   const end = bot.entity.position;
   const moved = Math.round(Math.hypot(end.x - start.x, end.z - start.z));

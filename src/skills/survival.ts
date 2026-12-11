@@ -1,5 +1,6 @@
 // Skills for carrying on after a setback, the way a player would: going back for the items dropped at death.
 
+import type { Bot } from 'mineflayer';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { clearDeathSpot, deathSpot, ITEM_LIFETIME_MS } from '../bot/deathSpot.js';
 import { inventoryCounts } from '../bot/inventory.js';
@@ -32,6 +33,9 @@ function gained(before: Record<string, number>, after: Record<string, number>): 
  * recoverItems(): walk back to where the bot last died and pick up what it dropped. Dropped items
  * last 5 minutes; a long walk is split over several calls ("call recoverItems() again").
  */
+/** Dropped items the bot has failed to get to, by entity id: how many times. */
+const dropMisses = new WeakMap<Bot, Map<number, number>>();
+
 export async function recoverItems(ctx: SkillContext): Promise<string> {
   const { bot } = ctx;
   const spot = deathSpot(bot);
@@ -68,19 +72,30 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
       }
     }
   }
-  // Items scatter a few blocks and drift in water; walk over each one.
+  // Items scatter a few blocks and drift in water; walk over each one. One the bot has twice failed
+  // to get to (down a hole, inside a wall, bobbing in a flooded cave) is left, as a player gives up on it.
+  let misses = dropMisses.get(bot);
+  if (!misses) dropMisses.set(bot, (misses = new Map()));
+  const reachable = () => dropsNear(ctx, spot.pos, 10).filter((d) => (misses!.get(d.id) ?? 0) < 2);
   for (let pass = 0; pass < 3; pass++) {
-    const drops = dropsNear(ctx, spot.pos, 10);
+    const drops = reachable();
     if (!drops.length) break;
     for (const d of drops) {
       if (timeLeft(ctx) < 5000) break;
+      if (!bot.entities[d.id]) continue;
       await gotoGoal(ctx, new goals.GoalNear(d.position.x, d.position.y, d.position.z, 0.5), 6000).catch(() => {});
+      await sleepCtx(ctx, 150);
+      if (bot.entities[d.id]) misses.set(d.id, (misses.get(d.id) ?? 0) + 1);
     }
     await sleepCtx(ctx, 400);
   }
-  const rest = dropsNear(ctx, spot.pos, 10).length;
+  const rest = reachable().length;
+  const unreachable = dropsNear(ctx, spot.pos, 10).length - rest;
   const got = gained(before, inventoryCounts(bot));
   if (rest === 0) clearDeathSpot(bot);
+  if (rest === 0 && unreachable > 0) {
+    return `At the death spot ${where}: ${got === 'nothing' ? 'picked up nothing' : `picked up ${got}`}; ${unreachable} item stack(s) out of reach (tried twice each): left them`;
+  }
   if (got === 'nothing' && rest === 0) return `At the death spot ${where}: no items left there (picked up, despawned or burned)`;
   if (got === 'nothing') {
     // Stood there and could not get to any of them (fallen into a hole, inside a wall): not worth more turns.

@@ -233,8 +233,23 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
     surfaced = !headInWater(bot);
     if (!surfaced) {
       // Something above us (ice, a cave ceiling): head for the nearest pocket of air.
-      const pocket = findAirPocket(bot, 8);
+      // A water surface to come up at, close or further off (a flooded cave): open air beyond a rock
+      // wall only looks close, so that is the last resort.
+      const pocket = findAirPocket(bot, 8, 4, true);
+      const far = pocket ? undefined : findAirPocket(bot, 16, 12, true);
+      log.debug(`leave-water: water surface nearby ${pocket ?? 'none'}, further off ${far ?? 'none'}, at ${bot.entity.position.floored()}`);
       if (pocket) surfaced = await scramble(c, pocket, () => !headInWater(bot), 6000);
+      else if (far) {
+        // The pathfinder goes along the bottom under water: walk to below the pocket, then swim up
+        // (round the walls; pushing straight at it snags on them).
+        await gotoGoal(skillCtx(c, 12_000), new goals.GoalNearXZ(far.x + 0.5, far.z + 0.5, 1), 12_000, { stopIf: () => (headInWater(bot) ? undefined : 'in air'), forAir: true }).catch((err) =>
+          log.debug(`leave-water: swim to ${far}: ${(err as Error).message}`),
+        );
+        if (headInWater(bot)) await scramble(c, far, () => !headInWater(bot), 3000);
+        surfaced = !headInWater(bot);
+      }
+      const any = surfaced ? undefined : findAirPocket(bot, 8);
+      if (any) surfaced = await scramble(c, any, () => !headInWater(bot), 5000);
     }
   } finally {
     bot.setControlState('jump', false);
@@ -266,10 +281,15 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
   return `${why} near ${at(start)}: ${where} (${hp(bot)}, air ${bot.oxygenLevel ?? 20}/20).`;
 }
 
-function findAirPocket(bot: Bot, radius: number): Vec3 | undefined {
+/**
+ * The nearest cell (within `radius` across and `up` above) with air over it, to swim to for breath.
+ * `surfaceOnly`: only a water surface (water with air above it), so not air beyond a rock ceiling
+ * or a cave wall that only looks close.
+ */
+export function findAirPocket(bot: Bot, radius: number, up = 4, surfaceOnly = false): Vec3 | undefined {
   const base = bot.entity.position.floored();
   let best: { p: Vec3; d: number } | undefined;
-  for (let dy = -1; dy <= 4; dy++)
+  for (let dy = -1; dy <= up; dy++)
     for (let dx = -radius; dx <= radius; dx++)
       for (let dz = -radius; dz <= radius; dz++) {
         const p = base.offset(dx, dy, dz);
@@ -277,7 +297,7 @@ function findAirPocket(bot: Bot, radius: number): Vec3 | undefined {
         if (best && d >= best.d) continue;
         const b = bot.blockAt(p);
         const above = bot.blockAt(p.offset(0, 1, 0));
-        if ((isWater(b) || isPassable(b)) && isPassable(above) && !isWater(above)) best = { p, d };
+        if ((isWater(b) || (!surfaceOnly && isPassable(b))) && isPassable(above) && !isWater(above)) best = { p, d };
       }
   return best?.p;
 }
@@ -586,8 +606,11 @@ export async function eat(c: ReflexCtx, allowBad: boolean): Promise<string> {
 // ---------------------------------------------------------------- shelters (usage-limit pauses, low health)
 
 export interface Shelter {
-  /** Hole: a covered 1x1 hole three deep. Pillar: three blocks straight up, out of melee reach. */
-  type: 'hole' | 'pillar';
+  /**
+   * Hole: a covered 1x1 hole three deep. Pillar: three blocks straight up, out of melee reach. Box:
+   * blocks all round the bot and one overhead, where it stands (cover from fireballs on a bridge).
+   */
+  type: 'hole' | 'pillar' | 'box';
   /** Where the bot stood before digging in or building up. */
   origin: Vec3;
   /** Hole: the block placed over its head. Pillar: the top block of the pillar. */
@@ -595,6 +618,8 @@ export interface Shelter {
   /** Made for a usage-limit pause, or to get away from mobs at low health. */
   kind: 'pause' | 'emergency';
   since: number;
+  /** Box: the blocks it placed, taken down again on the way out. */
+  placed?: Vec3[];
 }
 
 /** Mobs that climb walls: a pillar is no escape from them. */
@@ -865,9 +890,106 @@ function candidateSpots(bot: Bot, radius: number): Vec3[] {
   return out.sort((a, b) => a.distanceTo(base) - b.distanceTo(base));
 }
 
+function isSolidBlock(b: Block | null | undefined): boolean {
+  return Boolean(b && b.boundingBox === 'block');
+}
+
+/**
+ * Can the bot wall itself in where it stands? Blocks go on the four sides at feet and head height
+ * and one overhead, where there is room and something to place them against; it needs enough
+ * blocks for all of them. Blazes' small fireballs break no blocks, so this is full cover from them
+ * where no hole can be dug (a fortress bridge over the lava sea).
+ */
+export function boxPlan(bot: Bot, mcData: IndexedData, feet: Vec3): { ok: true; cells: Vec3[] } | { ok: false; why: string } {
+  if (!isStandable(bot.blockAt(feet.offset(0, -1, 0)))) return { ok: false, why: 'not standing on a solid block' };
+  const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  const wanted = [...sides.map((d) => feet.plus(d)), ...sides.map((d) => feet.plus(d).offset(0, 1, 0)), feet.offset(0, 2, 0)];
+  const cells = wanted.filter((p) => bot.blockAt(p)?.boundingBox !== 'block');
+  for (const p of cells) {
+    const b = bot.blockAt(p);
+    if (!b || !(isPassable(b) || isLava(b) || b.name === 'fire')) return { ok: false, why: `cannot place at ${at(p)} (${b?.name ?? 'unloaded'})` };
+  }
+  const have = bot.inventory
+    .items()
+    .filter((i) => mcData.blocksByName[i.name]?.boundingBox === 'block' && !NOT_COVER.test(i.name))
+    .reduce((n, i) => n + i.count, 0);
+  // The roof needs something beside it to be placed against: one more block, on top of a wall. A
+  // wall off the edge of a bridge needs one under it first (leaning on the bot's own floor).
+  const ledge = sides.some((d) => bot.blockAt(feet.plus(d).offset(0, 2, 0))?.boundingBox === 'block') ? 0 : 1;
+  const footings = sides.filter((d) => cells.some((p) => p.equals(feet.plus(d))) && !isSolidBlock(bot.blockAt(feet.plus(d).offset(0, -1, 0)))).length;
+  const need = cells.length + ledge + footings;
+  if (have < need) return { ok: false, why: `${need} blocks needed, ${have} carried` };
+  return { ok: true, cells };
+}
+
+/** Wall the bot in where it stands (see boxPlan): sides at feet height first, then head height, then the roof. */
+export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note: string; shelter?: Shelter }> {
+  const { bot, mcData } = c;
+  const feet = bot.entity.position.floored();
+  const plan = boxPlan(bot, mcData, feet);
+  if (!plan.ok) return { note: `Could not wall in at ${at(feet)}: ${plan.why}.` };
+  const placed: Vec3[] = [];
+  const missed: Vec3[] = [];
+  const cover = feet.offset(0, 2, 0);
+  const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  const put = async (p: Vec3): Promise<boolean> => {
+    const item = coverItem(bot, mcData);
+    if (!item) return false;
+    try {
+      await placeAt(skillCtx(c, 4000), item, p);
+      placed.push(p);
+      return true;
+    } catch (err) {
+      if (err instanceof ReflexAborted) throw err;
+      return false;
+    }
+  };
+  // Sides at feet height can lean on the floor; head height on what went in below.
+  for (let pass = 0; pass < 2; pass++) {
+    for (const p of pass ? [...missed.splice(0)] : plan.cells) {
+      if (bot.blockAt(p)?.boundingBox === 'block') continue;
+      // A wall off the edge of a bridge: first a block under it, against the bot's own floor.
+      if (p.y === feet.y && !isSolidBlock(bot.blockAt(p.offset(0, -1, 0)))) await put(p.offset(0, -1, 0));
+      if (p.equals(cover)) {
+        // The roof leans on a block on top of one of the walls.
+        if (!sides.some((d) => bot.blockAt(cover.plus(d))?.boundingBox === 'block')) {
+          for (const d of sides) if (bot.blockAt(feet.plus(d).offset(0, 1, 0))?.boundingBox === 'block' && (await put(cover.plus(d)))) break;
+        }
+      }
+      if (!(await put(p))) missed.push(p);
+    }
+  }
+  const open = sides.flatMap((d) => [feet.plus(d), feet.plus(d).offset(0, 1, 0)]).filter((p) => bot.blockAt(p)?.boundingBox !== 'block').length;
+  // Any gap lets fireballs in, and in a shelter the bot neither runs nor fights: all or nothing.
+  if (bot.blockAt(cover)?.boundingBox !== 'block' || open > 0) {
+    return { note: `Tried to wall in at ${at(feet)} but ${open} side gap(s) and ${bot.blockAt(cover)?.boundingBox === 'block' ? 'a roof' : 'no roof'} (placed ${placed.length}).` };
+  }
+  const shelter: Shelter = { type: 'box', origin: feet, cover, kind, since: Date.now(), placed };
+  return {
+    note:
+      `Walled in at ${at(feet)} out of the mobs' sight: ${placed.length} blocks round and over the bot (${hp(bot)}). ` +
+      'The reflexes take the walls down once health is 14 (or after 90 s, if health is 8 or it is day) and no mob is within 8 blocks, or at full health after 30 s. Health only comes back with food 18 or more.',
+    shelter,
+  };
+}
+
 export async function digOut(c: ReflexCtx, s: Shelter): Promise<string> {
   const { bot } = c;
   if (s.type === 'pillar') return climbDown(c, s);
+  if (s.type === 'box') {
+    // Take the walls down (getting the blocks back), roof first.
+    let dug = 0;
+    for (const p of [...(s.placed ?? [])].reverse()) {
+      const b = bot.blockAt(p);
+      if (!b || b.boundingBox !== 'block' || bot.entity.position.offset(0, 1.6, 0).distanceTo(p.offset(0.5, 0.5, 0.5)) > 4.5) continue;
+      await guard(bot.tool.equipForBlock(b, {}), c.signal).catch(() => {});
+      await guard(bot.dig(b, true), c.signal).catch((err) => {
+        if (err instanceof ReflexAborted) throw err;
+      });
+      dug++;
+    }
+    return `Took down the walls at ${at(s.origin)} (${dug} blocks).`;
+  }
   const roof = bot.blockAt(s.cover);
   if (roof && roof.boundingBox === 'block' && bot.entity.position.distanceTo(s.cover) < 4) {
     await guard(bot.tool.equipForBlock(roof, {}), c.signal).catch(() => {});

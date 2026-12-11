@@ -418,7 +418,18 @@ async function main(): Promise<void> {
       botRef = bot;
       if (values.day) fs.appendFileSync(cmdFile, 'time set day\n');
       if (values.tp) await teleport(bot, `tp ${bot.username} ${values.tp}`);
-      else if (values.spread) await teleport(bot, `spreadplayers ${values.center} 0 ${Number(values.spread)} false ${bot.username}`);
+      else if (values.spread) {
+        // spreadplayers refuses a spot with no dry ground in range (a river, a lake): widen it and try again.
+        for (let spread = Number(values.spread), tries = 0; ; spread *= 4, tries++) {
+          try {
+            await teleport(bot, `spreadplayers ${values.center} 0 ${spread} false ${bot.username}`);
+            break;
+          } catch (err) {
+            if (tries >= 2) throw err;
+            console.warn(`No start within ${spread} blocks of ${values.center}; trying within ${spread * 4}`);
+          }
+        }
+      }
       // The start is the world spawn, as for a new player in a new world: a death with no bed to
       // go back to respawns here, not thousands of blocks away where the server's spawn happens to be.
       if ((values.tp || values.spread) && /overworld/.test(String(bot.game.dimension))) {
