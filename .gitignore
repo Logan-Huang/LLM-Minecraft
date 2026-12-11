@@ -4,5 +4,6 @@ node_modules/
 !.env.example
 data/
 server/
+server2/
 *.log
 *.mp4
