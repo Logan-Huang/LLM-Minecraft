@@ -135,9 +135,9 @@ export const SCRIPT_SKILLS = {
   huntAndCook: {
     name: 'huntAndCook',
     params: 'cookAt = 2',
-    description: 'Cook raw meat once there are cookAt pieces; otherwise hunt the nearest cow, pig, sheep, chicken or rabbit within 48 blocks (explores when there are none).',
+    description: 'Cook raw meat once there are cookAt pieces; otherwise hunt the nearest cow, pig, sheep, chicken or rabbit in sight, trying the next one when one cannot be reached (explores when there are none, or none can be reached).',
     keywords: ['food', 'hunt', 'cook', 'meat', 'animal', 'beef', 'porkchop'],
-    code: `const raw = ['beef', 'porkchop', 'mutton', 'chicken', 'rabbit'];\nfor (const r of raw) {\n  if (countItem(r) >= cookAt) return await smeltItem(r, 'auto', countItem(r));\n}\nconst animals = ['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom'];\nconst me = bot.entity.position;\nconst target = bot.nearestEntity((e) => animals.includes(e.name) && e.position.distanceTo(me) < 48);\nif (!target) {\n  for (const r of raw) if (countItem(r) > 0) return await smeltItem(r, 'auto', countItem(r));\n  await explore('random', 64);\n  return 'no animals in sight; explored';\n}\n// attack() looks 32 blocks around; walk closer to one further off first.\nif (target.position.distanceTo(me) > 24) {\n  const p = target.position;\n  try { await goTo(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)); } catch { /* as close as it got */ }\n}\nreturn await attack(target.name, 25);`,
+    code: `const raw = ['beef', 'porkchop', 'mutton', 'chicken', 'rabbit'];\nfor (const r of raw) {\n  if (countItem(r) >= cookAt) return await smeltItem(r, 'auto', countItem(r));\n}\nconst animals = ['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom'];\nconst me = bot.entity.position;\nconst seen = Object.values(bot.entities)\n  .filter((e) => animals.includes(e.name) && e.position.distanceTo(me) < 64)\n  .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))\n  .slice(0, 3);\nif (!seen.length) {\n  for (const r of raw) if (countItem(r) > 0) return await smeltItem(r, 'auto', countItem(r));\n  await explore('random', 64);\n  return 'no animals in sight; explored';\n}\n// One across water or up a cliff may not be reachable: try the next one, as a player would.\nfor (const target of seen) {\n  if (!bot.entities[target.id]) continue;\n  if (target.position.distanceTo(bot.entity.position) > 20) {\n    const p = target.position;\n    try { await goTo(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)); } catch { /* as close as it got */ }\n  }\n  if (!bot.entities[target.id] || target.position.distanceTo(bot.entity.position) > 28) continue;\n  return await attack(target.name, 25);\n}\nawait explore('random', 64);\nreturn 'could not get to the animals in sight; explored';`,
   },
   makeTorches: {
     name: 'makeTorches',
@@ -328,6 +328,10 @@ const demoRules: Script = (req) => {
       if (nothingNearby) return reply('No stone in range; explore.', 'find stone', `return await explore('random', 32);`);
       return viaSkill(req, 'Mine cobblestone for a furnace.', 'craft furnace', S.makeFurnace, 'makeFurnace()');
     case 'food':
+      // The animals in sight could not be got to (across water, up a cliff): look somewhere else.
+      if (/No (?:cow|pig|sheep|chicken|rabbit|mooshroom) within/.test(lastFailure)) {
+        return reply('The animals I can see are out of reach; look somewhere else.', 'find animals', `return await explore('random', 64);`);
+      }
       return viaSkill(req, 'Hunt animals and cook the meat.', 'hunt and cook', S.huntAndCook, 'huntAndCook(2)');
     case 'torches':
       if (nothingNearby) return reply('No coal in range; explore.', 'find coal', `return await explore('random', 48);`);
