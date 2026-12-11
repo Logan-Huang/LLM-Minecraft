@@ -459,8 +459,8 @@ src/
   skills/            base skills, skills for the later milestones, registry, helpers, learned skill library
   reflex/            reflexes: senses, behaviours, fall guard, death tracker
   bot/               bot creation, observation, inventory and gear helpers, crafting, under-water checks,
-                     housekeeping (armour, junk), critical hits, the last death spot, aiming
-                     shots, not staring at endermen
+                     housekeeping (armour, junk), combat (critical hits, safe footing, stepping under
+                     flyers), the last death spot, aiming shots, not staring at endermen
   goals/             curriculum and milestone checks, progress store
   viewer/            prismarine-viewer with 26.1 → 1.21.4 translation, chase camera
   log/               console logger, JSONL turn log
@@ -471,7 +471,8 @@ scripts/
 docs/                images for this README
 test/unit/           sandbox, LLM provider, goals, skills, skill library, world memory, reflexes, camera, water,
                      housekeeping, aiming, gaze
-test/integration/    end-to-end runs, reflex scenarios, the curriculum walk and crafting checks against a real server
+test/integration/    end-to-end runs, reflex scenarios, the curriculum walk, crafting and shooting checks
+                     against a real server
 ```
 
 ## Testing

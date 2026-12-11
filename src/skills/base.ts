@@ -421,7 +421,41 @@ async function ensureCraftingTable(ctx: SkillContext): Promise<Block> {
   await placeBlock(ctx, 'crafting_table');
   const placed = bot.findBlocks({ matching: ids, maxDistance: 6, count: 8 }).find((p) => withinReach(bot, p));
   if (!placed) throw new SkillError('Placed a crafting table but it is out of reach');
+  placedTables.add(placed.toString());
   return bot.blockAt(placed)!;
+}
+
+/** Tables the bot put down itself (it can take those with it). */
+const placedTables = new Set<string>();
+
+/**
+ * Short of wood (no logs, under 8 planks), take the crafting table it put down along, as players
+ * carry theirs: otherwise the next craft far from trees has no table and nothing to make one from.
+ */
+async function takeTableAlong(ctx: SkillContext, table: Block): Promise<void> {
+  const { bot } = ctx;
+  const key = table.position.toString();
+  if (!placedTables.has(key) || have(ctx, 'log') > 0 || have(ctx, 'planks') >= 8 || timeLeft(ctx) < 8000) return;
+  const b = bot.blockAt(table.position);
+  if (b?.name !== 'crafting_table' || !withinReach(bot, table.position)) return;
+  try {
+    await abortable(ctx, bot.tool.equipForBlock(b, {}));
+  } catch {
+    /* by hand */
+  }
+  try {
+    await abortable(ctx, bot.dig(b));
+  } catch {
+    return;
+  }
+  placedTables.delete(key);
+  const at = table.position.offset(0.5, 0.5, 0.5);
+  const end = Date.now() + 3000;
+  while (Date.now() < end && have(ctx, 'crafting_table') === 0) {
+    const drop = Object.values(bot.entities).find((e) => e.name === 'item' && e.position.distanceTo(at) < 3);
+    if (drop) await gotoGoal(ctx, new goals.GoalNear(drop.position.x, drop.position.y, drop.position.z, 0.3), 2000).catch(() => {});
+    else await sleepCtx(ctx, 200);
+  }
 }
 
 export async function craftItem(ctx: SkillContext, name: string, count = 1): Promise<string> {
@@ -457,6 +491,7 @@ export async function craftItem(ctx: SkillContext, name: string, count = 1): Pro
   checkAbort(ctx);
   const made = await abortable(ctx, craftRecipe(bot, recipe as unknown as CraftRecipe, times, table, ctx.signal));
   if (made <= 0) throw new SkillError(`Crafting ${itemName} produced nothing (the server rejected the layout)`);
+  if (table) await takeTableAlong(ctx, table);
   return `Crafted ${made} ${itemName} (now have ${countItem(bot, itemName)})`;
 }
 
