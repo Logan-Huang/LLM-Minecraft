@@ -262,6 +262,10 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
   let problem = spots.length ? '' : ', no dry ground within 12 blocks';
   for (const spot of spots) {
     try {
+      // The way to the bank goes along the bottom: fill up on air at the surface first, as a player
+      // treads water, or it runs out half way (a bot that had just come up for air went straight
+      // back down for the bank and drowned at the bottom of a 2-deep shore).
+      if (surfaced && wet()) await breathe(c);
       if (bot.entity.position.distanceTo(spot.offset(0.5, 0, 0.5)) > 4) {
         await gotoGoal(skillCtx(c, 20_000), new goals.GoalNear(spot.x, spot.y, spot.z, 2), 20_000).catch((err: unknown) => {
           if (c.signal.aborted) throw err;
@@ -279,6 +283,18 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
   }
   const where = landed ? `swam to dry ground at ${at(bot.entity.position)}` : surfaced ? `got back to the surface${problem}` : 'could not find air';
   return `${why} near ${at(start)}: ${where} (${hp(bot)}, air ${bot.oxygenLevel ?? 20}/20).`;
+}
+
+/** Tread water at the surface (jump held) until the air is full again, up to `ms`. */
+async function breathe(c: ReflexCtx, ms = 6000): Promise<void> {
+  const { bot } = c;
+  const end = Date.now() + ms;
+  bot.setControlState('jump', true);
+  try {
+    while (Date.now() < end && (headInWater(bot) || (bot.oxygenLevel ?? 20) < 19)) await sleep(100, c.signal);
+  } finally {
+    bot.setControlState('jump', false);
+  }
 }
 
 /**

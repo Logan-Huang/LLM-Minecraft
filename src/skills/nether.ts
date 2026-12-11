@@ -265,11 +265,23 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   }
 
   async function blazeLoop(): Promise<string> {
+    let retreated = 0;
     while (got() < want) {
       checkAbort(ctx);
       if (timeLeft(ctx) < 10_000) {
         note = '; stopped to stay within the time limit';
         break;
+      }
+      // A crowd (two spawners, or blazes left to gather): a player falls back out of their range and
+      // takes on the ones that follow one at a time, instead of standing in four volleys at once.
+      const crowd = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 16).length;
+      if (crowd >= 4 && Date.now() - retreated > 20_000) {
+        ctx.log(`${crowd} blazes within 16 blocks: falling back to take them one at a time`);
+        release();
+        await backOff(ctx, 24);
+        release = claim(bot, 'mob:blaze');
+        retreated = Date.now();
+        continue;
       }
       if (bot.health < 14) {
         // As a player does: back off out of the blazes' range (they shoot from 20 blocks or more and
