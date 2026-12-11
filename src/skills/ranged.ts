@@ -7,7 +7,7 @@ import type { Entity } from 'prismarine-entity';
 import { countItem } from '../bot/inventory.js';
 import { craftItem, equipBest, explore, fightEntity, mineBlock, placeAt } from './base.js';
 import { abortableWithin, checkAbort, gotoGoal, nearestBlock, timeLeft } from './helpers.js';
-import { digAt, pickUpNearby, spotBeside } from './progression.js';
+import { digAt, pickUpNearby, spotBesideOrMove } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -49,8 +49,8 @@ export async function flintFromGravel(ctx: SkillContext, want: number): Promise<
       });
       continue;
     }
-    const spot = spotBeside(bot);
-    if (!spot) throw new SkillError('No free spot next to the bot to place gravel on; move to flat ground');
+    const spot = await spotBesideOrMove(ctx);
+    if (!spot) throw new SkillError('No free spot next to the bot, or dry ground within 12 blocks, to place gravel on; explore to dry land');
     await placeAt(ctx, 'gravel', spot);
     await digAt(ctx, spot);
     broken++;

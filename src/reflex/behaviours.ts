@@ -9,7 +9,7 @@ import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
-import { breathAt, outOfCloud } from '../bot/breath.js';
+import { breathAt, breathOver, outOfCloud } from '../bot/breath.js';
 import { bestFood, bestWeapon } from '../bot/gear.js';
 import { lowerShield } from '../bot/halt.js';
 import { log } from '../log/logger.js';
@@ -545,7 +545,7 @@ export function escapePoint(bot: Bot, threats: Threat[], others: Threat[] = []):
         const feet = p.offset(0, dy, 0);
         if (!isPassable(bot.blockAt(feet)) || !isPassable(bot.blockAt(feet.offset(0, 1, 0)))) continue;
         if (!isStandable(bot.blockAt(feet.offset(0, -1, 0)))) continue;
-        if (isWater(bot.blockAt(feet)) || lavaAround(bot, feet)) break;
+        if (isWater(bot.blockAt(feet)) || lavaAround(bot, feet) || breathOver(bot, feet, 1)) break;
         if (threats.every((t) => t.entity.position.distanceTo(feet) > t.entity.position.distanceTo(me) + radius / 2) && !intoOthers(feet)) return feet;
         break;
       }

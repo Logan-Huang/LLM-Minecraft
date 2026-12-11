@@ -37,7 +37,7 @@ export function startCriticalHits(bot: Bot): () => void {
   };
 }
 
-/** Lava within 3 blocks, or a drop of more than 2 right beside the bot: no jumping or chasing here. */
+/** Lava within 3 blocks, or a drop of 3 or more under or beside the bot: no jumping or chasing here. */
 export function riskyFooting(bot: Bot): boolean {
   return riskyAt(bot, bot.entity.position.floored());
 }
@@ -51,10 +51,25 @@ export function riskyAt(bot: Bot, feet: Vec3): boolean {
       }
     }
   }
-  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    let open = 0;
-    for (let dy = -1; dy >= -3; dy--) if (bot.blockAt(feet.offset(dx!, dy, dz!))?.boundingBox === 'empty') open++;
-    if (open === 3) return true;
+  return cliffEdge(bot, feet, 3);
+}
+
+/**
+ * A drop of `depth` blocks or more under the bot's feet block or any of the eight beside it: standing
+ * there, one knock-back is a fall (an enderman knocked a bot off a ledge 50 blocks up in the Nether).
+ */
+export function cliffEdge(bot: Bot, feet: Vec3, depth = 4): boolean {
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      if ((dx || dz) && bot.blockAt(feet.offset(dx, 0, dz))?.boundingBox !== 'empty') continue; // a wall: nothing to fall into
+      let open = 0;
+      for (let dy = -1; dy >= -depth; dy--) {
+        const b = bot.blockAt(feet.offset(dx, dy, dz));
+        if (b?.boundingBox !== 'empty' || b.name === 'water') break;
+        open++;
+      }
+      if (open === depth) return true;
+    }
   }
   return false;
 }

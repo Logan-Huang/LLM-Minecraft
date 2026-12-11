@@ -179,3 +179,18 @@ test('parkour jumps only over gaps with a floor close below', async () => {
   assert.equal(parkourOverDrop(world(62, 'lava'), from, dir, 3), true, 'lava in the gap');
   assert.equal(parkourOverDrop(world(undefined), from, dir, 1), false, 'no gap to cross');
 });
+
+test('a cliff edge is a drop under the feet or beside them, not one behind a wall', async () => {
+  const { cliffEdge, riskyAt } = await import('../../src/bot/combat.js');
+  // Ground at y 63 for x <= 0; a 50-block drop for x >= 1, except where a wall stands at x 1.
+  const world = (wall: boolean) => ({
+    blockAt: (p: Vec3) => {
+      const solid = (p.x <= 0 && p.y <= 63) || (p.x >= 1 && p.y <= 13) || (wall && p.x === 1 && p.y <= 66);
+      return { name: solid ? 'netherrack' : 'air', boundingBox: solid ? 'block' : 'empty' };
+    },
+  });
+  assert.equal(cliffEdge(world(false) as never, new Vec3(0, 64, 0)), true, 'on the edge');
+  assert.equal(cliffEdge(world(false) as never, new Vec3(-2, 64, 0)), false, 'two blocks back');
+  assert.equal(cliffEdge(world(true) as never, new Vec3(0, 64, 0)), false, 'a wall along the edge');
+  assert.equal(riskyAt(world(false) as never, new Vec3(0, 64, 0)), true);
+});

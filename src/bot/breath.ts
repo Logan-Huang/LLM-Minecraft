@@ -13,7 +13,21 @@ export function cloudRadius(e: Entity): number {
 }
 
 function clouds(bot: Bot): Entity[] {
-  return Object.values(bot.entities).filter((e) => e.name === 'area_effect_cloud');
+  return Object.values(bot.entities ?? {}).filter((e) => e.name === 'area_effect_cloud');
+}
+
+/**
+ * A path cost for a spot in or next to a cloud (within a block of its edge), so routes go round the
+ * clouds as a player walks round them. The clouds are read at most every 200 ms: a path search asks
+ * about thousands of spots.
+ */
+export function cloudCost(bot: Bot, cost = 40): (x: number, y: number, z: number) => number {
+  let seen = { at: 0, list: [] as Array<{ x: number; y: number; z: number; r: number }> };
+  return (x, y, z) => {
+    if (Date.now() - seen.at > 200) seen = { at: Date.now(), list: clouds(bot).map((e) => ({ x: e.position.x, y: e.position.y, z: e.position.z, r: cloudRadius(e) + 1 })) };
+    for (const c of seen.list) if (Math.hypot(c.x - x - 0.5, c.z - z - 0.5) <= c.r && c.y >= y - 1.5 && c.y <= y + 2) return cost;
+    return 0;
+  };
 }
 
 /** A cloud the bot is standing in (or at the edge of). */

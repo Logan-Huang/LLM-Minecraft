@@ -6,6 +6,8 @@ import pvpPkg from 'mineflayer-pvp';
 import toolPkg from 'mineflayer-tool';
 import type { Config } from '../config.js';
 import { Vec3 } from 'vec3';
+import { cloudCost } from './breath.js';
+import { cliffEdge } from './combat.js';
 import { installFastBlockSearch } from './fastSearch.js';
 import { installGazeGuard } from './gaze.js';
 import { installDigWatchdog } from './digWatch.js';
@@ -112,6 +114,21 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
     };
     m.exclusionAreasStep.push((block) => (block?.position && besideLava(block.position) ? 40 : 0));
   }
+  // In the Nether and the End keep off the edges of cliffs where there is another way (a fall there
+  // lands in lava or the void, and a knock-back is all it takes): a small cost, not a ban.
+  const edges = new Map<string, boolean>();
+  let edgesAt = Date.now();
+  m.exclusionAreasStep.push((block) => {
+    if (!block?.position || !/nether|end/.test(String(bot.game?.dimension ?? ''))) return 0;
+    if (Date.now() - edgesAt > 3000) {
+      edges.clear();
+      edgesAt = Date.now();
+    }
+    const k = block.position.toString();
+    let v = edges.get(k);
+    if (v === undefined) edges.set(k, (v = cliffEdge(bot, block.position, 5)));
+    return v ? 4 : 0;
+  });
   // No bridging over chasms, the void or lava (the pathfinder skips a move costing over 100). Towers
   // and holes with a floor close below are fine.
   (m as unknown as { exclusionAreasPlace: Array<(b: { position?: Vec3 } | null) => number> }).exclusionAreasPlace.push((block) =>
@@ -120,15 +137,26 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   // Parkour only over gaps with a floor close below (see parkourOverDrop).
   type Pt = { x: number; y: number; z: number };
   const mm = m as unknown as { getMoveParkourForward: (node: Pt, dir: { x: number; z: number }, neighbors: Pt[]) => void };
-  const parkour = mm.getMoveParkourForward.bind(m);
-  mm.getMoveParkourForward = (node, dir, neighbors) => {
+  // (Plain functions, not bound to `m`: the flee reflex copies these movements with digging off.)
+  const parkour = mm.getMoveParkourForward;
+  mm.getMoveParkourForward = function (this: unknown, node, dir, neighbors) {
     const n = neighbors.length;
-    parkour(node, dir, neighbors);
+    parkour.call(this, node, dir, neighbors);
     for (let i = neighbors.length - 1; i >= n; i--) {
       const to = neighbors[i]!;
       const dist = Math.max(Math.abs(to.x - node.x), Math.abs(to.z - node.z));
       if (parkourOverDrop((p) => bot.blockAt(p), new Vec3(node.x, node.y, node.z), dir, dist)) neighbors.splice(i, 1);
     }
+  };
+  // The dragon's breath: walk round the clouds (a cost on every move into one, diagonals and jumps
+  // included), as a player does, not through them.
+  const inCloud = cloudCost(bot);
+  const mn = m as unknown as { getNeighbors: (node: Pt) => Array<Pt & { cost: number }> };
+  const neighbours = mn.getNeighbors;
+  mn.getNeighbors = function (this: unknown, node) {
+    const out = neighbours.call(this, node);
+    for (const mv of out) mv.cost += inCloud(mv.x, mv.y, mv.z);
+    return out;
   };
   // No parkour jumps in the Nether or the End: a missed one lands in lava or the void (and on the
   // uneven caps of a nether forest's huge fungi they miss).

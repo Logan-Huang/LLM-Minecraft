@@ -5,6 +5,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
+import { cliffEdge } from '../bot/combat.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { throwEnderEye, useItemOn, compass } from './advanced.js';
@@ -50,7 +51,7 @@ export function forestSpot(ctx: SkillContext, me: Vec3): Vec3 | undefined {
   const { bot } = ctx;
   const spots = bot
     .findBlocks({ matching: blockIds(ctx, ['warped_nylium']), maxDistance: 32, count: 200 })
-    .filter((p) => p.distanceTo(me) > 8 && bot.blockAt(p.offset(0, 1, 0))?.boundingBox === 'empty' && bot.blockAt(p.offset(0, 2, 0))?.boundingBox === 'empty');
+    .filter((p) => p.distanceTo(me) > 8 && bot.blockAt(p.offset(0, 1, 0))?.boundingBox === 'empty' && bot.blockAt(p.offset(0, 2, 0))?.boundingBox === 'empty' && !cliffEdge(bot, p.offset(0, 1, 0)));
   return spots[Math.floor(Math.random() * spots.length)];
 }
 

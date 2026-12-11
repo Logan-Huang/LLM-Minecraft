@@ -2,6 +2,7 @@
 // dragon when it comes down to perch on the fountain in the middle of the island.
 
 import pathfinderPkg from 'mineflayer-pathfinder';
+import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import { ARROW, SNOWBALL, solveArcs, type Arc, type Projectile } from '../bot/aim.js';
@@ -326,51 +327,66 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
   const skipped = new Set<number>();
   const cagedIds = new Set<number>();
   const notes: string[] = [];
-  for (;;) {
-    checkAbort(ctx);
-    if (timeLeft(ctx) < 10_000) break;
-    if (!launcher(ctx)) break;
-    let c = entities(ctx, 'end_crystal').find((e) => !skipped.has(e.id) && !cagedIds.has(e.id));
-    if (c && !opened.has(c.id) && caged(ctx, c)) {
-      cagedIds.add(c.id);
-      continue;
-    }
-    if (!c) {
-      // Only caged ones left: open one, as players do, if there is the time, the health and the blocks.
-      const cage = entities(ctx, 'end_crystal').find((e) => cagedIds.has(e.id) && !opened.has(e.id) && !skipped.has(e.id));
-      if (!cage || timeLeft(ctx) < 45_000 || bot.health < 14 || !bot.inventory.items().some((i) => /_pickaxe$/.test(i.name))) break;
-      try {
-        notes.push(await openCage(ctx, cage));
-        cagedIds.delete(cage.id);
-      } catch (err) {
-        checkAbort(ctx);
-        notes.push(`could not open the cage at ${fmt(cage.position)}: ${(err as Error).message}`);
-        skipped.add(cage.id);
+  // Its fireballs leave clouds about the island: this steps out of them itself (and the walks go
+  // round them), so the leave-breath reflex needn't stop the shooting.
+  const release = claim(bot, 'breath');
+  try {
+    for (;;) {
+      checkAbort(ctx);
+      if (timeLeft(ctx) < 10_000) break;
+      if (!launcher(ctx)) break;
+      const cloud = breathAt(bot, 0.6);
+      if (cloud) {
+        const out = outOfCloud(bot, cloud, 3);
+        await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(out.x), Math.round(out.z), 1), 5000).catch(() => {});
+        await sleepCtx(ctx, 250);
         continue;
       }
-      c = cage;
-    }
-    const window = opened.get(c.id);
-    let hit = false;
-    for (let attempt = 0; attempt < 5 && !hit && timeLeft(ctx) > 15_000; attempt++) {
-      // A spot on the island side of the pillar (beyond it is the void), further out and a little
-      // to one side each try: from further off the line to the top of a tall pillar is flatter.
-      // An opened cage: straight out from its window, through which the shot has to go.
-      const toCentre = window ? Math.atan2(window.sz, window.sx) : Math.atan2(-c.position.z, -c.position.x);
-      const away = toCentre + (window ? [0, 0.12, -0.12, 0.06, -0.06] : [0, 0.45, -0.45, 0.8, -0.8])[attempt]!;
-      const r = 18 + attempt * 6;
-      const spot = c.position.offset(Math.cos(away) * r, 0, Math.sin(away) * r);
-      await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 3), Math.min(20_000, timeLeft(ctx) - 6000)).catch(() => {});
-      if (!(await shootAt(ctx, c.position.offset(0, 1, 0)))) continue;
-      await sleepCtx(ctx, 300);
-      hit = !bot.entities[c.id] || c.isValid === false;
-      if (!hit && timeLeft(ctx) > 9000 && (await shootAt(ctx, c.position.offset(0, 1, 0)))) {
+      let c = entities(ctx, 'end_crystal').find((e) => !skipped.has(e.id) && !cagedIds.has(e.id));
+      if (c && !opened.has(c.id) && caged(ctx, c)) {
+        cagedIds.add(c.id);
+        continue;
+      }
+      if (!c) {
+        // Only caged ones left: open one, as players do, if there is the time, the health and the blocks.
+        const cage = entities(ctx, 'end_crystal').find((e) => cagedIds.has(e.id) && !opened.has(e.id) && !skipped.has(e.id));
+        if (!cage || timeLeft(ctx) < 45_000 || bot.health < 14 || !bot.inventory.items().some((i) => /_pickaxe$/.test(i.name))) break;
+        try {
+          notes.push(await openCage(ctx, cage));
+          cagedIds.delete(cage.id);
+        } catch (err) {
+          checkAbort(ctx);
+          notes.push(`could not open the cage at ${fmt(cage.position)}: ${(err as Error).message}`);
+          skipped.add(cage.id);
+          continue;
+        }
+        c = cage;
+      }
+      const window = opened.get(c.id);
+      let hit = false;
+      for (let attempt = 0; attempt < 5 && !hit && timeLeft(ctx) > 15_000; attempt++) {
+        // A spot on the island side of the pillar (beyond it is the void), further out and a little
+        // to one side each try: from further off the line to the top of a tall pillar is flatter.
+        // An opened cage: straight out from its window, through which the shot has to go.
+        const toCentre = window ? Math.atan2(window.sz, window.sx) : Math.atan2(-c.position.z, -c.position.x);
+        const away = toCentre + (window ? [0, 0.12, -0.12, 0.06, -0.06] : [0, 0.45, -0.45, 0.8, -0.8])[attempt]!;
+        const r = 18 + attempt * 6;
+        const spot = c.position.offset(Math.cos(away) * r, 0, Math.sin(away) * r);
+        if (breathOver(bot, new Vec3(spot.x, bot.entity.position.y, spot.z), 1.5) && attempt < 4) continue;
+        await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 3), Math.min(20_000, timeLeft(ctx) - 6000)).catch(() => {});
+        if (!(await shootAt(ctx, c.position.offset(0, 1, 0)))) continue;
         await sleepCtx(ctx, 300);
         hit = !bot.entities[c.id] || c.isValid === false;
+        if (!hit && timeLeft(ctx) > 9000 && (await shootAt(ctx, c.position.offset(0, 1, 0)))) {
+          await sleepCtx(ctx, 300);
+          hit = !bot.entities[c.id] || c.isValid === false;
+        }
       }
+      if (hit) destroyed++;
+      else skipped.add(c.id);
     }
-    if (hit) destroyed++;
-    else skipped.add(c.id);
+  } finally {
+    release();
   }
   const left = entities(ctx, 'end_crystal').length;
   const ammo = launcher(ctx) ? '' : '; out of arrows, snowballs and eggs';
@@ -379,7 +395,6 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
   return `Destroyed ${destroyed} end crystal${destroyed === 1 ? '' : 's'}; ${left} left in sight${cagedNote}${done}${ammo}`;
 }
 
-/** The dragon's health as the server last sent it (entity data 9), out of 200. */
 /** Phases the game syncs to clients (entity data 16): 5 to 7 sit on the fountain; 8 charges at a player. */
 const SITTING = new Set([5, 6, 7]);
 const CHARGING = 8;
@@ -390,6 +405,46 @@ export function dragonPhase(dragon: Entity): number | undefined {
   return typeof v === 'number' && v >= 0 && v <= 10 ? v : undefined;
 }
 
+/**
+ * Which way the perched dragon's head points, from the cloud of its flame: one that first showed up
+ * while it was breathing (phase 5), 6 to 12 blocks from its middle (the flame's centre is about 9
+ * out). `seen` keeps the phase each cloud was first seen in.
+ */
+export function flameDir(bot: Bot, dragon: Vec3, phase: number | undefined, seen: Map<number, number | undefined>): { id: number; dir: Vec3 } | undefined {
+  let best: { id: number; dir: Vec3 } | undefined;
+  for (const e of Object.values(bot.entities)) {
+    if (e.name !== 'area_effect_cloud') continue;
+    if (!seen.has(e.id)) seen.set(e.id, phase);
+    if (seen.get(e.id) !== 5 || phase !== 5) continue;
+    const dx = e.position.x - dragon.x;
+    const dz = e.position.z - dragon.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 6 || dist > 12) continue;
+    if (!best || e.id > best.id) best = { id: e.id, dir: new Vec3(dx / dist, 0, dz / dist) };
+  }
+  return best;
+}
+
+/**
+ * Where to stand to hit the perched dragon's head: 2.5 blocks out from its middle towards the head
+ * (`fwd`), or turned a little round it when breath covers that spot; by its body when which way the
+ * head points isn't known. Undefined when breath covers every one of them.
+ */
+export function strikeSpot(bot: Bot, dragon: Vec3, fwd: Vec3 | undefined, y: number): Vec3 | undefined {
+  if (!fwd) {
+    const me = bot.entity.position;
+    const off = Math.hypot(me.x - dragon.x, me.z - dragon.z) || 1;
+    const p = new Vec3(dragon.x + ((me.x - dragon.x) / off) * 2.5, y, dragon.z + ((me.z - dragon.z) / off) * 2.5);
+    return breathOver(bot, p, 0.8) ? undefined : p;
+  }
+  const base = Math.atan2(fwd.z, fwd.x);
+  for (const turn of [0, 0.45, -0.45, 0.8, -0.8]) {
+    const p = new Vec3(dragon.x + Math.cos(base + turn) * 2.5, y, dragon.z + Math.sin(base + turn) * 2.5);
+    if (!breathOver(bot, p, 0.8)) return p;
+  }
+  return undefined;
+}
+
 /** A point `dist` blocks to the side of the line from the dragon to the bot. */
 export function sidestep(me: Vec3, dragon: Vec3, dist: number): Vec3 {
   const dx = me.x - dragon.x;
@@ -398,6 +453,7 @@ export function sidestep(me: Vec3, dragon: Vec3, dist: number): Vec3 {
   return new Vec3(me.x + (-dz / n) * dist, me.y, me.z + (dx / n) * dist);
 }
 
+/** The dragon's health as the server last sent it (entity data 9), out of 200. */
 function dragonHealth(dragon: Entity): number | undefined {
   const md = (dragon as unknown as { metadata?: unknown[] }).metadata;
   const v = Array.isArray(md) ? md[9] : undefined;
@@ -453,6 +509,8 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   let healthAtTry: number | undefined;
   let retreats = 0;
   let lastPhase: number | undefined;
+  const seenClouds = new Map<number, number | undefined>();
+  let flameLogged: number | undefined;
   // This loop steps out of the breath itself; the reflex only steps in if it doesn't.
   const release = claim(bot, 'breath');
   // Walking somewhere else: stop at the edge of a cloud rather than walk through it.
@@ -496,9 +554,10 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
         continue;
       }
       const me = bot.entity.position;
-      // Its breath leaves clouds that hurt (the one it breathes while perched is 6 or more blocks
-      // across): step out of them, well clear of the edge.
-      const cloud = breathAt(bot, 1.5);
+      // Its breath leaves clouds that hurt (the one it breathes while perched is 10 blocks across):
+      // step out of them, well clear of the edge. Not too wide a margin: the spot to hit its head
+      // from while it breathes is 1.5 blocks from the edge of the flame.
+      const cloud = breathAt(bot, 0.8);
       if (cloud) {
         const away = outOfCloud(bot, cloud, 3);
         await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 1), 4000).catch(() => {});
@@ -529,16 +588,29 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
         }
       }
       if (perched) {
-        // The head takes full damage, the rest of it a quarter (plus one): stand by the head and hit
-        // that. The game numbers the dragon's parts after it, head first, and the head sits about 6.5
-        // blocks out in front. Which way is in front is a guess from its yaw; if a few head hits do
-        // nothing (out of reach: the guess was the tail), try the other end, then the body.
-        const head = headSide !== 0 ? d.offset(Math.sin(dragon.yaw) * 6.5 * headSide, 1, Math.cos(dragon.yaw) * 6.5 * headSide) : undefined;
+        // The head takes full damage, the rest of it a quarter (plus one): hit the head. The game
+        // numbers the dragon's parts after it, head first; the head sits about 6.5 blocks out in front.
+        // While it breathes (10 s at a time, up to four times a perch) the flame is a cloud 5 blocks
+        // round a point 2.5 blocks in front of the head, so it reaches back to about 4 blocks from
+        // the dragon's middle: stand 2.5 out from the middle, under its neck, and the head is in
+        // reach with the flame in front of it. Which way is in front: the flame cloud shows it while
+        // it breathes; otherwise a guess from its yaw (while it looks about it turns to face the
+        // bot), and if a few head hits do nothing, the other end, then the body.
+        const flame = flameDir(bot, d, phase, seenClouds);
+        if (flame && flameLogged !== flame.id) {
+          flameLogged = flame.id;
+          const guess = Math.atan2(Math.cos(dragon.yaw), Math.sin(dragon.yaw));
+          const seen = Math.atan2(flame.dir.z, flame.dir.x);
+          log.debug(`fightDragon: flame cloud ${Math.round((Math.abs(((seen - guess + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) * 180) / Math.PI)} deg off the yaw's head guess`);
+        }
+        const fwd = flame ? flame.dir : headSide !== 0 ? new Vec3(Math.sin(dragon.yaw) * headSide, 0, Math.cos(dragon.yaw) * headSide) : undefined;
+        const head = fwd ? d.offset(fwd.x * 6.5, 1, fwd.z * 6.5) : undefined;
         const aim = head ?? d.offset(0, 1.5, 0);
-        // While it breathes, the cloud spreads in front of its head: wait outside it, as players do,
-        // and go in once the flame is over (it roars and looks about for a while after).
-        if (breathOver(bot, new Vec3(aim.x, top.y + 1, aim.z), 2.5)) {
-          if (Math.hypot(me.x - aim.x, me.z - aim.z) < 10) {
+        const spot = strikeSpot(bot, d, fwd, me.y);
+        if (!spot) {
+          // Every spot in reach is under breath: wait outside it, as players do, and go back in once
+          // it clears.
+          if (Math.hypot(me.x - d.x, me.z - d.z) < 12) {
             const cloud = breathAt(bot, 6);
             const off = Math.hypot(me.x - d.x, me.z - d.z) || 1;
             const away = cloud ? outOfCloud(bot, cloud, 4) : new Vec3(me.x + ((me.x - d.x) / off) * 6, me.y, me.z + ((me.z - d.z) / off) * 6);
@@ -547,8 +619,8 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
           await sleepCtx(ctx, 250);
           continue;
         }
-        if (Math.hypot(me.x - aim.x, me.z - aim.z) > 3) {
-          await gotoGoal(ctx, new goals.GoalNear(aim.x, top.y, aim.z, 2), 4000, { stopIf: intoBreath }).catch(() => {});
+        if (Math.hypot(me.x - spot.x, me.z - spot.z) > 1.5) {
+          await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 1), 4000, { stopIf: intoBreath }).catch(() => {});
         }
         if (Date.now() - lastSwing > 650) {
           await abortable(ctx, bot.lookAt(aim, true));
@@ -557,7 +629,8 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
             headTries++;
             if (headTries % 4 === 0) {
               const now = dragonHealth(dragon);
-              if (now !== undefined && healthAtTry !== undefined && now >= healthAtTry) headSide = headSide === 1 ? -1 : 0;
+              // Hits that do nothing: the head is the other way (unless the flame showed which way).
+              if (!flame && now !== undefined && healthAtTry !== undefined && now >= healthAtTry) headSide = headSide === 1 ? -1 : 0;
               healthAtTry = now;
             }
           } else bot.attack(dragon);

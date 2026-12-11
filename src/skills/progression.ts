@@ -447,6 +447,30 @@ export function spotBeside(bot: Bot): Vec3 | undefined {
   return undefined;
 }
 
+/**
+ * A free spot next to the bot to set a block down on, walking to the nearest dry one within 12
+ * blocks that has one when there is none here (in water, up a tree, boxed in).
+ */
+export async function spotBesideOrMove(ctx: SkillContext): Promise<Vec3 | undefined> {
+  const { bot } = ctx;
+  const here = spotBeside(bot);
+  if (here && !(bot.entity as unknown as { isInWater?: boolean }).isInWater) return here;
+  const feet = bot.entity.position.floored();
+  const free = (p: Vec3) => AIRS.has(nameAt(bot, p)) && AIRS.has(nameAt(bot, p.offset(0, 1, 0))) && standable(bot.blockAt(p.offset(0, -1, 0)));
+  let best: Vec3 | undefined;
+  for (let dx = -12; dx <= 12; dx++)
+    for (let dz = -12; dz <= 12; dz++)
+      for (let dy = -4; dy <= 4; dy++) {
+        const p = feet.offset(dx, dy, dz);
+        if ((best && p.distanceTo(feet) >= best.distanceTo(feet)) || !free(p) || !SIDES.some((d) => free(p.plus(d)))) continue;
+        best = p;
+      }
+  if (!best) return here;
+  await gotoGoal(ctx, new goals.GoalBlock(best.x, best.y, best.z), Math.min(15_000, timeLeft(ctx) - 4000)).catch(() => {});
+  checkAbort(ctx);
+  return spotBeside(bot);
+}
+
 /** Walk over item drops within `radius` blocks to pick them up. */
 export async function pickUpNearby(ctx: SkillContext, radius = 4, names?: string[]): Promise<void> {
   const { bot } = ctx;
@@ -485,8 +509,8 @@ export async function makeFlintAndSteel(ctx: SkillContext): Promise<string> {
       broken += 4;
       continue;
     }
-    const spot = spotBeside(bot);
-    if (!spot) throw new SkillError('No free spot next to the bot to place gravel on; move to flat ground');
+    const spot = await spotBesideOrMove(ctx);
+    if (!spot) throw new SkillError('No free spot next to the bot, or dry ground within 12 blocks, to place gravel on; explore to dry land');
     await placeAt(ctx, 'gravel', spot);
     await digAt(ctx, spot);
     broken++;

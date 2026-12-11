@@ -406,8 +406,11 @@ export class Reflexes {
     const brute = engaged.find((t) => OUTRUN.has(t.name) && (!armed || t.name === 'iron_golem'));
     if (brute && !cornered) return { action: 'flee', why: `${brute.name} attacking`, target: brute };
     if (cornered) return { action: 'fight', why: `cornered by ${nearest.name}`, target: nearest };
-    if (s.health - s.withering <= HEALTH_FLEE) {
-      const why = s.withering > 0 ? `low health (${Math.round(s.health)}/20, withering)` : `low health (${Math.round(s.health)}/20)`;
+    // Alight in the Nether, with no water to put it out, the fire takes about a health a second
+    // for several seconds more (and a blaze's next fireball lights it again): count it like withering.
+    const burn = s.onFire && !s.inWater && /nether/.test(String(this.bot.game?.dimension ?? '')) ? 4 : 0;
+    if (s.health - s.withering - burn <= HEALTH_FLEE) {
+      const why = s.withering > 0 ? `low health (${Math.round(s.health)}/20, withering)` : burn ? `low health (${Math.round(s.health)}/20, burning)` : `low health (${Math.round(s.health)}/20)`;
       return { action: 'flee', why, target: nearest };
     }
     // Archers back off and strafe; chasing one with bare fists just trades health for nothing.
@@ -543,7 +546,8 @@ export class Reflexes {
         urgent: true,
         maxMs: 8000,
         check: (s) => {
-          if (!s.onGround || s.inLava || !breathAt(bot, 0.6) || onPillar(bot)) {
+          // Not only on the ground: a fight's jumps (critical hits) would keep it from ever firing.
+          if (s.inLava || !breathAt(bot, 0.6) || onPillar(bot)) {
             this.breathSince = undefined;
             return undefined;
           }
