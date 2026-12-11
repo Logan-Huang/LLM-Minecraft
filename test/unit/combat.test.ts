@@ -149,3 +149,15 @@ test('putOutFire punches out fire within reach and leaves the rest', async () =>
   assert.equal(await putOutFire(ctx as never), 1);
   assert.deepEqual(dug, ['(1, 64, 2)'], 'only the one in reach');
 });
+
+test('fireAround finds fire at the feet or head, across the bot\'s width', async () => {
+  const { fireAround } = await import('../../src/reflex/behaviours.js');
+  const fires = new Set(['11,64,10', '10,65,10']);
+  const bot = (x: number) => ({
+    entity: { position: new Vec3(x, 64, 10.5) },
+    blockAt: (p: Vec3) => ({ name: fires.has(`${p.x},${p.y},${p.z}`) ? 'fire' : 'air', position: p }),
+  });
+  // At x 10.8 the box (10.5 to 11.1) touches column 11 and the head is in column 10.
+  assert.equal(fireAround(bot(10.8) as never).length, 2);
+  assert.equal(fireAround(bot(12.5) as never).length, 0);
+});

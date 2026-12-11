@@ -27,11 +27,13 @@ import {
   escapeLava,
   FIREBALLERS,
   fight,
+  fireAround,
   flee,
   hitFromAbove,
   holeSafeDistance,
   inReachBelow,
   leaveBreath,
+  leaveFire,
   leaveWater,
   pillarPlan,
   pillarUp,
@@ -551,6 +553,19 @@ export class Reflexes {
           return "standing in the dragon's breath";
         },
         run: (c) => leaveBreath(c),
+      },
+      {
+        // Standing in a fire block burns far faster than being alight; eating there only loses food.
+        name: 'leave-fire',
+        priority: 65,
+        urgent: true,
+        maxMs: 5000,
+        check: (s) => (s.inLava || s.inWater || !fireAround(bot).length ? undefined : 'standing in fire'),
+        run: async (c) => {
+          const note = await leaveFire(c);
+          if (fireAround(bot).length) this.cooldown.set('leave-fire', Date.now() + 2000);
+          return note;
+        },
       },
       {
         name: 'put-out-fire',

@@ -24,6 +24,7 @@ import { countItem } from '../../src/bot/inventory.js';
 import { loadConfig } from '../../src/config.js';
 import type { DeathRecord } from '../../src/goals/progress.js';
 import { log } from '../../src/log/logger.js';
+import { fireAround } from '../../src/reflex/behaviours.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
 
 const { values } = parseArgs({
@@ -387,6 +388,22 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     const h = c.reflexes.history.find((x) => x.name === 'escape-lava');
     const alive = c.bot.health > 0 && c.host.deaths.length === 0;
     return { ok: out && alive && Boolean(h?.note?.startsWith('Escaped')), detail: `${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health} | bucket ${countItem(c.bot, 'water_bucket')}` };
+  },
+
+  async 'standing-in-fire'(c) {
+    // Fire on netherrack never burns out: a bot that stood in it eating (as one did, to death) only loses food.
+    const x = CX + 6;
+    const z = CZ - 6;
+    cmd(`setblock ${x} ${P} ${z} netherrack`);
+    cmd(`setblock ${x} ${P + 1} ${z} fire`);
+    await sleep(500);
+    await tp(c, x + 0.5, P + 1, z + 0.5);
+    const done = await waitFor(() => c.reflexes.history.some((h) => h.name === 'leave-fire'), 10_000);
+    await sleep(9000);
+    const h = c.reflexes.history.find((x) => x.name === 'leave-fire');
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    const clear = fireAround(c.bot).length === 0;
+    return { ok: done && alive && clear && c.bot.health >= 8, detail: `${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health}` };
   },
 
   async 'idle-under-water'(c) {

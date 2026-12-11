@@ -176,6 +176,48 @@ export async function putOutFire(c: ReflexCtx): Promise<boolean> {
   return false;
 }
 
+/** Fire or soul fire that the bot's feet or head are in (its box is 0.6 wide, so up to four columns). */
+export function fireAround(bot: Bot): Block[] {
+  const p = bot.entity.position;
+  const found = new Map<string, Block>();
+  for (const dx of [-0.3, 0.3])
+    for (const dz of [-0.3, 0.3])
+      for (const dy of [0.1, 1.2]) {
+        const b = bot.blockAt(new Vec3(Math.floor(p.x + dx), Math.floor(p.y + dy), Math.floor(p.z + dz)));
+        if (b && (b.name === 'fire' || b.name === 'soul_fire')) found.set(b.position.toString(), b);
+      }
+  return [...found.values()];
+}
+
+/**
+ * Get out of a fire block: punching fire puts it out (fire on netherrack never burns out by
+ * itself), and if that doesn't clear it, step to the nearest spot next to it with no fire.
+ */
+export async function leaveFire(c: ReflexCtx): Promise<string | undefined> {
+  const { bot } = c;
+  const fires = fireAround(bot);
+  if (!fires.length) return undefined;
+  const start = Math.round(bot.health);
+  for (const f of fires) await guard(bot.dig(f, true), c.signal).catch((e) => { if (e instanceof ReflexAborted) throw e; });
+  let how = 'Put out the fire';
+  if (fireAround(bot).length) {
+    how = 'Stepped out of the fire';
+    const feet = bot.entity.position.floored();
+    const spots: Vec3[] = [];
+    for (let dx = -2; dx <= 2; dx++)
+      for (let dz = -2; dz <= 2; dz++)
+        for (const dy of [0, 1, -1]) {
+          const p = feet.offset(dx, dy, dz);
+          if ((dx || dz) && isStandable(bot.blockAt(p.offset(0, -1, 0))) && isPassable(bot.blockAt(p)) && isPassable(bot.blockAt(p.offset(0, 1, 0)))) spots.push(p);
+        }
+    spots.sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet));
+    const to = spots[0];
+    if (to) await gotoGoal(skillCtx(c, 3000), new goals.GoalBlock(to.x, to.y, to.z), 3000).catch(() => {});
+  }
+  const out = !fireAround(bot).length;
+  return `${out ? how : 'Tried to get out of the fire'} at ${at(fires[0].position)} (health ${start} → ${Math.round(bot.health)}/20).`;
+}
+
 // ---------------------------------------------------------------- water
 
 /** Swim up for air, then out of the water to the nearest dry ground. */
