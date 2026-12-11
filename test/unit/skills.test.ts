@@ -117,4 +117,7 @@ test('exploring heads for new ground and keeps its heading unless it got stuck',
   assert.equal(freshDirection([], { x: 0, z: 0 }, 40, 'east', false, still), 'east');
   // ... but not into the wall it just got stuck on.
   assert.notEqual(freshDirection([], { x: 0, z: 0 }, 40, 'east', true, still), 'east');
+  // On a coast with the sea to the north: not out over the water, even with the trail behind it.
+  const sea = (dx: number, dz: number) => (dz < 0 ? 1 : 0);
+  assert.doesNotMatch(freshDirection(trail, { x: 0, z: 0 }, 40, 'north', false, still, sea), /^north/);
 });

@@ -102,8 +102,39 @@ function travelOf(bot: Bot): Travel {
   return travel;
 }
 
+/**
+ * The share of the ground along a way (every 8 blocks out to dist, as far as the world is loaded)
+ * whose top is water: the first block from 12 over the bot's level down that isn't air.
+ */
+export function surfaceWater(bot: Bot, from: Vec3, dx: number, dz: number, dist: number): number {
+  const len = Math.hypot(dx, dz) || 1;
+  let wet = 0;
+  let seen = 0;
+  for (let d = 8; d <= dist; d += 8) {
+    const x = Math.floor(from.x + (dx / len) * d);
+    const z = Math.floor(from.z + (dz / len) * d);
+    for (let y = Math.floor(from.y) + 12; y >= Math.floor(from.y) - 12; y--) {
+      const b = bot.blockAt(new Vec3(x, y, z));
+      if (!b) break; // not loaded
+      if (b.name === 'air' || b.name === 'cave_air' || (b.boundingBox === 'empty' && !/water|lava/.test(b.name))) continue;
+      seen++;
+      if (/water|seagrass|kelp/.test(b.name)) wet++;
+      break;
+    }
+  }
+  return seen ? wet / seen : 0;
+}
+
 /** The direction whose end point lies furthest from where the bot has been; it keeps its heading unless that got stuck. */
-export function freshDirection(trail: Array<{ x: number; z: number }>, from: { x: number; z: number }, dist: number, last?: string, lastStuck?: boolean, rand = Math.random): string {
+export function freshDirection(
+  trail: Array<{ x: number; z: number }>,
+  from: { x: number; z: number },
+  dist: number,
+  last?: string,
+  lastStuck?: boolean,
+  rand = Math.random,
+  wetness: (dx: number, dz: number) => number = () => 0,
+): string {
   let best = 'north';
   let bestScore = -Infinity;
   for (const [k, [dx, dz]] of Object.entries(DIRECTIONS)) {
@@ -111,7 +142,9 @@ export function freshDirection(trail: Array<{ x: number; z: number }>, from: { x
     const tz = from.z + dz * dist;
     let near = 2 * dist;
     for (const p of trail) near = Math.min(near, Math.hypot(p.x - tx, p.z - tz));
-    let score = near + rand() * dist * 0.4;
+    // Open water that way (a lake, the sea): no trees or animals out there, and the bot only swims
+    // back to the same shore. A bot on a coast explored into the sea for 9 minutes looking for food.
+    let score = near + rand() * dist * 0.4 - wetness(dx, dz) * dist * 2;
     if (k === last) score += lastStuck ? -dist : dist * 0.3;
     if (score > bestScore) {
       bestScore = score;
@@ -129,7 +162,9 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
   const dist = Math.max(8, Math.min(Number(distance) || 32, 128));
   if (dir === 'random' || !DIRECTIONS[dir]) {
     const dim = dimOf(bot);
-    dir = freshDirection(travel.trail.filter((p) => p.dim === dim), bot.entity.position, dist, travel.last, travel.lastStuck);
+    dir = freshDirection(travel.trail.filter((p) => p.dim === dim), bot.entity.position, dist, travel.last, travel.lastStuck, Math.random, (ddx, ddz) =>
+      surfaceWater(bot, bot.entity.position, ddx, ddz, dist),
+    );
   }
   const [dx, dz] = DIRECTIONS[dir]!;
   const start = bot.entity.position.clone();
