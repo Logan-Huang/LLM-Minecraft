@@ -288,8 +288,11 @@ the last 3 with no more wool of one colour, it is put off ("Setting "A bed" asid
 without progress (no sheep found): on to "Iron pickaxe"") and the model is told so. It comes back
 when sheep are within 24 blocks or 3 wool of one colour are carried, and counts as done whenever a bed
 is in the inventory (the log marks it "set aside earlier"). A milestone set aside that stalls again
-is left for 12 turns. Before this, one run spent 16 minutes exploring for its last 2 wool while the
-iron waited, and ended 1,000 blocks from where it started.
+is left for 12 turns, unless it gets further meanwhile (wool from sheep killed for food). Before this,
+one run spent 16 minutes exploring for its last 2 wool while the iron waited, and ended 1,000 blocks
+from where it started. On the test server, with every sheep killed as it came, the bed was set aside
+after 3 turns in two runs out of two; with 2 wool given after that, the next turn went back to it and
+made it.
 
 ### World memory
 
