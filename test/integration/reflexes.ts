@@ -562,6 +562,37 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'wither-pair'(c) {
+    // Two wither skeletons on a bot at 11 health, with an iron sword, a shield and iron armour (a
+    // fortress): fighting the pair took one bot from 11 health to dead in ten seconds. A player
+    // builds up three blocks, out of their reach, and hits them from there.
+    cmd(`give ${c.name} iron_sword`);
+    cmd(`give ${c.name} shield`);
+    cmd(`give ${c.name} netherrack 16`);
+    // No saturation left, and food under 18, so it can't heal its way out of the scenario.
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 17, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    cmd(`damage ${c.name} 9 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 11 && countItem(c.bot, 'netherrack') === 16, 3000);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await sleep(500);
+    const h0 = c.bot.health;
+    cmd(`summon wither_skeleton ${CX + 5} ${P + 1} ${CZ}`);
+    cmd(`summon wither_skeleton ${CX - 5} ${P + 1} ${CZ}`);
+    const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar', 15_000);
+    const hUp = c.bot.health;
+    const skels = () => Object.values(c.bot.entities).filter((e) => e.name === 'wither_skeleton').length;
+    const killed = await waitFor(() => skels() === 0 || c.host.deaths.length > 0, 60_000);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    return {
+      ok: up && killed && skels() === 0 && c.host.deaths.length === 0,
+      detail: `${notes.join(' / ')} | health ${h0}→${hUp} on the pillar→${c.bot.health}, food ${c.bot.food}`,
+    };
+  },
+
   async 'hide-from-skeleton'(c) {
     // Health 4, a shovel, and a skeleton shooting from 12 blocks: time enough to dig a covered
     // hole (arrows can't reach it) before the skeleton walks over and drops in.

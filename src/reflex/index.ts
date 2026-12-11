@@ -412,8 +412,8 @@ export class Reflexes {
     }
     // A wither skeleton close by: walls take seconds to put up, and it hits through the gaps meanwhile
     // (a bot at full health walling in from four blazes was killed by one before the roof was on).
-    // Fight it first.
-    if (threats.some((t) => t.name === 'wither_skeleton' && t.dist < 8)) return undefined;
+    // Fight it first, or build up out of its reach (three jumps, quicker than walls).
+    const witherNear = threats.some((t) => t.name === 'wither_skeleton' && t.dist < 8);
     // Shot at from the air where no hole can be dug (a fortress bridge): wall in where it stands, if
     // nothing that hits up close can get there before the walls are up.
     const nearestMelee = Math.min(Infinity, ...threats.filter((t) => t.kind === 'melee' && !FIREBALLERS.has(t.name)).map((t) => t.dist));
@@ -423,7 +423,7 @@ export class Reflexes {
     // bot in a pocket by a spawner, seven blazes round it, ran on the spot until it burned).
     const fireballers = threats.filter((t) => FIREBALLERS.has(t.name) && t.dist < 24).length;
     const pinned = Boolean(this.lastFlee?.pinned && Date.now() - this.lastFlee.at < 20_000);
-    if (fireballers > 0 && (fireballers < 4 || pinned) && nearest > 2 && nearestMelee > 8 && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
+    if (!witherNear && fireballers > 0 && (fireballers < 4 || pinned) && nearest > 2 && nearestMelee > 8 && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
     // A pillar is for getting out of melee reach; against arrows alone it only makes a better target.
     const melee = threats.filter((t) => t.kind === 'melee' && t.dist < 10);
     if (!melee.length || melee.some((t) => CLIMBERS.has(t.name))) return undefined;
@@ -485,8 +485,15 @@ export class Reflexes {
     // A wither skeleton keeps up with a running bot and every hit withers it again: running took one
     // bot from 12 health to 3 over 42 blocks. With a sword, turn and kill it (three or four hits) while
     // health holds, as a player does, unless more than one other mob is on the bot.
-    const witherSkel = engaged.find((t) => t.name === 'wither_skeleton' && t.dist <= 6);
-    if (witherSkel && armed && s.health > 6 && engaged.length <= 2) return { action: 'fight', why: `wither_skeleton ${Math.round(witherSkel.dist)} blocks away`, target: witherSkel };
+    // Two at once is another matter: they come at it from two sides, so the shield takes only one,
+    // and a bot at 11 health went down to 3 in five seconds fighting a pair. Below 14 health it gets
+    // out of their reach instead (the hide reflex builds up where it can; else it runs).
+    const skels = engaged.filter((t) => t.name === 'wither_skeleton' && t.dist <= 6);
+    const witherSkel = skels[0];
+    if (witherSkel && armed && s.health > 6 && engaged.length <= 2 && (skels.length < 2 || s.health - s.withering - burn >= 14)) {
+      return { action: 'fight', why: `wither_skeleton ${Math.round(witherSkel.dist)} blocks away`, target: witherSkel };
+    }
+    if (skels.length >= 2) return { action: 'flee', why: `${skels.length} wither skeletons`, target: witherSkel! };
     if (s.health - s.withering - burn <= HEALTH_FLEE) {
       const why = s.withering > 0 ? `low health (${Math.round(s.health)}/20, withering)` : burn ? `low health (${Math.round(s.health)}/20, burning)` : `low health (${Math.round(s.health)}/20)`;
       return { action: 'flee', why, target: nearest };
@@ -553,12 +560,20 @@ export class Reflexes {
           // A blaze in sight shoots from 20 blocks off: one that close counts, engaged or not.
           const flyers = s.threats.filter((t) => FIREBALLERS.has(t.name) && (t.engage || (t.visible && t.dist < 22)));
           const volley = flyers.length >= 3 || (flyers.length >= 1 && s.health <= 12);
-          if (this.shelter || (s.health > 6 && !volley) || (!s.engaged.length && !volley) || !s.onGround || s.inWater || s.inLava) return undefined;
+          // Two wither skeletons on it with health under 16: three blocks up is out of their reach
+          // (they can't climb, and a sword reaches down to them), as a player does in a fortress.
+          const skels = s.engaged.filter((t) => t.name === 'wither_skeleton' && t.dist <= 8).length;
+          const witherPair = skels >= 2 && s.health - s.withering < 16 && flyers.length < 2;
+          if (this.shelter || (s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley) || !s.onGround || s.inWater || s.inLava) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
           const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
-          if (!volley && !ranAndFailed && s.health > 4) return undefined;
+          if (!volley && !ranAndFailed && !witherPair && s.health > 4) return undefined;
           const plan = this.hidePlan();
           if (!plan) return undefined;
+          if (witherPair && !volley) {
+            if (plan.type !== 'pillar' && s.health > 6) return undefined;
+            return `${skels} wither skeletons on it (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
+          }
           if (volley && plan.type !== 'pillar') {
             return `${flyers.length} ${flyers[0]!.name}${flyers.length === 1 ? '' : 's'} shooting (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : 'walling in'} out of sight`;
           }

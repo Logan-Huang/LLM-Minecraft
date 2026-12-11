@@ -120,6 +120,11 @@ test('a skill that claims a mob (killBlazes) keeps the fight and flee reflexes o
     // Withering counts against health for running, but a wither skeleton close by is fought, not run from.
     assert.equal(choose(sense({ engaged: [skeleton], health: 12, withering: 5 }))?.action, 'fight');
     assert.equal(choose(sense({ engaged: [skeleton], health: 6, withering: 5 }))?.action, 'flee');
+    // Two at once only with health to spare: they come from two sides and the shield takes one.
+    const skeleton2 = { ...skeleton, entity: { id: 10 }, dist: 4 };
+    assert.equal(choose(sense({ engaged: [skeleton, skeleton2], health: 18 }))?.action, 'fight');
+    assert.equal(choose(sense({ engaged: [skeleton, skeleton2], health: 11 }))?.action, 'flee', 'a pair at 11 health is not a fight');
+    assert.equal(choose(sense({ engaged: [skeleton, skeleton2], health: 16, withering: 4 }))?.action, 'flee', 'withering counts');
   } finally {
     release();
   }
