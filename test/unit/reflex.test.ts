@@ -5,7 +5,7 @@ import { buildSystemPrompt, buildTurnPrompt } from '../../src/agent/prompts.js';
 import { loadConfig } from '../../src/config.js';
 import { CURRICULUM } from '../../src/goals/curriculum.js';
 import { Vec3 } from 'vec3';
-import { aimedAt, classify } from '../../src/reflex/senses.js';
+import { aimedAt, classify, threatWeight } from '../../src/reflex/senses.js';
 import { BASE_SKILLS } from '../../src/skills/base.js';
 
 test('control lock hands over in request order and reports its owner', async () => {
@@ -120,6 +120,10 @@ test('a skill that claims a mob (killBlazes) keeps the fight and flee reflexes o
     // Withering counts against health for running, but a wither skeleton close by is fought, not run from.
     assert.equal(choose(sense({ engaged: [skeleton], health: 12, withering: 5 }))?.action, 'fight');
     assert.equal(choose(sense({ engaged: [skeleton], health: 6, withering: 5 }))?.action, 'flee');
+    // A swarm of split magma cubes, small and tiny, is a fight; four big ones are not.
+    const cube = (id: number, size: number) => ({ entity: { id, metadata: Object.assign([], { 16: size }) }, name: 'magma_cube', kind: 'melee', dist: 2, visible: true, attackedUs: true, engage: true });
+    assert.equal(choose(sense({ engaged: [cube(20, 2), cube(21, 2), cube(22, 1), cube(23, 1), cube(24, 1), cube(25, 2), cube(26, 1)] }))?.action, 'fight');
+    assert.equal(choose(sense({ engaged: [cube(20, 4), cube(21, 4), cube(22, 4), cube(23, 4), cube(24, 4)] }))?.action, 'flee');
     // Two at once only with health to spare: they come from two sides and the shield takes one.
     const skeleton2 = { ...skeleton, entity: { id: 10 }, dist: 4 };
     assert.equal(choose(sense({ engaged: [skeleton, skeleton2], health: 18 }))?.action, 'fight');
@@ -129,4 +133,15 @@ test('a skill that claims a mob (killBlazes) keeps the fight and flee reflexes o
     release();
   }
   assert.equal(choose(sense({ engaged: [blaze(1, 4)] }))?.action, 'fight');
+});
+
+test('threat weight: blazes and wither skeletons count double, small slimes and magma cubes less', () => {
+  const m = (name: string, size?: number) => ({ name, entity: { metadata: size === undefined ? [] : Object.assign([], { 16: size }) } });
+  assert.equal(threatWeight(m('zombie')), 1);
+  assert.equal(threatWeight(m('blaze')), 2);
+  assert.equal(threatWeight(m('wither_skeleton')), 2);
+  assert.equal(threatWeight(m('magma_cube', 4)), 1);
+  assert.equal(threatWeight(m('magma_cube', 2)), 0.5);
+  assert.equal(threatWeight(m('slime', 1)), 0.25);
+  assert.equal(threatWeight(m('magma_cube')), 1, 'size not known yet: count it whole');
 });

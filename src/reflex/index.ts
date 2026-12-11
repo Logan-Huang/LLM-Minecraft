@@ -49,7 +49,7 @@ import {
 } from './behaviours.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
-import { aimedAt, clearFireFlag, heavyNeutralNear, OUTRUN, senseAll, senseThreats, SHOTS, type Sense, type Threat } from './senses.js';
+import { aimedAt, clearFireFlag, heavyNeutralNear, OUTRUN, senseAll, senseThreats, SHOTS, threatWeight, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -500,8 +500,7 @@ export class Reflexes {
     }
     // Archers back off and strafe; chasing one with bare fists just trades health for nothing.
     if (!armed && engaged.every((t) => t.kind === 'ranged')) return { action: 'flee', why: `${nearest.name} shooting and no weapon`, target: nearest };
-    // A blaze (fireballs that set the bot alight) or a wither skeleton (withering) is worth two zombies.
-    const load = engaged.reduce((n, t) => n + (t.name === 'blaze' || t.name === 'wither_skeleton' ? 2 : 1), 0);
+    const load = engaged.reduce((n, t) => n + threatWeight(t), 0);
     if (load > maxFoes) return { action: 'flee', why: `${engaged.length} hostile mobs`, target: nearest };
     // A running skill that fights these mobs itself (killBlazes at the spawner, huntEndermen): leave
     // the fight to it rather than stop it, which only makes the next turn start it over. Too many of

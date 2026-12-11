@@ -147,6 +147,22 @@ export function aimedAt(from: Vec3, vel: Vec3, feet: Vec3): boolean {
   return (vel.x * tx + vel.z * tz) / (hv * ht) > 0.9;
 }
 
+/**
+ * How much of a fight one mob is, for counting how many at once are too many. A blaze (fireballs that
+ * set the bot alight) or a wither skeleton (withering) is worth two zombies. A slime or magma cube
+ * goes by its size: a big one splits into small ones that die to one sword hit (4 health) and tiny
+ * ones (1), and running from a swarm of those cost one bot its last seven turns at a fortress.
+ */
+export function threatWeight(t: { name: string; entity: { metadata?: unknown[] } }): number {
+  if (t.name === 'blaze' || t.name === 'wither_skeleton') return 2;
+  if (t.name === 'magma_cube' || t.name === 'slime') {
+    const size = Number(t.entity.metadata?.[16]);
+    if (size === 1) return 0.25;
+    if (size === 2) return 0.5;
+  }
+  return 1;
+}
+
 export function classify(name: string): ThreatKind {
   if (EXPLOSIVE.has(name)) return 'explosive';
   if (AVOID.has(name)) return 'avoid';

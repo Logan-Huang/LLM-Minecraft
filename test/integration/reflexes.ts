@@ -562,6 +562,27 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'magma-swarm'(c) {
+    // Six small magma cubes (what a big one splits into) round a bot at full health with an iron
+    // sword and armour: each dies to one hit, so a player swats them rather than run, as one bot
+    // did four times in its last seven turns at a fortress.
+    cmd(`give ${c.name} iron_sword`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await sleep(500);
+    for (const [dx, dz] of [[4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, -3]]) cmd(`summon magma_cube ${CX + dx} ${P + 1} ${CZ + dz} {Size:1}`);
+    const cubes = () => Object.values(c.bot.entities).filter((e) => e.name === 'magma_cube').length;
+    await waitFor(() => cubes() >= 6, 5000);
+    const killed = await waitFor(() => cubes() === 0 || c.host.deaths.length > 0, 60_000);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    const runs = c.reflexes.history.filter((h) => h.name === 'flee').length;
+    return {
+      ok: killed && cubes() === 0 && runs === 0 && c.host.deaths.length === 0,
+      detail: `${c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`).join(' / ')} | health ${c.bot.health}`,
+    };
+  },
+
   async 'wither-pair'(c) {
     // Two wither skeletons on a bot at 11 health, with an iron sword, a shield and iron armour (a
     // fortress): fighting the pair took one bot from 11 health to dead in ten seconds. A player
