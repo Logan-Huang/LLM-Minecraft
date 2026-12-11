@@ -153,6 +153,18 @@ test('drowned at the bottom of a lake: the drops are fetched from the surface ab
   assert.equal(waterSurfaceAbove(lake, new Vec3(4.5, 64, 2.5)), undefined);
 });
 
+test('drowned in a flooded cave: water up to a roof of rock is not worth going back into', async () => {
+  const { underRock, waterSurfaceAbove } = await import('../../src/bot/deathSpot.js');
+  const { Vec3 } = require('vec3') as typeof import('vec3');
+  const block = (name: string) => ({ name, boundingBox: name === 'water' || name === 'air' ? 'empty' : 'block' });
+  const cave = { blockAt: (p: { y: number }) => block(p.y >= 40 && p.y <= 47 ? 'water' : 'stone') } as never;
+  const top = waterSurfaceAbove(cave, new Vec3(4.5, 44, 2.5))!;
+  assert.equal(top.y, 47);
+  assert.equal(underRock(cave, top), true);
+  const lake = { blockAt: (p: { y: number }) => block(p.y >= 53 && p.y <= 62 ? 'water' : p.y >= 63 ? 'air' : 'stone') } as never;
+  assert.equal(underRock(lake, waterSurfaceAbove(lake, new Vec3(4.5, 56, 2.5))!), false);
+});
+
 test('undergroundIn: under rock in the overworld, not on the surface, in a ravine or in the Nether', async () => {
   const { Vec3 } = await import('vec3');
   const at = (y: number, skyLight: number, dimension = 'overworld') =>

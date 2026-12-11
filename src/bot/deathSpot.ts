@@ -28,6 +28,15 @@ export function waterSurfaceAbove(bot: Bot, pos: Vec3): Vec3 | undefined {
   return p;
 }
 
+/**
+ * Water filled to a roof of rock over its top (a flooded cave): drops there sink under the roof
+ * instead of floating up to air, and going back for them is a dive with no air to come up to.
+ */
+export function underRock(bot: Bot, surface: Vec3): boolean {
+  const above = bot.blockAt(surface.offset(0, 1, 0)) as { name?: string; boundingBox?: string } | null;
+  return Boolean(above && above.boundingBox === 'block' && !WET.has(above.name ?? ''));
+}
+
 const spots = new WeakMap<Bot, DeathSpot>();
 
 export function setDeathSpot(bot: Bot, spot: DeathSpot): void {
