@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import type { IndexedData } from 'minecraft-data';
-import { boxPlan } from '../../src/reflex/behaviours.js';
+import { boxPlan, coverOrder } from '../../src/reflex/behaviours.js';
 
 /** A 3-wide nether-brick bridge along z at y 63 with nothing under it; `solid` adds blocks. */
 function bridgeBot(carried: Array<{ name: string; count: number }>, solid: Vec3[] = []) {
@@ -55,4 +55,30 @@ test('boxPlan: needs solid footing', () => {
   const { bot, mcData } = bridgeBot([{ name: 'netherrack', count: 32 }]);
   const r = boxPlan(bot, mcData, new Vec3(5, 64, 0));
   assert.ok(!r.ok && /not standing on a solid block/.test(r.why));
+});
+
+test('coverOrder: the side facing the blaze first, then the roof, then the other sides', () => {
+  const feet = new Vec3(0, 64, 0);
+  const { bot, mcData } = bridgeBot([{ name: 'netherrack', count: 10 }]);
+  const plan = boxPlan(bot, mcData, feet);
+  assert.ok(plan.ok);
+  // A blaze 10 blocks off to the north (-z) and a little up.
+  (bot as unknown as { entities: object }).entities = { 1: { name: 'blaze', position: new Vec3(1, 68, -10) } };
+  const order = coverOrder(bot, feet, plan.cells);
+  assert.equal(order.length, 9);
+  assert.deepEqual(order.slice(0, 2).map((p) => [p.x, p.y, p.z]), [
+    [0, 64, -1],
+    [0, 65, -1],
+  ]);
+  assert.ok(order[2]!.equals(new Vec3(0, 66, 0)), 'then the roof');
+  // Each other side feet before head height.
+  for (let i = 3; i < 9; i += 2) {
+    assert.equal(order[i]!.y, 64);
+    assert.equal(order[i + 1]!.y, 65);
+    assert.ok(order[i]!.x === order[i + 1]!.x && order[i]!.z === order[i + 1]!.z);
+  }
+  // With nobody shooting: whole sides, the roof last.
+  (bot as unknown as { entities: object }).entities = {};
+  const calm = coverOrder(bot, feet, plan.cells);
+  assert.ok(calm.at(-1)!.equals(new Vec3(0, 66, 0)));
 });

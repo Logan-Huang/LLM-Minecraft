@@ -1035,7 +1035,34 @@ export function boxPlan(bot: Bot, mcData: IndexedData, feet: Vec3): { ok: true; 
   return { ok: true, cells };
 }
 
-/** Wall the bot in where it stands (see boxPlan): sides at feet height first, then head height, then the roof. */
+/**
+ * The order to put a box's walls up in: the side facing the shooters first (feet, then head height),
+ * then the roof, then the other sides. Thirteen blocks take about 7 s; with the sides in a fixed
+ * order a bot stood open to the blaze shooting at it until the end, and burned from 12 health to 5.
+ */
+export function coverOrder(bot: Bot, feet: Vec3, cells: Vec3[]): Vec3[] {
+  const me = feet.offset(0.5, 1, 0.5);
+  const shooters = Object.values(bot.entities)
+    .filter((e) => (e.name === 'blaze' || e.name === 'ghast') && e.position.distanceTo(me) < 32)
+    .map((e) => e.position.minus(me));
+  // How squarely a side (a unit step from the feet) faces the shooters: 1 straight at one.
+  const facing = (dx: number, dz: number): number =>
+    shooters.length ? Math.max(...shooters.map((v) => (v.x * dx + v.z * dz) / (Math.hypot(v.x, v.z) || Infinity))) : 0;
+  const roof = cells.filter((p) => p.x === feet.x && p.z === feet.z);
+  const sides = [...new Set(cells.filter((p) => !(p.x === feet.x && p.z === feet.z)).map((p) => `${p.x - feet.x},${p.z - feet.z}`))]
+    .map((k) => k.split(',').map(Number) as [number, number])
+    .sort((a, b) => facing(b[0], b[1]) - facing(a[0], a[1]));
+  // Each side whole, feet then head height (the head block leans on the one below).
+  const wallsOf = (ds: Array<[number, number]>) =>
+    ds.flatMap(([dx, dz]) => cells.filter((p) => p.x - feet.x === dx && p.z - feet.z === dz).sort((a, b) => a.y - b.y));
+  if (!shooters.length) return [...wallsOf(sides), ...roof];
+  // The sides facing them, then the roof (blazes hover above as often as not), then the rest.
+  const lead = sides.filter(([dx, dz]) => facing(dx, dz) > 0.5);
+  const first = lead.length ? lead : sides.slice(0, 1);
+  return [...wallsOf(first), ...roof, ...wallsOf(sides.filter((d) => !first.includes(d)))];
+}
+
+/** Wall the bot in where it stands (see boxPlan): the side facing the shooters first, then the roof, then the rest. */
 export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note: string; shelter?: Shelter }> {
   const { bot, mcData } = c;
   const feet = bot.entity.position.floored();
@@ -1059,7 +1086,7 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
   };
   // Sides at feet height can lean on the floor; head height on what went in below.
   for (let pass = 0; pass < 2; pass++) {
-    for (const p of pass ? [...missed.splice(0)] : plan.cells) {
+    for (const p of pass ? [...missed.splice(0)] : coverOrder(bot, feet, plan.cells)) {
       if (bot.blockAt(p)?.boundingBox === 'block') continue;
       // A wall off the edge of a bridge: first a block under it, against the bot's own floor.
       if (p.y === feet.y && !isSolidBlock(bot.blockAt(p.offset(0, -1, 0)))) await put(p.offset(0, -1, 0));
