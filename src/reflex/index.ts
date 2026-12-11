@@ -106,7 +106,8 @@ export class Reflexes {
     const fm = Object.assign(Object.create(Object.getPrototypeOf(base) as object), base) as Record<string, unknown>;
     fm.canDig = false;
     fm.allow1by1towers = false;
-    fm.allowParkour = true;
+    // Parkour as the shared movements have it: on in the Overworld, off in the Nether and the End.
+    Object.defineProperty(fm, 'allowParkour', { get: () => base.allowParkour, enumerable: true, configurable: true });
     this.fleeMovements = fm;
 
     this.deaths = new DeathTracker(bot, {

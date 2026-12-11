@@ -3,7 +3,7 @@
 // the LLM sees on its next turn.
 
 import type { Bot } from 'mineflayer';
-import { riskyFooting, safeFooting, startCriticalHits, unsafeToChase } from '../bot/combat.js';
+import { riskyFooting, safeFooting, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import type { IndexedData } from 'minecraft-data';
 import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
@@ -269,9 +269,11 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
     if (e === bot.entity || targeted.has(e)) progress = Date.now();
   };
   bot.on('entityHurt', onHurt);
+  let stepping = false;
   try {
     const end = Date.now() + 20_000;
     let lastSwing = 0;
+    let lastStep = 0;
     while (Date.now() < end) {
       await sleep(150, c.signal);
       if (Date.now() - progress > 8000) {
@@ -296,8 +298,18 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
         // A blaze or ghast over lava, or standing by lava or an edge: hold this ground (shield up)
         // and hit it when it is in reach rather than follow it to the edge.
         if (bot.pvp.target) bot.pvp.forceStop();
+        const reach = bot.entity.position.offset(0, 1.62, 0).distanceTo(target.position.offset(0, (target.height ?? 1) / 2, 0));
+        // Out of reach: step to the safe spot nearest under it, as a player would.
+        if (reach > 3 && Date.now() - lastStep > 2500) {
+          lastStep = Date.now();
+          const spot = standNear(bot, target);
+          if (spot && spot.distanceTo(bot.entity.position.floored()) >= 1) {
+            bot.pathfinder.setGoal(new goals.GoalBlock(spot.x, spot.y, spot.z));
+            stepping = true;
+          }
+        }
         // A full-strength hit once the weapon has recharged (a sword takes about 0.6 s).
-        if (target.position.distanceTo(bot.entity.position) <= 3.2 && Date.now() - lastSwing > 650) {
+        if (reach <= 3 && Date.now() - lastSwing > 650) {
           await bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
           bot.attack(target);
           lastSwing = Date.now();
@@ -311,6 +323,7 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
     bot.removeListener('entityHurt', onHurt);
     stopCrits();
     bot.pvp.forceStop();
+    if (stepping) bot.pathfinder.setGoal(null);
   }
   const lost = Math.max(0, Math.round(startHealth - bot.health));
   const killed = [...targeted].filter((e) => !alive(e)).map((e) => e.name ?? 'mob');

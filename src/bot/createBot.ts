@@ -80,6 +80,14 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
     };
     m.exclusionAreasStep.push((block) => (block?.position && besideLava(block.position) ? 40 : 0));
   }
+  // No parkour jumps in the Nether or the End: a missed one lands in lava or the void (and on the
+  // uneven caps of a nether forest's huge fungi they miss).
+  const parkourHere = () => {
+    const dim = String(bot.game?.dimension ?? '');
+    m.allowParkour = !/nether|end/.test(dim);
+  };
+  parkourHere();
+  bot.on('spawn', parkourHere);
   bot.pathfinder.setMovements(m);
   bot.pathfinder.thinkTimeout = 10_000;
   bot.collectBlock.movements = m;

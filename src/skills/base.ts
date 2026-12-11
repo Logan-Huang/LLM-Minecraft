@@ -35,7 +35,7 @@ import {
   toVec3,
 } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
-import { startCriticalHits, unsafeToChase } from '../bot/combat.js';
+import { standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -736,16 +736,28 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   const until = Date.now() + Math.min(Number(maxSeconds) * 1000 || 30_000, Math.max(0, timeLeft(ctx) - 3000));
   let lastPos = target.position.clone();
   let lastSwing = 0;
+  let lastStep = 0;
+  let stepping = false;
   try {
     while (Date.now() < until) {
       checkAbort(ctx);
       if (!bot.entities[target.id] || !target.isValid) break;
       lastPos = target.position.clone();
       if (unsafeToChase(bot, target)) {
-        // A blaze or ghast hovering over lava: don't follow it to the edge; hit it when it comes close.
+        // A blaze or ghast hovering over lava: don't follow it to the edge. Step to the safe spot
+        // nearest under it, and hit it when it comes close.
         if (bot.pvp.target) bot.pvp.forceStop();
+        const reach = bot.entity.position.offset(0, 1.62, 0).distanceTo(target.position.offset(0, (target.height ?? 1) / 2, 0));
+        if (reach > 3 && Date.now() - lastStep > 2500) {
+          lastStep = Date.now();
+          const spot = standNear(bot, target);
+          if (spot && spot.distanceTo(bot.entity.position.floored()) >= 1) {
+            bot.pathfinder.setGoal(new goals.GoalBlock(spot.x, spot.y, spot.z));
+            stepping = true;
+          }
+        }
         // A full-strength hit once the weapon has recharged (a sword takes about 0.6 s).
-        if (target.position.distanceTo(bot.entity.position) <= 3.2 && Date.now() - lastSwing > 650) {
+        if (reach <= 3 && Date.now() - lastSwing > 650) {
           await bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
           bot.attack(target);
           lastSwing = Date.now();
@@ -758,6 +770,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   } finally {
     stopCrits();
     bot.pvp.forceStop();
+    if (stepping) bot.pathfinder.setGoal(null);
   }
   const dead = !bot.entities[target.id] || !target.isValid;
   if (!dead) return `Fought ${label} but it is still alive (health ${Math.round(bot.health)}/20, was ${Math.round(startHealth)})`;

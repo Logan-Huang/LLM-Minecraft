@@ -199,8 +199,20 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
 /** fillEndPortal(): put an eye of ender into every empty frame of the End portal in sight. */
 export async function fillEndPortal(ctx: SkillContext): Promise<string> {
   const { bot, mcData } = ctx;
-  const frames = bot.findBlocks({ matching: mcData.blocksByName.end_portal_frame!.id, maxDistance: 24, count: 12 });
-  if (!frames.length) throw new SkillError('No End portal frame within 24 blocks: findStronghold() first');
+  const frameId = mcData.blocksByName.end_portal_frame!.id;
+  // In the portal room but not beside the portal yet (in a corridor, or below it): get there first.
+  const nearest = bot.findBlocks({ matching: frameId, maxDistance: 64, count: 12 }).sort((a, b) => a.distanceTo(bot.entity.position) - b.distanceTo(bot.entity.position))[0];
+  if (!nearest) throw new SkillError('No End portal frame within 64 blocks: findStronghold() first');
+  if (nearest.distanceTo(bot.entity.position) > 5) {
+    try {
+      await gotoGoal(ctx, new goals.GoalNear(nearest.x, nearest.y + 1, nearest.z, 2), Math.max(5000, Math.min(20_000, timeLeft(ctx) - 15_000)));
+    } catch {
+      checkAbort(ctx);
+      await approach(ctx, nearest);
+    }
+  }
+  const frames = bot.findBlocks({ matching: frameId, maxDistance: 24, count: 12 });
+  if (!frames.length) throw new SkillError(`Could not get to the End portal at ${fmt(nearest)} yet; call fillEndPortal() again`);
   const hasEye = (p: Vec3) => String(bot.blockAt(p)?.getProperties().eye) === 'true';
   let placed = 0;
   for (const p of frames) {

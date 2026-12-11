@@ -172,6 +172,14 @@ function nearestBlaze(ctx: SkillContext, range: number, ok: (e: Entity) => boole
  * blaze spawner and waits beside it for blazes to come, fighting with the shield up between swings.
  * Stops to report when health runs low.
  */
+/** Blazes the bot failed to reach, by entity id: kept across calls so a new turn doesn't try the same ones. */
+const blazeMisses = new WeakMap<object, Map<number, number>>();
+function missesOf(bot: object): Map<number, number> {
+  let m = blazeMisses.get(bot);
+  if (!m) blazeMisses.set(bot, (m = new Map()));
+  return m;
+}
+
 export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   const { bot } = ctx;
   inNether(ctx);
@@ -181,8 +189,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   let kills = 0;
   let note = '';
   const explored = new Set<string>();
-  const misses = new Map<number, number>();
+  const misses = missesOf(bot);
   const unreachable = new Set<string>();
+  // Worth a try: not yet missed twice, or close enough now to hit.
+  const fresh = (e: Entity) => (misses.get(e.id) ?? 0) < 2 || e.position.distanceTo(bot.entity.position) < 5;
   while (got() < want) {
     checkAbort(ctx);
     if (timeLeft(ctx) < 10_000) {
@@ -200,7 +210,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
     if (Object.values(bot.entities).some((e) => e.name === 'item' && e.position.distanceTo(bot.entity.position) < 12)) {
       await pickUpNearby(ctx, 12, ['blaze_rod']).catch(() => {});
     }
-    const blaze = nearestBlaze(ctx, 24, (e) => (misses.get(e.id) ?? 0) < 2);
+    const blaze = nearestBlaze(ctx, 24, fresh);
     if (blaze) {
       const r = await fightEntity(ctx, blaze, Math.min(20, (timeLeft(ctx) - 6000) / 1000));
       if (/^Killed/.test(r)) kills++;
@@ -244,9 +254,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
     }
     // Blazes spawn within a few blocks of the spawner while a player is near: wait for one.
     const waitUntil = Date.now() + Math.min(10_000, timeLeft(ctx) - 8000);
-    while (Date.now() < waitUntil && !nearestBlaze(ctx, 24)) await sleepCtx(ctx, 400);
-    if (!nearestBlaze(ctx, 24)) {
-      note = `; waited by the spawner at ${fmt(spawner)} but no blaze came`;
+    while (Date.now() < waitUntil && !nearestBlaze(ctx, 24, fresh)) await sleepCtx(ctx, 400);
+    if (!nearestBlaze(ctx, 24, fresh)) {
+      const away = Object.values(bot.entities).filter((e) => e.name === 'blaze' && !fresh(e)).length;
+      note = away
+        ? `; waited by the spawner at ${fmt(spawner)}, but the ${away} blaze${away === 1 ? '' : 's'} there kept out of reach`
+        : `; waited by the spawner at ${fmt(spawner)} but no blaze came`;
       break;
     }
   }

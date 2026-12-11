@@ -56,7 +56,8 @@ export async function shootAt(ctx: SkillContext, target: Vec3): Promise<boolean>
         const v = py + ((y - py) * i) / steps;
         const at = new Vec3(eye.x + (dx / (dist || 1)) * h, eye.y + v, eye.z + (dz / (dist || 1)) * h);
         if (at.distanceTo(target) < 1.5) return true;
-        if (bot.blockAt(at.floored())?.boundingBox === 'block') return false;
+        // An arrow is half a block across: keep that much clear of edges above and below.
+        for (const dy of [-0.3, 0, 0.3]) if (bot.blockAt(at.offset(0, dy, 0).floored())?.boundingBox === 'block') return false;
       }
       px = x;
       py = y;
@@ -75,7 +76,8 @@ export async function shootAt(ctx: SkillContext, target: Vec3): Promise<boolean>
     await abortable(ctx, bot.look(yaw, sol.pitch, true));
     bot.deactivateItem();
   }
-  await sleepCtx(ctx, sol.ticks * 50 + 400);
+  // See it land (a lob can be in the air for several seconds), within reason.
+  await sleepCtx(ctx, Math.min(sol.ticks * 50 + 400, 4000, Math.max(0, timeLeft(ctx) - 3000)));
   return true;
 }
 
@@ -110,7 +112,7 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
       continue;
     }
     let hit = false;
-    for (let attempt = 0; attempt < 5 && !hit && timeLeft(ctx) > 8000; attempt++) {
+    for (let attempt = 0; attempt < 5 && !hit && timeLeft(ctx) > 15_000; attempt++) {
       // A spot on the island side of the pillar (beyond it is the void), further out and a little
       // to one side each try: from further off the line to the top of a tall pillar is flatter.
       const toCentre = Math.atan2(-c.position.z, -c.position.x);
@@ -121,7 +123,7 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
       if (!(await shootAt(ctx, c.position.offset(0, 1, 0)))) continue;
       await sleepCtx(ctx, 300);
       hit = !bot.entities[c.id] || c.isValid === false;
-      if (!hit && (await shootAt(ctx, c.position.offset(0, 1, 0)))) {
+      if (!hit && timeLeft(ctx) > 9000 && (await shootAt(ctx, c.position.offset(0, 1, 0)))) {
         await sleepCtx(ctx, 300);
         hit = !bot.entities[c.id] || c.isValid === false;
       }

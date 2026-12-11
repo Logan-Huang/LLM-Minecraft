@@ -165,6 +165,23 @@ for (let i = 0; i < runs; i++) {
       onSpawn: async (bot) => {
         if (values.day) fs.appendFileSync(cmdFile, 'time set day\n');
         if (values.night) fs.appendFileSync(cmdFile, 'time set midnight\n');
+        // The kit first, where the bot spawned: given after the teleport, the bot would stand in a
+        // fortress or on the End island for seconds without armour before the reflexes start.
+        for (const entry of (values.give ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
+          const [item, n] = entry.split(/\s+/);
+          fs.appendFileSync(cmdFile, `give ${bot.username} minecraft:${item} ${n ?? 1}\n`);
+        }
+        if (values.give) {
+          await new Promise((r) => setTimeout(r, 1500));
+          // Arrive wearing it, as a player would.
+          const slots: Array<[RegExp, 'head' | 'torso' | 'legs' | 'feet' | 'off-hand']> = [
+            [/_helmet$/, 'head'], [/_chestplate$/, 'torso'], [/_leggings$/, 'legs'], [/_boots$/, 'feet'], [/^shield$/, 'off-hand'],
+          ];
+          for (const [re, dest] of slots) {
+            const item = bot.inventory.items().find((i) => re.test(i.name));
+            if (item) await bot.equip(item, dest).catch(() => {});
+          }
+        }
         if (tp) await teleport(bot, `tp ${bot.username} ${tp}`);
         else if (values.end) {
           // Onto the End's main island, within --spread blocks of --at (default the middle).
@@ -185,11 +202,6 @@ for (let i = 0; i < runs; i++) {
           // Into the Nether, on solid ground under the roof, within --spread blocks of --at (default 0 0).
           await teleport(bot, `execute in minecraft:the_nether run spreadplayers ${cx} ${cz} 0 ${spread ?? 200} under 110 false ${bot.username}`);
         } else if (spread !== undefined) await teleport(bot, `spreadplayers ${cx} ${cz} 0 ${spread} false ${bot.username}`);
-        for (const entry of (values.give ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
-          const [item, n] = entry.split(/\s+/);
-          fs.appendFileSync(cmdFile, `give ${bot.username} minecraft:${item} ${n ?? 1}\n`);
-        }
-        if (values.give) await new Promise((r) => setTimeout(r, 1500));
         start = bot.entity.position.floored().toString();
         log.info(`${name} starting at ${start}`);
         if (process.env.DEBUG) {

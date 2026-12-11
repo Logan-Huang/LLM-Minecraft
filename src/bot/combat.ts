@@ -61,20 +61,56 @@ export function riskyAt(bot: Bot, feet: Vec3): boolean {
 
 const FLYERS = new Set(['blaze', 'ghast', 'phantom', 'vex', 'bee', 'allay', 'breeze']);
 
-/** A flying mob over lava or a drop: chasing it walks the bot to the edge. Wait for it to come close instead. */
+/** How far below its own feet a floor may be for the bot to follow a flyer down to it. */
+const MAX_CHASE_DROP = 5;
+
+/**
+ * A flying mob over lava, the void or a long drop: chasing it walks the bot off an edge. A floor a few
+ * blocks down (a fortress spawner room below the stairs) is fine: the pathfinder steps or digs down.
+ */
 export function unsafeToChase(bot: Bot, target: { name?: string; position: { x: number; y: number; z: number } }): boolean {
   if (!FLYERS.has(target.name ?? '')) return false;
   const base = bot.entity.position.floored();
   const tx = Math.floor(target.position.x);
   const tz = Math.floor(target.position.z);
   // What lies under it, from its height down to a little below the bot.
-  for (let y = Math.floor(target.position.y); y >= base.y - 4; y--) {
+  for (let y = Math.floor(target.position.y); y >= base.y - MAX_CHASE_DROP - 1; y--) {
     const b = bot.blockAt(base.offset(tx - base.x, y - base.y, tz - base.z));
     if (!b) return true;
     if (b.name === 'lava') return true;
-    if (b.boundingBox === 'block') return y < base.y - 2;
+    if (b.boundingBox === 'block') return y < base.y - MAX_CHASE_DROP;
   }
   return true;
+}
+
+/**
+ * Where to stand to hit a flyer that can't be chased: a safe spot (as safeFooting) within 4 blocks
+ * of the point under it and no more than 5 below or 2 above the bot, the one whose eyes are nearest
+ * to it. A player steps under a blaze rather than watching it from across the room.
+ */
+export function standNear(bot: Bot, target: { position: Vec3; height?: number }): Vec3 | undefined {
+  const base = bot.entity.position.floored();
+  const aim = target.position.offset(0, (target.height ?? 1.8) / 2, 0);
+  const tx = Math.floor(target.position.x);
+  const tz = Math.floor(target.position.z);
+  let best: Vec3 | undefined;
+  let bestD = Infinity;
+  for (let dx = -4; dx <= 4; dx++) {
+    for (let dz = -4; dz <= 4; dz++) {
+      for (let dy = -MAX_CHASE_DROP; dy <= 2; dy++) {
+        const p = base.offset(tx - base.x + dx, dy, tz - base.z + dz);
+        const d = p.offset(0.5, 1.62, 0.5).distanceTo(aim);
+        if (d >= bestD) continue;
+        if (bot.blockAt(p)?.boundingBox !== 'empty' || bot.blockAt(p.offset(0, 1, 0))?.boundingBox !== 'empty') continue;
+        const floor = bot.blockAt(p.offset(0, -1, 0));
+        if (floor?.boundingBox !== 'block' || floor.name === 'magma_block') continue;
+        if (riskyAt(bot, p)) continue;
+        best = p;
+        bestD = d;
+      }
+    }
+  }
+  return best;
 }
 
 /**
