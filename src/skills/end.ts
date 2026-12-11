@@ -8,6 +8,7 @@ import { ARROW, SNOWBALL, solveArcs, type Arc, type Projectile } from '../bot/ai
 import { breathAt, breathOver, clearLine, outOfCloud } from '../bot/breath.js';
 import { claim } from '../bot/claims.js';
 import { countItem } from '../bot/inventory.js';
+import { log } from '../log/logger.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { bestFood, eat, equipBest } from './base.js';
 import { abortable, checkAbort, gotoGoal, sleepCtx, timeLeft } from './helpers.js';
@@ -379,6 +380,24 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
 }
 
 /** The dragon's health as the server last sent it (entity data 9), out of 200. */
+/** Phases the game syncs to clients (entity data 16): 5 to 7 sit on the fountain; 8 charges at a player. */
+const SITTING = new Set([5, 6, 7]);
+const CHARGING = 8;
+
+export function dragonPhase(dragon: Entity): number | undefined {
+  const md = (dragon as unknown as { metadata?: unknown[] }).metadata;
+  const v = Array.isArray(md) ? md[16] : undefined;
+  return typeof v === 'number' && v >= 0 && v <= 10 ? v : undefined;
+}
+
+/** A point `dist` blocks to the side of the line from the dragon to the bot. */
+export function sidestep(me: Vec3, dragon: Vec3, dist: number): Vec3 {
+  const dx = me.x - dragon.x;
+  const dz = me.z - dragon.z;
+  const n = Math.hypot(dx, dz) || 1;
+  return new Vec3(me.x + (-dz / n) * dist, me.y, me.z + (dx / n) * dist);
+}
+
 function dragonHealth(dragon: Entity): number | undefined {
   const md = (dragon as unknown as { metadata?: unknown[] }).metadata;
   const v = Array.isArray(md) ? md[9] : undefined;
@@ -433,6 +452,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   let headTries = 0;
   let healthAtTry: number | undefined;
   let retreats = 0;
+  let lastPhase: number | undefined;
   // This loop steps out of the breath itself; the reflex only steps in if it doesn't.
   const release = claim(bot, 'breath');
   // Walking somewhere else: stop at the edge of a cloud rather than walk through it.
@@ -486,7 +506,28 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       }
       const d = dragon.position;
       closest = Math.min(closest, d.distanceTo(me));
-      const perched = Math.hypot(d.x - top.x, d.z - top.z) < 8 && d.y < top.y + 6;
+      const low = Math.hypot(d.x - top.x, d.z - top.z) < 8 && d.y < top.y + 6;
+      // The game tells clients its phase: its head only hurts while it isn't sitting (landing,
+      // taking off, charging). Low over the fountain but not sitting: keep well clear of it.
+      const phase = dragonPhase(dragon);
+      if (phase !== lastPhase) {
+        log.debug(`fightDragon: dragon phase ${lastPhase ?? '-'} -> ${phase ?? '?'} at ${fmt(d.floored())}, bot ${Math.round(Math.hypot(me.x - d.x, me.z - d.z))} blocks off`);
+        lastPhase = phase;
+      }
+      const perched = phase !== undefined ? SITTING.has(phase) : low;
+      if ((low && !perched) || phase === CHARGING) {
+        const near = Math.hypot(me.x - d.x, me.z - d.z);
+        if (near < 12) {
+          // Out from the fountain (landing or taking off), or sideways off its line (charging).
+          const off = Math.hypot(me.x - top.x, me.z - top.z) || 1;
+          const away =
+            phase === CHARGING
+              ? sidestep(me, d, 6)
+              : new Vec3(top.x + ((me.x - top.x) / off) * 16, me.y, top.z + ((me.z - top.z) / off) * 16);
+          await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 2), 3000, { stopIf: intoBreath }).catch(() => {});
+          continue;
+        }
+      }
       if (perched) {
         // The head takes full damage, the rest of it a quarter (plus one): stand by the head and hit
         // that. The game numbers the dragon's parts after it, head first, and the head sits about 6.5

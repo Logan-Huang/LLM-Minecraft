@@ -45,3 +45,14 @@ test('ringSpot keeps the bearing when it is clear and goes round a cloud on the 
   const ring = Array.from({ length: 12 }, (_, i) => new Vec3(Math.cos((i * Math.PI) / 6) * 13, 64, Math.sin((i * Math.PI) / 6) * 13));
   assert.equal(ringSpot(botWithClouds(me, ring), top, 13), undefined);
 });
+
+test('the dragon phase comes from entity data 16, and a sidestep is square to its line', async () => {
+  const { dragonPhase, sidestep } = await import('../../src/skills/end.js');
+  const md: unknown[] = [];
+  md[9] = 150;
+  md[16] = 6;
+  assert.equal(dragonPhase({ metadata: md } as never), 6);
+  assert.equal(dragonPhase({ metadata: [] } as never), undefined);
+  const s = sidestep(new Vec3(10, 64, 0), new Vec3(0, 70, 0), 6);
+  assert.ok(Math.abs(s.x - 10) < 1e-9 && Math.abs(Math.abs(s.z) - 6) < 1e-9, `${s}`);
+});
