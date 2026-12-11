@@ -36,6 +36,7 @@ import {
 } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
 import { standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
+import { lowerShield } from '../bot/halt.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -697,6 +698,7 @@ export async function eat(ctx: SkillContext): Promise<string> {
   const food = bestFood(ctx) ?? (bot.food <= 6 ? bestFood(ctx, true) : undefined);
   if (!food) throw new SkillError('No edible food in inventory');
   await abortable(ctx, bot.equip(food, 'hand'));
+  lowerShield(bot);
   await abortable(ctx, bot.consume());
   return `Ate ${food.name} (food now ${bot.food}/20)`;
 }
@@ -770,6 +772,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   } finally {
     stopCrits();
     bot.pvp.forceStop();
+    lowerShield(bot);
     if (stepping) bot.pathfinder.setGoal(null);
   }
   const dead = !bot.entities[target.id] || !target.isValid;

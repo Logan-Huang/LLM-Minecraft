@@ -81,6 +81,54 @@ export async function shootAt(ctx: SkillContext, target: Vec3): Promise<boolean>
   return true;
 }
 
+/**
+ * Shoot at something flying (the dragon): draw the bow while watching how it moves, then aim where
+ * it will be when the arrow gets there, as a player leads a moving target. False if out of range.
+ */
+export async function shootMoving(ctx: SkillContext, e: Entity, aim: Vec3): Promise<boolean> {
+  const { bot } = ctx;
+  const l = launcher(ctx);
+  if (!l) throw new SkillError('Nothing to shoot or throw: a bow with arrows, snowballs or eggs');
+  const item = bot.inventory.items().find((i) => i.name === l.item)!;
+  await abortable(ctx, bot.equip(item, 'hand'));
+  const p0 = e.position.clone();
+  const t0 = Date.now();
+  const toward = (p: Vec3) => {
+    const eye = bot.entity.position.offset(0, 1.62, 0);
+    return { eye, dx: p.x - eye.x, dz: p.z - eye.z, dist: Math.hypot(p.x - eye.x, p.z - eye.z) };
+  };
+  const first = toward(e.position.plus(aim));
+  await abortable(ctx, bot.look(Math.atan2(-first.dx, -first.dz), 0, true));
+  if (l.charge) bot.activateItem();
+  // Watch it for the draw (a bow), or a moment (a snowball).
+  await sleepCtx(ctx, l.charge || 300);
+  if (!bot.entities[e.id]) {
+    if (l.charge) bot.deactivateItem();
+    return false;
+  }
+  const ticks = Math.max(1, (Date.now() - t0) / 50);
+  const v = e.position.minus(p0).scaled(1 / ticks);
+  // Where it will be when the arrow arrives: the flight time depends on the distance, which
+  // depends on where it will be; a few rounds settle it.
+  let target = e.position.plus(aim);
+  let sol: Arc | undefined;
+  for (let i = 0; i < 4; i++) {
+    const t = toward(target);
+    sol = solveArcs(l.p, t.dist, target.y - t.eye.y)[0];
+    if (!sol) break;
+    target = e.position.plus(aim).plus(v.scaled(sol.ticks));
+  }
+  const t = toward(target);
+  if (!sol) {
+    if (l.charge) bot.deactivateItem();
+    return false;
+  }
+  await abortable(ctx, bot.look(Math.atan2(-t.dx, -t.dz), sol.pitch, true));
+  if (l.charge) bot.deactivateItem();
+  else bot.activateItem();
+  return true;
+}
+
 /** A crystal inside an iron cage: projectiles can't get at it. */
 function caged(ctx: SkillContext, c: Entity): boolean {
   const p = c.position.floored();
@@ -164,6 +212,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
     /* fists */
   }
   let lastSwing = 0;
+  let closest = Infinity;
   while (timeLeft(ctx) > 6000) {
     checkAbort(ctx);
     const dragon = entities(ctx, 'ender_dragon')[0];
@@ -184,6 +233,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       continue;
     }
     const d = dragon.position;
+    closest = Math.min(closest, d.distanceTo(me));
     const perched = Math.hypot(d.x - top.x, d.z - top.z) < 8 && d.y < top.y + 6;
     if (perched) {
       if (Math.hypot(me.x - d.x, me.z - d.z) > 4) {
@@ -198,9 +248,10 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       await sleepCtx(ctx, 100);
       continue;
     }
-    // Flying: shoot if it is in range, otherwise wait a little way off the fountain.
-    if (launcher(ctx)?.item === 'bow' && d.distanceTo(me) < 40 && Date.now() - lastSwing > 1500) {
-      if (await shootAt(ctx, d.offset(0, 2, 0)).catch(() => false)) shots++;
+    // Flying: shoot it, leading it, while it is in range (a full-strength arrow carries a long way);
+    // otherwise wait a little way off the fountain.
+    if (launcher(ctx)?.item === 'bow' && d.distanceTo(me) < 64 && Date.now() - lastSwing > 1200) {
+      if (await shootMoving(ctx, dragon, new Vec3(0, 2, 0)).catch(() => false)) shots++;
       lastSwing = Date.now();
       try {
         await equipBest(ctx, 'weapon');
@@ -216,7 +267,8 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   }
   const health = (entities(ctx, 'ender_dragon')[0] as unknown as { metadata?: unknown[] } | undefined)?.metadata;
   const hp = Array.isArray(health) ? health.find((v, i) => i === 9 && typeof v === 'number') : undefined;
-  return `Fought the dragon at the fountain ${fmt(top)}: ${hits} swings, ${shots} shots${hp !== undefined ? `; its health ${Math.round(Number(hp))}/200` : ''}${note}`;
+  const came = Number.isFinite(closest) ? `; it came within ${Math.round(closest)} blocks` : '';
+  return `Fought the dragon at the fountain ${fmt(top)}: ${hits} swings, ${shots} shots${hp !== undefined ? `; its health ${Math.round(Number(hp))}/200` : ''}${came}${note}`;
 }
 
 export const END_SKILLS: SkillDef[] = [

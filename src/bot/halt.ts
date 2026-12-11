@@ -31,6 +31,7 @@ export function haltBot(bot: Bot): void {
   } catch {
     /* ignore */
   }
+  lowerShield(bot);
   bot.clearControlStates();
   if (airborne) finishJump(bot, sprinting);
 }
@@ -46,4 +47,17 @@ function finishJump(bot: Bot, sprint: boolean): void {
       bot.setControlState('sprint', false);
     }
   }, 50);
+}
+
+/**
+ * mineflayer-pvp raises the shield after every swing and lowers it only before the next one, so a
+ * fight that is stopped leaves it up: the bot then walks at a crouch and can't eat (the server
+ * ignores using the food while the shield is in use). Lower it, or stop drawing a bow.
+ */
+export function lowerShield(bot: Bot): void {
+  try {
+    if ((bot as unknown as { usingHeldItem?: boolean }).usingHeldItem || bot.inventory.slots[45]?.name === 'shield') bot.deactivateItem();
+  } catch {
+    /* not connected */
+  }
 }

@@ -55,10 +55,12 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   let kills = 0;
   let note = '';
   const misses = new Map<number, number>();
+  // One way per call when looking about, rather than back and forth.
+  const dir = Math.random() < 0.5 ? 1 : -1;
   while (got() < want) {
     checkAbort(ctx);
     if (timeLeft(ctx) < 10_000) {
-      note = '; stopped to stay within the time limit';
+      note = note || '; stopped to stay within the time limit';
       break;
     }
     if (bot.health <= 10) {
@@ -96,15 +98,16 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
       }
       continue;
     }
-    if (dim === 'overworld' && bot.time.timeOfDay < 13000) {
-      note = '; no endermen around: in the Overworld they come out at night (or look for a warped forest in the Nether)';
-      break;
-    }
-    const moved = await travel(ctx, Math.random() < 0.5 ? 1 : -1, 0, 32);
+    // In the Overworld: look about (they spawn in the dark, so caves by day, everywhere at night).
+    const day = dim === 'overworld' && bot.time.timeOfDay < 12500;
+    const moved = await travel(ctx, dir, 0, 32);
     if (moved < 4) {
-      note = '; no endermen in sight';
+      note = day
+        ? '; no endermen in sight: by day they keep to caves in the Overworld (they come out at night, and warped forests in the Nether are full of them)'
+        : '; no endermen in sight';
       break;
     }
+    if (day && !note) note = '; by day few endermen are out in the Overworld (more at night, and in warped forests in the Nether)';
   }
   return `Killed ${kills} ender${kills === 1 ? 'man' : 'men'}: +${got()} ender pearls (have ${countItem(bot, 'ender_pearl')})${note}`;
 }

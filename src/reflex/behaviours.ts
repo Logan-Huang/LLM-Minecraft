@@ -10,6 +10,7 @@ import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { bestFood, bestWeapon } from '../bot/gear.js';
+import { lowerShield } from '../bot/halt.js';
 import { log } from '../log/logger.js';
 import { placeAt } from '../skills/base.js';
 import { gotoGoal } from '../skills/helpers.js';
@@ -494,6 +495,8 @@ export async function eat(c: ReflexCtx, allowBad: boolean): Promise<string> {
   if (!food) throw new Error('no food');
   const before = bot.food;
   const prevHeld = bot.heldItem?.name;
+  // A shield still up from a fight blocks eating.
+  lowerShield(bot);
   await guard(bot.equip(food, 'hand'), c.signal);
   try {
     await guard(bot.consume(), c.signal);

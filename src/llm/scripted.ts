@@ -302,7 +302,16 @@ export const demoScript: Script = (req) => {
       return reply(
         'Ender pearls: endermen drop them; warped forests in the Nether are full of them.',
         'ender pearls',
-        `return await huntEndermen(Math.max(1, 12 - countItem('ender_pearl') - countItem('ender_eye')));`,
+        [
+          `const need = Math.max(1, 12 - countItem('ender_pearl') - countItem('ender_eye'));`,
+          `if (String(bot.game.dimension).includes('overworld') && bot.time.timeOfDay < 12500) {`,
+          `  // By day the endermen are in the Nether's warped forests: back through the portal, if there is one.`,
+          `  if (findBlocks('nether_portal', 24, 1).length) return await enterPortal();`,
+          `  const p = recall('nether portal (overworld)');`,
+          `  if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+          `}`,
+          `return await huntEndermen(need);`,
+        ].join('\n'),
       );
     case 'eyes_of_ender':
       return reply(

@@ -404,6 +404,15 @@ export class Reflexes {
     const bot = this.bot;
     const mcData = this.mcData;
     const hasFood = (allowBad: boolean) => Boolean(bestFood(bot, mcData) ?? (allowBad ? bestFood(bot, mcData, true) : undefined));
+    // Water to step into within 10 blocks; looked up at most once a second (only while burning).
+    let waterSeen = { at: 0, near: false };
+    const waterNear = () => {
+      if (Date.now() - waterSeen.at > 1000) {
+        const id = mcData.blocksByName.water?.id;
+        waterSeen = { at: Date.now(), near: id !== undefined && Boolean(bot.findBlock({ matching: id, maxDistance: 10 })) };
+      }
+      return waterSeen.near;
+    };
     return [
       {
         name: 'escape-lava',
@@ -512,7 +521,14 @@ export class Reflexes {
         priority: 55,
         urgent: true,
         maxMs: 12_000,
-        check: (s) => (s.onFire && !s.inWater && !s.inLava && !s.engaged.length ? 'on fire' : undefined),
+        check: (s) => {
+          if (!s.onFire || s.inWater || s.inLava || s.engaged.length) return undefined;
+          // Only with water to use: in the Nether a bucket just hisses, and stopping the action
+          // for nothing (each time a blaze sets the bot alight) does more harm than the fire.
+          if (/nether/.test(String(bot.game?.dimension ?? ''))) return undefined;
+          if (!bot.inventory.items().some((i) => i.name === 'water_bucket') && !waterNear()) return undefined;
+          return 'on fire';
+        },
         run: async (c) => {
           if (await putOutFire(c)) return 'Put out the fire.';
           // No bucket and no water in reach: it burns out by itself; don't hold the bot meanwhile.

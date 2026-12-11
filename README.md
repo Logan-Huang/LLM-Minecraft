@@ -410,8 +410,10 @@ Eyes of ender, the stronghold and the dragon (`src/skills/endgame.ts`, `src/skil
 
 In the Nether the bot keeps away from lava: the pathfinder charges a lot for any step next to lava
 (knock-back or a fireball there is death, with everything carried), the bot doesn't jump for
-critical hits near lava or an edge, and it does not chase a blaze or ghast hovering over lava or a
-drop: it keeps its shield up and hits it when it comes close. A fight that starts on a bridge or by
+critical hits near lava or an edge, and it does not chase a blaze or ghast hovering over lava, the
+void or a long drop: it steps to the firm spot nearest under it, keeps its shield up and hits it when
+it comes close. A floor a few blocks down (a spawner room below the stairs) doesn't count as a drop:
+it follows the blaze down to it. A fight that starts on a bridge or by
 lava starts with a step back onto firm ground. Against three blazes, or one with health down, it
 doesn't run (in the open they just keep shooting): it digs into a covered hole, heals, and comes out
 to fight on. Its tunnels put no torches near a mob spawner, which only works in the dark.
@@ -591,6 +593,16 @@ and an oak log, and two logs and nothing else.
 npm run test:crafting
 ```
 
+The shooting check builds obsidian pillars on a platform at x/z 5300, puts an end crystal on each and
+has the real `shootAt` (the aim used against crystals and the dragon) fire a bow at them: one at the
+bot's level 20 blocks out, one on a 20-block pillar 16 out and one on a 30-block pillar 24 out, where
+the flat shot hits the pillar's edge and the bot has to lob it. Up to three arrows each; it needs the
+console pipe.
+
+```bash
+npm run test:shooting
+```
+
 ### Timelapse
 
 `npm run timelapse` records one run as a video: the viewer with the chase camera in headless
@@ -613,7 +625,8 @@ npm run timelapse -- --provider claude-agent-sdk --day --until iron_pickaxe
 The default provider is the scripted one (no Claude usage); the second command records Claude
 playing, on your subscription. Other options: `--tp="x y z"` for the start, or `--center="x z"` to
 spread around another point than 0,0, `--interval` and `--fps`
-for the speed, `--size 1920x1080`, `--out file.mp4`, `--keep-frames`. Chromium renders the world on
+for the speed, `--size 1920x1080`, `--out file.mp4`, `--keep-frames`, and `--from <milestone>` with
+`--give "item n, ..."` to record one late stage (the title card says the items were given). Chromium renders the world on
 the CPU (SwiftShader), but only when it takes a picture: about a third of a core here.
 
 `scripts/timelapse-page/build.py <run-dir> <video.mp4> <out-dir> [timelapse.log]` turns one

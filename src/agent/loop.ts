@@ -60,6 +60,7 @@ export class Agent {
   private sleepAbort?: AbortController;
   private events: Array<{ text: string; count: number }> = [];
   private failStreak = { subgoal: '', errors: [] as string[] };
+  private idleStreak = { said: '', count: 0 };
   private rethink?: { subgoal: string; errors: string[] };
   private limitBackoffMs = 15 * 60_000;
   private readonly system: string;
@@ -301,6 +302,7 @@ export class Agent {
 
     // ACT
     const before = inventoryCounts(bot);
+    const startPos = bot.entity?.position.clone();
     let result: RunResult;
     if (action) {
       log.llm(`${action.thought}${action.subgoal ? `  [${action.subgoal}]` : ''}`);
@@ -332,7 +334,8 @@ export class Agent {
 
     st.recentResults = [...st.recentResults, summary].slice(-RECENT_KEPT);
     st.subgoal = subgoal;
-    this.reflect(summary);
+    const moved = startPos && bot.entity ? startPos.distanceTo(bot.entity.position) : 0;
+    this.reflect(summary, moved);
     library.flush();
 
     turnLog.turn({
@@ -382,13 +385,29 @@ export class Agent {
     }
   }
 
-  /** Track consecutive failures of the same subgoal; after three, ask for a rethink. */
-  private reflect(a: ActionSummary): void {
+  /**
+   * Track consecutive failures of the same subgoal; after three, ask for a rethink. An action that
+   * "works" but gains nothing, goes nowhere and says the same thing each time is stuck too.
+   */
+  private reflect(a: ActionSummary, moved = 0): void {
     if (a.interrupted) return; // a reflex or a death stopped it: says nothing about the approach
     if (a.ok) {
+      const idle = a.inventoryDelta === 'no change' && moved < 2;
+      const said = `${a.subgoal.trim().toLowerCase()}|${a.returnValue ?? ''}`;
+      this.idleStreak = idle ? { said, count: this.idleStreak.said === said ? this.idleStreak.count + 1 : 1 } : { said: '', count: 0 };
+      if (this.idleStreak.count < FAILS_BEFORE_RETHINK) {
+        this.failStreak = { subgoal: '', errors: [] };
+        return;
+      }
+      this.idleStreak = { said: '', count: 0 };
+      this.rethink = {
+        subgoal: a.subgoal,
+        errors: Array(FAILS_BEFORE_RETHINK).fill(`no error, but nothing gained and no movement: "${a.returnValue ?? '(no return value)'}"`),
+      };
       this.failStreak = { subgoal: '', errors: [] };
       return;
     }
+    this.idleStreak = { said: '', count: 0 };
     const key = a.subgoal.trim().toLowerCase();
     if (this.failStreak.subgoal !== key) this.failStreak = { subgoal: key, errors: [] };
     this.failStreak.errors.push(a.error ?? 'unknown error');

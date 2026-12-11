@@ -194,7 +194,8 @@ for (let i = 0; i < runs; i++) {
               'kill @e[type=minecraft:ender_dragon]',
               'execute in minecraft:the_end run fill -4 30 -4 4 100 4 minecraft:air replace minecraft:end_portal',
               'execute in minecraft:the_end run fill -4 30 -4 4 100 4 minecraft:air replace minecraft:dragon_egg',
-              'execute in minecraft:the_end run summon minecraft:ender_dragon 0 110 0',
+              // A summoned dragon starts hovering in place for good; phase 0 is the circling of a real fight.
+              'execute in minecraft:the_end run summon minecraft:ender_dragon 0 110 0 {DragonPhase:0}',
             ]) fs.appendFileSync(cmdFile, `${c}\n`);
             await new Promise((r) => setTimeout(r, 1500));
           }
