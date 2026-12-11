@@ -282,6 +282,15 @@ where that holds: having 12 eyes of ender implies blaze rods and pearls were fou
 a stronghold implies nothing about the eyes. Each completion is logged with the turn and the number
 of model calls it took.
 
+A milestone that can wait can be set aside when the world doesn't offer it yet, as a player leaves
+the bed for later when there are no sheep about. The bed is the one so far: after 3 turns or more,
+the last 3 with no more wool of one colour, it is put off ("Setting "A bed" aside after 3 turns
+without progress (no sheep found): on to "Iron pickaxe"") and the model is told so. It comes back
+when sheep are within 24 blocks or 3 wool of one colour are carried, and counts as done whenever a bed
+is in the inventory (the log marks it "set aside earlier"). A milestone set aside that stalls again
+is left for 12 turns. Before this, one run spent 16 minutes exploring for its last 2 wool while the
+iron waited, and ended 1,000 blocks from where it started.
+
 ### World memory
 
 `src/agent/world.ts` keeps what is worth finding again in `data/progress.json`, and every prompt
@@ -815,6 +824,7 @@ Then the long recordings, from nothing to the dragon or 4 hours, whichever comes
 | 11 | 10/24, 0 deaths, stopped by hand after 32 minutes | The iron pickaxe in 10 minutes and a night slept through, then 25 minutes in a cave pool with walls three blocks high on every side. The leave-water reflex ran 30 times back to back while the action waited for its turn. Fixed: it digs steps up out of a pool it can't climb (`steep-pool` scenario), a reflex that runs four times in a row rests for 45 s so the action gets a turn, and three tries in a minute that don't land rest it too |
 | 12 | 14/24, 0 deaths, stopped by hand after 32 minutes | The furthest yet: wood to the iron pickaxe in 9 minutes, armour and a shield at 14, a water bucket at 16, the diamond pickaxe at 18 and 10 obsidian cast at 22, with a bed made and a night slept through on the way (another dusk found no room for the bed within 4 blocks: it now walks up to 12). Then, 60 blocks down with raw iron for the flint and steel and nothing to burn, it asked for logs once a second for 9 minutes. Fixed: `climbUp` back to the surface, and smelting burns a spare wooden tool, or the lava bucket once the obsidian is cast |
 | 13 | 6/24, 0 deaths, stopped by hand after 12 minutes | The furnace in 2 minutes, on a coast. Then 10 minutes on food: each random explore went out over the sea, the leave-water reflex swam it back to the same shore, and no animal was ever in sight. Fixed: random exploring counts the water along each way and keeps to land, and the hunt looks 64 blocks out instead of 40 |
+| 14 | 8/24, 0 deaths, stopped by hand after 21 minutes | Eight milestones in 5½ minutes (the stone pickaxe at 1:31, the furnace at 2:11, food at 5:05, torches at 5:25). Then 16 minutes on the bed with 1 wool, never finding a second sheep, 1,000 blocks out. Fixed: the bed is set aside after 3 turns without more wool (see Curriculum). On the way it left two mutton in a furnace when its one plank burnt out (fixed: fuel enough for the batch, topped up as it burns) and then made a new furnace 40 blocks on (fixed: it walks back to one it left, up to 96 blocks). Not published |
 
 ### Results (stage 2)
 
