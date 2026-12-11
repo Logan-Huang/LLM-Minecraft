@@ -438,7 +438,7 @@ export async function getDiamonds(ctx: SkillContext, n = 3): Promise<string> {
 // --- flint and steel ------------------------------------------------------------------------------
 
 /** Find a free spot next to the bot (air with solid ground under it, not where it stands). */
-function spotBeside(bot: Bot): Vec3 | undefined {
+export function spotBeside(bot: Bot): Vec3 | undefined {
   const feet = bot.entity.position.floored();
   for (const d of SIDES) {
     const p = feet.plus(d);

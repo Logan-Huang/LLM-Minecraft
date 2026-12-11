@@ -273,6 +273,16 @@ export const CURRICULUM: Milestone[] = [
     implies: ['blaze_rods', 'ender_pearls'],
   },
   {
+    id: 'bow_arrows',
+    title: 'Bow and arrows',
+    goal:
+      'Make a bow (3 sticks + 3 string: spiders drop string, and roam at night; a cobweb cut with a sword drops it too) and at least 32 ' +
+      'arrows (flint from gravel + a stick + a feather from chickens make 4), to shoot down the end crystals on the pillars and to shoot ' +
+      'the dragon as it flies. 32 snowballs break the crystals too. Do this in the Overworld before going into the End: there is no way back.',
+    doneWhen: 'a bow and 32 or more arrows (or 32 snowballs)',
+    check: (c) => (c.count('bow') >= 1 && c.count('arrow') >= 32) || c.count('snowball') >= 32,
+  },
+  {
     id: 'stronghold',
     title: 'Find the stronghold',
     goal:
@@ -300,7 +310,7 @@ export const CURRICULUM: Milestone[] = [
     goal: 'Jump into the End portal. You arrive on an obsidian platform; there is no way back until the dragon is dead or you die.',
     doneWhen: 'you are in the End',
     check: (c) => c.dimension === 'the_end',
-    implies: [...EYES, 'stronghold', 'end_portal'],
+    implies: [...EYES, 'bow_arrows', 'stronghold', 'end_portal'],
   },
   {
     id: 'ender_dragon',

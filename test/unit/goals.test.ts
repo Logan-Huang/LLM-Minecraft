@@ -96,7 +96,7 @@ test('the curriculum runs from wood to the dragon, every milestone with a check'
   assert.deepEqual(CURRICULUM.map((m) => m.id), [
     'wood', 'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'stone_sword', 'furnace', 'food', 'torches', 'iron_pickaxe',
     'iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'enter_nether', 'blaze_rods', 'ender_pearls',
-    'eyes_of_ender', 'stronghold', 'end_portal', 'enter_end', 'ender_dragon',
+    'eyes_of_ender', 'bow_arrows', 'stronghold', 'end_portal', 'enter_end', 'ender_dragon',
   ]);
   const ids = new Set<string>();
   for (const m of CURRICULUM) {
@@ -105,7 +105,7 @@ test('the curriculum runs from wood to the dragon, every milestone with a check'
     assert.equal(m.check(ctx({})), false, `${m.id} must not pass on an empty inventory`);
   }
   // Every item a check asks for exists in this game version.
-  for (const name of ['stone_sword', 'furnace', 'torch', 'iron_chestplate', 'shield', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'blaze_rod', 'blaze_powder', 'ender_pearl', 'ender_eye']) {
+  for (const name of ['stone_sword', 'furnace', 'torch', 'iron_chestplate', 'shield', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'blaze_rod', 'blaze_powder', 'ender_pearl', 'ender_eye', 'bow', 'arrow', 'string', 'flint', 'feather', 'snowball']) {
     assert.ok(mcData.itemsByName[name], name);
   }
   for (const name of ['nether_portal', 'end_portal_frame', 'end_portal', 'dragon_egg']) assert.ok(mcData.blocksByName[name], name);
@@ -132,6 +132,10 @@ test('later milestone checks: tools, food, armour worn, dimensions, the dragon',
   assert.equal(M('blaze_rods').check(ctx({ blaze_rod: 6, blaze_powder: 2 })), true);
   assert.equal(M('ender_pearls').check(ctx({ ender_pearl: 8, ender_eye: 4 })), true);
   assert.equal(M('eyes_of_ender').check(ctx({ ender_eye: 11 })), false);
+  assert.equal(M('bow_arrows').check(ctx({ bow: 1, arrow: 31 })), false);
+  assert.equal(M('bow_arrows').check(ctx({ bow: 1, arrow: 32 })), true);
+  assert.equal(M('bow_arrows').check(ctx({ arrow: 64 })), false, 'arrows without a bow');
+  assert.equal(M('bow_arrows').check(ctx({ snowball: 32 })), true);
   assert.equal(M('stronghold').check(ctx({}, ['end_portal_frame'])), true);
   assert.equal(M('end_portal').check(ctx({}, ['end_portal'])), true);
   assert.equal(M('enter_end').check(ctx({}, [], { dimension: 'the_end' })), true);
@@ -151,11 +155,13 @@ test('milestones complete in order; a later one implies earlier ones only where 
   // Stumbling on a stronghold while still after blaze rods completes nothing.
   assert.deepEqual(run(15, ['stronghold']), []);
   // Entering the End implies the eyes, the stronghold and the portal.
-  assert.deepEqual(run(15, ['enter_end']), ['blaze_rods*', 'ender_pearls*', 'eyes_of_ender*', 'stronghold*', 'end_portal*', 'enter_end']);
+  assert.deepEqual(run(15, ['enter_end']), ['blaze_rods*', 'ender_pearls*', 'eyes_of_ender*', 'bow_arrows*', 'stronghold*', 'end_portal*', 'enter_end']);
+  // An open End portal doesn't skip the bow and arrows (there is no way back from the End).
+  assert.deepEqual(run(18, ['end_portal']), []);
   // Building the portal out of the obsidian implies the obsidian (and the diamond pickaxe, for the bucket method).
   assert.deepEqual(run(11, ['nether_portal']), ['diamond_pickaxe*', 'obsidian*', 'nether_portal']);
-  assert.deepEqual(run(21, ['ender_dragon']), ['ender_dragon']);
-  assert.deepEqual(run(22, ['ender_dragon']), []);
+  assert.deepEqual(run(22, ['ender_dragon']), ['ender_dragon']);
+  assert.deepEqual(run(23, ['ender_dragon']), []);
 });
 
 test('--until cuts the curriculum after a milestone', () => {

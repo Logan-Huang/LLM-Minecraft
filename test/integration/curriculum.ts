@@ -138,7 +138,8 @@ const steps: Step[] = [
       /- nether portal \(overworld\): \(600\d, 20\d, 600\d\)/.test(t.prompt) && /- nether portal \(the_nether\)/.test(t.prompt)
         ? undefined
         : `places: ${/# Places you know[\s\S]*?(?=\n\n#)/.exec(t.prompt)?.[0] ?? 'none'}`,
-    setup: ['give N blaze_rod 7', 'give N ender_pearl 12'],
+    // The bow and arrows come next: hand them over too, so the eyes go straight on to the stronghold.
+    setup: ['give N blaze_rod 7', 'give N ender_pearl 12', 'give N bow', 'give N arrow 32'],
     code: `await craftItem('blaze_powder', 12);\nreturn await craftItem('ender_eye', 12);`,
   },
   {

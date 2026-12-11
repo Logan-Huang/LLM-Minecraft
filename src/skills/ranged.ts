@@ -1,0 +1,163 @@
+// A bow and arrows for the End, made as a player makes them: string from spiders (or cobwebs cut with
+// a sword), flint from gravel, feathers from chickens, and sticks. The End crystals on the pillars
+// are shot down with them, and the dragon is shot as it flies past.
+
+import pathfinderPkg from 'mineflayer-pathfinder';
+import type { Entity } from 'prismarine-entity';
+import { countItem } from '../bot/inventory.js';
+import { craftItem, equipBest, explore, fightEntity, mineBlock, placeAt } from './base.js';
+import { abortableWithin, checkAbort, gotoGoal, nearestBlock, timeLeft } from './helpers.js';
+import { digAt, pickUpNearby, spotBeside } from './progression.js';
+import { SkillError, type SkillContext, type SkillDef } from './types.js';
+
+const { goals } = pathfinderPkg;
+
+function nearestMob(ctx: SkillContext, names: string[], range: number): Entity | undefined {
+  const me = ctx.bot.entity.position;
+  return Object.values(ctx.bot.entities)
+    .filter((e) => e.name !== undefined && names.includes(e.name) && e.position.distanceTo(me) <= range)
+    .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
+}
+
+/** Kill one of these mobs (walking closer first when it is far off) and pick up what it drops. */
+async function huntOne(ctx: SkillContext, target: Entity, drops: string[]): Promise<boolean> {
+  const { bot } = ctx;
+  if (target.position.distanceTo(bot.entity.position) > 20) {
+    const p = target.position;
+    await gotoGoal(ctx, new goals.GoalNear(p.x, p.y, p.z, 4), Math.min(15_000, timeLeft(ctx) - 8000)).catch(() => {});
+  }
+  const r = await fightEntity(ctx, target, Math.min(20, (timeLeft(ctx) - 6000) / 1000)).catch((err: Error) => err.message);
+  await pickUpNearby(ctx, 6, drops).catch(() => {});
+  return /^Killed/.test(r);
+}
+
+/**
+ * Flint: break gravel until `want` flint are in hand. Gravel drops flint one time in ten; like a
+ * player, it places a gravel block beside it and breaks it again (a miss gives the gravel back),
+ * and mines gravel nearby when it carries none.
+ */
+export async function flintFromGravel(ctx: SkillContext, want: number): Promise<string> {
+  const { bot } = ctx;
+  let broken = 0;
+  while (countItem(bot, 'flint') < want) {
+    checkAbort(ctx);
+    if (timeLeft(ctx) < 10_000) break;
+    if (countItem(bot, 'gravel') < 1) {
+      await mineBlock(ctx, 'gravel', 3).catch((err: Error) => {
+        checkAbort(ctx);
+        if (countItem(bot, 'gravel') < 1) throw new SkillError(`No gravel to break for flint: ${err.message}`);
+      });
+      continue;
+    }
+    const spot = spotBeside(bot);
+    if (!spot) throw new SkillError('No free spot next to the bot to place gravel on; move to flat ground');
+    await placeAt(ctx, 'gravel', spot);
+    await digAt(ctx, spot);
+    broken++;
+    await pickUpNearby(ctx, 3, ['flint', 'gravel']);
+  }
+  return `flint ${countItem(bot, 'flint')}/${want} (broke ${broken} gravel)`;
+}
+
+/** Feathers: hunt chickens until `want` feathers are in hand, exploring when none is in sight. */
+async function feathers(ctx: SkillContext, want: number): Promise<string> {
+  const { bot } = ctx;
+  let kills = 0;
+  let looked = 0;
+  while (countItem(bot, 'feather') < want && timeLeft(ctx) > 10_000) {
+    checkAbort(ctx);
+    const chicken = nearestMob(ctx, ['chicken'], 48);
+    if (!chicken) {
+      if (looked++ >= 2) return `feathers ${countItem(bot, 'feather')}/${want}: no chickens in sight (they live on grass, near villages and in plains)`;
+      await explore(ctx, 'random', 40);
+      continue;
+    }
+    if (await huntOne(ctx, chicken, ['feather', 'chicken'])) kills++;
+  }
+  return `feathers ${countItem(bot, 'feather')}/${want} (killed ${kills} chicken${kills === 1 ? '' : 's'})`;
+}
+
+/** Craft as many arrows as the flint, feathers and sticks (made from planks or logs) allow, up to `crafts` batches of 4. */
+async function craftArrows(ctx: SkillContext, crafts: number): Promise<number> {
+  const { bot } = ctx;
+  const k = Math.min(crafts, countItem(bot, 'flint'), countItem(bot, 'feather'));
+  if (k <= 0) return 0;
+  if (countItem(bot, 'stick') < k) await craftItem(ctx, 'stick', k - countItem(bot, 'stick'));
+  const before = countItem(bot, 'arrow');
+  await craftItem(ctx, 'arrow', Math.min(k, countItem(bot, 'stick')) * 4);
+  return countItem(bot, 'arrow') - before;
+}
+
+/**
+ * makeArrows(n = 32): flint, feathers and sticks, then arrows (each craft makes 4). Takes several
+ * calls for a full stack; each says how far it got.
+ */
+export async function makeArrows(ctx: SkillContext, n = 32): Promise<string> {
+  const { bot } = ctx;
+  const want = Math.max(1, Math.min(128, Math.floor(Number(n) || 32)));
+  const crafts = () => Math.ceil(Math.max(0, want - countItem(bot, 'arrow')) / 4);
+  const parts: string[] = [];
+  let made = await craftArrows(ctx, crafts());
+  if (crafts() > 0 && countItem(bot, 'flint') < crafts()) parts.push(await flintFromGravel(ctx, crafts()));
+  if (crafts() > 0 && countItem(bot, 'feather') < crafts() && timeLeft(ctx) > 10_000) parts.push(await feathers(ctx, crafts()));
+  if (crafts() > 0 && timeLeft(ctx) > 6000) made += await craftArrows(ctx, crafts());
+  const left = crafts();
+  return `Arrows: ${countItem(bot, 'arrow')}/${want}${made ? ` (made ${made})` : ''}${parts.length ? `; ${parts.join('; ')}` : ''}${left ? `; ${left} more craft${left === 1 ? '' : 's'} to go: call makeArrows(${want}) again` : ''}`;
+}
+
+/**
+ * getString(n = 3): string for a bow. Cuts cobwebs within 24 blocks with a sword (they drop string),
+ * otherwise kills spiders; spiders roam at night, and keep to caves and dark places by day.
+ */
+export async function getString(ctx: SkillContext, n = 3): Promise<string> {
+  const { bot } = ctx;
+  const want = Math.max(1, Math.floor(Number(n) || 3));
+  let webs = 0;
+  let spiders = 0;
+  let looked = 0;
+  while (countItem(bot, 'string') < want && timeLeft(ctx) > 10_000) {
+    checkAbort(ctx);
+    const web = nearestBlock(ctx, ['cobweb'], 24);
+    if (web) {
+      const p = web.position;
+      await gotoGoal(ctx, new goals.GoalNear(p.x, p.y, p.z, 2), Math.min(15_000, timeLeft(ctx) - 8000)).catch(() => {});
+      await equipBest(ctx, 'weapon').catch(() => {});
+      const b = bot.blockAt(p);
+      if (b?.name === 'cobweb' && bot.canDigBlock(b)) {
+        await abortableWithin(ctx, bot.dig(b, true), 6000, 'Cutting the cobweb', () => bot.stopDigging()).catch(() => {});
+        webs++;
+        await pickUpNearby(ctx, 4, ['string']);
+        continue;
+      }
+    }
+    const spider = nearestMob(ctx, ['spider', 'cave_spider'], 40);
+    if (spider) {
+      if (await huntOne(ctx, spider, ['string', 'spider_eye'])) spiders++;
+      continue;
+    }
+    if (looked++ >= 2) break;
+    await explore(ctx, 'random', 40);
+  }
+  const day = bot.time.timeOfDay < 12_500 || bot.time.timeOfDay > 23_500;
+  const tip = countItem(bot, 'string') < want ? (day ? '; spiders come out at night (by day they are in caves and dark places)' : '; no spiders or cobwebs in sight') : '';
+  return `String: ${countItem(bot, 'string')}/${want} (killed ${spiders} spider${spiders === 1 ? '' : 's'}, cut ${webs} cobweb${webs === 1 ? '' : 's'})${tip}`;
+}
+
+export const RANGED_SKILLS: SkillDef[] = [
+  {
+    name: 'makeArrows',
+    signature: 'makeArrows(n = 32)',
+    description: 'Make arrows: flint from gravel (placed and broken again until it drops), feathers from chickens, sticks; 4 per craft. Several calls for a full stack.',
+    keywords: ['arrow', 'arrows', 'flint', 'feather', 'chicken', 'gravel', 'bow', 'shoot', 'end', 'crystal'],
+    source: 'base',
+    run: (ctx, n) => makeArrows(ctx, n as number),
+  },
+  {
+    name: 'getString',
+    signature: 'getString(n = 3)',
+    description: 'Get string for a bow (3): cuts cobwebs nearby with a sword, or kills spiders (about at night; in caves by day).',
+    keywords: ['string', 'spider', 'cobweb', 'bow', 'wool'],
+    source: 'base',
+    run: (ctx, n) => getString(ctx, n as number),
+  },
+];

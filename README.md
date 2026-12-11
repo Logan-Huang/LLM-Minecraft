@@ -19,13 +19,13 @@ This is being built in stages, each tested before the next:
 | 1 | Core loop, sandbox, base skills, Claude via subscription, logging, curriculum up to a **stone pickaxe** | done |
 | 2 | Reflex layer: fight or flee mobs, hide when cornered, eat, escape lava and water, break falls, death causes and lost items, shelter during usage-limit pauses | done |
 | 3 | Learned skill library: the model writes its own skills, which are saved to `skills/` once they work and found again by keyword | done |
-| 4 | Full curriculum of 22 milestones up to the Ender Dragon, world memory (portals, stronghold, notes), skills for buckets, portals, eyes of ender and beds | done |
+| 4 | Full curriculum of 23 milestones up to the Ender Dragon, world memory (portals, stronghold, notes), skills for buckets, portals, eyes of ender and beds | done |
 | 5 | Playing the late game like a person: a scripted plan for every milestone, fortresses and blazes (shield up), endermen, strongholds, the End (crystals, caged ones too, the dragon's head, its breath), starting over after a death, a steadier camera, ideas from Wurst | tested stage by stage; see Results (stage 5) |
 
 All stages were tested on a real 26.1 server without calling Claude: the scripted provider
 drives the same loop, sandbox and skills end to end, a scenario suite sets up fights, lava, deep
 water, falls, hunger, deaths and a usage-limit pause with server commands, a curriculum test walks
-all 22 milestones, and each late stage is run on its own: the bot starts at that milestone, in the
+all 23 milestones, and each late stage is run on its own: the bot starts at that milestone, in the
 right dimension, with the kit a player would have by then (`--from` with `--give`; see Testing).
 The Claude provider itself is covered by unit tests against simulated SDK output; the first real
 runs with Claude are yours.
@@ -176,7 +176,7 @@ relies on the other reflexes.
         │             │       ▲              │  ▲                  ▲                     │               │
         │             │       │   new skills ▼  │ top 8            │ skills, results     │               │
         │             │       │        skills/: learned library, keyword search ◀┘       │               │
-        │             │       └──── goals/curriculum.ts: 22 milestones, checked in code ◀┘               │
+        │             │       └──── goals/curriculum.ts: 23 milestones, checked in code ◀┘               │
         │             └────────────────────────────────────────────▲──▲──────────────────────────────────┘
         │        interrupt via the control lock (agent/control.ts) │  │ notes for the next turn
         │             ┌────────────────────────── src/reflex/ ─────┴──┴──────────────────────────────────┐
@@ -246,7 +246,7 @@ find them in the prompt and only call them.
 
 ### Curriculum
 
-The goal is a list of 22 milestones (`src/goals/curriculum.ts`), each checked in code after every
+The goal is a list of 23 milestones (`src/goals/curriculum.ts`), each checked in code after every
 turn. The model sees the current one, with hints on how to do it in 26.1, and the next two.
 
 | # | Milestone | Done when |
@@ -269,10 +269,11 @@ turn. The model sees the current one, with hints on how to do it in 26.1, and th
 | 16 | `blaze_rods` | 7 blaze rods (powder counts as half a rod) |
 | 17 | `ender_pearls` | 12 ender pearls (eyes count too) |
 | 18 | `eyes_of_ender` | 12 eyes of ender |
-| 19 | `stronghold` | an end portal frame within 48 blocks |
-| 20 | `end_portal` | an active End portal within 16 blocks |
-| 21 | `enter_end` | in the End |
-| 22 | `ender_dragon` | the dragon is dead: its death was seen, the game sent the end credits, the bot came home through the exit portal, or (in the End) the exit portal is open or the dragon egg is in sight |
+| 19 | `bow_arrows` | a bow and 32 arrows (or 32 snowballs), for the End crystals |
+| 20 | `stronghold` | an end portal frame within 48 blocks |
+| 21 | `end_portal` | an active End portal within 16 blocks |
+| 22 | `enter_end` | in the End |
+| 23 | `ender_dragon` | the dragon is dead: its death was seen, the game sent the end credits, the bot came home through the exit portal, or (in the End) the exit portal is open or the dragon egg is in sight |
 
 Milestones are done in order. A later one can also count for earlier ones it shows were reached
 (standing in the Nether means the portal, the obsidian and a diamond pickaxe were there), but only
@@ -440,6 +441,13 @@ Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/neth
 | `restUp(health)` | Stands still and lets health come back, eating to keep food at 18 or more (health only regenerates then); stops if a hostile mob comes close. The hunting skills rest like this between fights instead of giving up. |
 | `recoverItems()` | After a death: walks back to where it died and picks the dropped items up before they despawn (5 minutes), over several calls if it is far; says so when they burned in lava or lie out of reach. The death note in the next prompt suggests it. |
 
+A bow and arrows for the End (`src/skills/ranged.ts`):
+
+| Skill | What it does |
+| --- | --- |
+| `makeArrows(n)` | Flint from gravel (it places a gravel block beside it and breaks it again until flint drops, mining gravel when it carries none), feathers from chickens (exploring when none is in sight), sticks, then arrows, 4 to a craft. A full stack takes several calls; each says how far it got. |
+| `getString(n)` | String for a bow: cuts cobwebs within 24 blocks with a sword, or kills spiders, which roam at night (the plan works on the arrows by day and the string at night). |
+
 Eyes of ender, the stronghold and the dragon (`src/skills/endgame.ts`, `src/skills/end.ts`):
 
 | Skill | What it does |
@@ -530,7 +538,7 @@ npm test
 ```
 
 The unit tests cover the sandbox, response parsing, usage-limit detection and reset-time parsing,
-the provider (against simulated SDK message streams), the API-key guard, all 22 milestone checks and
+the provider (against simulated SDK message streams), the API-key guard, all 23 milestone checks and
 how one milestone implies others, `--until`, progress saving, crafting error messages, the walking
 guard against mineflayer-pathfinder's empty paths, the reflexes' control lock and prompt notes, the
 skill library (checks, saving only after a call works, loading the files back, search, the prompt
@@ -616,7 +624,7 @@ npm run test:reflexes
 npm run test:reflexes -- --only creeper-flee,lava-escape
 ```
 
-The curriculum test walks all 22 milestones in a few minutes. Nobody can script the whole game, so a
+The curriculum test walks all 23 milestones in a few minutes. Nobody can script the whole game, so a
 stand-in for the model sets up each stage with server commands (items, blocks, teleports) and checks,
 turn by turn, that the real agent loop reports the milestone it should: milestones that complete
 together, the ones a later one implies, and the ones that must not be skipped (a chestplate carried

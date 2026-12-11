@@ -5,13 +5,14 @@ import { PROGRESSION_SKILLS } from './progression.js';
 import { END_SKILLS } from './end.js';
 import { ENDGAME_SKILLS } from './endgame.js';
 import { NETHER_SKILLS } from './nether.js';
+import { RANGED_SKILLS } from './ranged.js';
 import { SURVIVAL_SKILLS } from './survival.js';
 import type { SkillContext, SkillDef } from './types.js';
 
 export class SkillRegistry {
   private readonly skills = new Map<string, SkillDef>();
 
-  constructor(defs: SkillDef[] = [...BASE_SKILLS, ...ADVANCED_SKILLS, ...PROGRESSION_SKILLS, ...NETHER_SKILLS, ...ENDGAME_SKILLS, ...END_SKILLS, ...SURVIVAL_SKILLS]) {
+  constructor(defs: SkillDef[] = [...BASE_SKILLS, ...ADVANCED_SKILLS, ...PROGRESSION_SKILLS, ...NETHER_SKILLS, ...ENDGAME_SKILLS, ...END_SKILLS, ...SURVIVAL_SKILLS, ...RANGED_SKILLS]) {
     for (const d of defs) this.add(d);
   }
 

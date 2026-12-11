@@ -351,6 +351,29 @@ export const demoScript: Script = (req) => {
           `return await craftItem('ender_eye', Math.min(countItem('ender_pearl'), countItem('blaze_powder')));`,
         ].join('\n'),
       );
+    case 'bow_arrows':
+      return reply(
+        'A bow and arrows for the End crystals: string from spiders at night, flint from gravel and feathers from chickens by day.',
+        'bow and arrows',
+        [
+          `if (String(bot.game.dimension).includes('nether')) {`,
+          `  if (findBlocks('nether_portal', 48, 1).length) return await enterPortal();`,
+          `  const p = recall('nether portal (the_nether)');`,
+          `  if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+          `}`,
+          `const night = bot.time.timeOfDay > 13000 && bot.time.timeOfDay < 23000;`,
+          `if (countItem('bow') === 0) {`,
+          `  if (countItem('string') >= 3) {`,
+          `    if (countItem('stick') < 3) await craftItem('stick', 4);`,
+          `    return await craftItem('bow', 1);`,
+          `  }`,
+          `  // Spiders are out at night; by day work on the arrows first.`,
+          `  if (night || countItem('arrow') >= 32) return await getString(3);`,
+          `}`,
+          `if (countItem('arrow') < 32) return await makeArrows(32);`,
+          `return await getString(3);`,
+        ].join('\n'),
+      );
     case 'stronghold':
       return reply(
         'The stronghold is in the Overworld: go back through the portal if needed, then follow thrown eyes.',
