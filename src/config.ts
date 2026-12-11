@@ -17,6 +17,8 @@ export interface Config {
   goal?: string;
   /** --until <milestone id>: end the run once that milestone is done. */
   until?: string;
+  /** --from <milestone id>: start at this milestone (earlier ones count as done), for testing a late one. */
+  from?: string;
   viewer: boolean;
   viewerPort: number;
   /** --follow: the viewer's camera follows the bot instead of the mouse-driven orbit camera. */
@@ -27,6 +29,8 @@ export interface Config {
   fresh: boolean;
   /** --no-reflexes turns the reflex behaviours off (death bookkeeping stays on). */
   reflexes: boolean;
+  /** Reconnect after the server drops the bot (restart, kick, network), with a growing wait; --no-reconnect turns it off. */
+  reconnect: boolean;
 }
 
 export class ConfigError extends Error {}
@@ -40,12 +44,16 @@ Options:
   --max-turns <n>      Stop after n turns (default 200).
   --until <milestone>  Stop once this milestone is done, e.g. stone_pickaxe or iron_pickaxe
                        (default: the whole curriculum, up to the Ender Dragon).
+  --from <milestone>   Start at this milestone, counting the earlier ones as done (to test a
+                       late milestone with items given by hand).
   --viewer             Start prismarine-viewer at http://localhost:VIEWER_PORT (default 3007).
   --follow             With --viewer: a chase camera that follows the bot (no mouse control).
   --provider <name>    claude-agent-sdk (default) or scripted (offline smoke test, no LLM).
   --fresh              Ignore saved progress and start over.
   --no-reflexes        Turn off the reflex layer (fight/flee, eat, lava, water, falls,
                        shelter during usage pauses). For comparison runs.
+  --no-reconnect       Exit when the server drops the bot, instead of reconnecting
+                       (after 5 s, then up to 2 minutes apart; progress carries on).
   -h, --help           Show this help.
 `;
 
@@ -65,11 +73,13 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env): Con
       goal: { type: 'string' },
       'max-turns': { type: 'string' },
       until: { type: 'string' },
+      from: { type: 'string' },
       viewer: { type: 'boolean', default: false },
       follow: { type: 'boolean', default: false },
       provider: { type: 'string' },
       fresh: { type: 'boolean', default: false },
       'no-reflexes': { type: 'boolean', default: false },
+      'no-reconnect': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
     allowPositionals: false,
@@ -107,6 +117,7 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env): Con
     maxTurns: num(values['max-turns'], 200, '--max-turns'),
     goal: values.goal?.trim() || undefined,
     until: values.until?.trim() || undefined,
+    from: values.from?.trim() || undefined,
     viewer: Boolean(values.viewer),
     viewerPort: num(env.VIEWER_PORT, 3007, 'VIEWER_PORT'),
     viewerCamera: values.follow ? 'follow' : 'orbit',
@@ -114,6 +125,7 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env): Con
     skillsDir: path.resolve(env.SKILLS_DIR || './skills'),
     fresh: Boolean(values.fresh),
     reflexes: !values['no-reflexes'],
+    reconnect: !values['no-reconnect'],
   };
 }
 

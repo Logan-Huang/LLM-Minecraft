@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Bot } from 'mineflayer';
 import { Agent, type RunOutcome } from './agent/loop.js';
 import { createAgentBot } from './bot/createBot.js';
-import { assertSubscriptionAuth, type Config } from './config.js';
+import { assertSubscriptionAuth, ConfigError, type Config } from './config.js';
 import { curriculumUntil, customGoalMilestone } from './goals/curriculum.js';
 import { ProgressStore, type ProgressState } from './goals/progress.js';
 import { createProvider, type LLMProvider } from './llm/index.js';
@@ -61,6 +61,17 @@ export async function runAgent(config: Config, opts: RunAgentOptions = {}): Prom
     }
 
     const curriculum = config.goal ? [customGoalMilestone(config.goal, mcData)] : curriculumUntil(config.until);
+    if (config.from && !config.goal) {
+      const from = curriculum.findIndex((m) => m.id === config.from);
+      if (from < 0) throw new ConfigError(`--from ${config.from}: not a milestone of this run (${curriculum.map((m) => m.id).join(', ')})`);
+      const st = progress.state;
+      if (st.milestoneIndex < from) {
+        const at = new Date().toISOString();
+        for (let i = st.milestoneIndex; i < from; i++) st.completed.push({ id: curriculum[i]!.id, at, turn: st.turn, llmCalls: 0, implied: true });
+        st.milestoneIndex = from;
+        progress.save();
+      }
+    }
     const skills = new SkillRegistry();
     const library = new SkillLibrary(config.skillsDir, skills.all().map((d) => d.name)).load();
     const agent = new Agent({ bot, mcData, provider, config, progress, turnLog, skills, library, curriculum });

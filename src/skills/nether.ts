@@ -1,0 +1,274 @@
+// The Nether: finding a fortress and fighting blazes for their rods, the way a player does it: pick a
+// direction and keep to it, look out for the dark red bricks, then camp by the blaze spawner.
+
+import pathfinderPkg from 'mineflayer-pathfinder';
+import type { Entity } from 'prismarine-entity';
+import { countItem } from '../bot/inventory.js';
+import { dimensionOf } from '../goals/curriculum.js';
+import { fightEntity } from './base.js';
+import { restUp } from './survival.js';
+import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft } from './helpers.js';
+import { Vec3 } from 'vec3';
+import { placeAt } from './base.js';
+import { COMPASS, COMPASS_ORDER, digAt, digSafety, facing, fmt, heading, passable, pickUpNearby, stairStep, standable, tunnel } from './progression.js';
+import { SkillError, type SkillContext, type SkillDef } from './types.js';
+
+const { goals } = pathfinderPkg;
+
+/** Blocks only a nether fortress is built of (bastions are blackstone, ruined portals stone and obsidian). */
+const FORTRESS_BLOCKS = ['nether_bricks', 'nether_brick_fence', 'nether_brick_stairs', 'cracked_nether_bricks', 'chiseled_nether_bricks'];
+
+function inNether(ctx: SkillContext): void {
+  const dim = dimensionOf(ctx.bot);
+  if (dim !== 'the_nether') throw new SkillError(`Only in the Nether (you are in the ${dim}); go through a nether portal first`);
+}
+
+/** The nearest fortress block within sight (loaded chunks reach about 128 blocks). */
+function fortressInSight(ctx: SkillContext, range = 128) {
+  const { bot } = ctx;
+  const me = bot.entity.position;
+  return bot
+    .findBlocks({ matching: blockIds(ctx, FORTRESS_BLOCKS), maxDistance: range, count: 24 })
+    .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+}
+
+/** Throwaway blocks to stand on or bridge with. */
+function filler(ctx: SkillContext) {
+  return ctx.bot.inventory.items().find((i) => /^(netherrack|cobblestone|cobbled_deepslate|dirt|blackstone|basalt|andesite|diorite|granite|tuff)$/.test(i.name));
+}
+
+/**
+ * One step up the way d: clear head room, put a block down to stand on where there is none (never
+ * over lava), and climb onto it. False when that is not safe here.
+ */
+async function stepUp(ctx: SkillContext, d: Vec3): Promise<boolean> {
+  const { bot } = ctx;
+  const feet = bot.entity.position.floored();
+  const floor = feet.plus(d);
+  const cells = [feet.offset(0, 2, 0), floor.offset(0, 1, 0), floor.offset(0, 2, 0)];
+  for (const c of cells) if (!passable(bot.blockAt(c)) && !digSafety(bot, c).ok) return false;
+  if (!standable(bot.blockAt(floor))) {
+    const f = filler(ctx);
+    if (!f || !passable(bot.blockAt(floor))) return false;
+    await placeAt(ctx, f.name, floor);
+  }
+  for (const c of cells) await digAt(ctx, c);
+  await gotoGoal(ctx, new goals.GoalBlock(floor.x, floor.y + 1, floor.z), 5000);
+  return true;
+}
+
+/** The compass direction that most closes the gap to a target, and the one after it. */
+function towards(from: Vec3, to: Vec3): string[] {
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  const ew = dx > 0 ? 'east' : 'west';
+  const ns = dz > 0 ? 'south' : 'north';
+  return Math.abs(dx) > Math.abs(dz) ? [ew, ns] : [ns, ew];
+}
+
+/**
+ * One leg through the Nether the way d: through the rock where there is rock (ghasts can't see in,
+ * and lava is checked before every block is broken), bridging gaps one block at a time, and keeping
+ * between y 40 (the lava sea is at 31) and y 90. Returns how far it got along d.
+ */
+async function netherLeg(ctx: SkillContext, dirName: string, blocks: number, wantY?: number): Promise<number> {
+  const { bot } = ctx;
+  const d = COMPASS[dirName]!;
+  const from = bot.entity.position.clone();
+  const y = Math.floor(from.y);
+  const lo = wantY !== undefined ? wantY - 2 : 40;
+  const hi = wantY !== undefined ? wantY + 2 : 90;
+  if (y < lo) {
+    for (let i = 0; i < Math.min(8, lo - y) && timeLeft(ctx) > 8000; i++) if (!(await stepUp(ctx, d).catch(() => false))) break;
+  } else if (y > hi) {
+    for (let i = 0; i < Math.min(8, y - hi) && timeLeft(ctx) > 8000; i++) {
+      const ok = await stairStep(ctx, true).then(() => true, () => false);
+      if (!ok) break;
+    }
+  }
+  // Level is right, or it could not change level here: on along the way.
+  if (Math.abs(bot.entity.position.y - from.y) < 1 && timeLeft(ctx) > 8000) await tunnel(ctx, dirName, blocks).catch(() => '');
+  const moved = bot.entity.position.minus(from);
+  return moved.x * d.x + moved.z * d.z;
+}
+
+/** Get next to a far block by tunnelling (stepping up or down to its level on the way), then walk the last few blocks. */
+export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean> {
+  const { bot } = ctx;
+  let stuck = 0;
+  while (timeLeft(ctx) > 8000) {
+    checkAbort(ctx);
+    const me = bot.entity.position;
+    if (Math.hypot(target.x - me.x, target.z - me.z) <= 6 && Math.abs(target.y - me.y) <= 4) {
+      await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 2), Math.min(15_000, timeLeft(ctx) - 4000)).catch(() => {});
+      return bot.entity.position.distanceTo(target) <= 5;
+    }
+    const dirs = towards(me, target);
+    const left = Math.max(Math.abs(target.x - me.x), Math.abs(target.z - me.z));
+    const moved = await netherLeg(ctx, dirs[stuck % 2]!, Math.min(12, Math.max(2, Math.floor(left) - 3)), target.y + 1);
+    if (moved < 1 && Math.abs(bot.entity.position.y - me.y) < 1) {
+      stuck++;
+      if (stuck === 2) {
+        // Neither way works through the rock: let the pathfinder find a way over the open ground.
+        await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 3), Math.min(25_000, timeLeft(ctx) - 6000)).catch(() => {});
+      }
+      if (stuck >= 4) return false;
+    } else stuck = 0;
+  }
+  return false;
+}
+
+/**
+ * findFortress(direction = 'ahead'): travel through the Nether in one direction (north, east, south,
+ * west, or 'ahead' to keep the last one) until a fortress comes into sight, then make for it. It
+ * tunnels through the netherrack between y 40 and 90 rather than walk in the open over the lava sea,
+ * bridges gaps block by block, and turns when lava is in the way. Long trips take several calls; each
+ * says how far it got.
+ */
+export async function findFortress(ctx: SkillContext, direction = 'ahead'): Promise<string> {
+  const { bot } = ctx;
+  inNether(ctx);
+  const start = bot.entity.position.clone();
+  let dirName = String(direction).toLowerCase();
+  if (!COMPASS[dirName]) dirName = heading.get(bot) ?? facing(bot);
+  const turns: string[] = [];
+  let seen = fortressInSight(ctx);
+  while (!seen) {
+    checkAbort(ctx);
+    if (timeLeft(ctx) < 10_000) break;
+    heading.set(bot, dirName);
+    const along = await netherLeg(ctx, dirName, 16);
+    if (along < 2 && Math.abs(bot.entity.position.y - start.y) < 1) {
+      // Blocked: turn a quarter, alternating sides, so the overall way stays roughly the same.
+      const k = COMPASS_ORDER.indexOf(dirName);
+      dirName = COMPASS_ORDER[(k + (turns.length % 2 ? 3 : 1)) % 4]!;
+      turns.push(dirName);
+      if (turns.length >= 8) break;
+    }
+    seen = fortressInSight(ctx);
+  }
+  heading.set(bot, dirName);
+  const travelled = Math.round(Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
+  const way = turns.length ? ` (turned ${turns.join(', ')} around obstacles)` : '';
+  if (!seen) {
+    return `Travelled ${travelled} blocks ${dirName}${way} to ${fmt(bot.entity.position.floored())}; no fortress in sight yet: call findFortress() again to go on, or findFortress('<direction>') to try another way`;
+  }
+  const dist = Math.round(seen.distanceTo(bot.entity.position));
+  if (await approach(ctx, seen)) {
+    return `Reached the nether fortress at ${fmt(seen)} after ${travelled} blocks${way}. Blazes spawn by the spawners inside; killBlazes(n) fights them.`;
+  }
+  return `A nether fortress is in sight at ${fmt(seen)}, ${dist} blocks away; not there yet. Call findFortress() again to go on.`;
+}
+
+function nearestBlaze(ctx: SkillContext, range: number, ok: (e: Entity) => boolean = () => true): Entity | undefined {
+  const me = ctx.bot.entity.position;
+  return Object.values(ctx.bot.entities)
+    .filter((e) => e.name === 'blaze' && e.position.distanceTo(me) <= range && Math.abs(e.position.y - me.y) <= 10 && ok(e))
+    .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
+}
+
+/**
+ * killBlazes(n = 1): fight blazes until n more blaze rods are in the inventory. Goes to the nearest
+ * blaze spawner and waits beside it for blazes to come, fighting with the shield up between swings.
+ * Stops to report when health runs low.
+ */
+export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
+  const { bot } = ctx;
+  inNether(ctx);
+  const want = Math.max(1, Math.floor(Number(n) || 1));
+  const start = countItem(bot, 'blaze_rod');
+  const got = () => countItem(bot, 'blaze_rod') - start;
+  let kills = 0;
+  let note = '';
+  const explored = new Set<string>();
+  const misses = new Map<number, number>();
+  const unreachable = new Set<string>();
+  while (got() < want) {
+    checkAbort(ctx);
+    if (timeLeft(ctx) < 10_000) {
+      note = '; stopped to stay within the time limit';
+      break;
+    }
+    if (bot.health <= 10) {
+      await restUp(ctx, 16, 30);
+      if (bot.health <= 10) {
+        note = `; stopped with health ${Math.round(bot.health)}/20: back off out of sight of the blazes and rest before fighting on`;
+        break;
+      }
+    }
+    // Rods dropped by a blaze the reflexes killed.
+    if (Object.values(bot.entities).some((e) => e.name === 'item' && e.position.distanceTo(bot.entity.position) < 12)) {
+      await pickUpNearby(ctx, 12, ['blaze_rod']).catch(() => {});
+    }
+    const blaze = nearestBlaze(ctx, 24, (e) => (misses.get(e.id) ?? 0) < 2);
+    if (blaze) {
+      const r = await fightEntity(ctx, blaze, Math.min(20, (timeLeft(ctx) - 6000) / 1000));
+      if (/^Killed/.test(r)) kills++;
+      // One hovering out of reach (over lava or a drop): leave it after two tries.
+      else misses.set(blaze.id, (misses.get(blaze.id) ?? 0) + 1);
+      await pickUpNearby(ctx, 8, ['blaze_rod']);
+      continue;
+    }
+    const me = bot.entity.position;
+    const spawner = bot
+      .findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: 128, count: 8 })
+      .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+    if (!spawner) {
+      // Walk on through the fortress: to its far end, where the corridors go on.
+      // Corridor floors (bricks with room to stand) near its own level, not a wall across the lava.
+      const floor = (p: Vec3) => passable(bot.blockAt(p.offset(0, 1, 0))) && passable(bot.blockAt(p.offset(0, 2, 0)));
+      const far = bot
+        .findBlocks({ matching: blockIds(ctx, ['nether_bricks']), maxDistance: 96, count: 600 })
+        .filter((p) => !explored.has(p.toString()) && Math.abs(p.y + 1 - me.y) <= 6 && floor(p))
+        .sort((a, b) => b.distanceTo(me) - a.distanceTo(me))
+        .slice(0, 3);
+      if (!far.length) throw new SkillError('No blaze, blaze spawner or fortress nearby: findFortress() first');
+      for (const p of far) explored.add(p.toString());
+      await gotoGoal(ctx, new goals.GoalNear(far[0]!.x, far[0]!.y + 1, far[0]!.z, 3), Math.min(30_000, timeLeft(ctx) - 8000)).catch(() => {});
+      continue;
+    }
+    if (spawner.distanceTo(me) > 7) {
+      // Through the rock if it is far, the last blocks on foot; stay a few blocks off the cage.
+      if (spawner.distanceTo(me) > 16) await approach(ctx, spawner);
+      await gotoGoal(ctx, new goals.GoalNear(spawner.x, spawner.y, spawner.z, 5), Math.min(20_000, timeLeft(ctx) - 8000)).catch(() => {});
+      // Blazes only spawn with a player within 16 blocks of the spawner.
+      const left = bot.entity.position.distanceTo(spawner);
+      if (left > 12) {
+        if (unreachable.has(spawner.toString())) {
+          note = `; could not get near the spawner at ${fmt(spawner)} (${Math.round(left)} blocks off)`;
+          break;
+        }
+        unreachable.add(spawner.toString());
+        continue;
+      }
+    }
+    // Blazes spawn within a few blocks of the spawner while a player is near: wait for one.
+    const waitUntil = Date.now() + Math.min(10_000, timeLeft(ctx) - 8000);
+    while (Date.now() < waitUntil && !nearestBlaze(ctx, 24)) await sleepCtx(ctx, 400);
+    if (!nearestBlaze(ctx, 24)) {
+      note = `; waited by the spawner at ${fmt(spawner)} but no blaze came`;
+      break;
+    }
+  }
+  return `Killed ${kills} blaze${kills === 1 ? '' : 's'}: +${got()} blaze rods (have ${countItem(bot, 'blaze_rod')})${note}`;
+}
+
+export const NETHER_SKILLS: SkillDef[] = [
+  {
+    name: 'findFortress',
+    signature: "findFortress(direction = 'ahead')",
+    description:
+      'In the Nether: travel one way (north/east/south/west, or ahead) until a nether fortress is in sight, then go to it. Long trips take several calls.',
+    keywords: ['nether', 'fortress', 'find', 'explore', 'blaze', 'bricks'],
+    source: 'base',
+    run: (ctx, direction) => findFortress(ctx, direction),
+  },
+  {
+    name: 'killBlazes',
+    signature: 'killBlazes(n = 1)',
+    description: 'In a nether fortress: wait by a blaze spawner and fight blazes until n more blaze rods are in the inventory; stops when health is low.',
+    keywords: ['blaze', 'rod', 'fight', 'kill', 'spawner', 'fortress', 'nether'],
+    source: 'base',
+    run: (ctx, n) => killBlazes(ctx, n),
+  },
+];

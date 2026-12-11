@@ -7,6 +7,7 @@
 //                        [--spread 1500 [--center "x z"] | --tp="x y z"] [--day] [--max-turns 80]
 //                        [--interval 0.5] [--fps 60] [--size 1280x720] [--out data/timelapse.mp4]
 //                        [--name Timelapse] [--skills-dir dir] [--keep-frames]
+//                        [--from milestone --give "item n, item n"]   (one stage, for testing)
 //
 // Every run is a new player (empty inventory) with its own data folder. The default provider is the
 // scripted stand-in (no Claude usage); --provider claude-agent-sdk records the real agent and plays
@@ -52,6 +53,8 @@ const { values } = parseArgs({
     'server-cmd': { type: 'string', default: 'server/cmd.txt' },
     'viewer-port': { type: 'string', default: '3011' },
     'keep-frames': { type: 'boolean', default: false },
+    from: { type: 'string' },
+    give: { type: 'string' },
   },
 });
 
@@ -67,7 +70,7 @@ const scripted = values.provider === 'scripted';
 const milestones = curriculumUntil(values.until);
 const name = values.name ?? `Timelapse${Math.random().toString(16).slice(2, 6)}`;
 if (!(intervalMs > 0 && fps > 0 && width > 0 && height > 0)) throw new Error('--interval, --fps and --size must be positive');
-if ((values.spread || values.tp || values.day) && !fs.existsSync(cmdFile)) {
+if ((values.spread || values.tp || values.day || values.give) && !fs.existsSync(cmdFile)) {
   console.error(`--spread, --tp and --day need the server console pipe at ${cmdFile} (see README, Testing).`);
   process.exit(2);
 }
@@ -285,6 +288,9 @@ class Recorder {
   private stopped = false;
   private loopDone?: Promise<void>;
   private errors: string[] = [];
+  /** Pictures that came too late for their slot, so the previous one was shown longer (a stutter). */
+  repeated = 0;
+  shots = 0;
 
   async open(): Promise<void> {
     const { chromium } = loadPlaywright();
@@ -345,6 +351,8 @@ class Recorder {
           await this.page.evaluate(`window.__tl(${JSON.stringify(state())}); window.__frame();`);
           const buf: Buffer = await this.page.screenshot({ type: 'jpeg', quality: 82 });
           const slot = Math.floor((Date.now() - t0) / intervalMs);
+          this.shots++;
+          this.repeated += Math.max(0, slot - next);
           this.hold(buf, Math.max(1, slot - next + 1));
           next = Math.max(next + 1, slot + 1);
         } catch (err) {
@@ -394,6 +402,7 @@ async function main(): Promise<void> {
   if (values['skills-dir']) env.SKILLS_DIR = path.resolve(values['skills-dir']);
   else if (scripted) env.SKILLS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-agent-timelapse-skills-'));
   const argv = ['--provider', values.provider!, '--viewer', '--follow', '--fresh', '--max-turns', values['max-turns']!, '--until', values.until!];
+  if (values.from) argv.push('--from', values.from);
   const config = loadConfig(argv, env);
 
   const rec = new Recorder();
@@ -410,13 +419,20 @@ async function main(): Promise<void> {
       if (values.day) fs.appendFileSync(cmdFile, 'time set day\n');
       if (values.tp) await teleport(bot, `tp ${bot.username} ${values.tp}`);
       else if (values.spread) await teleport(bot, `spreadplayers ${values.center} 0 ${Number(values.spread)} false ${bot.username}`);
+      for (const entry of (values.give ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
+        const [item, n] = entry.split(/\s+/);
+        fs.appendFileSync(cmdFile, `give ${bot.username} minecraft:${item} ${n ?? 1}\n`);
+      }
+      if (values.give) await sleep(1500);
       log.info(`${name} starting at ${bot.entity.position.floored()}`);
     },
     onStart: async (agent) => {
       await rec.card(
         cardHtml(
           `<h1>An LLM agent plays Minecraft</h1>` +
-            `<h2>Timelapse of one run: new player, empty inventory → ${esc(until.title.toLowerCase())}</h2>` +
+            (values.from
+              ? `<h2>Timelapse of one stage: from ${esc(String(values.from).replace(/_/g, ' '))} → ${esc(until.title.toLowerCase())}${values.give ? ', starting with items given by command' : ''}</h2>`
+              : `<h2>Timelapse of one run: new player, empty inventory → ${esc(until.title.toLowerCase())}</h2>`) +
             `<p>Minecraft ${esc(botRef!.version)} survival · Mineflayer bot · each turn: look, plan, write code, run it, check</p>` +
             `<p>${esc(planner)}</p>` +
             `<p class="small">Played ×${speed}: one picture every ${intervalMs / 1000} s of real time. Overlay: milestones, the current plan, the last action.</p>`,
@@ -458,6 +474,7 @@ async function main(): Promise<void> {
   );
   await rec.close();
   for (const p of rec.problems.slice(0, 5)) log.warn(`Timelapse: ${p}`);
+  log.info(`Timelapse: ${rec.shots} pictures; ${rec.repeated} slot(s) repeated a picture because the next one came late`);
 
   const ffArgs = ['-y', '-loglevel', 'error', '-framerate', String(fps), '-i', path.join(framesDir, '%06d.jpg'), '-c:v', 'libx264', '-preset', 'medium', '-crf', '25', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out];
   if (!hasFfmpeg()) {

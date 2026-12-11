@@ -28,7 +28,7 @@ async function equipNamed(ctx: SkillContext, name: string): Promise<void> {
 const isLiquid = (b: Block | null) => Boolean(b && (b.name === 'water' || b.name === 'lava' || b.name === 'bubble_column'));
 
 /** useItemOn(item, pos): hold the item and use it on the block at pos (right-click its top face). */
-async function useItemOn(ctx: SkillContext, itemName: string, a: unknown, b?: unknown, c?: unknown): Promise<string> {
+export async function useItemOn(ctx: SkillContext, itemName: string, a: unknown, b?: unknown, c?: unknown): Promise<string> {
   const { bot } = ctx;
   const name = resolveItemName(ctx, itemName);
   const pos = toVec3(a, b, c).floored();
@@ -128,7 +128,7 @@ export function compass(dx: number, dz: number): string {
  * down (the stronghold is right here), whether it was picked up again, and where the last two throws
  * cross.
  */
-async function throwEnderEye(ctx: SkillContext): Promise<Record<string, unknown>> {
+export async function throwEnderEye(ctx: SkillContext): Promise<Record<string, unknown>> {
   const { bot } = ctx;
   if (!bot.inventory.items().some((i) => i.name === 'ender_eye')) throw new SkillError('No eye of ender in inventory');
   await equipNamed(ctx, 'ender_eye');

@@ -128,57 +128,202 @@ export interface ViewerOptions {
   camera?: ViewerCamera;
 }
 
+export interface FollowCameraOptions {
+  /** How far behind (horizontally) and above the bot the camera sits, in blocks. */
+  distance: number;
+  height: number;
+  /** Closest the camera comes when leaves are in the way. */
+  minDist: number;
+  /** Steps per second when step() is called without a dt. */
+  hz: number;
+  /** Smoothing times (seconds, critically damped): the point looked at, its height, the camera itself. */
+  targetLag: number;
+  heightLag: number;
+  eyeLag: number;
+  /** Time to turn round behind the bot, and the fastest turn (rad/s). */
+  turnLag: number;
+  maxTurnRate: number;
+  /** A move this long in one step (teleport, respawn) cuts to the new place instead of gliding. */
+  cutDistance: number;
+}
+
+const CAMERA_DEFAULTS: FollowCameraOptions = {
+  distance: 7,
+  height: 3.5,
+  minDist: 1.2,
+  hz: 20,
+  targetLag: 0.35,
+  heightLag: 0.7,
+  eyeLag: 0.45,
+  turnLag: 1.2,
+  maxTurnRate: 0.9,
+  cutDistance: 12,
+};
+
+/**
+ * One step of a critically damped spring towards `target` (Unity's SmoothDamp): no overshoot, and
+ * the speed changes smoothly, so a camera driven by it never jerks when the bot starts or stops.
+ */
+export function smoothDamp(cur: number, target: number, vel: number, smoothTime: number, dt: number): [number, number] {
+  const omega = 2 / Math.max(1e-4, smoothTime);
+  const x = omega * dt;
+  const k = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+  const change = cur - target;
+  const temp = (vel + omega * change) * dt;
+  return [target + (change + temp) * k, (vel - omega * temp) * k];
+}
+
+class DampedVec {
+  v = new Vec3(0, 0, 0);
+  constructor(public p: Vec3) {}
+  step(goal: Vec3, lagXZ: number, lagY: number, dt: number): Vec3 {
+    const [x, vx] = smoothDamp(this.p.x, goal.x, this.v.x, lagXZ, dt);
+    const [y, vy] = smoothDamp(this.p.y, goal.y, this.v.y, lagY, dt);
+    const [z, vz] = smoothDamp(this.p.z, goal.z, this.v.z, lagXZ, dt);
+    this.p = new Vec3(x, y, z);
+    this.v = new Vec3(vx, vy, vz);
+    return this.p;
+  }
+  snap(p: Vec3): void {
+    this.p = p.clone();
+    this.v = new Vec3(0, 0, 0);
+  }
+}
+
 /**
  * Server-side chase camera for the browser viewer. prismarine-viewer's client aims its orbit camera
  * only at the bot's first position, so to follow the bot we drive its first-person camera instead:
  * a 'position' event with yaw and pitch places the camera at pos + 1.6 (eye height) and turns it.
- * The camera sits behind and above the bot, swings round slowly towards the direction of travel,
- * always looks at the bot, and is pulled in when leaves are in the way (where there is no room at all,
- * it looks through the bot's eyes). Underground it stays put: rock is see-through from inside, so it
- * shows the bot in its tunnel like a cutaway.
+ *
+ * The camera sits behind and above the bot and looks at it. Everything it does is damped: the point
+ * it looks at follows the bot with a short lag (longer in height, so hops and steps don't bob the
+ * picture), the camera glides after its spot, and it swings round behind the direction of travel
+ * with an easing turn. Leaves in the way pull it in, or up, or to the side; where there is no room at
+ * all (inside a tree's crown) it glides into the bot's eyes and looks where the bot looks, steadied.
+ * Only a jump of many blocks in one step (teleport, respawn) cuts. Underground it stays put: rock is
+ * see-through from inside, so it shows the bot in its tunnel like a cutaway.
  */
 export class FollowCamera {
   /** The camera's heading (yaw, radians; mineflayer convention: 0 = north/-z, π/2 = west/-x). */
   heading: number;
-  private last: Vec3;
-  private dist: number;
   /** Leaves all round, no room for a camera behind the bot: looking through its eyes instead. */
   inside = false;
+  private readonly o: FollowCameraOptions;
+  private turnRate = 0;
+  private lastPos: Vec3;
+  private vel = new Vec3(0, 0, 0);
+  private target: DampedVec;
+  private eye: DampedVec;
+  private dist: number;
+  private spot = 0;
+  private modeSince = 0;
+  private clock = 0;
+  private yaw = 0;
+  private pitch = 0;
+  private started = false;
 
   constructor(
     private readonly bot: Bot,
-    private readonly o = { distance: 7, height: 3.5, turnRate: 0.6, minDist: 1.2, hz: 20 },
+    options: Partial<FollowCameraOptions> = {},
   ) {
+    this.o = { ...CAMERA_DEFAULTS, ...options };
     this.heading = bot.entity.yaw;
-    this.last = bot.entity.position.clone();
-    this.dist = Math.hypot(o.distance, o.height);
+    this.lastPos = bot.entity.position.clone();
+    this.target = new DampedVec(this.lastPos.offset(0, 1.2, 0));
+    this.eye = new DampedVec(this.lastPos.offset(0, 1.62, 0));
+    this.dist = Math.hypot(this.o.distance, this.o.height);
   }
 
-  /** One camera step: where the camera is (eye position) and the yaw/pitch to look at the bot. */
-  step(): { eye: Vec3; yaw: number; pitch: number } {
+  /** One camera step of `dt` seconds: where the camera is (eye position) and the yaw/pitch it looks along. */
+  step(dt = 1 / this.o.hz): { eye: Vec3; yaw: number; pitch: number } {
+    dt = Math.max(1e-3, Math.min(0.25, dt));
+    this.clock += dt;
     const e = this.bot.entity;
-    const p = e.position;
-    const moved = p.minus(this.last);
-    this.last = p.clone();
-    const dt = 1 / this.o.hz;
-    // Swing round towards the direction of travel, at most turnRate rad/s (smooth in a timelapse).
-    const speed = Math.hypot(moved.x, moved.z) / dt;
-    if (speed > 1 && speed < 30) {
-      const travel = Math.atan2(-moved.x, -moved.z);
-      const diff = wrapAngle(travel - this.heading);
-      const maxTurn = this.o.turnRate * dt * Math.min(1, speed / 4);
-      this.heading = wrapAngle(this.heading + Math.max(-maxTurn, Math.min(maxTurn, diff)));
+    const p = e.position.clone();
+    const jump = p.distanceTo(this.lastPos);
+    const cut = !this.started || jump > this.o.cutDistance;
+    if (cut) {
+      this.vel = new Vec3(0, 0, 0);
+      this.turnRate = 0;
+      this.target.snap(p.offset(0, 1.2, 0));
+    } else {
+      // Velocity, smoothed over about half a second: pathfinding zigzags and hops don't swing the camera.
+      const a = 1 - Math.exp(-dt / 0.5);
+      const inst = p.minus(this.lastPos).scaled(1 / dt);
+      this.vel = this.vel.plus(inst.minus(this.vel).scaled(a));
+      this.target.step(p.offset(0, 1.2, 0), this.o.targetLag, this.o.heightLag, dt);
     }
-    const target = p.offset(0, 1.2, 0);
-    // Behind the bot = opposite its heading's forward vector (-sin, -cos). If leaves are in the way,
-    // try a higher spot.
-    const back = new Vec3(Math.sin(this.heading), 0, Math.cos(this.heading));
-    let best = { dir: new Vec3(0, 1, 0), len: 0, free: -1 };
-    for (const [d, h] of [
-      [this.o.distance, this.o.height],
-      [this.o.distance * 0.75, this.o.height * 1.8],
-    ] as const) {
-      const want = new Vec3(back.x * d, h, back.z * d);
+    this.lastPos = p;
+
+    // Swing round behind the direction of travel: an eased turn, faster the further it has to go,
+    // never faster than maxTurnRate, and slowing to a stop when the bot stops.
+    const speed = Math.hypot(this.vel.x, this.vel.z);
+    let want = 0;
+    if (speed > 1 && speed < 30) {
+      const diff = wrapAngle(Math.atan2(-this.vel.x, -this.vel.z) - this.heading);
+      const limit = this.o.maxTurnRate * Math.min(1, speed / 4);
+      want = Math.max(-limit, Math.min(limit, diff / this.o.turnLag));
+    }
+    this.turnRate += (want - this.turnRate) * (1 - Math.exp(-dt / 0.3));
+    this.heading = wrapAngle(this.heading + this.turnRate * dt);
+
+    const target = this.target.p;
+    const best = this.pickSpot(target);
+    const tight = this.inside ? best.free < 3 : best.free < 1.8;
+    if (tight !== this.inside && (cut || this.clock - this.modeSince > 1)) {
+      this.inside = tight;
+      this.modeSince = this.clock;
+    }
+
+    let eye: Vec3;
+    let yaw: number;
+    let pitch: number;
+    if (this.inside) {
+      // Through the bot's eyes, a little steadier than its own head (it looks hard up or down to dig).
+      const head = p.offset(0, 1.62, 0);
+      eye = cut ? (this.eye.snap(head), head) : this.eye.step(head, 0.15, 0.15, dt);
+      this.dist = best.free;
+      yaw = e.yaw;
+      pitch = Math.max(-0.6, Math.min(0.35, e.pitch));
+    } else {
+      // Pull in fast (the bot must not be hidden for long), ease back out slowly.
+      this.dist = cut ? best.free : this.dist + (best.free - this.dist) * (1 - Math.exp(-dt / (best.free < this.dist ? 0.08 : 0.8)));
+      const want = target.plus(best.dir.scaled(this.dist));
+      eye = cut ? (this.eye.snap(want), want) : this.eye.step(want, this.o.eyeLag, this.o.eyeLag, dt);
+      const look = target.minus(eye);
+      yaw = Math.atan2(-look.x, -look.z);
+      pitch = Math.atan2(look.y, Math.hypot(look.x, look.z));
+    }
+    // A last, short smoothing of the view direction: switching between looking at the bot and
+    // looking through its eyes turns the view instead of flicking it.
+    if (cut) {
+      this.yaw = yaw;
+      this.pitch = pitch;
+    } else {
+      const k = 1 - Math.exp(-dt / 0.12);
+      this.yaw = wrapAngle(this.yaw + wrapAngle(yaw - this.yaw) * k);
+      this.pitch += (pitch - this.pitch) * k;
+    }
+    this.started = true;
+    return { eye, yaw: this.yaw, pitch: this.pitch };
+  }
+
+  /**
+   * The spot to stand: behind the bot, else higher, else to either side, whichever has the most room
+   * (leaves in the way). The current spot is kept unless it gets blocked, so the camera doesn't hop.
+   */
+  private pickSpot(target: Vec3): { dir: Vec3; free: number } {
+    const { distance: d, height: h } = this.o;
+    const spots: Array<[number, number, number]> = [
+      [0, d, h],
+      [0, d * 0.75, h * 1.8],
+      [Math.PI / 2, d * 0.8, h * 1.4],
+      [-Math.PI / 2, d * 0.8, h * 1.4],
+      [0, d * 0.3, h * 2.4],
+    ];
+    const room = spots.map(([turn, dd, hh]) => {
+      const a = this.heading + turn;
+      const want = new Vec3(Math.sin(a) * dd, hh, Math.cos(a) * dd);
       const len = want.norm();
       const dir = want.scaled(1 / len);
       let free = len;
@@ -188,24 +333,18 @@ export class FollowCamera {
       } catch {
         /* chunk not loaded */
       }
-      if (free > best.free + 0.5) best = { dir, len, free };
-      if (free >= len) break;
+      return { dir, free, len };
+    });
+    const cur = room[this.spot]!;
+    if (cur.free >= cur.len * 0.95) {
+      // The current spot is clear: go back to the plain one behind the bot once that is clear too.
+      if (this.spot !== 0 && room[0]!.free >= room[0]!.len * 0.95) this.spot = 0;
+    } else {
+      let bi = 0;
+      for (let i = 1; i < room.length; i++) if (room[i]!.free > room[bi]!.free + 0.5) bi = i;
+      if (room[bi]!.free > cur.free + 1) this.spot = bi;
     }
-    const { dir, free } = best;
-    // Too tight to stand back (in a tree's crown): look through the bot's eyes, a little steadier
-    // than its own head (it looks hard up or down to dig). Back out once there is room.
-    if (this.inside ? free < 3 : free < 1.8) {
-      this.inside = true;
-      this.dist = free;
-      return { eye: p.offset(0, 1.62, 0), yaw: e.yaw, pitch: Math.max(-0.6, Math.min(0.35, e.pitch)) };
-    }
-    this.inside = false;
-    // Pull in at once, ease back out.
-    this.dist = free < this.dist ? free : Math.min(free, this.dist + 0.25);
-    const eye = target.plus(dir.scaled(this.dist));
-    const look = target.minus(eye);
-    const h = Math.hypot(look.x, look.z);
-    return { eye, yaw: Math.atan2(-look.x, -look.z), pitch: Math.atan2(look.y, h) };
+    return room[this.spot]!;
   }
 }
 
@@ -276,9 +415,12 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
       const p = bot.entity.position;
       socket.emit('position', { pos: { x: p.x, y: Math.max(p.y, 1), z: p.z } });
       const cam = new FollowCamera(bot);
+      let last = Date.now();
       camTimer = setInterval(() => {
         if (!bot.entity) return;
-        const { eye, yaw, pitch } = cam.step();
+        const now = Date.now();
+        const { eye, yaw, pitch } = cam.step((now - last) / 1000);
+        last = now;
         socket.emit('position', { pos: eye.offset(0, -1.6, 0), yaw, pitch });
       }, 50);
     }
@@ -288,6 +430,10 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
       entityMoved: (e: Entity) => socket.emit('entity', { id: e.id, pos: e.position, pitch: e.pitch, yaw: e.yaw }),
       entityGone: (e: Entity) => socket.emit('entity', { id: e.id, delete: true }),
       chunkColumnLoad: (pos: Vec3) => worldView.loadChunk(pos),
+      // Through a portal mineflayer drops every chunk of the old dimension: drop them from the view
+      // too, or the Overworld stays on screen in the Nether (and chunks at the same coordinates
+      // count as loaded already and never come through).
+      chunkColumnUnload: (pos: Vec3) => worldView.unloadChunk(pos),
       blockUpdate: (oldBlock: any, newBlock: any) => {
         const sid: number = newBlock?.stateId ?? 0;
         socket.emit('blockUpdate', { pos: oldBlock.position, stateId: translator ? translator.state(sid) : sid });

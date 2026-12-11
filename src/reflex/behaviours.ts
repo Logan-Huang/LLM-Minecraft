@@ -3,6 +3,7 @@
 // the LLM sees on its next turn.
 
 import type { Bot } from 'mineflayer';
+import { riskyFooting, safeFooting, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import type { IndexedData } from 'minecraft-data';
 import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
@@ -252,7 +253,14 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
   const alive = (e: Entity) => Boolean(bot.entities[e.id]) && (e as unknown as { isValid?: boolean }).isValid !== false;
   let target = first.entity;
   const targeted = new Set<Entity>([target]);
+  // On a bridge or beside lava one knock-back ends it all: step onto firm ground first and let the
+  // mob come (melee mobs do).
+  if (riskyFooting(bot)) {
+    const spot = safeFooting(bot, 5);
+    if (spot) await gotoGoal(skillCtx(c, 3000), new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch(() => {});
+  }
   void bot.pvp.attack(target).catch(() => {});
+  const stopCrits = startCriticalHits(bot);
   let outcome = '';
   // Hits either way count as progress; none for 8 s means it can't get at the mob (across water,
   // up a ledge) and the mob isn't getting at the bot either.
@@ -263,6 +271,7 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
   bot.on('entityHurt', onHurt);
   try {
     const end = Date.now() + 20_000;
+    let lastSwing = 0;
     while (Date.now() < end) {
       await sleep(150, c.signal);
       if (Date.now() - progress > 8000) {
@@ -283,11 +292,24 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
           void bot.pvp.attack(target).catch(() => {});
         }
       }
+      if (unsafeToChase(bot, target) || riskyFooting(bot)) {
+        // A blaze or ghast over lava, or standing by lava or an edge: hold this ground (shield up)
+        // and hit it when it is in reach rather than follow it to the edge.
+        if (bot.pvp.target) bot.pvp.forceStop();
+        // A full-strength hit once the weapon has recharged (a sword takes about 0.6 s).
+        if (target.position.distanceTo(bot.entity.position) <= 3.2 && Date.now() - lastSwing > 650) {
+          await bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
+          bot.attack(target);
+          lastSwing = Date.now();
+        }
+        continue;
+      }
       if (!bot.pvp.target && alive(target)) void bot.pvp.attack(target).catch(() => {});
     }
     if (Date.now() >= end) outcome = 'gave up after 20s';
   } finally {
     bot.removeListener('entityHurt', onHurt);
+    stopCrits();
     bot.pvp.forceStop();
   }
   const lost = Math.max(0, Math.round(startHealth - bot.health));

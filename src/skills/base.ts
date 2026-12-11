@@ -35,6 +35,7 @@ import {
   toVec3,
 } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
+import { startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -69,7 +70,7 @@ const DIRECTIONS: Record<string, [number, number]> = {
 };
 const DIR_ALIASES: Record<string, string> = { n: 'north', s: 'south', e: 'east', w: 'west', ne: 'northeast', nw: 'northwest', se: 'southeast', sw: 'southwest' };
 
-async function explore(ctx: SkillContext, direction = 'random', distance = 32): Promise<string> {
+export async function explore(ctx: SkillContext, direction = 'random', distance = 32): Promise<string> {
   const { bot, mcData } = ctx;
   let dir = normalizeName(direction).replace(/_/g, '');
   dir = DIR_ALIASES[dir] ?? dir;
@@ -138,7 +139,7 @@ function miningCost(ctx: SkillContext, p: Vec3, me: Vec3): number {
 /** Blocks the bot ran low on air going for, per bot: not worth another dive this session. */
 const diveFailed = new WeakMap<Bot, Set<string>>();
 
-async function mineBlock(ctx: SkillContext, name: string, count = 1): Promise<string> {
+export async function mineBlock(ctx: SkillContext, name: string, count = 1): Promise<string> {
   const { bot } = ctx;
   const want = Math.max(1, Math.floor(Number(count) || 1));
   const names = resolveBlockNames(ctx, name);
@@ -157,6 +158,10 @@ async function mineBlock(ctx: SkillContext, name: string, count = 1): Promise<st
   if (!dives) diveFailed.set(bot, (dives = new Set()));
   const errors: string[] = [];
   let stoppedEarly = '';
+  // The block just broken: the next one next to it comes first, so a vein or a tree is taken whole
+  // instead of one block here and one there.
+  let last: Vec3 | undefined;
+  const trunkBases: Array<{ pos: Vec3; sapling: string }> = [];
 
   while (got() < want) {
     checkAbort(ctx);
@@ -184,7 +189,7 @@ async function mineBlock(ctx: SkillContext, name: string, count = 1): Promise<st
         deep.add(p.toString());
         return false;
       })
-      .map((p) => ({ p, cost: miningCost(ctx, p, me) }))
+      .map((p) => ({ p, cost: miningCost(ctx, p, me) - (last && p.distanceTo(last) <= 1.8 ? 4 : 0) }))
       .filter((c) => Number.isFinite(c.cost))
       .sort((a, b) => a.cost - b.cost);
     if (!scored.length) {
@@ -218,14 +223,23 @@ async function mineBlock(ctx: SkillContext, name: string, count = 1): Promise<st
       stopMotion(ctx);
     }, 250);
     try {
-      // One unreachable block must not eat the whole action's time budget.
+      // One unreachable block must not eat the whole action's time budget. Too little time left to
+      // get anywhere: stop here and report what was mined, rather than fail on a walk cut short.
       const budget = Math.min(30_000, timeLeft(ctx) - 4000);
+      if (budget < 6000 && got() > 0) {
+        stoppedEarly = ' (stopped early to stay within the time limit)';
+        clearInterval(airWatch);
+        break;
+      }
       await abortableWithin(ctx, bot.collectBlock.collect(block, { ignoreNoPath: false }), budget, `Reaching ${block.name} at ${block.position}`, () => {
         bot.collectBlock.cancelTask().catch(() => {});
         stopMotion(ctx);
       });
       if (outOfAir) throw new SkillError('out of air');
       broken++;
+      last = block.position.clone();
+      const sapling = saplingFor(block.name);
+      if (sapling && DIRT.has(bot.blockAt(block.position.offset(0, -1, 0))?.name ?? '')) trunkBases.push({ pos: block.position.clone(), sapling });
       if (dropIds.size && got() <= before) {
         await sleepCtx(ctx, 400); // the pickup packet can trail the dig by a tick or two
         if (got() <= before) lostDrops++;
@@ -252,7 +266,36 @@ async function mineBlock(ctx: SkillContext, name: string, count = 1): Promise<st
     throw new SkillError(`Could not mine any ${name}: ${[...new Set(errors)].slice(-3).join('; ')}. Try another spot (explore) or a different block.`);
   }
   const lost = lostDrops ? `; drops from ${lostDrops} block(s) were not picked up` : '';
-  return `Mined ${got()}/${want} ${name}${stoppedEarly}${lost}`;
+  const planted = await replant(ctx, trunkBases);
+  return `Mined ${got()}/${want} ${name}${stoppedEarly}${lost}${planted}`;
+}
+
+const DIRT = new Set(['grass_block', 'dirt', 'coarse_dirt', 'podzol', 'rooted_dirt', 'mud', 'moss_block', 'muddy_mangrove_roots']);
+
+/** The sapling that grows the tree a log came from (oak_log → oak_sapling), if any. */
+export function saplingFor(log: string): string | undefined {
+  const m = /^(oak|spruce|birch|jungle|acacia|dark_oak|pale_oak|cherry|mangrove)_log$/.exec(log);
+  if (!m) return undefined;
+  return m[1] === 'mangrove' ? 'mangrove_propagule' : `${m[1]}_sapling`;
+}
+
+/** Plant a sapling where a felled trunk stood, as a player keeps a forest going; at most two per call. */
+async function replant(ctx: SkillContext, bases: Array<{ pos: Vec3; sapling: string }>): Promise<string> {
+  const { bot } = ctx;
+  let n = 0;
+  for (const { pos, sapling } of bases) {
+    if (n >= 2 || timeLeft(ctx) < 5000) break;
+    if (!bot.inventory.items().some((i) => i.name === sapling)) continue;
+    const here = bot.blockAt(pos);
+    if (!here || !['air', 'cave_air'].includes(here.name) || !DIRT.has(bot.blockAt(pos.offset(0, -1, 0))?.name ?? '')) continue;
+    try {
+      await placeAt(ctx, sapling, pos);
+      n++;
+    } catch {
+      /* not this one */
+    }
+  }
+  return n ? `; replanted ${n} ${n === 1 ? 'sapling' : 'saplings'}` : '';
 }
 
 // ---------------------------------------------------------------- crafting
@@ -380,7 +423,7 @@ async function ensureCraftingTable(ctx: SkillContext): Promise<Block> {
   return bot.blockAt(placed)!;
 }
 
-async function craftItem(ctx: SkillContext, name: string, count = 1): Promise<string> {
+export async function craftItem(ctx: SkillContext, name: string, count = 1): Promise<string> {
   const { bot, mcData } = ctx;
   const want = Math.max(1, Math.floor(Number(count) || 1));
   const itemName = resolveItemName(ctx, name);
@@ -418,7 +461,7 @@ async function craftItem(ctx: SkillContext, name: string, count = 1): Promise<st
 
 // ---------------------------------------------------------------- placing
 
-async function placeBlock(ctx: SkillContext, name: string, pos?: unknown): Promise<string> {
+export async function placeBlock(ctx: SkillContext, name: string, pos?: unknown): Promise<string> {
   const itemName = resolveItemName(ctx, name);
   if (!ctx.bot.inventory.items().some((i) => i.name === itemName)) throw new SkillError(`No ${itemName} in inventory`);
 
@@ -537,7 +580,7 @@ async function ensureFurnace(ctx: SkillContext): Promise<Block> {
   return bot.blockAt(furnace.position) ?? furnace;
 }
 
-async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto', count = 1): Promise<string> {
+export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto', count = 1): Promise<string> {
   const { bot, mcData } = ctx;
   const want = Math.max(0, Math.floor(Number(count) || 0));
   const inputName = resolveItemName(ctx, input);
@@ -603,7 +646,7 @@ async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto', count 
 
 // ---------------------------------------------------------------- equipment, food, combat
 
-async function equipBest(ctx: SkillContext, category: string): Promise<string> {
+export async function equipBest(ctx: SkillContext, category: string): Promise<string> {
   const { bot } = ctx;
   const c = normalizeName(category).replace(/s$/, '');
   const items = bot.inventory.items();
@@ -648,7 +691,7 @@ function bestFood(ctx: SkillContext, allowBad = false): Item | undefined {
   return bestFoodFor(ctx.bot, ctx.mcData, allowBad);
 }
 
-async function eat(ctx: SkillContext): Promise<string> {
+export async function eat(ctx: SkillContext): Promise<string> {
   const { bot } = ctx;
   if (bot.food >= 20) return 'Not hungry (food 20/20)';
   const food = bestFood(ctx) ?? (bot.food <= 6 ? bestFood(ctx, true) : undefined);
@@ -672,11 +715,16 @@ function findEntity(ctx: SkillContext, name: string, maxDistance = 32): Entity |
     .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
 }
 
-async function attack(ctx: SkillContext, entityName: string, maxSeconds = 30): Promise<string> {
-  const { bot } = ctx;
+export async function attack(ctx: SkillContext, entityName: string, maxSeconds = 30): Promise<string> {
   const target = findEntity(ctx, entityName);
   if (!target) throw new SkillError(`No ${entityName} within 32 blocks`);
-  const label = target.name ?? entityName;
+  return fightEntity(ctx, target, maxSeconds);
+}
+
+/** attack() on a given entity rather than the nearest of a kind. */
+export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds = 30): Promise<string> {
+  const { bot } = ctx;
+  const label = target.name ?? 'it';
   try {
     await equipBest(ctx, 'weapon');
   } catch {
@@ -684,16 +732,31 @@ async function attack(ctx: SkillContext, entityName: string, maxSeconds = 30): P
   }
   const startHealth = bot.health;
   void bot.pvp.attack(target).catch(() => {});
+  const stopCrits = startCriticalHits(bot);
   const until = Date.now() + Math.min(Number(maxSeconds) * 1000 || 30_000, Math.max(0, timeLeft(ctx) - 3000));
   let lastPos = target.position.clone();
+  let lastSwing = 0;
   try {
     while (Date.now() < until) {
       checkAbort(ctx);
       if (!bot.entities[target.id] || !target.isValid) break;
       lastPos = target.position.clone();
+      if (unsafeToChase(bot, target)) {
+        // A blaze or ghast hovering over lava: don't follow it to the edge; hit it when it comes close.
+        if (bot.pvp.target) bot.pvp.forceStop();
+        // A full-strength hit once the weapon has recharged (a sword takes about 0.6 s).
+        if (target.position.distanceTo(bot.entity.position) <= 3.2 && Date.now() - lastSwing > 650) {
+          await bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
+          bot.attack(target);
+          lastSwing = Date.now();
+        }
+      } else if (!bot.pvp.target) {
+        void bot.pvp.attack(target).catch(() => {});
+      }
       await sleepCtx(ctx, 250);
     }
   } finally {
+    stopCrits();
     bot.pvp.forceStop();
   }
   const dead = !bot.entities[target.id] || !target.isValid;

@@ -5,15 +5,21 @@
 //
 //   npm run test:integration -- [--runs 3] [--spread 1500] [--max-turns 30] [--until stone_pickaxe] [--viewer]
 //
-// --until sets the last milestone of the run (default stone_pickaxe; the scripted provider knows
-// the way up to water_bucket).
+// --until sets the last milestone of the run (default stone_pickaxe).
 //
 // --tp "x y z" starts every run at that spot instead (to replay a hard start).
+// --from <milestone> starts at a later milestone (the earlier ones count as done), and
+// --give "iron_pickaxe, torch 32, cooked_beef 16" hands the bot items first: to test one late
+// milestone without playing up to it.
 // --day sets the time to morning before each run, like the start of a new world.
 // --spread N teleports each bot to a random surface spot within N blocks of 0,0 by writing a
 // /spreadplayers command into the server's console pipe (--server-cmd, default server/cmd.txt,
 // as created by the start command in the README). Without it, bots start at world spawn.
 // --night sets the time to midnight before each run instead: the hard case for staying alive.
+// --at "x z" moves the centre of --spread (default 0 0); give values starting with "-" as --at=-100,50.
+// --nether starts every run in the Nether instead (within --spread blocks of --at); --end on the End's island.
+// --dragon (with --end) closes the exit portal, takes the dragon egg away and summons a new dragon,
+// to test the fight in a world whose dragon is already dead.
 // --no-reflexes runs without the reflex layer, for comparison.
 // --pause-at N makes the Nth LLM call fail with a usage limit that resets --pause-secs later
 // (default 30; the agent adds a minute of slack), to watch the bot dig in and back out.
@@ -51,6 +57,12 @@ const { values } = parseArgs({
     'pause-secs': { type: 'string', default: '30' },
     'skills-dir': { type: 'string' },
     until: { type: 'string', default: 'stone_pickaxe' },
+    from: { type: 'string' },
+    give: { type: 'string' },
+    nether: { type: 'boolean', default: false },
+    end: { type: 'boolean', default: false },
+    dragon: { type: 'boolean', default: false },
+    at: { type: 'string' },
   },
 });
 const skillsDir = path.resolve(values['skills-dir'] ?? fs.mkdtempSync(path.join(os.tmpdir(), 'mc-agent-skills-')));
@@ -92,8 +104,9 @@ class PausingProvider implements LLMProvider {
 const runs = Number(values.runs);
 const spread = values.spread ? Number(values.spread) : undefined;
 const tp = values.tp?.trim();
+const [cx, cz] = (values.at ?? '0 0').trim().split(/[\s,]+/);
 const cmdFile = path.resolve(values['server-cmd']!);
-if ((spread !== undefined || tp || values.day || values.night) && !fs.existsSync(cmdFile)) {
+if ((spread !== undefined || tp || values.day || values.night || values.nether || values.end) && !fs.existsSync(cmdFile)) {
   console.error(`--spread, --tp, --day and --night need the server console pipe at ${cmdFile} (see README, Testing).`);
   process.exit(2);
 }
@@ -129,6 +142,7 @@ for (let i = 0; i < runs; i++) {
   const name = `Smoke${Math.random().toString(16).slice(2, 7)}`;
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-agent-it-'));
   const argv = ['--provider', 'scripted', '--max-turns', values['max-turns']!, '--fresh', '--until', values.until!];
+  if (values.from) argv.push('--from', values.from);
   if (values.viewer) argv.push('--viewer');
   if (values['no-reflexes']) argv.push('--no-reflexes');
   const config = loadConfig(argv, { ...process.env, DATA_DIR: dataDir, MC_USERNAME: name, SKILLS_DIR: skillsDir });
@@ -152,7 +166,30 @@ for (let i = 0; i < runs; i++) {
         if (values.day) fs.appendFileSync(cmdFile, 'time set day\n');
         if (values.night) fs.appendFileSync(cmdFile, 'time set midnight\n');
         if (tp) await teleport(bot, `tp ${bot.username} ${tp}`);
-        else if (spread !== undefined) await teleport(bot, `spreadplayers 0 0 0 ${spread} false ${bot.username}`);
+        else if (values.end) {
+          // Onto the End's main island, within --spread blocks of --at (default the middle).
+          await teleport(bot, `execute in minecraft:the_end run spreadplayers ${cx} ${cz} 0 ${spread ?? 40} under 100 false ${bot.username}`);
+          if (values.dragon) {
+            // A dragon to fight in a world whose dragon is dead: close the exit portal, take the egg
+            // away (both count as a win) and summon a new one. Once the bot is there, so the chunks
+            // in the middle are loaded.
+            for (const c of [
+              'kill @e[type=minecraft:ender_dragon]',
+              'execute in minecraft:the_end run fill -4 30 -4 4 100 4 minecraft:air replace minecraft:end_portal',
+              'execute in minecraft:the_end run fill -4 30 -4 4 100 4 minecraft:air replace minecraft:dragon_egg',
+              'execute in minecraft:the_end run summon minecraft:ender_dragon 0 110 0',
+            ]) fs.appendFileSync(cmdFile, `${c}\n`);
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+        } else if (values.nether) {
+          // Into the Nether, on solid ground under the roof, within --spread blocks of --at (default 0 0).
+          await teleport(bot, `execute in minecraft:the_nether run spreadplayers ${cx} ${cz} 0 ${spread ?? 200} under 110 false ${bot.username}`);
+        } else if (spread !== undefined) await teleport(bot, `spreadplayers ${cx} ${cz} 0 ${spread} false ${bot.username}`);
+        for (const entry of (values.give ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
+          const [item, n] = entry.split(/\s+/);
+          fs.appendFileSync(cmdFile, `give ${bot.username} minecraft:${item} ${n ?? 1}\n`);
+        }
+        if (values.give) await new Promise((r) => setTimeout(r, 1500));
         start = bot.entity.position.floored().toString();
         log.info(`${name} starting at ${start}`);
         if (process.env.DEBUG) {

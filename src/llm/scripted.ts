@@ -20,6 +20,21 @@ interface ScriptSkill {
   code: string;
 }
 
+/** Not in the End (back from a death there): walk back to the End portal and jump in. */
+const BACK_TO_THE_END = [
+  `if (!String(bot.game.dimension).includes('end')) {`,
+  `  if (findBlocks('end_portal', 6, 1).length) return await enterPortal();`,
+  `  if (String(bot.game.dimension).includes('nether')) {`,
+  `    if (findBlocks('nether_portal', 48, 1).length) return await enterPortal();`,
+  `    const n = recall('nether portal (the_nether)');`,
+  `    if (n && typeof n === 'object') return await travelTo(n.x, n.y, n.z);`,
+  `  }`,
+  `  const p = recall('end portal (overworld)') ?? recall('stronghold portal room');`,
+  `  if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+  `  throw new Error('Not in the End, and no End portal known');`,
+  `}`,
+].join('\n');
+
 function reply(thought: string, subgoal: string, code: string, skills?: ScriptSkill[]): string {
   return JSON.stringify({ thought, subgoal, code, ...(skills?.length ? { skills } : {}) });
 }
@@ -39,6 +54,12 @@ function viaSkill(req: LLMRequest, thought: string, subgoal: string, skill: Scri
     .map((n) => (SCRIPT_SKILLS as Record<string, ScriptSkill>)[n]!);
   if (!missing.length) return reply(`${thought} (Using my ${skill.name} skill.)`, subgoal, `return await ${call};`);
   return reply(`${thought} Saving it as a skill for next time.`, subgoal, `return await ${call};`, missing);
+}
+
+/** Plain code that calls learned skills: send the ones not in the library yet along with it. */
+function replyUsing(req: LLMRequest, thought: string, subgoal: string, code: string, needs: Array<keyof typeof SCRIPT_SKILLS>): string {
+  const missing = needs.filter((n) => !promptHasSkill(req.prompt, n)).map((n) => SCRIPT_SKILLS[n] as ScriptSkill);
+  return reply(thought, subgoal, code, missing);
 }
 
 export const SCRIPT_SKILLS = {
@@ -61,14 +82,14 @@ export const SCRIPT_SKILLS = {
     params: '',
     description: 'Mine the cobblestone a stone pickaxe needs (with any pickaxe), make sticks, and craft the stone pickaxe.',
     keywords: ['stone', 'pickaxe', 'cobblestone', 'tool'],
-    code: `const need = 3 - countItem('cobblestone');\nif (need > 0) await mineBlock('stone', need);\nif (countItem('stick') < 2) await craftItem('stick', 4);\nawait craftItem('stone_pickaxe', 1);\nreturn 'stone pickaxes: ' + countItem('stone_pickaxe');`,
+    code: `const need = 3 - countItem('cobblestone') - countItem('cobbled_deepslate');\nif (need > 0) await mineBlock('stone', need);\nif (countItem('stick') < 2) await craftItem('stick', 4);\nawait craftItem('stone_pickaxe', 1);\nreturn 'stone pickaxes: ' + countItem('stone_pickaxe');`,
   },
   craftStoneSword: {
     name: 'craftStoneSword',
     params: '',
     description: 'Mine 2 cobblestone if needed and craft a stone sword.',
     keywords: ['stone', 'sword', 'weapon'],
-    code: `const need = 2 - countItem('cobblestone');\nif (need > 0) await mineBlock('stone', need);\nif (countItem('stick') < 1) await craftItem('stick', 4);\nawait craftItem('stone_sword', 1);\nreturn 'stone swords: ' + countItem('stone_sword');`,
+    code: `const need = 2 - countItem('cobblestone') - countItem('cobbled_deepslate');\nif (need > 0) await mineBlock('stone', need);\nif (countItem('stick') < 1) await craftItem('stick', 4);\nawait craftItem('stone_sword', 1);\nreturn 'stone swords: ' + countItem('stone_sword');`,
   },
   makeFurnace: {
     name: 'makeFurnace',
@@ -135,6 +156,14 @@ export const demoScript: Script = (req) => {
   const nothingNearby = /No .+ (?:within|found)|gave up|took longer|timed out/i.test(lastFailure);
   const S = SCRIPT_SKILLS;
 
+  // After a death, go back for the dropped items first, as a player would.
+  const since = /# Since your last turn\n([\s\S]*?)\n\n# /.exec(req.prompt)?.[1] ?? '';
+  const recentActions = /# Recent actions[^\n]*\n([\s\S]*?)(?:\n\n# |\nLAST ACTION|\nIts log|$)/.exec(req.prompt)?.[1] ?? '';
+  const lastAction = recentActions.trim().split('\n').at(-1) ?? '';
+  if (/recoverItems\(\) walks back/.test(since) || /recoverItems\(\) again/.test(lastAction)) {
+    return reply('I died with items on me: go back for them before they despawn.', 'recover items', `return await recoverItems();`);
+  }
+
   if (/without the right tool|Craft one first/i.test(lastFailure)) {
     return reply(
       'No pickaxe that can mine this (lost or worn out?), so make a stone one: a wooden one first if needed, to mine the cobblestone.',
@@ -145,7 +174,7 @@ export const demoScript: Script = (req) => {
         `if (countItem('log') * 4 + countItem('planks') < planks) await mineBlock('log', 2);`,
         // A wooden pickaxe cannot mine iron: use it to get the cobblestone for a stone one.
         `if (!hasPick) await craftItem('wooden_pickaxe', 1);`,
-        `const need = 3 - countItem('cobblestone');`,
+        `const need = 3 - countItem('cobblestone') - countItem('cobbled_deepslate');`,
         `if (need > 0) await mineBlock('stone', need);`,
         `if (countItem('stick') < 2) await craftItem('stick', 4);`,
         `return await craftItem('stone_pickaxe', 1);`,
@@ -155,6 +184,12 @@ export const demoScript: Script = (req) => {
   if (/crafting one needs 8 cobblestone/i.test(lastFailure)) {
     // Walked away from the furnace (chasing animals): make another one here.
     return viaSkill(req, 'No furnace in reach and no cobblestone: mine stone and make a new furnace.', 'craft furnace', S.makeFurnace, 'makeFurnace()');
+  }
+  if (/No lava to fill the bucket/i.test(lastFailure)) {
+    return reply('No lava within reach here: go deeper, where lava pools are common, or tunnel on.', 'find lava', `if (bot.entity.position.y > -45) return await digDown(-54);\nreturn await tunnel(['north', 'east', 'south', 'west'][Math.floor(Math.random() * 4)], 24);`);
+  }
+  if (/No wall nearby to dig a mould|No room for a portal here|No safe way down/i.test(lastFailure)) {
+    return reply('Not a good spot for this; tunnel a few blocks on to solid rock and try again.', 'move on', `return await tunnel('ahead', 6);`);
   }
   if (/Mine some logs|Need logs|more planks|no planks to make one/i.test(lastFailure)) {
     return reply('Out of wood; get more logs first.', 'collect logs', `return await mineBlock('log', 3);`);
@@ -196,6 +231,125 @@ export const demoScript: Script = (req) => {
     case 'water_bucket':
       if (nothingNearby) return reply('No iron or water in range; explore.', 'explore', `return await explore('random', 48);`);
       return viaSkill(req, 'A bucket of water for falls and obsidian.', 'water bucket', S.makeWaterBucket, 'makeWaterBucket()');
+    case 'diamond_pickaxe':
+      return reply(
+        'Diamonds are deep: take a crafting table and sticks along, dig down to diamond level, mine 3, then craft the pickaxe.',
+        'diamond pickaxe',
+        [
+          `if (countItem('diamond') < 3) {`,
+          `  if (bot.entity.position.y > 0) {`,
+          `    if (countItem('crafting_table') === 0) {`,
+          `      if (countItem('planks') < 4 && countItem('log') === 0) await mineBlock('log', 2);`,
+          `      await craftItem('crafting_table', 1);`,
+          `    }`,
+          `    if (countItem('stick') < 2) await craftItem('stick', 4);`,
+          `  }`,
+          `  return await getDiamonds(3);`,
+          `}`,
+          `if (countItem('stick') < 2) await craftItem('stick', 4);`,
+          `return await craftItem('diamond_pickaxe', 1);`,
+        ].join('\n'),
+      );
+    case 'obsidian':
+      return replyUsing(
+        req,
+        'Obsidian: cast it with two buckets (lava into a mould, water on top) where lava is near.',
+        'obsidian',
+        [
+          `if (countItem('obsidian') >= 10) return 'have ' + countItem('obsidian') + ' obsidian';`,
+          `if (countItem('bucket') + countItem('water_bucket') + countItem('lava_bucket') < 2) {`,
+          `  await getIronIngots(3);`,
+          `  await craftItem('bucket', 1);`,
+          `}`,
+          `if (countItem('water_bucket') === 0) await fillBucket('water');`,
+          `if (findBlocks('lava', 64, 1).length === 0 && bot.entity.position.y > -45) return await digDown(-54);`,
+          `return await makeObsidian(10);`,
+        ].join('\n'),
+        ['getIronIngots'],
+      );
+    case 'nether_portal':
+      return replyUsing(
+        req,
+        'Build the portal frame from the obsidian and light it with a flint and steel.',
+        'nether portal',
+        [
+          `if (countItem('flint_and_steel') === 0) {`,
+          `  if (countItem('iron_ingot') < 1) await getIronIngots(1);`,
+          `  return await makeFlintAndSteel();`,
+          `}`,
+          `return await buildNetherPortal();`,
+        ].join('\n'),
+        ['getIronIngots'],
+      );
+    case 'blaze_rods':
+      return reply(
+        'Blaze rods: find a nether fortress, then fight blazes by a spawner.',
+        'blaze rods',
+        [
+          `if (!String(bot.game.dimension).includes('nether')) {`,
+          `  if (findBlocks('nether_portal', 24, 1).length) return await enterPortal();`,
+          `  // Back from a death: walk back to the portal this side.`,
+          `  const p = recall('nether portal (overworld)');`,
+          `  if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+          `  throw new Error('Not in the Nether, and no nether portal nearby');`,
+          `}`,
+          `const need = Math.max(1, 7 - countItem('blaze_rod'));`,
+          `if (findBlocks('spawner', 64, 1).length || findBlocks('nether_bricks', 32, 1).length) return await killBlazes(need);`,
+          `return await findFortress();`,
+        ].join('\n'),
+      );
+    case 'ender_pearls':
+      return reply(
+        'Ender pearls: endermen drop them; warped forests in the Nether are full of them.',
+        'ender pearls',
+        `return await huntEndermen(Math.max(1, 12 - countItem('ender_pearl') - countItem('ender_eye')));`,
+      );
+    case 'eyes_of_ender':
+      return reply(
+        'Eyes of ender: a blaze rod makes 2 blaze powder; powder + pearl makes an eye.',
+        'eyes of ender',
+        [
+          `const eyes = Math.min(countItem('ender_pearl'), countItem('blaze_powder') + 2 * countItem('blaze_rod'));`,
+          `const powderNeeded = Math.max(0, eyes - countItem('blaze_powder'));`,
+          `if (powderNeeded > 0) await craftItem('blaze_powder', Math.ceil(powderNeeded / 2));`,
+          `return await craftItem('ender_eye', Math.min(countItem('ender_pearl'), countItem('blaze_powder')));`,
+        ].join('\n'),
+      );
+    case 'stronghold':
+      return reply(
+        'The stronghold is in the Overworld: go back through the portal if needed, then follow thrown eyes.',
+        'find the stronghold',
+        [
+          `if (String(bot.game.dimension).includes('nether')) {`,
+          `  if (findBlocks('nether_portal', 48, 1).length) return await enterPortal();`,
+          `  const p = recall('nether portal (the_nether)');`,
+          `  if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+          `  throw new Error('In the Nether with no portal known');`,
+          `}`,
+          `return await findStronghold();`,
+        ].join('\n'),
+      );
+    case 'end_portal':
+      return reply('Fill the End portal frames with eyes of ender.', 'open the end portal', `return await fillEndPortal();`);
+    case 'enter_end':
+      return reply('Jump into the End portal.', 'enter the end', BACK_TO_THE_END + `\nreturn await enterPortal();`);
+    case 'ender_dragon':
+      return reply(
+        'The dragon: shoot the end crystals first (they heal it), then hit it when it perches on the fountain.',
+        'kill the dragon',
+        [
+          BACK_TO_THE_END,
+          `const ammo = countItem('arrow') > 0 && countItem('bow') > 0 || countItem('snowball') > 0 || countItem('egg') > 0;`,
+          `const crystals = Object.values(bot.entities).filter((e) => e.name === 'end_crystal').length;`,
+          `if (ammo && crystals > 0) {`,
+          `  const r = await destroyCrystals();`,
+          `  if (!/^Destroyed 0 /.test(r)) return r;`,
+          `}`,
+          `return await fightDragon();`,
+        ].join('\n'),
+      );
+    case 'enter_nether':
+      return reply('Step into the portal.', 'enter the nether', `return await enterPortal();`);
     default:
       return reply('Scripted provider has no plan for this goal; look around.', 'idle', `return 'scripted provider: no plan for ${milestone}';`);
   }

@@ -14,6 +14,7 @@ import type { Entity } from 'prismarine-entity';
 import type { ControlLock } from '../agent/control.js';
 import { bestFood } from '../bot/gear.js';
 import { haltBot } from '../bot/halt.js';
+import { armourUpgrades, dropJunk, freeSlots, junk, wearBest } from '../bot/housekeeping.js';
 import type { DeathRecord } from '../goals/progress.js';
 import { log } from '../log/logger.js';
 import {
@@ -425,12 +426,18 @@ export class Reflexes {
         urgent: true,
         maxMs: 30_000,
         check: (s) => {
-          if (this.shelter || s.health > 6 || !s.engaged.length || !s.onGround || s.inWater || s.inLava) return undefined;
+          // Blazes and ghasts shoot from the air: running in the open only gives them more shots.
+          // Against several, or with health down, get out of their sight in a covered hole and heal.
+          const flyers = s.engaged.filter((t) => t.name === 'blaze' || t.name === 'ghast');
+          const volley = flyers.length >= 3 || (flyers.length >= 1 && s.health <= 12);
+          if (this.shelter || (s.health > 6 && !volley) || !s.engaged.length || !s.onGround || s.inWater || s.inLava) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
           const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
-          if (!ranAndFailed && s.health > 4) return undefined;
+          if (!volley && !ranAndFailed && s.health > 4) return undefined;
           const plan = this.hidePlan();
           if (!plan) return undefined;
+          if (volley && plan.type === 'hole') return `${flyers.length} ${flyers[0]!.name}${flyers.length === 1 ? '' : 's'} shooting (health ${Math.round(s.health)}/20): digging in out of sight`;
+          if (volley) return undefined; // up a pillar is no cover from something that flies
           return `cornered at low health (${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : 'building up out of reach'}`;
         },
         run: async (c) => {
@@ -537,6 +544,33 @@ export class Reflexes {
           return undefined;
         },
         run: (c) => eat(c, false),
+      },
+      {
+        name: 'auto-armor',
+        priority: 15,
+        urgent: false,
+        maxMs: 8000,
+        check: (s) => {
+          if (s.engaged.length) return undefined;
+          const up = armourUpgrades(bot);
+          return up.length ? `better armour to wear: ${up.map((u) => u.item.name).join(', ')}` : undefined;
+        },
+        run: async () => {
+          const done = await wearBest(bot);
+          return done.length ? `Put on ${done.join(', ')}.` : undefined;
+        },
+      },
+      {
+        name: 'auto-drop',
+        priority: 12,
+        urgent: false,
+        maxMs: 8000,
+        check: (s) => (!s.engaged.length && freeSlots(bot) <= 2 && junk(bot).length ? `inventory almost full (${freeSlots(bot)} free slots)` : undefined),
+        run: async () => {
+          const dropped = await dropJunk(bot);
+          if (!dropped.length) this.cooldown.set('auto-drop', Date.now() + 60_000);
+          return dropped.length ? `Inventory almost full: dropped ${dropped.join(', ')}.` : undefined;
+        },
       },
       {
         name: 'leave-water',

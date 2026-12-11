@@ -5,6 +5,8 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import type { Vec3 } from 'vec3';
 import { inventoryCounts } from '../bot/inventory.js';
+import { setDeathSpot } from '../bot/deathSpot.js';
+import { dimensionOf } from '../goals/curriculum.js';
 import type { DeathRecord } from '../goals/progress.js';
 
 const require = createRequire(import.meta.url);
@@ -77,6 +79,9 @@ export class DeathTracker {
     if (this.lastHurt && Date.now() - this.lastHurt.at < 5000 && this.lastHurt.by) ctx.push(`last hit by ${this.lastHurt.by}`);
     if (bot.food === 0) ctx.push('starving');
     this.pending = { at: new Date(), pos, inv, message: this.earlyMessage, context: ctx.join(', ') };
+    const minY = (bot.game as { minY?: number }).minY ?? -64;
+    const lostForGood = e.isInLava ? 'they burned in the lava' : pos.y < minY ? 'they fell into the void' : undefined;
+    setDeathSpot(bot, { at: Date.now(), pos, dimension: dimensionOf(bot), lostForGood, items: inv });
     this.earlyMessage = undefined;
   }
 
@@ -105,7 +110,10 @@ export class DeathTracker {
       `You died: ${cause}, at ${position}. Lost: ${lost}. ` +
         `You respawned at (${Math.floor(here.x)}, ${Math.floor(here.y)}, ${Math.floor(here.z)}). ` +
         (lostParts.length
-          ? 'The dropped items lie where you died and despawn about 5 minutes after death; fetch them only if it is safe (whatever killed you may still be there).'
+          ? /lava/i.test(cause) || /in lava/.test(p.context)
+            ? 'They burned in the lava: there is nothing to go back for.'
+            : 'The dropped items lie where you died and despawn about 5 minutes after death. recoverItems() walks back and picks them up ' +
+              '(if it is not far); do it first unless whatever killed you is still there.'
           : ''),
     );
   }

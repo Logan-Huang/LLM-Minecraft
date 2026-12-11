@@ -1,0 +1,939 @@
+// Built-in skills for the middle of the game, where a plan needs many careful block-by-block steps:
+// digging down to diamond level without falling into lava, tunnelling, finding diamonds, making
+// obsidian from lava, building and lighting a nether portal, and stepping through portals.
+//
+// They all dig only where it is safe: a block with lava (or water) next to it is left alone, a
+// drop deeper than 3 blocks is not taken, and long jobs stop before the action's time limit and say
+// how far they got, so the next turn can carry on.
+
+import type { Bot } from 'mineflayer';
+import type { Block } from 'prismarine-block';
+import { Vec3 } from 'vec3';
+import pathfinderPkg from 'mineflayer-pathfinder';
+import { countItem } from '../bot/inventory.js';
+import { mineBlock, placeAt } from './base.js';
+import { abortable, abortableWithin, checkAbort, gotoGoal, resolveBlockNames, blockIds, sleepCtx, timeLeft } from './helpers.js';
+import { SkillError, type SkillContext, type SkillDef } from './types.js';
+
+const { goals } = pathfinderPkg;
+
+export const AIRS = new Set(['air', 'cave_air', 'void_air']);
+const FLUIDS = new Set(['lava', 'water', 'bubble_column']);
+const UNBREAKABLE = new Set([
+  'bedrock',
+  'barrier',
+  'end_portal_frame',
+  'end_portal',
+  'end_gateway',
+  'nether_portal',
+  'reinforced_deepslate',
+  'command_block',
+  'spawner',
+]);
+const SIDES = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+const SIX = [...SIDES, new Vec3(0, 1, 0), new Vec3(0, -1, 0)];
+/** North, east, south, west as x/z steps (mineflayer yaw 0 faces north, -z). */
+export const COMPASS: Record<string, Vec3> = { north: new Vec3(0, 0, -1), east: new Vec3(1, 0, 0), south: new Vec3(0, 0, 1), west: new Vec3(-1, 0, 0) };
+export const COMPASS_ORDER = ['north', 'east', 'south', 'west'];
+
+export function fmt(p: { x: number; y: number; z: number }): string {
+  return `(${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})`;
+}
+
+const nameAt = (bot: Bot, p: Vec3) => bot.blockAt(p)?.name ?? 'unloaded';
+
+/** Air or something the bot walks through (grass, flowers, torches, snow layers). */
+export function passable(b: Block | null): boolean {
+  if (!b) return false;
+  if (FLUIDS.has(b.name)) return false;
+  return AIRS.has(b.name) || b.boundingBox === 'empty';
+}
+
+/** Solid enough to stand on. */
+export function standable(b: Block | null): boolean {
+  return Boolean(b && b.boundingBox === 'block' && !FLUIDS.has(b.name) && b.name !== 'magma_block' && !b.name.includes('powder_snow'));
+}
+
+/**
+ * Can the block at p be broken without letting lava or water in, or digging out something that must
+ * stay (bedrock, portals, spawners)? Lava anywhere next to it, or water above or beside it, says no.
+ */
+export function digSafety(bot: Bot, p: Vec3): { ok: boolean; why?: string } {
+  const b = bot.blockAt(p);
+  if (!b) return { ok: false, why: `${fmt(p)} is not loaded` };
+  if (FLUIDS.has(b.name)) return { ok: false, why: `${b.name} at ${fmt(p)}` };
+  if (UNBREAKABLE.has(b.name)) return { ok: false, why: `${b.name} at ${fmt(p)} cannot be dug` };
+  for (const d of SIX) {
+    const n = nameAt(bot, p.plus(d));
+    if (n === 'lava') return { ok: false, why: `lava next to ${fmt(p)}` };
+    if ((n === 'water' || n === 'bubble_column') && d.y >= 0) return { ok: false, why: `water next to ${fmt(p)}` };
+  }
+  return { ok: true };
+}
+
+/**
+ * Dig the block at p (with the best tool), again if sand or gravel falls into its place. Throws if
+ * it is not safe to dig (see digSafety). Air and walk-through blocks are left as they are.
+ */
+export async function digAt(ctx: SkillContext, p: Vec3): Promise<void> {
+  const { bot } = ctx;
+  for (let i = 0; i < 12; i++) {
+    checkAbort(ctx);
+    const b = bot.blockAt(p);
+    if (!b) throw new SkillError(`${fmt(p)} is not loaded`);
+    if (passable(b) && b.name !== 'scaffolding') return;
+    const safe = digSafety(bot, p);
+    if (!safe.ok) throw new SkillError(`Not digging ${b.name} at ${fmt(p)}: ${safe.why}`);
+    if (!bot.canDigBlock(b)) {
+      const eye = bot.entity.position.offset(0, 1.62, 0);
+      throw new SkillError(`${b.name} at ${fmt(p)} is out of reach (${eye.distanceTo(p.offset(0.5, 0.5, 0.5)).toFixed(1)} blocks)`);
+    }
+    try {
+      await abortable(ctx, bot.tool.equipForBlock(b, {}));
+    } catch {
+      /* dig with whatever is in hand */
+    }
+    // The game's own estimate: obsidian takes 9.4 s with a diamond pickaxe, five times that in water or mid-air.
+    const expected = bot.digTime(b);
+    if (expected > 40_000) {
+      const e = bot.entity as unknown as { isInWater?: boolean; onGround?: boolean };
+      const why = e.isInWater ? 'standing in water' : !e.onGround ? 'not standing on the ground' : 'the tool in hand does not speed it up';
+      throw new SkillError(`Digging ${b.name} at ${fmt(p)} would take ${Math.round(expected / 1000)}s (${why})`);
+    }
+    const limit = Math.max(20_000, expected * 1.5 + 3000);
+    await abortableWithin(ctx, bot.dig(b, true), limit, `Digging ${b.name} at ${fmt(p)}`, () => bot.stopDigging());
+    // Sand or gravel above slides down into the hole a tick or two later.
+    await sleepCtx(ctx, 120);
+  }
+  throw new SkillError(`${fmt(p)} keeps filling up (a column of sand or gravel?)`);
+}
+
+/** Step to the middle of the block the bot stands on, so it drops cleanly down a 1x1 shaft. */
+async function centre(ctx: SkillContext): Promise<void> {
+  const { bot } = ctx;
+  const feet = bot.entity.position.floored();
+  const target = feet.offset(0.5, 0, 0.5);
+  for (let i = 0; i < 30; i++) {
+    const p = bot.entity.position;
+    const dx = target.x - p.x;
+    const dz = target.z - p.z;
+    if (Math.hypot(dx, dz) < 0.15) break;
+    await bot.look(Math.atan2(-dx, -dz), bot.entity.pitch, true);
+    bot.setControlState('forward', true);
+    bot.setControlState('sneak', true);
+    await sleepCtx(ctx, 50);
+  }
+  bot.setControlState('forward', false);
+  bot.setControlState('sneak', false);
+}
+
+/** Wait until the bot stands on the ground at or below y (after dropping into a hole it dug). */
+async function landed(ctx: SkillContext, y: number, ms = 2500): Promise<boolean> {
+  const { bot } = ctx;
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (bot.entity.onGround && bot.entity.position.y <= y + 0.05) return true;
+    await sleepCtx(ctx, 50);
+  }
+  return false;
+}
+
+/**
+ * How far the bot would fall into the air below p (0 when p itself is solid), and what it lands on.
+ * Infinity when it lands in lava or water too shallow to break the fall... or nowhere in 8 blocks.
+ */
+function dropBelow(bot: Bot, p: Vec3): { depth: number; onto: string } {
+  for (let d = 0; d < 8; d++) {
+    const b = bot.blockAt(p.offset(0, -d, 0));
+    if (!b) return { depth: Infinity, onto: 'unloaded' };
+    if (b.name === 'lava') return { depth: Infinity, onto: 'lava' };
+    if (standable(b)) return { depth: d, onto: b.name };
+    if (FLUIDS.has(b.name)) return { depth: d, onto: b.name };
+  }
+  return { depth: Infinity, onto: 'nothing' };
+}
+
+/** Is digging straight down from feet safe for the next blocks (no lava, no deep drop, no water)? */
+function shaftSafe(bot: Bot, feet: Vec3): boolean {
+  const below = feet.offset(0, -1, 0);
+  const b = bot.blockAt(below);
+  if (!b || !standable(b) || !digSafety(bot, below).ok) return false;
+  // Where it lands after digging `below`: needs solid ground within 2 more blocks, and no lava in the
+  // 3x3 column for 3 blocks further down (a cave roof breaking into a lava lake).
+  const fall = dropBelow(bot, below.offset(0, -1, 0));
+  if (fall.depth > 2 || fall.onto === 'water') return false;
+  for (let dy = 1; dy <= 4; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        if (nameAt(bot, below.offset(dx, -dy, dz)) === 'lava') return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** Which way the bot faces, as a compass name. */
+export function facing(bot: Bot): string {
+  const yaw = bot.entity.yaw;
+  const dx = -Math.sin(yaw);
+  const dz = -Math.cos(yaw);
+  if (Math.abs(dx) > Math.abs(dz)) return dx > 0 ? 'east' : 'west';
+  return dz > 0 ? 'south' : 'north';
+}
+
+/** The way a bot's staircase or tunnel goes, kept between calls so it doesn't zigzag. */
+export const heading = new WeakMap<Bot, string>();
+
+/**
+ * One step of a staircase: clear the three blocks in front (head height, feet height, one below) and
+ * step down into it. Turns to the next direction when that way has lava, water or a deep drop.
+ */
+export async function stairStep(ctx: SkillContext, down: boolean): Promise<string> {
+  const { bot } = ctx;
+  const feet = bot.entity.position.floored();
+  const first = heading.get(bot) ?? facing(bot);
+  const order = [0, 1, 3, 2].map((k) => COMPASS_ORDER[(COMPASS_ORDER.indexOf(first) + k) % 4]!);
+  const why: string[] = [];
+  for (const dirName of order) {
+    const d = COMPASS[dirName]!;
+    const front = feet.plus(d);
+    const next = down ? front.offset(0, -1, 0) : front;
+    const cells = down ? [front.offset(0, 1, 0), front, next] : [front.offset(0, 1, 0), front];
+    const unsafe = cells.map((c) => (passable(bot.blockAt(c)) ? { ok: true } : digSafety(bot, c))).find((s) => !s.ok);
+    if (unsafe) {
+      why.push(`${dirName}: ${unsafe.why}`);
+      continue;
+    }
+    const fall = dropBelow(bot, next.offset(0, -1, 0));
+    if (fall.depth > 2 || FLUIDS.has(fall.onto)) {
+      why.push(`${dirName}: ${fall.onto === 'lava' ? 'lava below' : FLUIDS.has(fall.onto) ? 'water below' : 'a deep drop'}`);
+      continue;
+    }
+    for (const c of cells) await digAt(ctx, c);
+    heading.set(bot, dirName);
+    await gotoGoal(ctx, new goals.GoalBlock(next.x, next.y - fall.depth, next.z), 8000);
+    return dirName;
+  }
+  throw new SkillError(`No safe way ${down ? 'down' : 'on'} from ${fmt(feet)} (${why.join('; ')}). Move a few blocks away and try again.`);
+}
+
+/** Torches every few steps underground: mobs don't spawn in the light, and the way back is lit. */
+async function lightTheWay(ctx: SkillContext, at: Vec3): Promise<void> {
+  const { bot } = ctx;
+  if (countItem(bot, 'torch') < 2) return;
+  const b = bot.blockAt(at);
+  if (!b || !AIRS.has(b.name)) return;
+  if ((b as unknown as { skyLight?: number }).skyLight && (b as unknown as { skyLight: number }).skyLight > 7) return;
+  if (!standable(bot.blockAt(at.offset(0, -1, 0)))) return;
+  // Not near a mob spawner: a blaze spawner (or any other) only works in the dark, and the bot may
+  // want what comes out of it.
+  const spawner = ctx.mcData.blocksByName.spawner?.id;
+  if (spawner !== undefined && bot.findBlocks({ matching: spawner, maxDistance: 20, count: 1 }).length) return;
+  try {
+    await placeAt(ctx, 'torch', at);
+  } catch {
+    /* no torch this time */
+  }
+}
+
+const GROUND = /^(grass_block|dirt|coarse_dirt|podzol|rooted_dirt|stone|deepslate|andesite|diorite|granite|tuff|sand|red_sand|gravel|sandstone|red_sandstone|terracotta|\w+_terracotta|snow_block|moss_block|mud|clay|calcite|netherrack|end_stone)$/;
+
+/** In or over water (a lake, a river, the sea): digging down here would flood the hole. */
+export function wet(bot: Bot): boolean {
+  const feet = bot.entity.position.floored();
+  return [feet, feet.offset(0, 1, 0), feet.offset(0, -1, 0)].some((p) => FLUIDS.has(nameAt(bot, p)));
+}
+
+/**
+ * Walk to the nearest dry ground within `radius`: a solid block with two blocks of air above it and
+ * no water around, so a hole dug there stays dry.
+ */
+export async function toDryLand(ctx: SkillContext, radius = 48): Promise<string> {
+  const { bot } = ctx;
+  const ids = Object.values(ctx.mcData.blocksByName)
+    .filter((b) => GROUND.test(b.name))
+    .map((b) => b.id);
+  const me = bot.entity.position;
+  const spot = bot
+    .findBlocks({ matching: ids, maxDistance: radius, count: 400 })
+    .filter((p) => {
+      const up1 = bot.blockAt(p.offset(0, 1, 0));
+      const up2 = bot.blockAt(p.offset(0, 2, 0));
+      if (!up1 || !up2 || !AIRS.has(up1.name) || !AIRS.has(up2.name)) return false;
+      for (const d of SIDES) for (const dy of [0, 1]) if (FLUIDS.has(nameAt(bot, p.plus(d).offset(0, dy, 0)))) return false;
+      return true;
+    })
+    .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+  if (!spot) throw new SkillError(`No dry ground within ${radius} blocks; explore() away from the water first`);
+  await gotoGoal(ctx, new goals.GoalBlock(spot.x, spot.y + 1, spot.z));
+  return `Walked to dry ground at ${fmt(spot.offset(0, 1, 0))}`;
+}
+
+/**
+ * digDown(y): go down to level y, straight down where the next blocks are safe and in a staircase
+ * where they are not (lava or a cave underneath). Returns how far it got; call again to continue.
+ */
+export async function digDown(ctx: SkillContext, targetY = -50): Promise<string> {
+  const { bot } = ctx;
+  const ty = Math.max(-60, Math.floor(Number(targetY)));
+  const start = bot.entity.position.floored();
+  if (start.y <= ty) return `Already at y ${start.y} (target ${ty})`;
+  let shaft = 0;
+  let stairs = 0;
+  const parts: string[] = [];
+  let note = '';
+  let lastTorch = start.y;
+  let sidesteps = 0;
+  const pre = wet(bot) ? `${await toDryLand(ctx)}. ` : '';
+  while (bot.entity.position.y > ty + 0.5) {
+    checkAbort(ctx);
+    if (timeLeft(ctx) < 6000) {
+      note = ' (stopped to stay within the time limit; call again to go on)';
+      break;
+    }
+    const feet = bot.entity.position.floored();
+    if (wet(bot)) {
+      // Broke into a flooded cave: get out onto dry rock before going on.
+      parts.push(await toDryLand(ctx, 24));
+      continue;
+    }
+    if (shaftSafe(bot, feet)) {
+      await centre(ctx);
+      await digAt(ctx, feet.offset(0, -1, 0));
+      if (!(await landed(ctx, feet.y - 1))) {
+        // Still standing on the edge of the hole: step into it.
+        await gotoGoal(ctx, new goals.GoalBlock(feet.x, feet.y - 1, feet.z), 4000).catch(() => {});
+      }
+      shaft++;
+    } else {
+      try {
+        await stairStep(ctx, true);
+      } catch (err) {
+        // A cave under every side: walk on over its roof, the way a player looks for solid rock to dig
+        // in, rather than drop in. Another direction each time a tunnel gets nowhere.
+        if (!(err instanceof SkillError) || !/No safe way down/.test(err.message) || sidesteps >= 4) throw err;
+        const dir = COMPASS_ORDER[(COMPASS_ORDER.indexOf(heading.get(bot) ?? facing(bot)) + sidesteps) % 4]!;
+        sidesteps++;
+        const r = await tunnel(ctx, dir, 8);
+        parts.push(`over a cave: ${r}`);
+        continue;
+      }
+      stairs++;
+      if (lastTorch - bot.entity.position.y >= 6) {
+        await lightTheWay(ctx, feet);
+        lastTorch = bot.entity.position.y;
+      }
+    }
+  }
+  const end = bot.entity.position.floored();
+  const wetNote = parts.length ? ` (${parts.join('; ')})` : '';
+  return `${pre}Dug down from y ${start.y} to y ${end.y} at ${fmt(end)} (${shaft} straight down, ${stairs} stair steps)${wetNote}${note}`;
+}
+
+/**
+ * tunnel(direction, length): dig a 1x2 tunnel straight on (north, east, south, west or 'ahead'),
+ * bridging small gaps with throwaway blocks, lighting it with torches, and stopping at lava, water
+ * or deep drops. Returns how far it got.
+ */
+export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16, stopNear?: string[]): Promise<string> {
+  const { bot } = ctx;
+  let dirName = String(direction).toLowerCase();
+  if (!COMPASS[dirName]) dirName = heading.get(bot) ?? facing(bot);
+  const d = COMPASS[dirName]!;
+  const want = Math.max(1, Math.min(64, Math.floor(Number(length) || 16)));
+  const ids = stopNear?.length ? blockIds(ctx, stopNear) : [];
+  let dug = 0;
+  let note = '';
+  for (; dug < want; dug++) {
+    checkAbort(ctx);
+    if (timeLeft(ctx) < 5000) {
+      note = ' (stopped to stay within the time limit)';
+      break;
+    }
+    if (ids.length && bot.findBlock({ matching: ids, maxDistance: 6 })) {
+      note = ` (stopped: ${stopNear!.join('/')} in sight)`;
+      break;
+    }
+    const feet = bot.entity.position.floored();
+    const front = feet.plus(d);
+    const cells = [front.offset(0, 1, 0), front];
+    const unsafe = cells.map((c) => (passable(bot.blockAt(c)) ? { ok: true } : digSafety(bot, c))).find((s) => !s.ok);
+    if (unsafe) {
+      note = ` (stopped: ${unsafe.why})`;
+      break;
+    }
+    const floor = front.offset(0, -1, 0);
+    if (!standable(bot.blockAt(floor))) {
+      const fall = dropBelow(bot, floor);
+      if (fall.depth > 0) {
+        const filler = bot.inventory.items().find((i) => /^(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|blackstone)$/.test(i.name));
+        if (!filler || fall.onto === 'lava' || nameAt(bot, floor) === 'lava') {
+          note = ` (stopped: ${fall.onto === 'lava' ? 'lava' : 'a gap'} ahead at ${fmt(floor)})`;
+          break;
+        }
+        await placeAt(ctx, filler.name, floor);
+      }
+    }
+    for (const c of cells) await digAt(ctx, c);
+    await gotoGoal(ctx, new goals.GoalBlock(front.x, front.y, front.z), 6000);
+    heading.set(bot, dirName);
+    if (dug % 8 === 4) await lightTheWay(ctx, feet);
+  }
+  const end = bot.entity.position.floored();
+  return `Tunnelled ${dug} blocks ${dirName} to ${fmt(end)}${note}`;
+}
+
+const PICK_TIER = ['wooden_pickaxe', 'golden_pickaxe', 'stone_pickaxe', 'iron_pickaxe', 'diamond_pickaxe', 'netherite_pickaxe'];
+function bestPickaxe(bot: Bot): number {
+  return Math.max(-1, ...bot.inventory.items().map((i) => PICK_TIER.indexOf(i.name)));
+}
+
+/** Ore blocks of these names within range that can be dug out safely (no lava next to them). */
+function reachableOres(ctx: SkillContext, names: string[], range: number): Vec3[] {
+  const { bot } = ctx;
+  const me = bot.entity.position;
+  return bot
+    .findBlocks({ matching: blockIds(ctx, names), maxDistance: range, count: 64 })
+    .filter((p) => digSafety(bot, p).ok)
+    .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
+}
+
+/**
+ * getDiamonds(n = 3): make sure there are n diamonds. Goes down to diamond level (y -50) first, then
+ * mines the nearest diamond ore it can reach safely, tunnelling on when none is in sight. Each call
+ * does as much as the time allows and says what is left.
+ */
+export async function getDiamonds(ctx: SkillContext, n = 3): Promise<string> {
+  const { bot } = ctx;
+  const want = Math.max(1, Math.floor(Number(n) || 3));
+  const have = () => countItem(bot, 'diamond');
+  if (have() >= want) return `Have ${have()} diamonds`;
+  if (bestPickaxe(bot) < PICK_TIER.indexOf('iron_pickaxe')) throw new SkillError('Diamond ore needs an iron pickaxe or better');
+  const names = resolveBlockNames(ctx, 'diamond');
+  const parts: string[] = [];
+  for (let round = 0; round < 4 && have() < want; round++) {
+    checkAbort(ctx);
+    if (timeLeft(ctx) < 8000) break;
+    const ores = reachableOres(ctx, names, 40);
+    const y = bot.entity.position.y;
+    if (!ores.length && y > -40) {
+      parts.push(await digDown(ctx, -50));
+      continue;
+    }
+    if (ores.length) {
+      try {
+        parts.push(await mineBlock(ctx, 'diamond', want - have()));
+      } catch (err) {
+        checkAbort(ctx);
+        parts.push(`mining: ${(err as Error).message}`);
+        parts.push(await tunnel(ctx, 'ahead', 12, names));
+      }
+      continue;
+    }
+    parts.push(await tunnel(ctx, 'ahead', 24, names));
+  }
+  return `${parts.join('. ')}. Diamonds: ${have()}/${want}`;
+}
+
+// --- flint and steel ------------------------------------------------------------------------------
+
+/** Find a free spot next to the bot (air with solid ground under it, not where it stands). */
+function spotBeside(bot: Bot): Vec3 | undefined {
+  const feet = bot.entity.position.floored();
+  for (const d of SIDES) {
+    const p = feet.plus(d);
+    if (AIRS.has(nameAt(bot, p)) && AIRS.has(nameAt(bot, p.offset(0, 1, 0))) && standable(bot.blockAt(p.offset(0, -1, 0)))) return p;
+  }
+  return undefined;
+}
+
+/** Walk over item drops within `radius` blocks to pick them up. */
+export async function pickUpNearby(ctx: SkillContext, radius = 4, names?: string[]): Promise<void> {
+  const { bot } = ctx;
+  const me = bot.entity.position;
+  const drops = Object.values(bot.entities).filter((e) => {
+    if (e.name !== 'item' || e.position.distanceTo(me) > radius) return false;
+    if (!names) return true;
+    const item = (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
+    return !item || names.includes(item.name);
+  });
+  for (const d of drops.slice(0, 6)) {
+    if (timeLeft(ctx) < 4000) break;
+    await gotoGoal(ctx, new goals.GoalNear(d.position.x, d.position.y, d.position.z, 0.3), 5000).catch(() => {});
+  }
+  await sleepCtx(ctx, 250);
+}
+
+/**
+ * makeFlintAndSteel(): craft a flint and steel (1 iron ingot + 1 flint). Flint drops from gravel one
+ * time in ten: like a player, it places a gravel block from the inventory and breaks it again until
+ * flint drops, and mines gravel nearby when it carries none.
+ */
+export async function makeFlintAndSteel(ctx: SkillContext): Promise<string> {
+  const { bot } = ctx;
+  if (countItem(bot, 'flint_and_steel') > 0) return 'Already have a flint and steel';
+  if (countItem(bot, 'iron_ingot') < 1) throw new SkillError('A flint and steel needs 1 iron ingot (have none)');
+  let broken = 0;
+  while (countItem(bot, 'flint') < 1) {
+    checkAbort(ctx);
+    if (timeLeft(ctx) < 8000) return `No flint yet after breaking ${broken} gravel; call again to go on`;
+    if (countItem(bot, 'gravel') < 1) {
+      await mineBlock(ctx, 'gravel', 4).catch((err) => {
+        checkAbort(ctx);
+        if (countItem(bot, 'flint') < 1 && countItem(bot, 'gravel') < 1) throw err;
+      });
+      broken += 4;
+      continue;
+    }
+    const spot = spotBeside(bot);
+    if (!spot) throw new SkillError('No free spot next to the bot to place gravel on; move to flat ground');
+    await placeAt(ctx, 'gravel', spot);
+    await digAt(ctx, spot);
+    broken++;
+    await pickUpNearby(ctx, 3, ['flint', 'gravel']);
+  }
+  await craftFromInventory(ctx, 'flint_and_steel');
+  return `Crafted a flint and steel (broke ${broken} gravel for the flint)`;
+}
+
+/** Craft one item whose recipe fits the 2x2 inventory grid (no table needed). */
+async function craftFromInventory(ctx: SkillContext, name: string): Promise<void> {
+  const { bot, mcData } = ctx;
+  const id = mcData.itemsByName[name]!.id;
+  const recipe = bot.recipesFor(id, null, 1, null)[0];
+  if (!recipe) throw new SkillError(`Missing ingredients for ${name}`);
+  await abortable(ctx, bot.craft(recipe, 1, undefined));
+}
+
+// --- obsidian -------------------------------------------------------------------------------------
+
+/** Use the item in hand looking at a point (buckets: fill, or empty against the face looked at). */
+async function useLookingAt(ctx: SkillContext, itemName: string, point: Vec3): Promise<void> {
+  const { bot } = ctx;
+  const item = bot.inventory.items().find((i) => i.name === itemName);
+  if (!item) throw new SkillError(`No ${itemName} in inventory`);
+  if (bot.heldItem?.name !== itemName) await abortable(ctx, bot.equip(item, 'hand'));
+  await abortable(ctx, bot.lookAt(point, true));
+  await sleepCtx(ctx, 60);
+  bot.activateItem();
+  await sleepCtx(ctx, 120);
+  bot.deactivateItem();
+}
+
+async function waitFor(ctx: SkillContext, cond: () => boolean, ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (cond()) return true;
+    await sleepCtx(ctx, 50);
+  }
+  return cond();
+}
+
+interface Mould {
+  /** Where the bot stands. */
+  stand: Vec3;
+  /** The notch in the wall at the bot's feet level, and the hole below it that holds the lava. */
+  notch: Vec3;
+  cast: Vec3;
+  /** The wall at the back of the notch: water is poured against its face. */
+  back: Vec3;
+}
+
+/**
+ * A spot for an obsidian mould near the bot: the bot stands at `stand` facing a wall; a notch dug at
+ * feet level into the wall and a hole below it make a cup with rock on every side but the bot's, so
+ * poured lava stays in one block and water poured on top can only run towards the bot.
+ */
+function findMould(bot: Bot, radius = 5): Mould | undefined {
+  const me = bot.entity.position.floored();
+  // Ordinary rock or earth: obsidian, ancient debris and the like take far too long to dig out.
+  const solidSafe = (p: Vec3) => {
+    const b = bot.blockAt(p);
+    return standable(b) && (b!.hardness ?? 0) < 10 && digSafety(bot, p).ok;
+  };
+  const solid = (p: Vec3) => standable(bot.blockAt(p)) && nameAt(bot, p) !== 'lava';
+  const options: Array<{ m: Mould; d: number }> = [];
+  for (let dx = -radius; dx <= radius; dx++) {
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dy = -2; dy <= 2; dy++) {
+        const stand = me.offset(dx, dy, dz);
+        if (!passable(bot.blockAt(stand)) || !passable(bot.blockAt(stand.offset(0, 1, 0))) || !standable(bot.blockAt(stand.offset(0, -1, 0)))) continue;
+        for (const d of SIDES) {
+          const notch = stand.plus(d);
+          const cast = notch.offset(0, -1, 0);
+          const back = notch.plus(d);
+          const side = new Vec3(d.z, 0, -d.x);
+          const top = notch.offset(0, 1, 0);
+          if (!solidSafe(notch) || !solidSafe(cast)) continue;
+          // The notch is two blocks high, so the bot can see down into the cup and the back wall.
+          if (!passable(bot.blockAt(top)) && !solidSafe(top)) continue;
+          if (![back, notch.plus(side), notch.minus(side), cast.plus(d), cast.plus(side), cast.minus(side), cast.offset(0, -1, 0)].every(solid)) continue;
+          options.push({ m: { stand, notch, cast, back }, d: stand.distanceTo(me) });
+        }
+      }
+    }
+  }
+  return options.sort((a, b) => a.d - b.d)[0]?.m;
+}
+
+/** Lava source blocks with open air above, nearest first (the bucket can reach them from the side). */
+function lavaSources(ctx: SkillContext, range = 40): Vec3[] {
+  const { bot, mcData } = ctx;
+  const id = mcData.blocksByName.lava!.id;
+  const me = bot.entity.position;
+  return bot
+    .findBlocks({ matching: (b: Block) => b.type === id && Number(b.getProperties().level ?? b.metadata) === 0, maxDistance: range, count: 80 })
+    .filter((p) => AIRS.has(nameAt(bot, p.offset(0, 1, 0))))
+    .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
+}
+
+/** Lava sources a bucket could not be filled from, standing next to them: not worth another try. */
+const lavaFailed = new WeakMap<Bot, Set<string>>();
+
+/** Fill an empty bucket from the nearest lava source the bot can stand next to. */
+async function fetchLava(ctx: SkillContext): Promise<string> {
+  const { bot } = ctx;
+  const errors: string[] = [];
+  let bad = lavaFailed.get(bot);
+  if (!bad) lavaFailed.set(bot, (bad = new Set()));
+  // Somewhere dry within reach of the source with a clear line from the eye to the lava's surface
+  // (from inside a tunnel the bucket would hit the tunnel wall; in the middle of a lake there is no
+  // shore at all), nearest to the bot.
+  const open = (q: Vec3) => passable(bot.blockAt(q)) && passable(bot.blockAt(q.offset(0, 1, 0)));
+  const ok = (q: Vec3) => open(q) && standable(bot.blockAt(q.offset(0, -1, 0)));
+  const clear = (from: Vec3, to: Vec3, target: Vec3) => {
+    const steps = Math.ceil(from.distanceTo(to) / 0.2);
+    for (let i = 1; i < steps; i++) {
+      const at = from.plus(to.minus(from).scaled(i / steps)).floored();
+      if (at.equals(target)) return true;
+      const b = bot.blockAt(at);
+      if (!passable(b) && b?.name !== 'lava') return false;
+    }
+    return true;
+  };
+  const standFor = (p: Vec3): Vec3 | undefined => {
+    const me = bot.entity.position;
+    let best: Vec3 | undefined;
+    let bestCost = Infinity;
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        for (const dy of [1, 2]) {
+          if (!dx && !dz) continue;
+          const q = p.offset(dx, dy, dz);
+          const eye = q.offset(0.5, 1.62, 0.5);
+          const aim = p.offset(0.5, 0.9, 0.5);
+          if (eye.distanceTo(aim) > 4.2 || !ok(q) || !clear(eye, aim, p)) continue;
+          const cost = q.distanceTo(me) + Math.hypot(dx, dz);
+          if (cost < bestCost) {
+            bestCost = cost;
+            best = q;
+          }
+        }
+      }
+    }
+    return best;
+  };
+  const sources = lavaSources(ctx, 64).filter((q) => !bad!.has(q.toString()));
+  const reachable = sources.map((p) => ({ p, stand: standFor(p) })).filter((c) => c.stand);
+  if (!reachable.length && sources.length) {
+    throw new SkillError(`No lava to fill the bucket with (${sources.length} lava source${sources.length === 1 ? '' : 's'} in sight, none with a dry spot within reach)`);
+  }
+  for (const { p, stand } of reachable.slice(0, 6) as Array<{ p: Vec3; stand: Vec3 }>) {
+    if (timeLeft(ctx) < 8000) break;
+    try {
+      await gotoGoal(ctx, new goals.GoalBlock(stand.x, stand.y, stand.z), Math.max(15_000, timeLeft(ctx) - 25_000));
+      await useLookingAt(ctx, 'bucket', p.offset(0.5, 0.9, 0.5));
+      if (await waitFor(ctx, () => countItem(bot, 'lava_bucket') > 0, 800)) return `filled a bucket with lava at ${fmt(p)}`;
+      errors.push(`${fmt(p)}: the bucket stayed empty`);
+      bad.add(p.toString());
+    } catch (err) {
+      checkAbort(ctx);
+      if (bot.entity.position.distanceTo(p) < 6) bad.add(p.toString());
+      errors.push(`${fmt(p)}: ${(err as Error).message}`);
+    }
+  }
+  throw new SkillError(`No lava to fill the bucket with (${errors.slice(0, 3).join('; ') || 'no lava source within 64 blocks with air above it'})`);
+}
+
+/**
+ * makeObsidian(n = 10): cast obsidian in a mould, the way players do it with two buckets: dig a
+ * one-block cup into a wall, pour lava into it, pour water on top (the lava turns to obsidian), take
+ * the water back, mine the obsidian (diamond pickaxe), and again. Needs a diamond pickaxe, a water
+ * bucket and a second, empty bucket, and lava within 40 blocks.
+ */
+export async function makeObsidian(ctx: SkillContext, n = 10): Promise<string> {
+  const { bot } = ctx;
+  const want = Math.max(1, Math.floor(Number(n) || 10));
+  const have = () => countItem(bot, 'obsidian');
+  const start = have();
+  if (have() >= want) return `Have ${have()} obsidian`;
+  if (bestPickaxe(bot) < PICK_TIER.indexOf('diamond_pickaxe')) throw new SkillError('Obsidian can only be mined with a diamond pickaxe');
+  const buckets = () => countItem(bot, 'bucket') + countItem(bot, 'water_bucket') + countItem(bot, 'lava_bucket');
+  if (buckets() < 2) throw new SkillError(`Casting obsidian needs two buckets, one of them full of water (have ${buckets()}); craft another bucket from 3 iron ingots`);
+  if (countItem(bot, 'water_bucket') < 1) throw new SkillError('No water bucket: fill one first (fillBucket("water"))');
+  const notes: string[] = [];
+  let mould: Mould | undefined;
+  while (have() < want) {
+    checkAbort(ctx);
+    if (timeLeft(ctx) < 20_000) {
+      notes.push('stopped to stay within the time limit');
+      break;
+    }
+    if (countItem(bot, 'lava_bucket') < 1) notes.push(await fetchLava(ctx));
+    // The mould: near where the lava was, dug out the first time.
+    if (!mould || bot.entity.position.distanceTo(mould.stand) > 12) {
+      mould = findMould(bot);
+      if (!mould) throw new SkillError('No wall nearby to dig a mould into (need solid rock with no lava or water next to it); move to a tunnel or cave wall');
+    }
+    const m = mould;
+    await gotoGoal(ctx, new goals.GoalBlock(m.stand.x, m.stand.y, m.stand.z), 15_000);
+    await digAt(ctx, m.notch.offset(0, 1, 0));
+    await digAt(ctx, m.notch);
+    await digAt(ctx, m.cast);
+    // Lava into the cup: aim at the floor of the cup, so the bucket empties into the cup itself.
+    await useLookingAt(ctx, 'lava_bucket', m.cast.offset(0.5, 0.05, 0.5));
+    if (!(await waitFor(ctx, () => nameAt(bot, m.cast) === 'lava', 1000))) {
+      throw new SkillError(`Pouring the lava into the mould at ${fmt(m.cast)} did not work (${nameAt(bot, m.cast)} there now)`);
+    }
+    // Water against the back wall of the notch: it lands on the lava, which sets to obsidian.
+    await useLookingAt(ctx, 'water_bucket', m.back.offset(0.5, 0.5, 0.5).minus(m.back.minus(m.notch).scaled(0.5)));
+    const set = await waitFor(ctx, () => nameAt(bot, m.cast) === 'obsidian', 2000);
+    // Take the water back from the notch (a source block there; flowing water elsewhere drains).
+    if (countItem(bot, 'bucket') > 0 && countItem(bot, 'water_bucket') === 0) {
+      await useLookingAt(ctx, 'bucket', m.notch.offset(0.5, 0.4, 0.5));
+      if (!(await waitFor(ctx, () => countItem(bot, 'water_bucket') > 0, 800))) {
+        // The source may have ended up elsewhere: any water source nearby will do.
+        await sleepCtx(ctx, 400);
+        const id = ctx.mcData.blocksByName.water!.id;
+        const src = bot.findBlocks({ matching: (b: Block) => b.type === id && Number(b.getProperties().level ?? 0) === 0, maxDistance: 5, count: 4 })[0];
+        if (src) await useLookingAt(ctx, 'bucket', src.offset(0.5, 0.4, 0.5));
+      }
+    }
+    if (!set) throw new SkillError(`The lava in the mould at ${fmt(m.cast)} did not set to obsidian (${nameAt(bot, m.cast)})`);
+    await waitFor(ctx, () => !FLUIDS.has(nameAt(bot, m.notch)), 2000);
+    const before = have();
+    await digAt(ctx, m.cast);
+    // The block drops into the cup: step down into it to pick it up, then back out.
+    await waitFor(ctx, () => have() > before, 500);
+    if (have() <= before) {
+      await gotoGoal(ctx, new goals.GoalBlock(m.cast.x, m.cast.y, m.cast.z), 6000).catch(() => {});
+      await waitFor(ctx, () => have() > before, 1000);
+      await gotoGoal(ctx, new goals.GoalBlock(m.stand.x, m.stand.y, m.stand.z), 6000).catch(() => {});
+    }
+  }
+  const made = have() - start;
+  return `Cast ${made} obsidian (have ${have()}/${want})${notes.length ? `; ${notes.join('; ')}` : ''}`;
+}
+
+// --- nether portal --------------------------------------------------------------------------------
+
+interface PortalPlan {
+  frame: Vec3[];
+  corners: Vec3[];
+  inside: Vec3[];
+  stand: Vec3;
+  /** A bottom frame block: flint and steel on its top face lights the portal. */
+  light: Vec3;
+}
+
+/** The portal's blocks for a frame standing two blocks in front of `stand`, across direction d. */
+function portalPlan(stand: Vec3, d: Vec3): PortalPlan {
+  const across = new Vec3(d.z, 0, -d.x);
+  const base = stand.plus(d.scaled(2)).offset(0, -1, 0);
+  const at = (i: number, j: number) => base.plus(across.scaled(i - 1)).offset(0, j, 0);
+  const frame = [at(1, 0), at(2, 0), at(0, 1), at(0, 2), at(0, 3), at(3, 1), at(3, 2), at(3, 3), at(1, 4), at(2, 4)];
+  const corners = [at(0, 0), at(3, 0), at(0, 4), at(3, 4)];
+  const inside: Vec3[] = [];
+  for (const i of [1, 2]) for (const j of [1, 2, 3]) inside.push(at(i, j));
+  return { frame, corners, inside, stand, light: at(1, 0) };
+}
+
+/** Can this plan be built here: nothing in the way that cannot be dug, no lava or water about, ground under the bottom? */
+function portalSiteOk(bot: Bot, plan: PortalPlan, d: Vec3): string | undefined {
+  const cells = [...plan.frame, ...plan.corners, ...plan.inside, plan.stand.plus(d), plan.stand.plus(d).offset(0, 1, 0)];
+  for (const c of cells) {
+    const b = bot.blockAt(c);
+    if (!b) return `${fmt(c)} not loaded`;
+    if (b.name === 'obsidian' && plan.frame.some((f) => f.equals(c))) continue;
+    if (passable(b)) continue;
+    const s = digSafety(bot, c);
+    if (!s.ok) return s.why;
+  }
+  for (const c of [plan.frame[0]!, plan.frame[1]!]) {
+    if (!standable(bot.blockAt(c.offset(0, -1, 0)))) return `nothing solid under the bottom of the frame at ${fmt(c)}`;
+  }
+  return undefined;
+}
+
+/**
+ * buildNetherPortal(): build a nether portal frame (10 obsidian, corners of any block) two blocks in
+ * front of the bot, clearing the space first, and light it with a flint and steel.
+ */
+export async function buildNetherPortal(ctx: SkillContext): Promise<string> {
+  const { bot, mcData } = ctx;
+  const portalId = mcData.blocksByName.nether_portal!.id;
+  const lit = bot.findBlock({ matching: portalId, maxDistance: 16 });
+  if (lit) return `A lit nether portal is already at ${fmt(lit.position)}`;
+  if (countItem(bot, 'obsidian') < 10) throw new SkillError(`A portal frame needs 10 obsidian (have ${countItem(bot, 'obsidian')})`);
+  if (countItem(bot, 'flint_and_steel') < 1) throw new SkillError('No flint and steel to light the portal (makeFlintAndSteel())');
+  const filler = () => bot.inventory.items().find((i) => /^(cobblestone|cobbled_deepslate|dirt|netherrack|stone|deepslate)$/.test(i.name));
+  if (!filler() ) throw new SkillError('Need 2 throwaway blocks (cobblestone or dirt) for the top corners of the frame');
+  // Pick a way to face where the whole frame fits, starting with the way the bot faces.
+  const stand = bot.entity.position.floored();
+  const first = COMPASS_ORDER.indexOf(facing(bot));
+  let plan: PortalPlan | undefined;
+  let d: Vec3 | undefined;
+  const why: string[] = [];
+  for (let k = 0; k < 4; k++) {
+    const name = COMPASS_ORDER[(first + k) % 4]!;
+    const dir = COMPASS[name]!;
+    const p = portalPlan(stand, dir);
+    const bad = portalSiteOk(bot, p, dir);
+    if (!bad) {
+      plan = p;
+      d = dir;
+      break;
+    }
+    why.push(`${name}: ${bad}`);
+  }
+  if (!plan || !d) throw new SkillError(`No room for a portal here (${why.join('; ')}). Move to open, flat ground or a wide tunnel.`);
+  // Clear the way to the frame and the inside, then build the frame bottom to top.
+  for (const c of [plan.stand.plus(d), plan.stand.plus(d).offset(0, 1, 0), ...plan.inside]) await digAt(ctx, c);
+  const order = [plan.frame[0]!, plan.frame[1]!, plan.corners[0]!, plan.corners[1]!, plan.frame[2]!, plan.frame[5]!, plan.frame[3]!, plan.frame[6]!, plan.frame[4]!, plan.frame[7]!, plan.corners[2]!, plan.corners[3]!, plan.frame[8]!, plan.frame[9]!];
+  const frameSet = new Set(plan.frame.map((f) => f.toString()));
+  for (const c of order) {
+    checkAbort(ctx);
+    if (timeLeft(ctx) < 6000) return `Portal frame partly built at ${fmt(plan.light)}; call again to finish`;
+    const isFrame = frameSet.has(c.toString());
+    const b = bot.blockAt(c);
+    if (isFrame && b?.name === 'obsidian') continue;
+    if (!isFrame && standable(b)) continue; // a corner that is already solid will do
+    if (!passable(b)) await digAt(ctx, c);
+    const item = isFrame ? 'obsidian' : filler()?.name;
+    if (!item) throw new SkillError('Ran out of throwaway blocks for the frame corners');
+    await gotoGoal(ctx, new goals.GoalBlock(plan.stand.x, plan.stand.y, plan.stand.z), 8000).catch(() => {});
+    await placeAt(ctx, item, c);
+  }
+  // Light it from inside the frame's bottom.
+  await gotoGoal(ctx, new goals.GoalBlock(plan.stand.x, plan.stand.y, plan.stand.z), 8000).catch(() => {});
+  const fs = bot.inventory.items().find((i) => i.name === 'flint_and_steel')!;
+  await abortable(ctx, bot.equip(fs, 'hand'));
+  const bottom = bot.blockAt(plan.light)!;
+  await abortableWithin(ctx, bot.activateBlock(bottom, new Vec3(0, 1, 0) as never), 5000, 'lighting the portal');
+  const ok = await waitFor(ctx, () => Boolean(bot.findBlock({ matching: portalId, maxDistance: 8 })), 2000);
+  if (!ok) throw new SkillError(`Built the frame at ${fmt(plan.light)} but it did not light (is every frame block obsidian, and the inside empty?)`);
+  return `Built and lit a nether portal at ${fmt(plan.inside[0]!)}`;
+}
+
+/**
+ * enterPortal(): walk into the nearest nether or End portal and wait to be taken through.
+ */
+export async function enterPortal(ctx: SkillContext): Promise<string> {
+  const { bot, mcData } = ctx;
+  const ids = [mcData.blocksByName.nether_portal!.id, mcData.blocksByName.end_portal!.id];
+  const from = String(bot.game.dimension);
+  const portal = bot.findBlock({ matching: ids, maxDistance: 32 });
+  if (!portal) throw new SkillError('No portal within 32 blocks');
+  const p = portal.position;
+  const changed = new Promise<void>((resolve) => {
+    const check = () => {
+      if (String(bot.game.dimension) !== from) {
+        bot.removeListener('spawn', check);
+        bot.removeListener('respawn', check);
+        resolve();
+      }
+    };
+    bot.on('spawn', check);
+    bot.on('respawn', check);
+  });
+  if (portal.name === 'end_portal') {
+    // It lies over the room's lava pit, where the pathfinder won't step: stand on a frame beside it
+    // and walk forward off the frame into it, as a player jumps in.
+    const frameId = mcData.blocksByName.end_portal_frame!.id;
+    const frame = bot.findBlocks({ matching: frameId, maxDistance: 32, count: 12 }).sort((a, b) => a.distanceTo(p) - b.distanceTo(p))[0];
+    if (!frame) throw new SkillError('No End portal frame to step in from');
+    await gotoGoal(ctx, new goals.GoalBlock(frame.x, frame.y + 1, frame.z), 20_000);
+    const centre = bot.findBlocks({ matching: portal.type, maxDistance: 6, count: 9 }).reduce((acc, q) => acc.plus(q), new Vec3(0, 0, 0));
+    const n = bot.findBlocks({ matching: portal.type, maxDistance: 6, count: 9 }).length || 1;
+    const target = centre.scaled(1 / n).offset(0.5, 0, 0.5);
+    await abortable(ctx, bot.lookAt(new Vec3(target.x, bot.entity.position.y + 1.6, target.z), true));
+    bot.setControlState('forward', true);
+    try {
+      await abortableWithin(ctx, changed, 6000, 'jumping into the End portal');
+    } finally {
+      bot.setControlState('forward', false);
+    }
+  } else {
+    await gotoGoal(ctx, new goals.GoalBlock(p.x, p.y, p.z), 20_000).catch((err) => {
+      // The pathfinder counts the portal as reached only when standing in it; being whisked away first is fine.
+      if (String(bot.game.dimension) === from) throw err;
+    });
+  }
+  if (String(bot.game.dimension) === from) {
+    await abortableWithin(ctx, changed, Math.min(15_000, timeLeft(ctx) - 2000), 'waiting in the portal');
+  }
+  await sleepCtx(ctx, 3000); // chunks of the new dimension arrive
+  const at = bot.entity.position.floored();
+  return `Went through the portal: now in ${String(bot.game.dimension).replace('minecraft:', '')} at ${fmt(at)}`;
+}
+
+export const PROGRESSION_SKILLS: SkillDef[] = [
+  {
+    name: 'digDown',
+    signature: 'digDown(y = -50)',
+    description:
+      'Go down to level y: straight down where it is safe, in a staircase around lava, caves and water. Stops before the time limit; call again to continue.',
+    keywords: ['dig', 'down', 'descend', 'deep', 'staircase', 'diamond', 'level'],
+    source: 'base',
+    run: digDown,
+  },
+  {
+    name: 'tunnel',
+    signature: "tunnel(direction = 'ahead', length = 16)",
+    description: 'Dig a 1x2 tunnel north/east/south/west (or on the way you face), lit with torches; stops at lava, water and drops.',
+    keywords: ['tunnel', 'strip', 'mine', 'branch', 'dig'],
+    source: 'base',
+    run: (ctx, direction, length) => tunnel(ctx, direction, length),
+  },
+  {
+    name: 'getDiamonds',
+    signature: 'getDiamonds(n = 3)',
+    description: 'Get n diamonds: dig down to diamond level, mine the nearest safe diamond ore, tunnel on when none is in sight. Needs an iron pickaxe.',
+    keywords: ['diamond', 'ore', 'mine', 'deep'],
+    source: 'base',
+    run: getDiamonds,
+  },
+  {
+    name: 'makeFlintAndSteel',
+    signature: 'makeFlintAndSteel()',
+    description: 'Craft a flint and steel: places and breaks gravel from the inventory (or mines gravel) until flint drops. Needs 1 iron ingot.',
+    keywords: ['flint', 'steel', 'gravel', 'lighter', 'portal', 'fire'],
+    source: 'base',
+    run: makeFlintAndSteel,
+  },
+  {
+    name: 'makeObsidian',
+    signature: 'makeObsidian(n = 10)',
+    description:
+      'Cast n obsidian with two buckets: lava into a one-block mould dug in a wall, water on top, mine it with the diamond pickaxe. Needs a water bucket, an empty bucket and lava within 40 blocks.',
+    keywords: ['obsidian', 'lava', 'water', 'bucket', 'portal', 'cast'],
+    source: 'base',
+    run: makeObsidian,
+  },
+  {
+    name: 'buildNetherPortal',
+    signature: 'buildNetherPortal()',
+    description: 'Build a nether portal frame (10 obsidian + 2 throwaway blocks) two blocks in front of the bot, clearing the space, and light it.',
+    keywords: ['portal', 'nether', 'obsidian', 'build', 'light'],
+    source: 'base',
+    run: buildNetherPortal,
+  },
+  {
+    name: 'enterPortal',
+    signature: 'enterPortal()',
+    description: 'Walk into the nearest nether or End portal (32 blocks) and wait to be taken through.',
+    keywords: ['portal', 'nether', 'end', 'enter', 'travel', 'dimension'],
+    source: 'base',
+    run: enterPortal,
+  },
+];

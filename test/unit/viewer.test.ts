@@ -55,32 +55,74 @@ test('the follow camera starts behind the bot (mineflayer yaw 0 = facing north, 
   assert.ok(pitch < 0 && pitch > -0.8, `looks down a little, got ${pitch}`);
 });
 
-test('the follow camera swings round slowly towards the direction of travel', () => {
+test('the follow camera swings round behind the direction of travel, easing in and out', () => {
   const { bot, entity } = fakeBot(0);
   const cam = new FollowCamera(bot);
   cam.step();
-  // Walk west (-x) at 5 blocks a second: the camera heading turns towards π/2, at most 0.6 rad/s.
+  // Walk west (-x) at 5 blocks a second: the camera heading turns towards π/2.
+  const headings: number[] = [];
   for (let i = 0; i < 20; i++) {
     entity.position = entity.position.offset(-0.25, 0, 0);
     cam.step();
+    headings.push(cam.heading);
   }
-  assert.ok(cam.heading > 0.5 && cam.heading < 0.65, `after 1 s the heading moved about 0.6 rad, got ${cam.heading}`);
-  for (let i = 0; i < 100; i++) {
+  assert.ok(cam.heading > 0.05 && cam.heading < 1, `after 1 s it has started to turn, got ${cam.heading}`);
+  const steps = headings.slice(1).map((h, i) => h - headings[i]!);
+  assert.ok(steps.every((d, i) => i === 0 || d >= steps[i - 1]! - 1e-9), 'the turn speeds up gently at first instead of jumping to full speed');
+  for (let i = 0; i < 160; i++) {
     entity.position = entity.position.offset(-0.25, 0, 0);
     cam.step();
   }
-  assert.ok(near(cam.heading, Math.PI / 2, 1e-3), `then it settles behind the bot, got ${cam.heading}`);
+  assert.ok(near(cam.heading, Math.PI / 2, 0.02), `then it settles behind the bot, got ${cam.heading}`);
   const { eye, yaw } = cam.step();
-  assert.ok(eye.x > entity.position.x + 5, 'camera east of a bot walking west');
-  assert.ok(near(yaw, Math.PI / 2, 0.05), `camera looks west, got ${yaw}`);
+  assert.ok(eye.x > entity.position.x + 4, 'camera east of a bot walking west');
+  assert.ok(near(yaw, Math.PI / 2, 0.1), `camera looks west, got ${yaw}`);
 });
 
+test('hops and steps do not shake the camera: its height moves far less than the bot\'s', () => {
+  const { bot, entity } = fakeBot(0);
+  const cam = new FollowCamera(bot);
+  cam.step();
+  const ys: number[] = [];
+  for (let i = 0; i < 200; i++) {
+    // Walking north while hopping a block up and down every half second.
+    const hop = i % 10 < 5 ? 1 : 0;
+    entity.position = new Vec3(0.5, 64 + hop, 0.5 - i * 0.2);
+    const { eye } = cam.step();
+    if (i > 60) ys.push(eye.y);
+  }
+  const spread = Math.max(...ys) - Math.min(...ys);
+  assert.ok(spread < 0.35, `camera height varies ${spread.toFixed(2)} for a bot hopping 1 block`);
+});
+
+test('the camera glides: no jump between steps when the bot starts and stops walking', () => {
+  const { bot, entity } = fakeBot(0);
+  const cam = new FollowCamera(bot);
+  let prev = cam.step().eye;
+  let worst = 0;
+  for (let i = 0; i < 120; i++) {
+    if (i >= 20 && i < 60) entity.position = entity.position.offset(0, 0, -0.28); // sprinting north for 2 s
+    const { eye } = cam.step();
+    worst = Math.max(worst, eye.distanceTo(prev));
+    prev = eye;
+  }
+  assert.ok(worst < 0.4, `largest camera move in one step ${worst.toFixed(2)} (the bot moves 0.28)`);
+});
+
+test('a teleport or respawn cuts to the new place instead of flying there', () => {
+  const { bot, entity } = fakeBot(0);
+  const cam = new FollowCamera(bot);
+  cam.step();
+  entity.position = new Vec3(500.5, 70, -300.5);
+  const { eye } = cam.step();
+  assert.ok(eye.distanceTo(entity.position) < 10, `camera next to the bot at once, ${eye.distanceTo(entity.position).toFixed(1)} away`);
+});
 
 test('leaves behind the bot pull the camera in front of them (real prismarine-world raycast)', async () => {
   const { bot, entity } = botIn(await realWorld(wall(3, 'oak_leaves')));
   const { eye } = new FollowCamera(bot).step();
-  assert.ok(eye.z < 8 + 3, `camera in front of the leaves at z=11, got z=${eye.z.toFixed(2)}`);
-  assert.ok(eye.z > entity.position.z + 1, 'still behind the bot');
+  assert.ok(eye.z < 8 + 3, `camera on the bot's side of the leaves at z=11, got z=${eye.z.toFixed(2)}`);
+  assert.ok(eye.distanceTo(entity.position.offset(0, 1.2, 0)) > 2.5, 'not pressed against the bot either');
 });
 
 test('rock behind the bot does not: from inside rock the viewer shows a cutaway', async () => {

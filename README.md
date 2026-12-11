@@ -111,7 +111,9 @@ only knows block data up to 1.21.4, so the agent translates 26.1 blocks to their
 on the way out; blocks newer than that show as stone or air. Add `--follow` for a camera that
 follows the bot from behind, moves in front of leaves, and underground shows the bot in its tunnel
 as a cutaway (rock is see-through from inside); without it the camera stays where the bot started
-and you move it with the mouse.
+and you move it with the mouse. The chase camera moves on critically damped springs (the
+SmoothDamp of game engines): it eases in and out of every turn, takes the bot's hops and steps
+without bobbing, and only cuts when the bot jumps a long way at once (a respawn, a portal).
 
 Other flags:
 
@@ -123,6 +125,8 @@ Other flags:
 | `--follow` | With `--viewer`: the chase camera. |
 | `--fresh` | Ignore saved progress and start the curriculum over. |
 | `--no-reflexes` | Turn the reflex layer off (deaths are still recorded). For comparison runs. |
+| `--from <milestone>` | Start at a later milestone, counting the earlier ones as done (to try a late milestone with items you gave the bot). |
+| `--no-reconnect` | Exit when the server drops the bot. By default the agent reconnects (after 5 s, then waits that grow to 2 minutes) and carries on from its saved progress; a server that was never reachable, bad settings or a missing Claude login still fail at once. |
 | `--provider scripted` | Use a fixed script instead of Claude (see Testing). |
 
 Progress is saved after every turn, so stopping with Ctrl-C and running `npm start` again carries on
@@ -299,13 +303,15 @@ food, air, fire, liquids and nearby mobs, and starts the most urgent reflex whos
 | surface | head under water and air at 5/20 or less | swims up (or to the nearest air pocket), then to dry land |
 | hide | health 4 or less with mobs on it, or 6 or less after running away didn't shake them | digs a covered 1x1 hole three deep if it can finish before any mob gets there (otherwise they drop in after it); with melee mobs closer than that, jump-places three blocks straight up instead, out of their reach. Comes back out at health 14 (or after 90 s, if health is at least 8 or it is day) once no mob is within 8 blocks (below health 14, no polar bear, wolf, iron golem or other hard-hitting neutral mob either), or at full health after 30 s. Not against creepers or spiders |
 | flee | a creeper or worse close by, health 8 or less, more mobs than it should fight (one without a weapon, three with a sword or axe), an archer shooting when it has no weapon, or a big neutral mob that turned on it (a polar bear or zombified piglin without a weapon; an iron golem always), all slower than a sprint | runs to a spot about 10 blocks directly away from them, re-picking it as they follow, until they are 12 blocks off (an archer that has been shooting: 22 blocks, or out of its sight). Runs without digging, unless it hasn't moved for 3 s (boxed in, say inside a tree trunk). If it can't move at all and nothing hit it in those 12 s, they can't get at it either: it leaves them be for 30 s so the agent can carry on (unless one hits it, or a creeper comes within 5 blocks) |
-| fight | a hostile mob within 7 blocks in view (3 if hidden), an archer within 6, or anything that just hit it | best sword or axe and shield (bare hands without one: a pickaxe or shovel swings too slowly to beat a fist), mineflayer-pvp, switches to whatever is hitting it, stops when they are dead or gone, or after 8 s without a hit landing either way (it can't get at them) |
+| fight | a hostile mob within 7 blocks in view (3 if hidden), an archer within 6, or anything that just hit it | best sword or axe and shield (bare hands without one: a pickaxe or shovel swings too slowly to beat a fist), mineflayer-pvp, switches to whatever is hitting it, stops when they are dead or gone, or after 8 s without a hit landing either way (it can't get at them). Swings land as critical hits where there is headroom: it jumps just before the weapon has recharged and strikes on the way down, as players do |
 | put out fire | burning, out of lava | as above; with no bucket and no water within 10 blocks, it lets the fire burn out and tries again 5 s later |
 | eat | food 6 or less, or health 10 or less with food under 18 | best safe food (rotten flesh and the like only when starving), then puts the tool back in hand |
 | hit from pillar | on a hide pillar with a mob below in reach | hits it with full-strength swings; it can't hit back |
 | leave water | head under water while no code is running | swims to dry land |
 | snack | food 14 or less, or healing, and no code running | same as eat |
 | dig in / dig out | usage-limit pause / pause over | see Usage limits |
+| put on armour | better armour, or a shield, in the inventory and no code running | wears it (a shield goes in the off-hand) |
+| drop junk | two or fewer free slots and no code running | drops what isn't worth carrying (seeds, poisonous potatoes, flowers, stone variants, dirt over 32, cobblestone over 128...), facing back the way it came, so useful drops still fit |
 
 Fall damage is checked on every physics tick instead: when a fall is going to hurt and the bot
 carries a water bucket, it looks down, pours the water just before landing, and scoops it back up.
@@ -349,6 +355,12 @@ sticks from logs on the way. `placeBlock` without a position picks a free spot n
 solid ground; up a tree it uses leaves if there's nothing else, or climbs down to ground first. When ingredients are missing, the error lists every item the recipe
 accepts ("3 more cobbled_deepslate or blackstone or cobblestone").
 
+Digging times: minecraft-data's 26.1 tables mark 108 blocks (every ore, obsidian, ancient debris,
+the metal blocks) as harvestable only by tools better than wood instead of as pickaxe blocks, so
+mineflayer ignored the pickaxe's speed on them: obsidian took 75 s with a diamond pickaxe instead of
+9.4, iron ore 4.5 s with a stone one instead of 1.1. The bot patches those entries to pickaxe blocks
+when it connects (`fixToolData` in `src/bot/createBot.ts`).
+
 `craftItem` does not use mineflayer's `bot.craft()`: on 26.1 servers its predicted clicks drift out
 of step with the server and crafts produce nothing or strand items in the crafting grid. The agent's
 own version (`src/bot/crafting.ts`) waits for the server's state after every click.
@@ -368,6 +380,61 @@ what the block is afterwards. `fillBucket(liquid)` finds a source block and fill
 broke, and, from two throws at different spots, an estimate of where the stronghold is.
 `sleepInBed()` finds or places a bed and sleeps in it (the game allows that only at night, with no
 monsters close), which also sets the respawn point.
+
+Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/nether.ts`):
+
+| Skill | What it does |
+| --- | --- |
+| `digDown(targetY)` | Digs down to a level (default -50, the diamond level): straight down where the next blocks are safe, otherwise a staircase step, never into lava, water or a drop of more than 2. Walks to dry land first if it stands in water, works its way sideways over a cave rather than drop in, and puts a torch down every 6 levels. |
+| `tunnel(direction, length)` | A 1x2 tunnel, bridging small gaps, with torches, stopping at lava, water or deep drops. |
+| `getDiamonds(n)` | Digs down to diamond level and mines diamond ore, tunnelling on when none is in sight. |
+| `makeObsidian(n)` | Casts obsidian the way players do with two buckets: fills one with lava from a lake shore, pours it into a one-block cup dug into a wall, pours water on it, takes the water back and mines the obsidian. |
+| `makeFlintAndSteel()` | Breaks gravel (placing its own and breaking it again) until flint drops, then crafts the flint and steel. |
+| `buildNetherPortal()` | Builds the 4x5 frame two blocks ahead (trying the four directions for room), corners from any block, and lights it. |
+| `enterPortal()` | Steps into the portal and waits for the other side. |
+| `findFortress(direction)` | In the Nether: keeps to one direction, walking where it can and tunnelling where it can't, turning when lava blocks the way, until fortress bricks are in sight, then goes there. |
+| `killBlazes(n)` | Waits by a blaze spawner (walking on through the fortress to find one) and fights blazes until n more rods are in the inventory; stops to report when health runs low. |
+| `travelTo(x, y, z)` | Goes to a far place (a remembered portal, a base) in legs of up to 64 blocks, walking where it can and tunnelling where it can't; says how far is left when a call runs out of time. |
+| `restUp(health)` | Stands still and lets health come back, eating to keep food at 18 or more (health only regenerates then); stops if a hostile mob comes close. The hunting skills rest like this between fights instead of giving up. |
+| `recoverItems()` | After a death: walks back to where it died and picks the dropped items up before they despawn (5 minutes), over several calls if it is far; says so when they burned in lava or lie out of reach. The death note in the next prompt suggests it. |
+
+Eyes of ender, the stronghold and the dragon (`src/skills/endgame.ts`, `src/skills/end.ts`):
+
+| Skill | What it does |
+| --- | --- |
+| `huntEndermen(n)` | Fights endermen for pearls: in the Nether it heads for a warped forest, where they are common; in the Overworld it waits for night. Leaves one it cannot get at after two tries, and stops when health runs low. |
+| `findStronghold()` | Throws an eye of ender, follows it about 220 blocks, throws again; when an eye goes down, or points back the way it came, the stronghold is close, and it digs down until the end portal frames are in sight. Long trips take several calls. |
+| `fillEndPortal()` | Puts an eye into every empty frame and says when the portal opens. |
+| `destroyCrystals()` | Shoots the end crystals on the pillars with a bow (or throws snowballs), aiming above them by as much as the shot will drop on the way, from 16 to 22 blocks out and from a new side after a miss. Skips the caged ones, which projectiles can't reach. |
+| `fightDragon()` | Waits near the fountain, steps out of the dragon's breath, shoots the dragon when it comes close, and runs in and hits it while it perches on the fountain. Stops to report when health runs low. |
+
+In the Nether the bot keeps away from lava: the pathfinder charges a lot for any step next to lava
+(knock-back or a fireball there is death, with everything carried), the bot doesn't jump for
+critical hits near lava or an edge, and it does not chase a blaze or ghast hovering over lava or a
+drop: it keeps its shield up and hits it when it comes close. A fight that starts on a bridge or by
+lava starts with a step back onto firm ground. Against three blazes, or one with health down, it
+doesn't run (in the open they just keep shooting): it digs into a covered hole, heals, and comes out
+to fight on. Its tunnels put no torches near a mob spawner, which only works in the dark.
+
+It doesn't look endermen in the eye. The pathfinder walks with the head level, which now and then
+lines up with the eyes of an enderman 20 to 40 blocks away and turns it hostile; any look that would
+meet an enderman's eyes is tipped down a little instead, as players look at the ground when they walk
+in the End (`src/bot/gaze.ts`). Shots at end crystals take the lob over a pillar's edge when the
+flat shot would hit the pillar.
+
+`mineBlock` also mines like a player: once it has broken a block, the next one it takes is one next
+to it, so a vein of ore or a tree comes out whole instead of a block here and a block there, and when
+it fells a tree it plants a sapling of the same kind where the trunk stood (if it has one).
+
+### Ideas from Wurst
+
+Some of the above follows ideas from the [Wurst](https://github.com/Wurst-Imperium/Wurst7) client's
+feature list: AutoArmor (put on better armour), AutoDrop (drop junk), Criticals (here done the
+legitimate way, by jumping), KillAura's swing timing, Tunneller, TreeBot and VeinMiner (whole trees
+and veins), and AutoReconnect. Only the ideas: Wurst is GPL-3.0 and none of its code is used here.
+Its movement and packet cheats (flight, no fall damage, speed, reach, X-ray rendering, timer) are
+left out on purpose: a vanilla server kicks or rubber-bands a player for them, and the point is a
+bot that plays like a person.
 
 ## Files
 
@@ -389,7 +456,9 @@ src/
   sandbox/           static checks and loop instrumentation, vm runner (actions and learned skills), bot proxy
   skills/            base skills, skills for the later milestones, registry, helpers, learned skill library
   reflex/            reflexes: senses, behaviours, fall guard, death tracker
-  bot/               bot creation, observation, inventory and gear helpers, crafting, under-water checks
+  bot/               bot creation, observation, inventory and gear helpers, crafting, under-water checks,
+                     housekeeping (armour, junk), critical hits, the last death spot, aiming
+                     shots, not staring at endermen
   goals/             curriculum and milestone checks, progress store
   viewer/            prismarine-viewer with 26.1 → 1.21.4 translation, chase camera
   log/               console logger, JSONL turn log
@@ -398,7 +467,8 @@ scripts/
   timelapse.ts       records a run as a timelapse video
   timelapse-page/    builds a web page for one recording (video, splits, numbers)
 docs/                images for this README
-test/unit/           sandbox, LLM provider, goals, skills, skill library, world memory, reflexes, camera, water
+test/unit/           sandbox, LLM provider, goals, skills, skill library, world memory, reflexes, camera, water,
+                     housekeeping, aiming, gaze
 test/integration/    end-to-end runs, reflex scenarios, the curriculum walk and crafting checks against a real server
 ```
 
@@ -424,8 +494,10 @@ recovery rules.
 
 An end-to-end run without Claude: the `scripted` provider answers every turn with fixed code for the
 current milestone, which exercises the loop, the sandbox, the skills, the skill library and the
-milestone checks on a real server without using any subscription usage. It knows the way up to the
-water bucket (milestone 11); after that it only waits.
+milestone checks on a real server without using any subscription usage. It has a plan for every
+milestone, up to the dragon fight, built on the skills above, plus fixed rules for the common
+failures (wrong tool, no lava in reach, a death with items to fetch back). It is a test driver, not
+a strong player: it doesn't adapt the way a model can.
 
 ```bash
 npm start -- --provider scripted --fresh --until water_bucket
@@ -451,6 +523,14 @@ console reading from `server/cmd.txt`:
 - `--tp="x y z"`: start each run at one spot, to replay a hard start (use the `=` form; coordinates
   can be negative).
 - `--day` / `--night`: set the time to morning (as in a new world) or to midnight before each run.
+- `--at=x,z`: centre the `--spread` on that spot instead of 0,0 (use the `=` form; coordinates can
+  be negative).
+- `--nether` / `--end`: start in the Nether (on the ground below y 110) or on the End island.
+- `--dragon` (with `--end`): close the exit portal, take the dragon egg away and summon a new
+  dragon, to test the fight in a world whose dragon is dead.
+- `--from <milestone>` with `--give "item n, item n, ..."`: start at a later milestone with the
+  items for it, to test one stage at a time (for example `--nether --from blaze_rods --give
+  "iron_sword, shield, cooked_beef 32"`).
 
 Options that don't need the console: `--no-reflexes` to compare runs without the reflex layer, and
 `--pause-at <n>` to make the n-th model call hit a fake usage limit that resets `--pause-secs` later

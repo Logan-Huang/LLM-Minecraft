@@ -88,3 +88,14 @@ test('waterAbove sees through a wreck deck and the air pocket under it', async (
   const land = { bot: { blockAt: (p: { y: number }) => ({ name: p.y < 70 ? 'oak_log' : 'air' }) } } as unknown as SkillContext;
   assert.equal(waterAbove(land, new Vec3(0, 64, 0)), 0);
 });
+
+test('ores and obsidian dig at pickaxe speed once the 26.1 tool data is fixed', async () => {
+  const { fixToolData } = await import('../../src/bot/createBot.js');
+  const Block = require('prismarine-block')(VERSION);
+  fixToolData(mcData);
+  const dig = (block: string, tool: string) =>
+    Block.fromStateId(mcData.blocksByName[block]!.defaultState, 0).digTime(mcData.itemsByName[tool]!.id, false, false, false, [], {});
+  assert.ok(dig('obsidian', 'diamond_pickaxe') < 10_000, 'obsidian with a diamond pickaxe');
+  assert.ok(dig('iron_ore', 'stone_pickaxe') < 1500, 'iron ore with a stone pickaxe');
+  assert.ok(dig('obsidian', 'iron_pickaxe') > 30_000, 'obsidian is still slow without diamond');
+});

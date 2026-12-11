@@ -186,7 +186,8 @@ export function resolveBlockNames(ctx: SkillContext, name: string): string[] {
   if (['log', 'logs', 'wood', 'tree', 'trees'].includes(n)) {
     return all.filter((b) => b.endsWith('_log') && !b.startsWith('stripped_'));
   }
-  if (n === 'cobblestone') return ['stone', 'cobblestone'];
+  // Deep down, stone is deepslate: its cobbled form makes tools and furnaces just as well.
+  if (n === 'cobblestone' || n === 'stone') return ['stone', 'cobblestone', 'deepslate', 'cobbled_deepslate'];
   if (n === 'dirt') return ['dirt', 'grass_block'];
   if (n.startsWith('raw_')) n = n.slice(4);
   if (ORE_SHORTHAND.has(n)) n = `${n}_ore`;

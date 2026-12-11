@@ -5,12 +5,33 @@ import collectBlockPkg from 'mineflayer-collectblock';
 import pvpPkg from 'mineflayer-pvp';
 import toolPkg from 'mineflayer-tool';
 import type { Config } from '../config.js';
+import type { Vec3 } from 'vec3';
+import { installGazeGuard } from './gaze.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
 
 export interface AgentBot {
   bot: Bot;
   mcData: IndexedData;
+}
+
+/**
+ * minecraft-data for 26.1 gives ores, metal blocks, obsidian and the like the material
+ * "incorrect_for_wooden_tool" instead of "mineable/pickaxe", so mineflayer works out their dig time
+ * as if no tool helped: iron ore took 4.5 s with a stone pickaxe instead of 1.1 s, obsidian 75 s with
+ * a diamond one instead of 9.4 s, and the bot held the dig open that long. Every such block is a
+ * pickaxe block in the game, so say so.
+ */
+export function fixToolData(mcData: IndexedData): number {
+  let fixed = 0;
+  for (const b of mcData.blocksArray) {
+    const m = (b as { material?: string }).material;
+    if (m && m.startsWith('incorrect_for_')) {
+      (b as { material?: string }).material = 'mineable/pickaxe';
+      fixed++;
+    }
+  }
+  return fixed;
 }
 
 export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<typeof Movements> {
@@ -33,6 +54,32 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
     const id = mcData.blocksByName[name]?.id;
     if (id !== undefined) m.blocksCantBreak.add(id);
   }
+  // Keep a block's width from lava where there is any other way: a knock-back, a fireball or a
+  // flow out of a dug block next to it is death, with everything carried. Bridges over lava count.
+  const lava = mcData.blocksByName.lava?.id;
+  if (lava !== undefined) {
+    const seen = new Map<string, boolean>();
+    let since = Date.now();
+    const besideLava = (p: Vec3): boolean => {
+      if (Date.now() - since > 3000) {
+        seen.clear();
+        since = Date.now();
+      }
+      const k = `${p.x},${p.y},${p.z}`;
+      let v = seen.get(k);
+      if (v === undefined) {
+        v = false;
+        for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+          for (const dy of [-1, 0]) {
+            if ((dx || dz || dy) && bot.blockAt(p.offset(dx, dy, dz))?.type === lava) v = true;
+          }
+        }
+        seen.set(k, v);
+      }
+      return v;
+    };
+    m.exclusionAreasStep.push((block) => (block?.position && besideLava(block.position) ? 40 : 0));
+  }
   bot.pathfinder.setMovements(m);
   bot.pathfinder.thinkTimeout = 10_000;
   bot.collectBlock.movements = m;
@@ -54,6 +101,8 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   bot.loadPlugin(toolPkg.plugin);
   bot.loadPlugin(collectBlockPkg.plugin);
   bot.loadPlugin(pvpPkg.plugin);
+  // bot.look only exists once the physics plugin is in, after login.
+  bot.once('spawn', () => installGazeGuard(bot));
 
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => fail(new Error('Timed out after 60s waiting to spawn')), 60_000);
@@ -79,6 +128,8 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   });
 
   const mcData = minecraftData(bot.version);
+  fixToolData(mcData);
+  if (bot.registry !== (mcData as unknown)) fixToolData(bot.registry as unknown as IndexedData);
   configureMovements(bot, mcData);
   await bot.waitForChunksToLoad();
   return { bot, mcData };
