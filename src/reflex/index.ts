@@ -260,7 +260,7 @@ export class Reflexes {
     const s = this.sense();
     const best = this.pick(s);
     if (this.current && Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) {
-      log.debug(`tick: running ${this.current.reflex.name}; best=${best?.reflex.name ?? '-'} engaged=${s.engaged.map((t) => `${t.name}@${t.dist.toFixed(1)}`).join(',')} health=${s.health}`);
+      log.debug(`tick: running ${this.current.reflex.name}; best=${best?.reflex.name ?? '-'} engaged=${s.engaged.map((t) => `${t.name}@${t.dist.toFixed(1)}${threatWeight(t) === 1 ? '' : `x${threatWeight(t)}`}`).join(',')} health=${s.health}`);
     }
     if (!best) return;
     if (this.chain) {
@@ -464,7 +464,7 @@ export class Reflexes {
   }
 
   /** Fight or flee? undefined when nothing needs doing. */
-  private combatChoice(s: Sense): { action: 'fight' | 'flee'; why: string; target: Threat } | undefined {
+  private combatChoice(s: Sense): { action: 'fight' | 'flee'; why: string; target: Threat; load?: number } | undefined {
     const engaged = s.engaged;
     if (!engaged.length) return undefined;
     const nearest = engaged[0]!;
@@ -503,7 +503,7 @@ export class Reflexes {
     // Archers back off and strafe; chasing one with bare fists just trades health for nothing.
     if (!armed && engaged.every((t) => t.kind === 'ranged')) return { action: 'flee', why: `${nearest.name} shooting and no weapon`, target: nearest };
     const load = engaged.reduce((n, t) => n + threatWeight(t), 0);
-    if (load > maxFoes) return { action: 'flee', why: `${engaged.length} hostile mobs`, target: nearest };
+    if (load > maxFoes) return { action: 'flee', why: `${engaged.length} hostile mobs`, target: nearest, load };
     // A running skill that fights these mobs itself (killBlazes at the spawner, huntEndermen): leave
     // the fight to it rather than stop it, which only makes the next turn start it over. Too many of
     // them, or low health, still bring the flee (and the hide) in, above.
@@ -612,6 +612,7 @@ export class Reflexes {
           if (this.inShelter()) return undefined;
           if (s.pvpBusy && s.acting && s.health > 6) return undefined;
           const ch = this.combatChoice(s);
+          if (ch?.action === 'flee' && ch.load !== undefined && this.current?.reflex.name !== 'flee') log.debug(`flee: load ${ch.load.toFixed(2)} from ${s.engaged.map((t) => `${t.name}:${threatWeight(t)}`).join(',')}`);
           return ch?.action === 'flee' ? ch.why : undefined;
         },
         run: async (c, _s, reason) => {
