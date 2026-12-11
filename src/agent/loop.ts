@@ -240,8 +240,11 @@ export class Agent {
   private stall?: StallTrack;
   /** A set-aside milestone taken up again, worked on until it is done or stalls again. */
   private resumed?: string;
-  /** Turn before which a set-aside milestone isn't taken up again (it just stalled). */
-  private readonly resumeAfter = new Map<string, number>();
+  /**
+   * When each milestone was set aside: not taken up again before `turn` (the sheep it couldn't reach
+   * may still be in sight), unless it has got further since (`progress` went up: wool came its way).
+   */
+  private readonly asideAt = new Map<string, { turn: number; progress: number }>();
 
   private resumable(cc: CheckContext): Milestone | undefined {
     const st = this.state;
@@ -250,10 +253,11 @@ export class Agent {
     this.resumed = undefined;
     for (const id of ids) {
       const m = this.d.curriculum.find((x) => x.id === id);
-      if (!m?.setAside || (this.resumeAfter.get(id) ?? 0) > st.turn) continue;
+      if (!m?.setAside) continue;
       let ready = false;
       try {
-        ready = m.setAside.resumeWhen(cc);
+        const aside = this.asideAt.get(id);
+        ready = m.setAside.resumeWhen(cc) && (!aside || aside.turn <= st.turn || m.setAside.progress(cc) > aside.progress);
       } catch {
         /* not yet */
       }
@@ -278,7 +282,7 @@ export class Agent {
       st.milestoneIndex += 1;
     }
     // Not straight back to it: the sheep it couldn't reach may still be in sight.
-    this.resumeAfter.set(m.id, st.turn + 12);
+    this.asideAt.set(m.id, { turn: st.turn + 12, progress: this.stall?.best ?? 0 });
     this.stall = undefined;
     const then = next ? `on to "${next.title}"` : 'back to the milestone before it';
     log.goal(`Setting "${m.title}" aside after ${turns} turns without progress (${m.setAside!.why}): ${then}; back to it when ${m.setAside!.resumeText}`);

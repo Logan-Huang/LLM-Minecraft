@@ -84,7 +84,8 @@ export async function runAgent(config: Config, opts: RunAgentOptions = {}): Prom
     log.goal(
       config.goal
         ? `Custom goal: ${config.goal} (done when: ${curriculum[0]!.doneWhen})`
-        : `Curriculum: ${st.milestoneIndex}/${curriculum.length} milestones done; next: ${curriculum[st.milestoneIndex]?.title ?? 'none'}`,
+        : `Curriculum: ${new Set(st.completed.map((c) => c.id)).size}/${curriculum.length} milestones done; next: ${curriculum[st.milestoneIndex]?.title ?? 'none'}` +
+            (st.setAside?.length ? `; set aside: ${st.setAside.join(', ')}` : ''),
     );
     turnLog.event('run_start', { goal: config.goal ?? 'curriculum', milestoneIndex: st.milestoneIndex, provider: provider.name, mcVersion: bot.version });
 
@@ -105,7 +106,10 @@ export async function runAgent(config: Config, opts: RunAgentOptions = {}): Prom
     const s = progress.state.stats;
     log.info(
       `Run ended (${outcome.reason}) after ${outcome.turns} turns. ` +
-        `Milestones ${progress.state.milestoneIndex}/${curriculum.length}, LLM calls ${s.llmCalls}, deaths ${s.deaths}, usage pauses ${s.usagePauses.length}.`,
+        // Done, not passed: a milestone set aside (a bed with no sheep about) and never made isn't counted.
+        `Milestones ${new Set(progress.state.completed.map((c) => c.id)).size}/${curriculum.length}` +
+        (progress.state.setAside?.length ? ` (set aside, not done: ${progress.state.setAside.join(', ')})` : '') +
+        `, LLM calls ${s.llmCalls}, deaths ${s.deaths}, usage pauses ${s.usagePauses.length}.`,
     );
     turnLog.event('run_end', { outcome, stats: s, milestoneIndex: progress.state.milestoneIndex });
     return { outcome, progress: progress.state, logFile: turnLog.file, milestones: curriculum.length };

@@ -253,7 +253,7 @@ for (let i = 0; i < runs; i++) {
     reports.push({
       name,
       ok: res.progress.milestoneIndex >= res.milestones,
-      milestones: `${res.progress.milestoneIndex}/${res.milestones}`,
+      milestones: `${new Set(res.progress.completed.map((c) => c.id)).size}/${res.milestones}${res.progress.setAside?.length ? ` (set aside: ${res.progress.setAside.join(', ')})` : ''}`,
       turns: res.outcome.turns,
       llmCalls: s.llmCalls,
       deaths: s.deaths,
