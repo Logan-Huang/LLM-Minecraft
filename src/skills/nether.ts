@@ -147,9 +147,15 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
   while (timeLeft(ctx) > 8000) {
     checkAbort(ctx);
     const me = bot.entity.position;
-    if (Math.hypot(target.x - me.x, target.z - me.z) <= 6 && Math.abs(target.y - me.y) <= 4) {
-      await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 2), Math.min(15_000, timeLeft(ctx) - 4000)).catch(() => {});
-      return bot.entity.position.distanceTo(target) <= 5;
+    if (Math.hypot(target.x - me.x, target.z - me.z) <= 6) {
+      if (Math.abs(target.y - me.y) <= 4) {
+        await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 2), Math.min(15_000, timeLeft(ctx) - 4000)).catch(() => {});
+        return bot.entity.position.distanceTo(target) <= 5;
+      }
+      // Straight over it (or under it) in the rock: legs only go sideways, so let the pathfinder dig
+      // its way down or up. A bot 26 blocks over a spawner went back and forth on the spot for 15 minutes.
+      await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 3), Math.min(30_000, timeLeft(ctx) - 4000)).catch(() => {});
+      return bot.entity.position.distanceTo(target) <= 6;
     }
     if (fillerCount(ctx) < 16) await restockFiller(ctx);
     const dirs = towards(me, target);
@@ -233,6 +239,9 @@ async function backOff(ctx: SkillContext, range: number): Promise<void> {
  * blaze spawner and waits beside it for blazes to come, fighting with the shield up between swings.
  * Under 14 health it backs off out of their range and heals to 18 first; stops to report if it can't.
  */
+/** Spawners the bot could not get near, by position: after two calls it looks for another one. */
+const spawnerMisses = new WeakMap<object, Map<string, number>>();
+
 /** Blazes the bot failed to reach, by entity id: kept across calls so a new turn doesn't try the same ones. */
 const blazeMisses = new WeakMap<object, Map<number, number>>();
 function missesOf(bot: object): Map<number, number> {
@@ -312,8 +321,11 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         continue;
       }
       const me = bot.entity.position;
+      let farSpawners = spawnerMisses.get(bot);
+      if (!farSpawners) spawnerMisses.set(bot, (farSpawners = new Map()));
       const spawner = bot
         .findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: 128, count: 8 })
+        .filter((p) => (farSpawners!.get(p.toString()) ?? 0) < 2)
         .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
       if (!spawner) {
         // Walk on through the fortress: to its far end, where the corridors go on.
@@ -341,6 +353,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // Blazes only spawn with a player within 16 blocks of the spawner.
         const left = bot.entity.position.distanceTo(spawner);
         if (left > 12) {
+          farSpawners.set(spawner.toString(), (farSpawners.get(spawner.toString()) ?? 0) + 1);
           if (unreachable.has(spawner.toString())) {
             note = `; could not get near the spawner at ${fmt(spawner)} (${Math.round(left)} blocks off)`;
             break;
