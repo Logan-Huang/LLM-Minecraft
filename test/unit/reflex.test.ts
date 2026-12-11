@@ -4,7 +4,8 @@ import { ControlLock } from '../../src/agent/control.js';
 import { buildSystemPrompt, buildTurnPrompt } from '../../src/agent/prompts.js';
 import { loadConfig } from '../../src/config.js';
 import { CURRICULUM } from '../../src/goals/curriculum.js';
-import { classify } from '../../src/reflex/senses.js';
+import { Vec3 } from 'vec3';
+import { aimedAt, classify } from '../../src/reflex/senses.js';
 import { BASE_SKILLS } from '../../src/skills/base.js';
 
 test('control lock hands over in request order and reports its owner', async () => {
@@ -64,6 +65,18 @@ test('an action stopped by a reflex shows as INTERRUPTED, without the failure de
 test('--no-reflexes turns the reflexes off; they are on by default', () => {
   assert.equal(loadConfig([], {}).reflexes, true);
   assert.equal(loadConfig(['--no-reflexes'], {}).reflexes, false);
+});
+
+test('an arrow counts as shot at the bot when it heads its way, hit or miss', () => {
+  const bot = new Vec3(0, 64, 0);
+  // From a skeleton 10 blocks east, flying west (towards the bot), a little off line: aimed.
+  assert.equal(aimedAt(new Vec3(10, 65.5, 1), new Vec3(-1.5, 0.2, -0.1), bot), true);
+  // Flying north, past the bot: at something else.
+  assert.equal(aimedAt(new Vec3(10, 65.5, 1), new Vec3(0, 0.2, -1.5), bot), false);
+  // Too far off to matter.
+  assert.equal(aimedAt(new Vec3(30, 65.5, 0), new Vec3(-1.5, 0.2, 0), bot), false);
+  // No speed sent yet, close by: counts.
+  assert.equal(aimedAt(new Vec3(8, 65.5, 0), new Vec3(0, 0, 0), bot), true);
 });
 
 test('threat classes', () => {

@@ -49,7 +49,7 @@ import {
 } from './behaviours.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
-import { clearFireFlag, heavyNeutralNear, OUTRUN, senseAll, senseThreats, type Sense, type Threat } from './senses.js';
+import { aimedAt, clearFireFlag, heavyNeutralNear, OUTRUN, senseAll, senseThreats, SHOTS, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -93,6 +93,8 @@ export class Reflexes {
   private lastFlee?: { at: number; safe: boolean; pinned?: boolean };
   private readonly cooldown = new Map<string, number>();
   private readonly attackers = new Map<number, number>();
+  /** Mobs whose arrows or fireballs were aimed at the bot, hit or miss (when the last one was shot). */
+  private readonly shooters = new Map<number, number>();
   private readonly leaveAlone = new Map<number, number>();
   /** When the reflexes last stopped the agent's code (newest last). */
   private readonly interruptedAt: number[] = [];
@@ -142,6 +144,21 @@ export class Reflexes {
     bot.on('entityHurt', (e: Entity, source?: Entity) => {
       if (e === bot.entity && source && source !== bot.entity) this.attackers.set(source.id, Date.now());
     });
+    // An archer that keeps missing is still shooting at the bot: count every arrow or fireball
+    // aimed this way (one skeleton missed a bot at 4 health for half a minute, and with no hit taken
+    // nothing counted it as a threat, so the bot stood in the open). The spawn packet names the
+    // shooter; mineflayer's own handler has made the entity, velocity and all, by the time this runs.
+    const client = (bot as unknown as { _client?: { on: (ev: string, f: (p: { entityId: number; type: number; objectData?: number }) => void) => void } })._client;
+    client?.on('spawn_entity', (packet) => {
+      const name = (this.mcData.entities as Record<number, { name: string } | undefined>)[packet.type]?.name;
+      if (!name || !SHOTS.has(name) || !packet.objectData) return;
+      const owner = bot.entities[packet.objectData];
+      const shot = bot.entities[packet.entityId];
+      if (!owner || !shot || owner === bot.entity || owner.type === 'player' || !bot.entity) return;
+      if (!aimedAt(shot.position, shot.velocity, bot.entity.position)) return;
+      this.pruneShooters();
+      this.shooters.set(owner.id, Date.now());
+    });
     bot.on('death', () => {
       this.current?.abort.abort('the bot died');
       this.shelter = undefined;
@@ -178,7 +195,7 @@ export class Reflexes {
   }
 
   private sense(): Sense {
-    const s = senseAll(this.bot, this.mcData, this.attackers, { acting: this.host.isActing(), paused: this.host.isPaused() });
+    const s = senseAll(this.bot, this.mcData, this.hostileNow(), { acting: this.host.isActing(), paused: this.host.isPaused() });
     s.engaged = s.engaged.filter((t) => this.worthEngaging(t, s.now));
     return s;
   }
@@ -198,9 +215,22 @@ export class Reflexes {
     return (this.attackers.get(t.entity.id) ?? 0) > now - 3000;
   }
 
+  /** Who hit the bot, or shot at it, and when (the later of the two). */
+  private hostileNow(): Map<number, number> {
+    if (!this.shooters.size) return this.attackers;
+    const all = new Map(this.attackers);
+    for (const [id, at] of this.shooters) all.set(id, Math.max(at, all.get(id) ?? 0));
+    return all;
+  }
+
+  private pruneShooters(): void {
+    const old = Date.now() - 60_000;
+    for (const [id, at] of this.shooters) if (at < old) this.shooters.delete(id);
+  }
+
   private threatsNow(): Threat[] {
     const now = Date.now();
-    return senseThreats(this.bot, this.mcData, this.attackers, now).map((t) => (t.engage && !this.worthEngaging(t, now) ? { ...t, engage: false } : t));
+    return senseThreats(this.bot, this.mcData, this.hostileNow(), now).map((t) => (t.engage && !this.worthEngaging(t, now) ? { ...t, engage: false } : t));
   }
 
   /** The most urgent reflex whose trigger fires, ignoring whether code is running. */
@@ -371,8 +401,15 @@ export class Reflexes {
     // Blazes and ghasts don't: they keep shooting from the air, and a hole is what breaks their line
     // of sight (one bot, boxed in among seven blazes, never dug in because one hovered 3 blocks off).
     const nearest = Math.min(Infinity, ...threats.filter((t) => !FIREBALLERS.has(t.name)).map((t) => t.dist));
+    // An archer that can see the bot stands off and strafes (about 11 blocks out) rather than walk
+    // up: it is only coming over once the roof is on. So one 6 blocks off doesn't stop the digging
+    // (a bot at 4 health stood in the open under a skeleton 10.5 blocks away, as the hole wanted 10.6).
+    const nearestWalker = Math.min(Infinity, ...threats.filter((t) => !FIREBALLERS.has(t.name) && t.kind !== 'ranged').map((t) => t.dist));
     const hole = shelterPlan(bot, this.mcData, feet);
-    if (hole.ok && nearest >= holeSafeDistance(bot, hole.cells)) return { type: 'hole' };
+    if (hole.ok) {
+      const safe = holeSafeDistance(bot, hole.cells);
+      if (nearestWalker >= safe && nearest >= Math.min(safe, 6)) return { type: 'hole' };
+    }
     // A wither skeleton close by: walls take seconds to put up, and it hits through the gaps meanwhile
     // (a bot at full health walling in from four blazes was killed by one before the roof was on).
     // Fight it first.

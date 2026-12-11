@@ -121,3 +121,19 @@ test('exploring heads for new ground and keeps its heading unless it got stuck',
   const sea = (dx: number, dz: number) => (dz < 0 ? 1 : 0);
   assert.doesNotMatch(freshDirection(trail, { x: 0, z: 0 }, 40, 'north', false, still, sea), /^north/);
 });
+
+test('fuel: the cheapest kind with enough in one stack for the batch', async () => {
+  const { pickFuel } = await import('../../src/skills/base.js');
+  const ctxWith = (items: Array<[string, number]>) =>
+    ({ bot: { inventory: { slots: [], items: () => items.map(([name, count], i) => ({ name, count, type: i })) } } }) as unknown as SkillContext;
+  // One plank cooks 1.5 items: enough for one, not for two (logs then).
+  assert.equal(pickFuel(ctxWith([['oak_planks', 1], ['oak_log', 3]]), 1)?.name, 'oak_planks');
+  assert.equal(pickFuel(ctxWith([['oak_planks', 1], ['oak_log', 3]]), 2)?.name, 'oak_log');
+  // Coal first when it covers; a lava bucket only with 10 obsidian, and last.
+  assert.equal(pickFuel(ctxWith([['oak_log', 3], ['coal', 1]]), 4)?.name, 'coal');
+  assert.equal(pickFuel(ctxWith([['lava_bucket', 1]]), 2), undefined);
+  assert.equal(pickFuel(ctxWith([['lava_bucket', 1], ['obsidian', 10], ['oak_log', 2]]), 2)?.name, 'oak_log');
+  assert.equal(pickFuel(ctxWith([['lava_bucket', 1], ['obsidian', 10], ['oak_log', 2]]), 8)?.name, 'lava_bucket');
+  // Nothing covers it all: still the cheapest kind, topped up as it burns.
+  assert.equal(pickFuel(ctxWith([['oak_planks', 2], ['oak_log', 1]]), 8)?.name, 'oak_planks');
+});

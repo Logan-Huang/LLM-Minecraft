@@ -128,6 +128,25 @@ function isNeutralNow(bot: Bot, name: string, e: Entity): boolean {
   return false;
 }
 
+/** Projectiles a mob shoots at its target. */
+export const SHOTS = new Set(['arrow', 'spectral_arrow', 'trident', 'small_fireball', 'fireball', 'wind_charge', 'breeze_wind_charge']);
+
+/**
+ * Was a projectile that just spawned at `from`, moving along `vel`, aimed at a bot standing at `feet`?
+ * Within 24 blocks, and heading (seen from above) within about 25 degrees of the bot. A projectile
+ * spawned with no speed yet (some versions send it a tick later) counts if it is that close.
+ */
+export function aimedAt(from: Vec3, vel: Vec3, feet: Vec3): boolean {
+  const tx = feet.x - from.x;
+  const tz = feet.z - from.z;
+  const ty = feet.y + 1 - from.y;
+  if (Math.hypot(tx, ty, tz) > 24) return false;
+  const hv = Math.hypot(vel.x, vel.z);
+  const ht = Math.hypot(tx, tz);
+  if (hv < 1e-3 || ht < 1.5) return true;
+  return (vel.x * tx + vel.z * tz) / (hv * ht) > 0.9;
+}
+
 export function classify(name: string): ThreatKind {
   if (EXPLOSIVE.has(name)) return 'explosive';
   if (AVOID.has(name)) return 'avoid';

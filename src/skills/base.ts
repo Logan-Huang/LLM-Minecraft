@@ -727,7 +727,12 @@ const TOOL_TIERS = ['wooden', 'stone', 'golden', 'iron', 'diamond', 'netherite']
  * 10 obsidian for the portal are cast). A bot 60 blocks down with raw iron and a lava bucket spent
  * 7 minutes asking for logs.
  */
-function pickFuel(ctx: SkillContext): Item | undefined {
+/**
+ * The fuel to burn for `need` items: the cheapest kind with enough in one stack to cook them all (one
+ * plank does 1.5, so a bot that put its last plank in for two mutton waited out the turn on the
+ * second), else the cheapest kind there is.
+ */
+export function pickFuel(ctx: SkillContext, need = 0): Item | undefined {
   const items = ctx.bot.inventory.items();
   const better = (tool: string) => {
     const kind = tool.replace(/^wooden_/, '');
@@ -741,15 +746,47 @@ function pickFuel(ctx: SkillContext): Item | undefined {
   });
   const rank = (i: Item) =>
     /^(coal|charcoal|coal_block)$/.test(i.name) ? 0 : /_planks$/.test(i.name) ? 1 : /_log$/.test(i.name) ? 2 : i.name === 'lava_bucket' ? 5 : i.name.startsWith('wooden_') ? 4 : 3;
-  return usable.sort((a, b) => rank(a) - rank(b) || b.count - a.count)[0];
+  const covers = (i: Item) => i.count * fuelValue(i.name) >= need;
+  return usable.sort((a, b) => Number(covers(b)) - Number(covers(a)) || rank(a) - rank(b) || b.count - a.count)[0];
 }
 
 /** Furnaces the bot put down itself: it carries them on once they are empty, as players do. */
 const placedFurnaces = new Set<string>();
+/** The dimension each furnace in placedFurnaces stands in. */
+const furnaceDims = new Map<string, string>();
+
+/** The nearest furnace this bot put down and left standing, in this dimension, within maxDist. */
+function placedFurnaceNear(ctx: SkillContext, maxDist: number): Vec3 | undefined {
+  const dim = String(ctx.bot.game?.dimension ?? '');
+  let best: Vec3 | undefined;
+  let bestDist = maxDist;
+  for (const key of placedFurnaces) {
+    if (furnaceDims.get(key) !== dim) continue;
+    const m = /\((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)/.exec(key);
+    if (!m) continue;
+    const p = new Vec3(Number(m[1]), Number(m[2]), Number(m[3]));
+    const d = p.distanceTo(ctx.bot.entity.position);
+    if (d < bestDist) {
+      best = p;
+      bestDist = d;
+    }
+  }
+  return best;
+}
 
 async function ensureFurnace(ctx: SkillContext): Promise<Block> {
   const { bot } = ctx;
   let furnace = nearestBlock(ctx, ['furnace'], 32);
+  // One it left behind further off (cooking while it went after more animals, as a player does):
+  // walking back is quicker than mining 8 stone for another, and picks up what was left cooking
+  // (one bot left mutton in a furnace 40 blocks back and spent 34 s making a new one).
+  const back = !furnace && have(ctx, 'furnace') === 0 ? placedFurnaceNear(ctx, 96) : undefined;
+  if (back) {
+    await goNear(ctx, back, 3).catch(() => {});
+    const b = bot.blockAt(back);
+    if (b?.name === 'furnace' && bot.entity.position.distanceTo(back.offset(0.5, 0.5, 0.5)) < 6) furnace = b;
+    else if (b && b.name !== 'furnace') placedFurnaces.delete(back.toString());
+  }
   if (!furnace) {
     if (have(ctx, 'furnace') === 0) {
       const stones = have(ctx, 'cobblestone') + have(ctx, 'cobbled_deepslate') + have(ctx, 'blackstone');
@@ -765,6 +802,7 @@ async function ensureFurnace(ctx: SkillContext): Promise<Block> {
     furnace = nearestBlock(ctx, ['furnace'], 8);
     if (!furnace) throw new SkillError('Placed a furnace but cannot find it');
     placedFurnaces.add(furnace.position.toString());
+    furnaceDims.set(furnace.position.toString(), String(bot.game?.dimension ?? ''));
   }
   await goNear(ctx, furnace.position, 2);
   return bot.blockAt(furnace.position) ?? furnace;
@@ -782,6 +820,18 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
   const furnace = await abortable(ctx, bot.openFurnace(block));
   let taken = 0;
   let outputName = '';
+  let outOfFuel = false;
+  const chooseFuel = (need: number) =>
+    fuel && normalizeName(fuel) !== 'auto' ? bot.inventory.items().find((i) => i.name === resolveItemName(ctx, fuel)) : pickFuel(ctx, need);
+  // The fire went out with items still to cook: put more in, as a player does, rather than wait.
+  const topUp = async (): Promise<boolean> => {
+    const left = furnace.inputItem()?.count ?? 0;
+    if (!left || furnace.fuelItem() || furnace.fuel !== 0) return true;
+    const f = chooseFuel(left);
+    if (!f) return false;
+    await abortable(ctx, furnace.putFuel(f.type, null, Math.min(f.count, Math.ceil(left / fuelValue(f.name)))));
+    return true;
+  };
   try {
     const collect = async () => {
       const out = furnace.outputItem();
@@ -801,10 +851,7 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
       const loadedUnits = loaded ? fuelValue(loaded.name) * loaded.count : 0;
       const neededUnits = Math.max(0, want - loadedUnits - (furnace.fuel > 0 ? 1 : 0));
       if (neededUnits > 0) {
-        const fuelItem =
-          fuel && normalizeName(fuel) !== 'auto'
-            ? bot.inventory.items().find((i) => i.name === resolveItemName(ctx, fuel))
-            : pickFuel(ctx);
+        const fuelItem = chooseFuel(neededUnits);
         if (!fuelItem) throw new SkillError(`No fuel (coal, charcoal, planks or logs) in inventory`);
         if (loaded && loaded.type !== fuelItem.type) {
           throw new SkillError(`Furnace fuel slot holds ${loaded.name}; cannot add ${fuelItem.name}`);
@@ -821,6 +868,10 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
       const before = taken;
       await collect();
       if (taken === before && !furnace.inputItem() && !furnace.outputItem()) break;
+      if (!(await topUp())) {
+        outOfFuel = true;
+        break;
+      }
       await sleepCtx(ctx, 1000);
     }
   } finally {
@@ -840,7 +891,10 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
   const where = `(${block.position.x}, ${block.position.y}, ${block.position.z})`;
   if (want === 0) return `Collected ${taken} ${outputName || 'items'} from the furnace at ${where}`;
   return remaining > 0
-    ? `Smelted ${taken} ${outputName || 'items'} so far; ${remaining} ${inputName} still in the furnace at ${where}. Call smeltItem('${inputName}', 'auto', 0) later to collect.`
+    ? `Smelted ${taken} ${outputName || 'items'} so far; ${remaining} ${inputName} still in the furnace at ${where}.` +
+        (outOfFuel
+          ? ` The fuel ran out and there is none left to burn: get coal or wood, then call smeltItem('${inputName}', 'auto', 0) by that furnace.`
+          : ` Call smeltItem('${inputName}', 'auto', 0) later to collect.`)
     : `Smelted ${taken} ${outputName || inputName}${carried}`;
 }
 
