@@ -264,8 +264,20 @@ export class Reflexes {
       let job: { reflex: Reflex; reason: string } | undefined = first;
       let s = s0;
       let instant = 0;
+      const runs = new Map<string, number>();
       for (let i = 0; job && i < 30; i++) {
         if (!this.bot.entity || this.bot.health <= 0 || !this.timer) break;
+        // A reflex that can wait (not a fight, a fall, lava or air running out) and keeps coming back
+        // in one chain isn't getting anywhere: let the agent's action have a go. A bot in a pool it
+        // could not climb out of was lifted to the surface 30 times in a row, 6 minutes, while the
+        // action that would have dug it out waited for the lock.
+        const n = (runs.get(job.reflex.name) ?? 0) + 1;
+        runs.set(job.reflex.name, n);
+        if (!job.reflex.urgent && n > 3) {
+          log.warn(`Reflex ${job.reflex.name} ran ${n - 1} times in a row (${job.reason}); resting it for 45 s so the action can go on`);
+          this.cooldown.set(job.reflex.name, Date.now() + 45_000);
+          break;
+        }
         const t0 = Date.now();
         await this.runOne(job.reflex, job.reason, s);
         // A reflex that keeps finishing at once has a trigger it can't act on: rest it a moment
@@ -368,7 +380,10 @@ export class Reflexes {
     // Shot at from the air where no hole can be dug (a fortress bridge): wall in where it stands, if
     // nothing that hits up close can get there before the walls are up.
     const nearestMelee = Math.min(Infinity, ...threats.filter((t) => t.kind === 'melee' && !FIREBALLERS.has(t.name)).map((t) => t.dist));
-    if (threats.some((t) => FIREBALLERS.has(t.name)) && nearest > 2 && nearestMelee > 8 && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
+    // Not under four or more at once, though: ten blocks take ten seconds, and a bot at 13 health
+    // with four blazes shooting had four of them up when it died. Running is quicker then.
+    const fireballers = threats.filter((t) => FIREBALLERS.has(t.name) && t.dist < 24).length;
+    if (fireballers > 0 && fireballers < 4 && nearest > 2 && nearestMelee > 8 && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
     // A pillar is for getting out of melee reach; against arrows alone it only makes a better target.
     const melee = threats.filter((t) => t.kind === 'melee' && t.dist < 10);
     if (!melee.length || melee.some((t) => CLIMBERS.has(t.name))) return undefined;
@@ -454,6 +469,7 @@ export class Reflexes {
     const hasFood = (allowBad: boolean) => Boolean(bestFood(bot, mcData) ?? (allowBad ? bestFood(bot, mcData, true) : undefined));
     // Air within reach while under water; looked up at most once a second (only when air runs low).
     let airSeen = { at: 0, near: true };
+    let waterTries: number[] = [];
     // Water to step into within 10 blocks; looked up at most once a second (only while burning).
     let waterSeen = { at: 0, near: false };
     const waterNear = () => {
@@ -687,7 +703,18 @@ export class Reflexes {
         urgent: false,
         maxMs: 30_000,
         check: (s) => (s.headInWater && !s.acting ? 'idle under water' : undefined),
-        run: (c) => leaveWater(c, 'Was under water while idle'),
+        run: async (c) => {
+          const note = await leaveWater(c, 'Was under water while idle');
+          // Not getting out (a pool with banks too high to reach): after three tries in a minute, leave
+          // it to the agent for a while rather than lift the bot to the surface every few seconds.
+          const now = Date.now();
+          waterTries = /swam to dry ground/.test(note) ? [] : [...waterTries.filter((t) => now - t < 60_000), now];
+          if (waterTries.length >= 3) {
+            this.cooldown.set('leave-water', now + 45_000);
+            waterTries = [];
+          }
+          return note;
+        },
       },
       {
         name: 'dig-in',

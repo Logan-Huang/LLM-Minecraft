@@ -283,9 +283,9 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       }
       // A crowd (two spawners, or blazes left to gather): a player falls back out of their range and
       // takes on the ones that follow one at a time, instead of standing in four volleys at once.
-      const crowd = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 16).length;
-      if (crowd >= 4 && Date.now() - retreated > 20_000) {
-        ctx.log(`${crowd} blazes within 16 blocks: falling back to take them one at a time`);
+      const crowd = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 20).length;
+      if (crowd >= 4 && Date.now() - retreated > 12_000) {
+        ctx.log(`${crowd} blazes within 20 blocks: falling back to take them one at a time`);
         release();
         await backOff(ctx, 24);
         release = claim(bot, 'mob:blaze');

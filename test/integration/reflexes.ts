@@ -449,6 +449,31 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return { ok: alive && /air/.test(reason), detail: `interrupt="${reason}" | ${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health} | at ${p.floored()}` };
   },
 
+  async 'steep-pool'(c) {
+    // Idle in a 3-deep pool whose banks stand 2 blocks over the water: no jumping out from the
+    // surface. A long-run bot in a pool like this was lifted to the surface 30 times in a row while
+    // the action that could have dug it out waited; it has to dig a step into the bank and get out.
+    const x0 = CX + 26;
+    const y0 = P + 10;
+    const z0 = CZ + 20;
+    cmd(`fill ${x0 - 4} ${y0} ${z0 - 4} ${x0 + 4} ${y0 + 5} ${z0 + 4} stone`);
+    cmd(`fill ${x0 - 1} ${y0 + 4} ${z0 - 1} ${x0 + 1} ${y0 + 5} ${z0 + 1} air`);
+    cmd(`fill ${x0 - 1} ${y0 + 1} ${z0 - 1} ${x0 + 1} ${y0 + 3} ${z0 + 1} water`);
+    cmd(`give ${c.name} stone_pickaxe`);
+    await sleep(700);
+    await tp(c, x0 + 0.5, y0 + 1, z0 + 0.5);
+    const wet = () => Boolean((c.bot.entity as unknown as { isInWater?: boolean }).isInWater);
+    const out = await waitFor(() => !wet() && c.bot.entity.onGround && c.bot.entity.position.y >= y0 + 4.5, 75_000);
+    await waitFor(() => !c.reflexes.busy, 20_000);
+    const p = c.bot.entity.position.clone();
+    const notes = c.reflexes.history.filter((h) => h.name === 'leave-water').map((h) => h.note ?? h.error);
+    cmd(`fill ${x0 - 4} ${y0} ${z0 - 4} ${x0 + 4} ${y0 + 6} ${z0 + 4} air`);
+    return {
+      ok: out && c.host.deaths.length === 0,
+      detail: `${out ? 'out' : 'still in'} at ${p.floored()} after ${notes.length} leave-water run(s) | ${notes.at(-1) ?? 'none'}`,
+    };
+  },
+
   async 'drowning-waterlogged'(c) {
     // Lush caves: the block at the eyes is a waterlogged dripleaf stem, not water, and it must
     // still count as water for the surface reflex.

@@ -257,8 +257,15 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
   // 2. Then to land. The pathfinder swims fine but won't climb out onto a bank: get close with it,
   //    then push into the bank while jumping. That depends on bobbing high enough, so try a few spots.
   const wet = () => Boolean((bot.entity as unknown as { isInWater?: boolean }).isInWater);
-  const spots = findSafeSpots(bot, 12, { dry: true }, 12).filter((p, i, all) => all.findIndex((q) => q.distanceTo(p) < 2) === i).slice(0, 3);
+  // Not straight over the bot: a spot in its own column is the water surface it can't stand on.
+  const own = (p: Vec3) => p.x === Math.floor(bot.entity.position.x) && p.z === Math.floor(bot.entity.position.z);
+  // Banks up to 5 blocks over the bot's feet: it may have sunk to the bottom of a pool again by now.
+  const spots = findSafeSpots(bot, 12, { dry: true, up: 5 }, 12)
+    .filter((p) => !own(p))
+    .filter((p, i, all) => all.findIndex((q) => q.distanceTo(p) < 2) === i)
+    .slice(0, 3);
   let landed = false;
+  let dug = false;
   let problem = spots.length ? '' : ', no dry ground within 12 blocks';
   for (const spot of spots) {
     try {
@@ -273,6 +280,16 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
       }
       landed = await scramble(c, spot, () => !wet() && bot.entity.onGround, 5000);
       if (landed) break;
+      // The bank is too high to jump onto from the water (the pathfinder won't dig its way out of a
+      // pool either): dig steps into it at the water line and climb them, as a player does.
+      if (wet() && !dug && (bot.oxygenLevel ?? 20) > 8) {
+        dug = true;
+        landed = await digStepsOut(c, spot);
+        if (landed) {
+          problem = '';
+          break;
+        }
+      }
       problem = `, could not climb out at ${at(spot)}`;
     } catch (err) {
       if (err instanceof ReflexAborted || c.signal.aborted) throw err;
@@ -281,8 +298,88 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
       if (landed) break;
     }
   }
-  const where = landed ? `swam to dry ground at ${at(bot.entity.position)}` : surfaced ? `got back to the surface${problem}` : 'could not find air';
+  const where = landed
+    ? `${dug ? 'dug steps out of the water up' : 'swam'} to dry ground at ${at(bot.entity.position)}`
+    : surfaced
+      ? `got back to the surface${problem}`
+      : 'could not find air';
   return `${why} near ${at(start)}: ${where} (${hp(bot)}, air ${bot.oxygenLevel ?? 20}/20).`;
+}
+
+/**
+ * Out of a pool whose banks stand too high to jump onto: dig a step into the bank at the water line,
+ * climb onto it, and so on up (up to five steps), towards `toward`. True once on dry ground.
+ */
+async function digStepsOut(c: ReflexCtx, toward: Vec3): Promise<boolean> {
+  const { bot } = c;
+  const wet = () => Boolean((bot.entity as unknown as { isInWater?: boolean }).isInWater);
+  const pos = bot.entity.position;
+  const dx = toward.x + 0.5 - pos.x;
+  const dz = toward.z + 0.5 - pos.z;
+  const dir = Math.abs(dx) >= Math.abs(dz) ? new Vec3(Math.sign(dx), 0, 0) : new Vec3(0, 0, Math.sign(dz));
+  if (!dir.x && !dir.z) return false;
+  // The water line: the top water block in the bot's column, and the bank across it that way.
+  let cur = pos.floored();
+  while (isWater(bot.blockAt(cur.offset(0, 1, 0)))) cur = cur.offset(0, 1, 0);
+  const top = cur.y;
+  let wall = cur.plus(dir);
+  for (let i = 0; i < 6 && isWater(bot.blockAt(wall)); i++) {
+    cur = wall;
+    wall = wall.plus(dir);
+  }
+  if (!isSolidBlock(bot.blockAt(wall))) return false;
+  const digIf = async (p: Vec3) => {
+    const b = bot.blockAt(p);
+    if (!b || b.boundingBox !== 'block') return;
+    if (lavaAround(bot, p)) throw new Error('lava behind the bank');
+    await guard(bot.tool.equipForBlock(b, {}), c.signal).catch(() => {});
+    await guard(bot.dig(b, true), c.signal);
+  };
+  const climbTo = async (to: Vec3, ms: number): Promise<boolean> => {
+    const end = Date.now() + ms;
+    try {
+      while (Date.now() < end) {
+        const f = bot.entity.position;
+        if (Math.floor(f.x) === to.x && Math.floor(f.z) === to.z && f.y >= to.y - 0.05 && !wet()) return true;
+        await bot.lookAt(to.offset(0.5, 1.2, 0.5), true);
+        bot.setControlState('forward', true);
+        bot.setControlState('jump', true);
+        bot.setControlState('sprint', false);
+        await sleep(100, c.signal);
+      }
+      return false;
+    } finally {
+      bot.clearControlStates();
+    }
+  };
+  try {
+    // Over to the bank, along the surface.
+    await climbTo(new Vec3(cur.x, top, cur.z), 3000).catch(() => false);
+    // Feet on the bank at the water line: the bank's top block there is the first step.
+    let feet = top + 1;
+    let next = wall;
+    for (let step = 0; step < 6; step++) {
+      if (c.signal.aborted) throw new ReflexAborted(String(c.signal.reason));
+      const floor = bot.blockAt(new Vec3(next.x, feet - 1, next.z));
+      if (!isSolidBlock(floor)) return !wet() && bot.entity.onGround; // a drop or more water ahead
+      await digIf(new Vec3(next.x, feet, next.z));
+      await digIf(new Vec3(next.x, feet + 1, next.z));
+      // Head room for the jump up from where the bot stands.
+      const here = bot.entity.position.floored();
+      await digIf(new Vec3(here.x, Math.max(here.y, feet - 1) + 2, here.z));
+      if (!(await climbTo(new Vec3(next.x, feet, next.z), 3000))) return !wet() && bot.entity.onGround;
+      // On dry ground with open ground ahead at this level: out.
+      const ahead = next.plus(dir);
+      if (!wet() && !isSolidBlock(bot.blockAt(new Vec3(ahead.x, feet, ahead.z))) && isPassable(bot.blockAt(new Vec3(ahead.x, feet + 1, ahead.z)))) return true;
+      next = ahead;
+      feet += 1;
+    }
+    return !wet() && bot.entity.onGround;
+  } catch (err) {
+    if (err instanceof ReflexAborted || c.signal.aborted) throw err;
+    log.debug(`leave-water: dig steps out: ${(err as Error).message}`);
+    return !wet() && bot.entity.onGround;
+  }
 }
 
 /** Tread water at the surface (jump held) until the air is full again, up to `ms`. */

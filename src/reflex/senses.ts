@@ -228,10 +228,10 @@ export function findSafeSpot(bot: Bot, radius: number, opts: { dry?: boolean; av
 }
 
 /** Up to `limit` such spots, nearest first. */
-export function findSafeSpots(bot: Bot, radius: number, opts: { dry?: boolean; avoidLava?: boolean } = {}, limit = 5): Vec3[] {
+export function findSafeSpots(bot: Bot, radius: number, opts: { dry?: boolean; avoidLava?: boolean; up?: number } = {}, limit = 5): Vec3[] {
   const base = bot.entity.position.floored();
   const found: Array<{ p: Vec3; d: number }> = [];
-  for (let dy = -2; dy <= 3; dy++) {
+  for (let dy = -2; dy <= (opts.up ?? 3); dy++) {
     for (let dx = -radius; dx <= radius; dx++) {
       for (let dz = -radius; dz <= radius; dz++) {
         const p = base.offset(dx, dy, dz);
