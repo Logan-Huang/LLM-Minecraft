@@ -19,13 +19,13 @@ This is being built in stages, each tested before the next:
 | 1 | Core loop, sandbox, base skills, Claude via subscription, logging, curriculum up to a **stone pickaxe** | done |
 | 2 | Reflex layer: fight or flee mobs, hide when cornered, eat, escape lava and water, break falls, death causes and lost items, shelter during usage-limit pauses | done |
 | 3 | Learned skill library: the model writes its own skills, which are saved to `skills/` once they work and found again by keyword | done |
-| 4 | Full curriculum of 23 milestones up to the Ender Dragon, world memory (portals, stronghold, notes), skills for buckets, portals, eyes of ender and beds | done |
+| 4 | Full curriculum of 24 milestones up to the Ender Dragon, world memory (portals, stronghold, notes), skills for buckets, portals, eyes of ender and beds | done |
 | 5 | Playing the late game like a person: a scripted plan for every milestone, fortresses and blazes (shield up), endermen, strongholds, the End (crystals, caged ones too, the dragon's head, its breath), starting over after a death, a steadier camera, ideas from Wurst | tested stage by stage; see Results (stage 5) |
 
 All stages were tested on a real 26.1 server without calling Claude: the scripted provider
 drives the same loop, sandbox and skills end to end, a scenario suite sets up fights, lava, deep
 water, falls, hunger, deaths and a usage-limit pause with server commands, a curriculum test walks
-all 23 milestones, and each late stage is run on its own: the bot starts at that milestone, in the
+all 24 milestones, and each late stage is run on its own: the bot starts at that milestone, in the
 right dimension, with the kit a player would have by then (`--from` with `--give`; see Testing).
 The Claude provider itself is covered by unit tests against simulated SDK output; the first real
 runs with Claude are yours.
@@ -176,7 +176,7 @@ relies on the other reflexes.
         │             │       ▲              │  ▲                  ▲                     │               │
         │             │       │   new skills ▼  │ top 8            │ skills, results     │               │
         │             │       │        skills/: learned library, keyword search ◀┘       │               │
-        │             │       └──── goals/curriculum.ts: 23 milestones, checked in code ◀┘               │
+        │             │       └──── goals/curriculum.ts: 24 milestones, checked in code ◀┘               │
         │             └────────────────────────────────────────────▲──▲──────────────────────────────────┘
         │        interrupt via the control lock (agent/control.ts) │  │ notes for the next turn
         │             ┌────────────────────────── src/reflex/ ─────┴──┴──────────────────────────────────┐
@@ -246,7 +246,7 @@ find them in the prompt and only call them.
 
 ### Curriculum
 
-The goal is a list of 23 milestones (`src/goals/curriculum.ts`), each checked in code after every
+The goal is a list of 24 milestones (`src/goals/curriculum.ts`), each checked in code after every
 turn. The model sees the current one, with hints on how to do it in 26.1, and the next two.
 
 | # | Milestone | Done when |
@@ -259,21 +259,22 @@ turn. The model sees the current one, with hints on how to do it in 26.1, and th
 | 6 | `furnace` | a furnace carried or within 32 blocks |
 | 7 | `food` | safe food worth 20 hunger points |
 | 8 | `torches` | 8 torches |
-| 9 | `iron_pickaxe` | an iron or better pickaxe |
-| 10 | `iron_armor` | an iron or better chestplate worn, and a shield |
-| 11 | `water_bucket` | a water bucket |
-| 12 | `diamond_pickaxe` | a diamond or netherite pickaxe |
-| 13 | `obsidian` | 10 obsidian (or a lit nether portal within 16 blocks) |
-| 14 | `nether_portal` | a lit nether portal within 16 blocks |
-| 15 | `enter_nether` | in the Nether |
-| 16 | `blaze_rods` | 7 blaze rods (powder counts as half a rod) |
-| 17 | `ender_pearls` | 12 ender pearls (eyes count too) |
-| 18 | `eyes_of_ender` | 12 eyes of ender |
-| 19 | `bow_arrows` | a bow and 32 arrows (or 32 snowballs), for the End crystals |
-| 20 | `stronghold` | an end portal frame within 48 blocks |
-| 21 | `end_portal` | an active End portal within 16 blocks |
-| 22 | `enter_end` | in the End |
-| 23 | `ender_dragon` | the dragon is dead: its death was seen, the game sent the end credits, the bot came home through the exit portal, or (in the End) the exit portal is open or the dragon egg is in sight |
+| 9 | `bed` | a bed carried (from then on the plan sleeps through each night) |
+| 10 | `iron_pickaxe` | an iron or better pickaxe |
+| 11 | `iron_armor` | an iron or better chestplate worn, and a shield |
+| 12 | `water_bucket` | a water bucket |
+| 13 | `diamond_pickaxe` | a diamond or netherite pickaxe |
+| 14 | `obsidian` | 10 obsidian (or a lit nether portal within 16 blocks) |
+| 15 | `nether_portal` | a lit nether portal within 16 blocks |
+| 16 | `enter_nether` | in the Nether |
+| 17 | `blaze_rods` | 7 blaze rods (powder counts as half a rod) |
+| 18 | `ender_pearls` | 12 ender pearls (eyes count too) |
+| 19 | `eyes_of_ender` | 12 eyes of ender |
+| 20 | `bow_arrows` | a bow and 32 arrows (or 32 snowballs), for the End crystals |
+| 21 | `stronghold` | an end portal frame within 48 blocks |
+| 22 | `end_portal` | an active End portal within 16 blocks |
+| 23 | `enter_end` | in the End |
+| 24 | `ender_dragon` | the dragon is dead: its death was seen, the game sent the end credits, the bot came home through the exit portal, or (in the End) the exit portal is open or the dragon egg is in sight |
 
 Milestones are done in order. A later one can also count for earlier ones it shows were reached
 (standing in the Nether means the portal, the obsidian and a diamond pickaxe were there), but only
@@ -346,7 +347,10 @@ turn, cause, position, items lost), and the next prompt says what happened:
 `mineBlock(name, count)`, `craftItem(name, count)`, `smeltItem(input, fuel, count)`,
 `goTo(x, y, z)`, `goToBlock(name)`, `placeBlock(name, pos)`, `equipBest(category)`, `eat()`,
 `attack(entityName)`, `explore(direction, distance)`, plus `countItem(name)` and `findBlocks(name)`.
-Names accept families such as `"log"` or `"planks"`.
+Names accept families such as `"log"` or `"planks"`. `explore('random')` is not a coin toss: the bot
+keeps a trail of where it has been, and heads the way whose end point is furthest from it, keeping
+its heading unless that got stuck, so a hunt for animals covers new ground instead of walking back
+and forth over the same hills.
 
 The skills try to fail usefully rather than hang. They stop a few seconds before the 60-second limit
 and say how far they got. `mineBlock` counts what actually reaches the inventory, prefers blocks
@@ -412,7 +416,10 @@ it on a one-block bridge or in a tunnel shuts the way: with no way there and fir
 
 ### Starting over after a death
 
-A death far from the items leaves the bot at the world spawn with nothing. Some milestones say what
+A death far from the items leaves the bot at its bed, or with no bed at the world spawn, with
+nothing. (The test harnesses start a player at a random spot, so they make that spot its spawn
+point, and the timelapse also the world spawn, as in a new world; before that a death respawned
+the bot thousands of blocks from everything it had.) Some milestones say what
 must still hold once they are done (a stone or better pickaxe, a sword or axe, food worth 8 hunger
 points), and when one of those no longer holds in the Overworld, the agent works on that milestone
 again, worded as "(again)", before going on with the current one, as a player makes a pickaxe and
@@ -424,11 +431,17 @@ starts in the Nether) builds a new one: obsidian cast with two buckets, flint an
 
 `useItemOn(item, pos)` uses an item on a block, which covers flint and steel on a portal frame, an
 eye of ender in an end portal frame, a bucket on a source block, and seeds or bone meal; it reports
-what the block is afterwards. `fillBucket(liquid)` finds a source block and fills a bucket.
+what the block is afterwards. `fillBucket(liquid)` finds a source block and fills a bucket: from
+where it stands when the water is in arm's reach, else it walks there (15 seconds at most); water it
+could not get to (up a cliff, behind a wall) is passed over for 10 minutes, so the next try goes to
+other water instead of the same cliff.
 `throwEnderEye()` throws an eye, follows it, and reports the direction it flew, whether it dropped or
 broke, and, from two throws at different spots, an estimate of where the stronghold is.
 `sleepInBed()` finds or places a bed and sleeps in it (the game allows that only at night, with no
-monsters close), which also sets the respawn point.
+monsters close), and picks a bed it put down up again in the morning to carry on. Once there is a
+bed (the `bed` milestone: wool from three sheep of one colour), the scripted plan sleeps as soon as
+night falls in the Overworld, and the prompt tells the model to do the same: a night skipped is a
+night not fought through in the dark.
 
 Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/nether.ts`):
 
@@ -581,7 +594,8 @@ Options that send commands through the server console need the server to be star
 console reading from `server/cmd.txt`:
 
 - `--spread <blocks>`: start each run at a random spot within that distance of 0,0 instead of world
-  spawn (`/spreadplayers`).
+  spawn (`/spreadplayers`). In the Overworld the start becomes the player's spawn point (`/spawnpoint`),
+  so a death respawns there, as at the world spawn of a new world.
 - `--tp="x y z"`: start each run at one spot, to replay a hard start (use the `=` form; coordinates
   can be negative).
 - `--day` / `--night`: set the time to morning (as in a new world) or to midnight before each run.
@@ -630,7 +644,7 @@ npm run test:reflexes
 npm run test:reflexes -- --only creeper-flee,lava-escape
 ```
 
-The curriculum test walks all 23 milestones in a few minutes. Nobody can script the whole game, so a
+The curriculum test walks all 24 milestones in a few minutes. Nobody can script the whole game, so a
 stand-in for the model sets up each stage with server commands (items, blocks, teleports) and checks,
 turn by turn, that the real agent loop reports the milestone it should: milestones that complete
 together, the ones a later one implies, and the ones that must not be skipped (a chestplate carried
@@ -740,10 +754,13 @@ one is the published video.
 | 6 | 9/11, 1 death | Iron pickaxe in 11 minutes with no deaths, then a 50-block fall, a respawn at the world spawn in an ocean, a stone pickaxe remade in one turn, and no trees within reach for a crafting table. Stopped by hand after 88 turns (29 minutes); 66 seconds of video |
 
 A false alarm found afterwards: for a while the reflexes also counted the air bar going down as
-being under water, with no water at the eyes. On 26.1 mineflayer's air reading sometimes falls to 0
-on dry land at full health (at the start of a run among trees, and in the holes the bot digs), so the
-surface reflex fired 24 times in recording 6 with nothing to swim out of, interrupting the action
-each time. The air bar now counts only together with water at the eyes.
+being under water, with no water at the eyes. mineflayer's air reading sometimes fell to 0 on dry
+land at full health, so the surface reflex fired 24 times in recording 6 with nothing to swim out
+of. The air bar then counted only together with water at the eyes. The cause turned up in the long
+recording below: mineflayer 4.39 sets `bot.oxygenLevel` from the air of *any* entity whose data the
+server sends, not only the bot's (a mob drowning nearby reads 0; a dolphin swimming nearby read as
+"air 286/20" while the bot itself drowned). The bot now keeps its own air from its own entity data
+(`trackAir` in `src/bot/water.ts`), and `bot.oxygenLevel` reads that.
 
 ### Results (stage 2)
 

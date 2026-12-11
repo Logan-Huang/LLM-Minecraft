@@ -177,6 +177,17 @@ export const CURRICULUM: Milestone[] = [
     check: (c) => c.count('torch') >= 8,
   },
   {
+    id: 'bed',
+    title: 'A bed',
+    goal:
+      'Get a bed to carry: 3 wool of one colour (kill sheep, or shear them with shears from 2 iron ingots) and 3 planks at a crafting table, ' +
+      'or take one from a village (mineBlock("bed", 1)). ' +
+      'From now on, when night falls, sleep in it (sleepInBed() places it, sleeps and picks it up again in the morning): ' +
+      'the night is skipped instead of fought through, and the bed becomes your respawn point.',
+    doneWhen: 'a bed is in the inventory (one left standing in a village stays behind when you move on)',
+    check: (c) => Object.keys(c.inv).some((n) => n.endsWith('_bed')),
+  },
+  {
     id: 'iron_pickaxe',
     title: 'Iron pickaxe',
     goal:

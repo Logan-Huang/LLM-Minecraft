@@ -91,6 +91,39 @@ export const SCRIPT_SKILLS = {
     keywords: ['stone', 'sword', 'weapon'],
     code: `const need = 2 - countItem('cobblestone') - countItem('cobbled_deepslate');\nif (need > 0) await mineBlock('stone', need);\nif (countItem('stick') < 1) await craftItem('stick', 4);\nawait craftItem('stone_sword', 1);\nreturn 'stone swords: ' + countItem('stone_sword');`,
   },
+  makeBed: {
+    name: 'makeBed',
+    params: '',
+    description: 'Take a bed standing nearby, or kill sheep until there are 3 wool of one colour (exploring for sheep if none are near) and craft a bed of that colour.',
+    keywords: ['bed', 'wool', 'sheep', 'sleep', 'night'],
+    code: [
+      `const wool = () => {`,
+      `  const m = {};`,
+      `  for (const i of bot.inventory.items()) if (i.name.endsWith('_wool')) m[i.name] = (m[i.name] ?? 0) + i.count;`,
+      `  return Object.entries(m).sort((a, b) => b[1] - a[1])[0] ?? ['white_wool', 0];`,
+      `};`,
+      `// A bed standing nearby (a village): take it along.`,
+      `if (findBlocks('bed', 32, 1).length) {`,
+      `  try { await mineBlock('bed', 1); } catch { /* make one instead */ }`,
+      `  if (countItem('bed') > 0) return 'took a bed along; beds: ' + countItem('bed');`,
+      `}`,
+      `for (let i = 0; i < 4 && wool()[1] < 3; i++) {`,
+      `  const me = bot.entity.position;`,
+      `  const sheep = bot.nearestEntity((e) => e.name === 'sheep' && e.position.distanceTo(me) < 48);`,
+      `  if (!sheep) { await explore('random', 48); continue; }`,
+      `  if (sheep.position.distanceTo(me) > 24) {`,
+      `    const p = sheep.position;`,
+      `    try { await goTo(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)); } catch { /* as close as it got */ }`,
+      `  }`,
+      `  // One sheep out of reach (across water, up a cliff) is no reason to stop: try the next.`,
+      `  try { await attack('sheep', 20); } catch (err) { if (/Interrupted|aborted|time left/i.test(String(err))) throw err; }`,
+      `}`,
+      `const [name, n] = wool();`,
+      `if (n < 3) return 'wool so far: ' + n + ' ' + name + ' (a bed needs 3 of one colour)';`,
+      `await craftItem(name.replace('_wool', '_bed'), 1);`,
+      `return 'beds: ' + countItem('bed');`,
+    ].join('\n'),
+  },
   makeFurnace: {
     name: 'makeFurnace',
     params: '',
@@ -117,7 +150,7 @@ export const SCRIPT_SKILLS = {
     params: 'n',
     description: 'Make sure there are n iron ingots: mine iron ore (stone pickaxe or better) and smelt the raw iron. Throws if it runs out of time first.',
     keywords: ['iron', 'ingot', 'ore', 'smelt', 'raw'],
-    code: `if (countItem('iron_ingot') >= n) return countItem('iron_ingot');\nconst missing = n - countItem('iron_ingot') - countItem('raw_iron');\nif (missing > 0) await mineBlock('iron', missing);\nif (countItem('raw_iron') > 0) await smeltItem('raw_iron', 'auto', Math.min(countItem('raw_iron'), n - countItem('iron_ingot')));\nif (countItem('iron_ingot') < n) throw new Error('iron ingots so far: ' + countItem('iron_ingot') + ' of ' + n + ' (raw iron ' + countItem('raw_iron') + ')');\nreturn countItem('iron_ingot');`,
+    code: `if (countItem('iron_ingot') >= n) return countItem('iron_ingot');\nconst missing = n - countItem('iron_ingot') - countItem('raw_iron');\nif (missing > 0) await mineBlock('iron', missing);\n// Fuel for the furnace: coal close by, else logs.\nif (countItem('raw_iron') > 0 && countItem('coal') + countItem('charcoal') + countItem('planks') + countItem('log') === 0) {\n  if (findBlocks('coal_ore', 24, 1).length) await mineBlock('coal_ore', 2);\n  else await mineBlock('log', 2);\n}\nif (countItem('raw_iron') > 0) await smeltItem('raw_iron', 'auto', Math.min(countItem('raw_iron'), n - countItem('iron_ingot')));\nif (countItem('iron_ingot') < n) throw new Error('iron ingots so far: ' + countItem('iron_ingot') + ' of ' + n + ' (raw iron ' + countItem('raw_iron') + ')');\nreturn countItem('iron_ingot');`,
   },
   makeIronPickaxe: {
     name: 'makeIronPickaxe',
@@ -198,6 +231,14 @@ export const demoScript: Script = (req) => {
   // Lost every pickaxe (a death far from the items): a player starts over with wood.
   const inventory = /Inventory \([^)]*\): ([^\n]*)/.exec(req.prompt)?.[1] ?? '';
   const noPickaxe = !/_pickaxe x/.test(inventory);
+
+  // Night in the Overworld with a bed: sleep through it, as a player would, rather than fight in the
+  // dark (unless the last try failed: monsters close, so do something else for a turn first).
+  const tick = Number(/Time: \w+ \((\d+)\/24000\)/.exec(req.prompt)?.[1] ?? 0);
+  const bedHere = /_bed x/.test(inventory) || /Blocks within \d+: [^\n]*_bed\b/.test(req.prompt);
+  if (tick >= 12542 && tick <= 23400 && bedHere && /\(overworld/.test(req.prompt) && !/Could not sleep|getting into bed/.test(lastFailure)) {
+    return reply('Night has fallen and I have a bed: sleep through it instead of fighting in the dark.', 'sleep', `return await sleepInBed();`);
+  }
   if (/without the right tool|Craft one first/i.test(lastFailure) || (milestone === 'stone_pickaxe' && noPickaxe && !nothingNearby)) {
     return reply(
       'No pickaxe that can mine this (lost or worn out?), so make a stone one: a wooden one first if needed, to mine the cobblestone.',
@@ -214,6 +255,9 @@ export const demoScript: Script = (req) => {
   }
   if (/No wall nearby to dig a mould|No room for a portal here|No safe way down/i.test(lastFailure)) {
     return reply('Not a good spot for this; tunnel a few blocks on to solid rock and try again.', 'move on', `return await tunnel('ahead', 6);`);
+  }
+  if (/No fuel/i.test(lastFailure)) {
+    return reply('Nothing to burn in the furnace: mine coal if there is some close, else cut logs.', 'get fuel', `if (findBlocks('coal_ore', 32, 1).length) return await mineBlock('coal_ore', 3);\nreturn await mineBlock('log', 3);`);
   }
   if (/Mine some logs|Need logs|more planks|no planks to make one/i.test(lastFailure)) {
     return reply('Out of wood; get more logs first.', 'collect logs', `return await mineBlock('log', 3);`);
@@ -246,6 +290,8 @@ export const demoScript: Script = (req) => {
     case 'torches':
       if (nothingNearby) return reply('No coal in range; explore.', 'find coal', `return await explore('random', 48);`);
       return viaSkill(req, 'Coal and sticks make torches.', 'make torches', S.makeTorches, 'makeTorches(8)');
+    case 'bed':
+      return viaSkill(req, 'Three wool of one colour from sheep and three planks make a bed, to sleep through the nights.', 'make a bed', S.makeBed, 'makeBed()');
     case 'iron_pickaxe':
       if (nothingNearby) return reply('No iron in range; explore.', 'find iron', `return await explore('random', 48);`);
       return viaSkill(req, 'Mine and smelt iron for an iron pickaxe.', 'iron pickaxe', S.makeIronPickaxe, 'makeIronPickaxe()');

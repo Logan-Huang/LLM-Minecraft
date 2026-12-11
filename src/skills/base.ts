@@ -71,15 +71,66 @@ const DIRECTIONS: Record<string, [number, number]> = {
 };
 const DIR_ALIASES: Record<string, string> = { n: 'north', s: 'south', e: 'east', w: 'west', ne: 'northeast', nw: 'northwest', se: 'southeast', sw: 'southwest' };
 
+// Where the bot has been, per bot and dimension, sampled every few seconds: explore('random') heads
+// for new ground instead of a coin toss, which walked a hunter back and forth over the same hills.
+interface Travel {
+  trail: Array<{ x: number; z: number; dim: string }>;
+  last?: string;
+  lastStuck?: boolean;
+}
+const travels = new WeakMap<Bot, Travel>();
+const dimOf = (bot: Bot) => String(bot.game?.dimension ?? '');
+
+function travelOf(bot: Bot): Travel {
+  let t = travels.get(bot);
+  if (t) return t;
+  const travel: Travel = { trail: [] };
+  travels.set(bot, travel);
+  const sample = () => {
+    const p = bot.entity?.position;
+    if (!p) return;
+    const dim = dimOf(bot);
+    const prev = travel.trail.at(-1);
+    if (prev && prev.dim === dim && Math.hypot(prev.x - p.x, prev.z - p.z) < 8) return;
+    travel.trail.push({ x: p.x, z: p.z, dim });
+    if (travel.trail.length > 400) travel.trail.splice(0, travel.trail.length - 400);
+  };
+  sample();
+  const timer = setInterval(sample, 3000);
+  timer.unref?.();
+  bot.once('end', () => clearInterval(timer));
+  return travel;
+}
+
+/** The direction whose end point lies furthest from where the bot has been; it keeps its heading unless that got stuck. */
+export function freshDirection(trail: Array<{ x: number; z: number }>, from: { x: number; z: number }, dist: number, last?: string, lastStuck?: boolean, rand = Math.random): string {
+  let best = 'north';
+  let bestScore = -Infinity;
+  for (const [k, [dx, dz]] of Object.entries(DIRECTIONS)) {
+    const tx = from.x + dx * dist;
+    const tz = from.z + dz * dist;
+    let near = 2 * dist;
+    for (const p of trail) near = Math.min(near, Math.hypot(p.x - tx, p.z - tz));
+    let score = near + rand() * dist * 0.4;
+    if (k === last) score += lastStuck ? -dist : dist * 0.3;
+    if (score > bestScore) {
+      bestScore = score;
+      best = k;
+    }
+  }
+  return best;
+}
+
 export async function explore(ctx: SkillContext, direction = 'random', distance = 32): Promise<string> {
   const { bot, mcData } = ctx;
+  const travel = travelOf(bot);
   let dir = normalizeName(direction).replace(/_/g, '');
   dir = DIR_ALIASES[dir] ?? dir;
-  if (dir === 'random' || !DIRECTIONS[dir]) {
-    const keys = Object.keys(DIRECTIONS);
-    dir = keys[Math.floor(Math.random() * keys.length)]!;
-  }
   const dist = Math.max(8, Math.min(Number(distance) || 32, 128));
+  if (dir === 'random' || !DIRECTIONS[dir]) {
+    const dim = dimOf(bot);
+    dir = freshDirection(travel.trail.filter((p) => p.dim === dim), bot.entity.position, dist, travel.last, travel.lastStuck);
+  }
   const [dx, dz] = DIRECTIONS[dir]!;
   const start = bot.entity.position.clone();
   const tx = Math.round(start.x + dx * dist);
@@ -93,6 +144,8 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
   }
   const end = bot.entity.position;
   const moved = Math.round(Math.hypot(end.x - start.x, end.z - start.z));
+  travel.last = dir;
+  travel.lastStuck = moved < Math.min(8, dist / 2);
   const scan = scanBlocks(bot, mcData, 16);
   const notable = [...scan.nearest.entries()]
     .filter(([n]) => isNotableBlock(n))
@@ -470,17 +523,18 @@ export async function craftItem(ctx: SkillContext, name: string, count = 1): Pro
   }
   const perCraft = all[0]!.result.count;
   const times = Math.ceil(want / perCraft);
-  const needsTable = all.every((r) => r.requiresTable);
 
-  // Check ingredients before walking anywhere.
-  const anyTable = needsTable ? true : null;
-  let ready = bot.recipesFor(item.id, null, want, anyTable) as unknown as RecipeLike[];
+  // Check ingredients before walking anywhere, against every recipe, table or not: a coloured bed
+  // has a 2x2 one (dye a bed) and a table one (3 wool, 3 planks), and only one of them may be in reach.
+  let ready = bot.recipesFor(item.id, null, want, true) as unknown as RecipeLike[];
   if (!ready.length && (await craftIntermediates(ctx, all, want, itemName))) {
-    ready = bot.recipesFor(item.id, null, want, anyTable) as unknown as RecipeLike[];
+    ready = bot.recipesFor(item.id, null, want, true) as unknown as RecipeLike[];
   }
   if (!ready.length) {
     throw new SkillError(`Missing ingredients for ${want} ${itemName}: ${describeMissing(ctx, all, want) || 'unknown'}`);
   }
+  // A table only when every recipe there are ingredients for needs one.
+  const needsTable = ready.every((r) => r.requiresTable);
 
   const table = needsTable ? await ensureCraftingTable(ctx) : null;
   const recipe = (bot.recipesFor(item.id, null, want, table ?? null) as unknown as RecipeLike[])[0];

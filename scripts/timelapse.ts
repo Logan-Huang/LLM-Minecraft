@@ -419,6 +419,12 @@ async function main(): Promise<void> {
       if (values.day) fs.appendFileSync(cmdFile, 'time set day\n');
       if (values.tp) await teleport(bot, `tp ${bot.username} ${values.tp}`);
       else if (values.spread) await teleport(bot, `spreadplayers ${values.center} 0 ${Number(values.spread)} false ${bot.username}`);
+      // The start is the world spawn, as for a new player in a new world: a death with no bed to
+      // go back to respawns here, not thousands of blocks away where the server's spawn happens to be.
+      if ((values.tp || values.spread) && /overworld/.test(String(bot.game.dimension))) {
+        const at = bot.entity.position.floored();
+        fs.appendFileSync(cmdFile, `setworldspawn ${at.x} ${at.y} ${at.z}\nspawnpoint ${bot.username} ${at.x} ${at.y} ${at.z}\n`);
+      }
       for (const entry of (values.give ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
         const [item, n] = entry.split(/\s+/);
         fs.appendFileSync(cmdFile, `give ${bot.username} minecraft:${item} ${n ?? 1}\n`);

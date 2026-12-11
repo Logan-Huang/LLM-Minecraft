@@ -224,6 +224,12 @@ for (let i = 0; i < runs; i++) {
           // Into the Nether, on solid ground under the roof, within --spread blocks of --at (default 0 0).
           await teleport(bot, `execute in minecraft:the_nether run spreadplayers ${cx} ${cz} 0 ${spread ?? 200} under 110 false ${bot.username}`);
         } else if (spread !== undefined) await teleport(bot, `spreadplayers ${cx} ${cz} 0 ${spread} false ${bot.username}`);
+        // An Overworld start is this player's home, as world spawn is for a new player: a death
+        // respawns here, not at the world's spawn thousands of blocks away.
+        if ((tp || spread !== undefined) && /overworld/.test(String(bot.game.dimension))) {
+          const at = bot.entity.position.floored();
+          fs.appendFileSync(cmdFile, `spawnpoint ${bot.username} ${at.x} ${at.y} ${at.z}\n`);
+        }
         // What earlier test bots dropped when they died here: chunks out of sight keep it, and a
         // second kit lying about would make the stage easier than it is.
         if (values.give) fs.appendFileSync(cmdFile, `execute at ${bot.username} run kill @e[type=minecraft:item,distance=..96]\n`);

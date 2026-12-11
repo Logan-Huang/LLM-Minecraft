@@ -8,7 +8,7 @@ import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { placeAt } from './base.js';
-import { abortable, abortableWithin, checkAbort, findPlacementSpots, goNear, gotoGoal, resolveItemName, sleepCtx, timeLeft, toVec3 } from './helpers.js';
+import { abortable, abortableWithin, checkAbort, findPlacementSpots, goNear, gotoGoal, isUnreachable, markUnreachable, resolveItemName, sleepCtx, timeLeft, toVec3 } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -63,26 +63,43 @@ async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<string> 
   if (!bot.inventory.items().some((i) => i.name === 'bucket')) throw new SkillError('No empty bucket (3 iron ingots in a V shape make one)');
   const id = mcData.blocksByName[kind]!.id;
   const here = bot.entity.position;
-  const sources = bot
-    .findBlocks({ matching: (blk: Block) => blk.type === id && Number(blk.getProperties().level ?? blk.metadata) === 0, maxDistance: 48, count: 40 })
-    .map((p) => ({ p, open: isOpenAbove(bot, p), d: p.distanceTo(here) }))
+  const found = bot
+    .findBlocks({ matching: (blk: Block) => blk.type === id && Number(blk.getProperties().level ?? blk.metadata) === 0, maxDistance: 48, count: 60 })
+    .map((p) => ({ p, open: isOpenAbove(bot, p), d: p.distanceTo(here) }));
+  // Water it could not get to before (up a cliff, behind a wall) goes last.
+  const sources = found
+    .filter((s) => !isUnreachable(bot, s.p))
     .sort((x, y) => Number(y.open) - Number(x.open) || x.d - y.d)
     .slice(0, 4);
-  if (!sources.length) throw new SkillError(`No ${kind} source block within 48 blocks`);
+  if (!found.length) throw new SkillError(`No ${kind} source block within 48 blocks`);
+  if (!sources.length) throw new SkillError(`The ${kind} within 48 blocks could not be reached; explore to find more`);
+  const inReach = (p: Vec3) => bot.entity.position.offset(0, 1.62, 0).distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4.3;
+  const scoop = async (p: Vec3): Promise<boolean> => {
+    await equipNamed(ctx, 'bucket');
+    await abortable(ctx, bot.lookAt(p.offset(0.5, 0.7, 0.5), true));
+    bot.activateItem();
+    for (let i = 0; i < 10 && !bot.inventory.items().some((it) => it.name === full); i++) await sleepCtx(ctx, 100);
+    bot.deactivateItem();
+    return bot.inventory.items().some((it) => it.name === full);
+  };
   const errors: string[] = [];
   for (const { p } of sources) {
     if (timeLeft(ctx) < 6000) break;
     try {
-      await goNear(ctx, p, 2);
-      await equipNamed(ctx, 'bucket');
-      await abortable(ctx, bot.lookAt(p.offset(0.5, 0.7, 0.5), true));
-      bot.activateItem();
-      for (let i = 0; i < 10 && !bot.inventory.items().some((it) => it.name === full); i++) await sleepCtx(ctx, 100);
-      bot.deactivateItem();
-      if (bot.inventory.items().some((it) => it.name === full)) return `filled a bucket with ${kind} at ${fmt(p)}`;
+      // In arm's reach already: scoop from here, as a player would, before walking anywhere.
+      if (inReach(p) && (await scoop(p))) return `filled a bucket with ${kind} at ${fmt(p)}`;
+      try {
+        await gotoGoal(ctx, new goals.GoalNear(p.x, p.y, p.z, 2), 15_000);
+      } catch (err) {
+        checkAbort(ctx);
+        if (!inReach(p)) throw err;
+      }
+      if (await scoop(p)) return `filled a bucket with ${kind} at ${fmt(p)}`;
+      markUnreachable(bot, p);
       errors.push(`${fmt(p)}: nothing happened`);
     } catch (err) {
       checkAbort(ctx);
+      markUnreachable(bot, p);
       errors.push(`${fmt(p)}: ${(err as Error).message}`);
     }
   }
@@ -201,7 +218,10 @@ export async function throwEnderEye(ctx: SkillContext): Promise<Record<string, u
 
 // --- beds ---------------------------------------------------------------------------------------
 
-/** sleepInBed(): sleep in the nearest bed (placing one from inventory if there is none) to skip the night. */
+/**
+ * sleepInBed(): sleep in the nearest bed (placing one from inventory if there is none) to skip the
+ * night. A bed it put down is picked up again in the morning and carried on, as a player does.
+ */
 async function sleepInBed(ctx: SkillContext): Promise<string> {
   const { bot, mcData } = ctx;
   if (bot.isSleeping) return 'already asleep';
@@ -209,15 +229,19 @@ async function sleepInBed(ctx: SkillContext): Promise<string> {
     .filter((b) => b.name.endsWith('_bed'))
     .map((b) => b.id);
   let bed = bot.findBlock({ matching: bedIds, maxDistance: 32 });
+  let placed = false;
   if (!bed) {
     const item = bot.inventory.items().find((i) => i.name.endsWith('_bed'));
-    if (!item) throw new SkillError('No bed within 32 blocks and none in inventory (3 wool + 3 planks make one)');
+    if (!item) throw new SkillError('No bed within 32 blocks and none in inventory (3 wool of one colour + 3 planks make one)');
     const errors: string[] = [];
     for (const spot of findPlacementSpots(ctx).slice(0, 6)) {
       try {
         await placeAt(ctx, item.name, spot);
         bed = bot.findBlock({ matching: bedIds, maxDistance: 6 });
-        if (bed) break;
+        if (bed) {
+          placed = true;
+          break;
+        }
       } catch (err) {
         checkAbort(ctx);
         errors.push((err as Error).message);
@@ -230,27 +254,51 @@ async function sleepInBed(ctx: SkillContext): Promise<string> {
   const isBed = (p: Vec3) => Boolean(bot.blockAt(p)?.name.endsWith('_bed'));
   const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
   for (let i = 0; i < 15 && !sides.some((d) => isBed(bed!.position.plus(d))); i++) await sleepCtx(ctx, 100);
+  const pickUp = async (): Promise<string> => {
+    if (!placed) return '';
+    const b = bot.blockAt(bed!.position);
+    if (!b?.name.endsWith('_bed')) return '';
+    try {
+      await abortableWithin(ctx, bot.dig(b, true), 5000, 'picking the bed up');
+      for (let i = 0; i < 20 && !bot.inventory.items().some((it) => it.name.endsWith('_bed')); i++) {
+        if (i === 4) await goNear(ctx, bed!.position, 0).catch(() => {});
+        await sleepCtx(ctx, 150);
+      }
+      return bot.inventory.items().some((it) => it.name.endsWith('_bed')) ? ' Picked the bed up again to carry it on.' : ' Broke the bed but did not get it back.';
+    } catch (err) {
+      checkAbort(ctx);
+      return ` Could not pick the bed up: ${(err as Error).message}`;
+    }
+  };
   for (let attempt = 1; ; attempt++) {
     try {
       await abortableWithin(ctx, bot.sleep(bot.blockAt(bed.position) ?? bed), 5000, 'getting into bed');
       break;
     } catch (err) {
       checkAbort(ctx);
-      if (attempt < 2 && /half bed/.test((err as Error).message)) {
+      const msg = (err as Error).message;
+      if (attempt < 2 && /half bed/.test(msg)) {
         await sleepCtx(ctx, 500);
         continue;
       }
-      throw new SkillError(`Could not sleep: ${(err as Error).message}`);
+      const why = /monsters (are )?nearby/i.test(msg)
+        ? 'monsters are close: deal with them or move away first'
+        : /not night/i.test(msg)
+          ? 'it is not night yet'
+          : msg;
+      throw new SkillError(`Could not sleep: ${why}.${await pickUp()}`);
     }
   }
   // With every player in bed the night is skipped in about 5 seconds.
   const woke = new Promise<void>((r) => bot.once('wake', () => r()));
-  await abortableWithin(ctx, woke, Math.max(1000, Math.min(15_000, timeLeft(ctx) - 2000)), 'waiting for morning').catch((err) => {
+  await abortableWithin(ctx, woke, Math.max(1000, Math.min(15_000, timeLeft(ctx) - 8000)), 'waiting for morning').catch((err) => {
     checkAbort(ctx);
     if (!bot.isSleeping) return;
     throw err;
   });
-  return `slept in the bed at ${fmt(bed.position)}; it is ${bot.time.isDay ? 'day' : 'still night'} now, and the bed is your respawn point`;
+  const at = fmt(bed.position);
+  const day = bot.time.isDay ? 'day' : 'still night';
+  return `slept in the bed at ${at}; it is ${day} now.${await pickUp()}`;
 }
 
 export const ADVANCED_SKILLS: SkillDef[] = [
@@ -283,7 +331,7 @@ export const ADVANCED_SKILLS: SkillDef[] = [
   {
     name: 'sleepInBed',
     signature: 'sleepInBed()',
-    description: 'Sleep in the nearest bed (or place one from inventory) to skip the night; only at night with no monsters close. Sets your respawn point.',
+    description: 'Sleep in the nearest bed (or place one from inventory, and pick it up again after) to skip the night; only at night with no monsters close.',
     keywords: ['sleep', 'bed', 'night', 'spawn', 'respawn'],
     source: 'base',
     run: sleepInBed,

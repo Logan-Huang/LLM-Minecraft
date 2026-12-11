@@ -11,6 +11,7 @@ import { cliffEdge } from './combat.js';
 import { installFastBlockSearch } from './fastSearch.js';
 import { installGazeGuard } from './gaze.js';
 import { installDigWatchdog } from './digWatch.js';
+import { trackAir } from './water.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
 
@@ -184,6 +185,7 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
     ...(config.mc.version ? { version: config.mc.version } : {}),
     checkTimeoutInterval: 60_000,
   });
+  trackAir(bot);
   bot.loadPlugin(pathfinder);
   bot.loadPlugin(toolPkg.plugin);
   bot.loadPlugin(collectBlockPkg.plugin);

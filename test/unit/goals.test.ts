@@ -94,8 +94,8 @@ test('turn prompt has goal, observation, failure details and rethink', () => {
 
 test('the curriculum runs from wood to the dragon, every milestone with a check', () => {
   assert.deepEqual(CURRICULUM.map((m) => m.id), [
-    'wood', 'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'stone_sword', 'furnace', 'food', 'torches', 'iron_pickaxe',
-    'iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'enter_nether', 'blaze_rods', 'ender_pearls',
+    'wood', 'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'stone_sword', 'furnace', 'food', 'torches', 'bed',
+    'iron_pickaxe', 'iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'enter_nether', 'blaze_rods', 'ender_pearls',
     'eyes_of_ender', 'bow_arrows', 'stronghold', 'end_portal', 'enter_end', 'ender_dragon',
   ]);
   const ids = new Set<string>();
@@ -121,6 +121,9 @@ test('later milestone checks: tools, food, armour worn, dimensions, the dragon',
   assert.equal(M('food').check(ctx({ chicken: 20, rotten_flesh: 20 })), false);
   assert.equal(M('food').check(ctx({ cooked_beef: 3 })), true);
   assert.equal(M('torches').check(ctx({ torch: 8 })), true);
+  assert.equal(M('bed').check(ctx({ white_wool: 3, oak_planks: 3 })), false);
+  assert.equal(M('bed').check(ctx({ red_bed: 1 })), true);
+  assert.equal(M('bed').check(ctx({}, ['white_bed'])), false, 'a bed standing nearby is not carried');
   assert.equal(M('iron_armor').check(ctx({ iron_chestplate: 1, shield: 1 })), false, 'carried, not worn');
   assert.equal(M('iron_armor').check(ctx({ iron_chestplate: 1, shield: 1 }, [], { worn: { chest: 'iron_chestplate' } })), true);
   assert.equal(M('iron_armor').check(ctx({ shield: 1 }, [], { worn: { chest: 'leather_chestplate' } })), false);
@@ -153,15 +156,15 @@ test('milestones complete in order; a later one implies earlier ones only where 
   // ...but an iron pickaxe found early does not skip food and torches.
   assert.deepEqual(run(5, ['furnace', 'iron_pickaxe']), ['furnace']);
   // Stumbling on a stronghold while still after blaze rods completes nothing.
-  assert.deepEqual(run(15, ['stronghold']), []);
+  assert.deepEqual(run(16, ['stronghold']), []);
   // Entering the End implies the eyes, the stronghold and the portal.
-  assert.deepEqual(run(15, ['enter_end']), ['blaze_rods*', 'ender_pearls*', 'eyes_of_ender*', 'bow_arrows*', 'stronghold*', 'end_portal*', 'enter_end']);
+  assert.deepEqual(run(16, ['enter_end']), ['blaze_rods*', 'ender_pearls*', 'eyes_of_ender*', 'bow_arrows*', 'stronghold*', 'end_portal*', 'enter_end']);
   // An open End portal doesn't skip the bow and arrows (there is no way back from the End).
-  assert.deepEqual(run(18, ['end_portal']), []);
+  assert.deepEqual(run(19, ['end_portal']), []);
   // Building the portal out of the obsidian implies the obsidian (and the diamond pickaxe, for the bucket method).
-  assert.deepEqual(run(11, ['nether_portal']), ['diamond_pickaxe*', 'obsidian*', 'nether_portal']);
-  assert.deepEqual(run(22, ['ender_dragon']), ['ender_dragon']);
-  assert.deepEqual(run(23, ['ender_dragon']), []);
+  assert.deepEqual(run(12, ['nether_portal']), ['diamond_pickaxe*', 'obsidian*', 'nether_portal']);
+  assert.deepEqual(run(23, ['ender_dragon']), ['ender_dragon']);
+  assert.deepEqual(run(24, ['ender_dragon']), []);
 });
 
 test('--until cuts the curriculum after a milestone', () => {

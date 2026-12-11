@@ -388,6 +388,22 @@ export function nearestBlock(ctx: SkillContext, names: string[], maxDistance = 3
   return ctx.bot.findBlock({ matching: ids, maxDistance });
 }
 
+// Spots a walk could not reach, kept for a while per bot, so the next try picks another one (a
+// player who can't climb to a pond goes to the next one, instead of walking at the same cliff).
+const unreachable = new WeakMap<Bot, Map<string, number>>();
+const UNREACHABLE_MS = 10 * 60_000;
+
+export function markUnreachable(bot: Bot, pos: Vec3): void {
+  let spots = unreachable.get(bot);
+  if (!spots) unreachable.set(bot, (spots = new Map()));
+  spots.set(pos.floored().toString(), Date.now() + UNREACHABLE_MS);
+}
+
+export function isUnreachable(bot: Bot, pos: Vec3): boolean {
+  const until = unreachable.get(bot)?.get(pos.floored().toString());
+  return until !== undefined && until > Date.now();
+}
+
 export async function goNear(ctx: SkillContext, pos: Vec3, range = 2): Promise<void> {
   if (ctx.bot.entity.position.distanceTo(pos.offset(0.5, 0.5, 0.5)) <= range + 0.5) return;
   await gotoGoal(ctx, new goals.GoalNear(pos.x, pos.y, pos.z, range));

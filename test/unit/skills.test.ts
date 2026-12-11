@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import minecraftData from 'minecraft-data';
-import { describeMissing, type RecipeLike } from '../../src/skills/base.js';
+import { describeMissing, freshDirection, type RecipeLike } from '../../src/skills/base.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
 const require = createRequire(import.meta.url);
@@ -98,4 +98,15 @@ test('ores and obsidian dig at pickaxe speed once the 26.1 tool data is fixed', 
   assert.ok(dig('obsidian', 'diamond_pickaxe') < 10_000, 'obsidian with a diamond pickaxe');
   assert.ok(dig('iron_ore', 'stone_pickaxe') < 1500, 'iron ore with a stone pickaxe');
   assert.ok(dig('obsidian', 'iron_pickaxe') > 30_000, 'obsidian is still slow without diamond');
+});
+
+test('exploring heads for new ground and keeps its heading unless it got stuck', () => {
+  const still = () => 0;
+  // Came up from the south: everything behind it has been seen.
+  const trail = [0, 8, 16, 24, 32, 40].map((z) => ({ x: 0, z }));
+  assert.match(freshDirection(trail, { x: 0, z: 0 }, 40, undefined, false, still), /^north/);
+  // No trail: carries on the way it was going.
+  assert.equal(freshDirection([], { x: 0, z: 0 }, 40, 'east', false, still), 'east');
+  // ... but not into the wall it just got stuck on.
+  assert.notEqual(freshDirection([], { x: 0, z: 0 }, 40, 'east', true, still), 'east');
 });

@@ -1,7 +1,10 @@
 // Is the bot under water? The block at its eyes says so for open water, but a waterlogged block
 // (dripleaf and glow lichen in lush caves, slabs, stairs) or a water plant (seagrass, kelp) holds
-// water too. The air bar can't decide it alone: on 26.1 mineflayer's reading sometimes falls to 0
-// on dry land at full health, so it is only trusted together with water at the eyes.
+// water too. The air bar can't decide it alone, so it is only trusted together with water at the eyes.
+//
+// mineflayer 4.39 sets bot.oxygenLevel from the air of every entity whose data it is sent, not only
+// the bot's: a dolphin swimming nearby read as 'air 286/20' while the bot drowned, and a mob drowning
+// nearby read as 0 on dry land. trackAir keeps the bot's own air from its own entity data instead.
 import type { Bot } from 'mineflayer';
 import type { Block } from 'prismarine-block';
 
@@ -20,8 +23,38 @@ export function headUnderWater(bot: Bot): boolean {
   return isWaterBlock(bot.blockAt(bot.entity.position.offset(0, 1.62, 0)));
 }
 
-/** Air, 20 = full. Readings above full (seen once on 26.1: 400) are not air at all: count them as full. */
+const AIR_TICKS = 300;
+type AirState = { ticks: number };
+const ownAir = new WeakMap<Bot, AirState>();
+
+/** Air in 0..20 from the air supply in ticks (300 = full). */
+export function airFromTicks(ticks: number): number {
+  return Math.max(0, Math.min(20, Math.round(ticks / 15)));
+}
+
+/**
+ * Keep the bot's own air: read it from data packets for the bot's own entity, reset it to full on a
+ * respawn, and make bot.oxygenLevel read it, so mineflayer's writes from other entities are dropped.
+ */
+export function trackAir(bot: Bot): void {
+  const state: AirState = { ticks: AIR_TICKS };
+  ownAir.set(bot, state);
+  bot._client.on('entity_metadata', (packet: { entityId: number; metadata: { key: number; value: unknown }[] }) => {
+    if (!bot.entity || packet.entityId !== bot.entity.id) return;
+    const keys = (bot.registry?.entitiesByName?.player as { metadataKeys?: string[] } | undefined)?.metadataKeys;
+    const index = keys?.indexOf('air_supply') ?? -1;
+    for (const m of packet.metadata) if (m.key === (index >= 0 ? index : 1) && typeof m.value === 'number') state.ticks = m.value;
+  });
+  bot.on('respawn', () => {
+    state.ticks = AIR_TICKS;
+  });
+  Object.defineProperty(bot, 'oxygenLevel', { configurable: true, enumerable: true, get: () => airFromTicks(state.ticks), set: () => {} });
+}
+
+/** Air, 20 = full: the bot's own when trackAir runs, else mineflayer's reading capped at full. */
 export function readAir(bot: Bot): number {
+  const state = ownAir.get(bot);
+  if (state) return airFromTicks(state.ticks);
   const air = bot.oxygenLevel ?? 20;
   return air > 20 ? 20 : air;
 }
