@@ -466,7 +466,8 @@ broke, and, from two throws at different spots, an estimate of where the strongh
 monsters close), and picks a bed it put down up again in the morning to carry on. A bed is two
 blocks long and its head goes the way the player faces, so it looks for a dry spot with room for
 both halves and places the bed from behind its foot; placed from the side it can point into a wall,
-and the server refuses it. Long run 4 lost 18 turns to that in a flooded cave. Once there is a
+and the server refuses it. Long run 4 lost 18 turns to that in a flooded cave. With no such spot
+within 4 blocks it walks to one up to 12 blocks off. Once there is a
 bed (the `bed` milestone: wool from three sheep of one colour), the scripted plan sleeps as soon as
 night falls in the Overworld (but not for three turns after the bed could not be placed: it works on
 and tries again somewhere else), and the prompt tells the model to do the same: a night skipped is a

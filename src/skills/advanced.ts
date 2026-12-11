@@ -273,12 +273,15 @@ async function sleepInBed(ctx: SkillContext): Promise<string> {
     const item = bot.inventory.items().find((i) => i.name.endsWith('_bed'));
     if (!item) throw new SkillError('No bed within 32 blocks and none in inventory (3 wool of one colour + 3 planks make one)');
     const errors: string[] = [];
-    const spots = bedSpots(bot);
+    // Close by if there is room; else walk to open ground further off, as a player would (a bot in
+    // a cramped spot at dusk lost its night to "no spot within 4 blocks").
+    let spots = bedSpots(bot);
+    if (!spots.length) spots = bedSpots(bot, 12);
     // Stand behind the foot, facing the way the bed is to lie; any free spot only if none has room.
     const tries: Array<{ foot: Vec3; stand?: Vec3 }> = spots.length ? spots.slice(0, 5) : findPlacementSpots(ctx).slice(0, 3).map((foot) => ({ foot }));
     for (const { foot, stand } of tries) {
       try {
-        if (stand && !bot.entity.position.floored().equals(stand)) await gotoGoal(ctx, new goals.GoalBlock(stand.x, stand.y, stand.z), 15_000);
+        if (stand && !bot.entity.position.floored().equals(stand)) await gotoGoal(ctx, new goals.GoalBlock(stand.x, stand.y, stand.z), stand.distanceTo(bot.entity.position) > 6 ? 25_000 : 15_000);
         await placeAt(ctx, item.name, foot);
         bed = bot.findBlock({ matching: bedIds, maxDistance: 6 });
         if (bed) {
@@ -291,7 +294,7 @@ async function sleepInBed(ctx: SkillContext): Promise<string> {
       }
     }
     if (!bed) {
-      const why = spots.length ? errors.slice(0, 3).join('; ') : `no spot within 4 blocks with room for a bed (2 blocks long, dry, on solid ground)${errors.length ? `; ${errors[0]}` : ''}`;
+      const why = spots.length ? errors.slice(0, 3).join('; ') : `no spot within 12 blocks with room for a bed (2 blocks long, dry, on solid ground)${errors.length ? `; ${errors[0]}` : ''}`;
       throw new SkillError(`Could not place the bed (${why}). Move to open dry ground and try again.`);
     }
   }
