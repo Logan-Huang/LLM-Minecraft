@@ -500,11 +500,17 @@ const placedTables = new Set<string>();
  * carry theirs: otherwise the next craft far from trees has no table and nothing to make one from.
  */
 async function takeTableAlong(ctx: SkillContext, table: Block): Promise<void> {
+  if (have(ctx, 'log') > 0 || have(ctx, 'planks') >= 8) return;
+  await pickUpPlaced(ctx, table, 'crafting_table', placedTables);
+}
+
+/** Pick up a block the bot put down itself (in `placed`), and the item it drops. */
+async function pickUpPlaced(ctx: SkillContext, block: Block, name: string, placed: Set<string>): Promise<void> {
   const { bot } = ctx;
-  const key = table.position.toString();
-  if (!placedTables.has(key) || have(ctx, 'log') > 0 || have(ctx, 'planks') >= 8 || timeLeft(ctx) < 8000) return;
-  const b = bot.blockAt(table.position);
-  if (b?.name !== 'crafting_table' || !withinReach(bot, table.position)) return;
+  const key = block.position.toString();
+  if (!placed.has(key) || timeLeft(ctx) < 8000) return;
+  const b = bot.blockAt(block.position);
+  if (b?.name !== name || !withinReach(bot, block.position)) return;
   try {
     await abortable(ctx, bot.tool.equipForBlock(b, {}));
   } catch {
@@ -515,10 +521,11 @@ async function takeTableAlong(ctx: SkillContext, table: Block): Promise<void> {
   } catch {
     return;
   }
-  placedTables.delete(key);
-  const at = table.position.offset(0.5, 0.5, 0.5);
+  placed.delete(key);
+  const before = have(ctx, name);
+  const at = block.position.offset(0.5, 0.5, 0.5);
   const end = Date.now() + 3000;
-  while (Date.now() < end && have(ctx, 'crafting_table') === 0) {
+  while (Date.now() < end && have(ctx, name) <= before) {
     const drop = Object.values(bot.entities).find((e) => e.name === 'item' && e.position.distanceTo(at) < 3);
     if (drop) await gotoGoal(ctx, new goals.GoalNear(drop.position.x, drop.position.y, drop.position.z, 0.3), 2000).catch(() => {});
     else await sleepCtx(ctx, 200);
@@ -662,6 +669,9 @@ function pickFuel(ctx: SkillContext): Item | undefined {
   return items.sort((a, b) => rank(a) - rank(b) || b.count - a.count)[0];
 }
 
+/** Furnaces the bot put down itself: it carries them on once they are empty, as players do. */
+const placedFurnaces = new Set<string>();
+
 async function ensureFurnace(ctx: SkillContext): Promise<Block> {
   const { bot } = ctx;
   let furnace = nearestBlock(ctx, ['furnace'], 32);
@@ -679,6 +689,7 @@ async function ensureFurnace(ctx: SkillContext): Promise<Block> {
     await placeBlock(ctx, 'furnace');
     furnace = nearestBlock(ctx, ['furnace'], 8);
     if (!furnace) throw new SkillError('Placed a furnace but cannot find it');
+    placedFurnaces.add(furnace.position.toString());
   }
   await goNear(ctx, furnace.position, 2);
   return bot.blockAt(furnace.position) ?? furnace;
@@ -741,11 +752,21 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
     furnace.close();
   }
   const remaining = furnace.inputItem()?.count ?? 0;
+  // Done and empty: take the furnace along (it needs a pickaxe to drop), so the next meal or ingot
+  // far from here doesn't need 8 more cobblestone.
+  const hasPickaxe = bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'));
+  let carried = '';
+  if (remaining === 0 && !furnace.outputItem() && hasPickaxe) {
+    await sleepCtx(ctx, 300);
+    const before = have(ctx, 'furnace');
+    await pickUpPlaced(ctx, block, 'furnace', placedFurnaces).catch(() => {});
+    if (have(ctx, 'furnace') > before) carried = '; picked the furnace up again to carry it on';
+  }
   const where = `(${block.position.x}, ${block.position.y}, ${block.position.z})`;
   if (want === 0) return `Collected ${taken} ${outputName || 'items'} from the furnace at ${where}`;
   return remaining > 0
     ? `Smelted ${taken} ${outputName || 'items'} so far; ${remaining} ${inputName} still in the furnace at ${where}. Call smeltItem('${inputName}', 'auto', 0) later to collect.`
-    : `Smelted ${taken} ${outputName || inputName}`;
+    : `Smelted ${taken} ${outputName || inputName}${carried}`;
 }
 
 // ---------------------------------------------------------------- equipment, food, combat

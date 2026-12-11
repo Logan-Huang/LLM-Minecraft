@@ -4,7 +4,7 @@
 //   npm run test:crafting -- [--server-cmd server/cmd.txt]
 //
 // Connects one bot on a stone platform in the sky (x/z 5100, y 200) with a crafting table, then for
-// each case clears the inventory, gives the items with console commands and calls craftItem.
+// each case clears the inventory, gives the items with console commands and calls craftItem (or smeltItem).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,13 +27,26 @@ const cmd = (c: string) => fs.appendFileSync(cmdFile, `${c}\n`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const X = 5100, Y = 200, Z = 5100;
 
-const CASES: Array<{ name: string; give: Array<[string, number]>; craft: [string, number]; expect: Record<string, number> }> = [
+const CASES: Array<{
+  name: string;
+  give: Array<[string, number]>;
+  craft?: [string, number];
+  smelt?: [string, string, number];
+  expect: Record<string, number>;
+}> = [
   // Two oak planks and a dark oak log: no third oak plank, so make a full set of dark oak planks.
   { name: 'mixed wood, no log of the short kind', give: [['oak_planks', 2], ['dark_oak_log', 1], ['stick', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1 } },
   // Two oak planks and an oak log: top up the oak planks.
   { name: 'mixed wood, log of the short kind', give: [['oak_planks', 2], ['oak_log', 1], ['birch_log', 1], ['stick', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1, birch_log: 1 } },
   // Logs only: planks and sticks on the way.
   { name: 'logs only', give: [['spruce_log', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1 } },
+  // A furnace put down to smelt is picked up again once it is empty, to carry on.
+  {
+    name: 'smelt and take the furnace along',
+    give: [['furnace', 1], ['stone_pickaxe', 1], ['raw_iron', 2], ['coal', 1]],
+    smelt: ['raw_iron', 'auto', 2],
+    expect: { iron_ingot: 2, furnace: 1 },
+  },
 ];
 
 async function main() {
@@ -49,17 +62,19 @@ async function main() {
   cmd(`tp ${name} ${X + 0.5} ${Y + 1} ${Z + 0.5}`);
   await Promise.race([moved, sleep(5000)]);
   await sleep(1500);
-  const craft = new SkillRegistry().all().find((d) => d.name === 'craftItem')!;
+  const skills = new SkillRegistry().all();
+  const craft = skills.find((d) => d.name === 'craftItem')!;
+  const smelt = skills.find((d) => d.name === 'smeltItem')!;
   let failed = 0;
   for (const c of CASES) {
     cmd(`clear ${name}`);
     await sleep(500);
     for (const [item, n] of c.give) cmd(`give ${name} ${item} ${n}`);
     await sleep(1000);
-    const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 30_000, log: () => {} };
+    const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 60_000, log: () => {} };
     let result: string;
     try {
-      result = String(await craft.run(ctx, ...c.craft));
+      result = String(c.smelt ? await smelt.run(ctx, ...c.smelt) : await craft.run(ctx, ...c.craft!));
     } catch (err) {
       result = `threw: ${(err as Error).message}`;
     }
@@ -69,6 +84,7 @@ async function main() {
     log.info(`${ok ? 'PASS' : 'FAIL'} ${c.name}: ${result} | inventory: ${inv}`);
   }
   cmd(`clear ${name}`);
+  cmd(`fill ${X - 4} ${Y + 1} ${Z - 4} ${X + 4} ${Y + 4} ${Z + 4} air`);
   bot.quit();
   log.info(failed ? `${failed} of ${CASES.length} crafting cases failed` : `PASS: all ${CASES.length} crafting cases`);
   setTimeout(() => process.exit(failed ? 1 : 0), 300);

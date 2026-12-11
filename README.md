@@ -360,7 +360,10 @@ and gives up on a block when its air runs low on the way (the top of a wreck, op
 water): it surfaces and doesn't try that block again in the session.
 `craftItem` finds or places a crafting table when the recipe needs one (a table it can't get within
 reach of, such as one left up a tree, is skipped and a new one placed), and makes missing planks and
-sticks from logs on the way. `placeBlock` without a position picks a free spot next to the bot on
+sticks from logs on the way. `smeltItem` places a furnace from the inventory when none is within 32 blocks,
+and once the smelt is done and the furnace empty it picks a furnace it put down back up (with a pickaxe;
+without one a furnace drops nothing), as a player carries one on, so the next meal or ingot far away
+doesn't need 8 more cobblestone. `placeBlock` without a position picks a free spot next to the bot on
 solid ground; up a tree it uses leaves if there's nothing else, or climbs down to ground first. When ingredients are missing, the error lists every item the recipe
 accepts ("3 more cobbled_deepslate or blackstone or cobblestone"). `attack` fights as the fight
 reflex does: on a ledge or beside lava it steps onto firm ground first and holds it, letting the mob
@@ -662,7 +665,8 @@ npm run test:curriculum
 
 The crafting check makes a wooden pickaxe from a mixed inventory on a platform at x/z 5100: two oak
 planks and a dark oak log (one kind of planks per recipe, so it makes dark oak ones), two oak planks
-and an oak log, and two logs and nothing else.
+and an oak log, and two logs and nothing else. A fourth case smelts two raw iron with a furnace from
+the inventory and checks that the furnace comes back into the inventory afterwards.
 
 ```bash
 npm run test:crafting
