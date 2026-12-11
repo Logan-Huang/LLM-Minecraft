@@ -70,6 +70,8 @@ export interface Sense {
   paused: boolean;
   /** The running action is already fighting with mineflayer-pvp. */
   pvpBusy: boolean;
+  /** Health the wither effect will still take (a wither skeleton's hit keeps hurting for 10 s). */
+  withering: number;
 }
 
 export function headInWater(bot: Bot): boolean {
@@ -191,7 +193,21 @@ export function senseAll(
     acting: host.acting,
     paused: host.paused,
     pvpBusy: Boolean((bot as unknown as { pvp?: { target?: unknown } }).pvp?.target),
+    withering: witherLeft(bot, mcData),
   };
+}
+
+/**
+ * Health the wither effect will still take: one point every 2 s at level I (every 1 s at II) for
+ * what is left of it. Unlike poison it can kill.
+ */
+export function witherLeft(bot: Bot, mcData: IndexedData): number {
+  const id = mcData.effectsByName.Wither?.id ?? mcData.effectsByName.wither?.id;
+  const effects = (bot.entity as unknown as { effects?: Record<string, { id: number; amplifier: number; duration: number }> }).effects;
+  if (id === undefined || !effects) return 0;
+  const w = Object.values(effects).find((e) => e.id === id);
+  if (!w || !(w.duration > 0)) return 0;
+  return Math.floor(w.duration / Math.max(1, 40 >> Math.max(0, w.amplifier)));
 }
 
 /** Full-cube blocks you can stand on (not magma, not leaves you'd fall through, etc.). */

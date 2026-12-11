@@ -31,6 +31,16 @@ export function breathOver(bot: Bot, p: Vec3, margin = 1): boolean {
   return clouds(bot).some((e) => Math.hypot(e.position.x - p.x, e.position.z - p.z) <= cloudRadius(e) + margin && e.position.y >= p.y - 1.5 && e.position.y <= p.y + 2);
 }
 
+/** No cloud on the straight walk from `a` to `b` (sampled every block, `a` itself left out). */
+export function clearLine(bot: Bot, a: Vec3, b: Vec3, margin = 1): boolean {
+  const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z));
+  for (let i = 1; i <= n; i++) {
+    const t = i / n;
+    if (breathOver(bot, new Vec3(a.x + (b.x - a.x) * t, a.y, a.z + (b.z - a.z) * t), margin)) return false;
+  }
+  return true;
+}
+
 /**
  * A point on the ground a few blocks outside the cloud: away from its middle and, with the dragon
  * near (perched on the fountain, breathing), away from the dragon too, not round it onto the fountain.

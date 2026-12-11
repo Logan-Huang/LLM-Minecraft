@@ -36,6 +36,20 @@ test('a stalled mineflayer-pvp gets a hand swing and its timer restarted, a work
   assert.equal((bot as unknown as EventEmitter).listenerCount('attackedTarget'), 0);
 });
 
+test('no hand swing the moment a chase ends: mineflayer-pvp swings on the next tick', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { bot, target, hits } = fakeBot(new Vec3(6, 64, 0));
+  const watch = new PvpWatch(bot);
+  t.mock.timers.tick(5000);
+  assert.equal(await watch.check(target), false, 'out of reach');
+  target.position = new Vec3(1.5, 64, 0);
+  assert.equal(await watch.check(target), false, 'just came into reach');
+  t.mock.timers.tick(1100);
+  assert.equal(await watch.check(target), true, 'in reach for a second, no swing');
+  assert.equal(hits.length, 1);
+  watch.dispose();
+});
+
 test('no hand swing at a mob out of reach', async (t) => {
   t.mock.timers.enable({ apis: ['Date'] });
   const { bot, target, hits } = fakeBot(new Vec3(5, 64, 0));
@@ -81,4 +95,15 @@ test('the pathfinder may fill a shallow hole but not bridge a chasm, the void or
   assert.equal(bridgeOverDrop(column(['air', 'air', 'air', 'stone']), spot), true, 'a 4-block drop');
   assert.equal(bridgeOverDrop(column(['air', 'lava']), spot), true, 'lava under it');
   assert.equal(bridgeOverDrop(() => null, spot), true, 'nothing loaded (the void)');
+});
+
+test('withering counts the health the effect will still take', async () => {
+  const { witherLeft } = await import('../../src/reflex/senses.js');
+  const mcData = (await import('minecraft-data')).default('1.21.4');
+  const id = mcData.effectsByName.Wither!.id;
+  const bot = (effects: Record<string, unknown>) => ({ entity: { effects } }) as unknown as Bot;
+  assert.equal(witherLeft(bot({}), mcData), 0);
+  assert.equal(witherLeft(bot({ [id]: { id, amplifier: 0, duration: 200 } }), mcData), 5, 'level I for 10 s: 5 points');
+  assert.equal(witherLeft(bot({ [id]: { id, amplifier: 1, duration: 200 } }), mcData), 10, 'level II: twice as fast');
+  assert.equal(witherLeft(bot({ 1: { id: 1, amplifier: 0, duration: 200 } }), mcData), 0, 'another effect');
 });

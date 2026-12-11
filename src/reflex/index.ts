@@ -13,6 +13,7 @@ import type { IndexedData } from 'minecraft-data';
 import type { Entity } from 'prismarine-entity';
 import type { ControlLock } from '../agent/control.js';
 import { breathAt, onPillar } from '../bot/breath.js';
+import { claimed } from '../bot/claims.js';
 import { bestFood } from '../bot/gear.js';
 import { haltBot } from '../bot/halt.js';
 import { armourUpgrades, dropJunk, freeSlots, junk, wearBest } from '../bot/housekeeping.js';
@@ -24,6 +25,7 @@ import {
   digOut,
   eat,
   escapeLava,
+  FIREBALLERS,
   fight,
   flee,
   hitFromAbove,
@@ -75,6 +77,8 @@ export interface ReflexOptions {
 
 const HEALTH_FLEE = 8;
 const TICK_MS = 250;
+/** How long a skill that handles the dragon's breath itself gets to step out before the reflex does. */
+export const BREATH_GRACE_MS = 1200;
 
 export class Reflexes {
   private timer?: NodeJS.Timeout;
@@ -93,6 +97,8 @@ export class Reflexes {
   private readonly fall: FallGuard;
   private shelter?: Shelter;
   private corneredAt = 0;
+  /** When the bot stepped into the dragon's breath (for the grace a fighting skill gets). */
+  private breathSince?: number;
   private enabled: boolean;
   /** Recent reflex runs, for tests and logs. */
   readonly history: Array<{ name: string; reason: string; note?: string; error?: string; ms: number }> = [];
@@ -395,7 +401,10 @@ export class Reflexes {
     const brute = engaged.find((t) => OUTRUN.has(t.name) && (!armed || t.name === 'iron_golem'));
     if (brute && !cornered) return { action: 'flee', why: `${brute.name} attacking`, target: brute };
     if (cornered) return { action: 'fight', why: `cornered by ${nearest.name}`, target: nearest };
-    if (s.health <= HEALTH_FLEE) return { action: 'flee', why: `low health (${Math.round(s.health)}/20)`, target: nearest };
+    if (s.health - s.withering <= HEALTH_FLEE) {
+      const why = s.withering > 0 ? `low health (${Math.round(s.health)}/20, withering)` : `low health (${Math.round(s.health)}/20)`;
+      return { action: 'flee', why, target: nearest };
+    }
     // Archers back off and strafe; chasing one with bare fists just trades health for nothing.
     if (!armed && engaged.every((t) => t.kind === 'ranged')) return { action: 'flee', why: `${nearest.name} shooting and no weapon`, target: nearest };
     // A blaze (fireballs that set the bot alight) or a wither skeleton (withering) is worth two zombies.
@@ -442,9 +451,10 @@ export class Reflexes {
         check: (s) => {
           // Blazes and ghasts shoot from the air: running in the open only gives them more shots.
           // Against several, or with health down, get out of their sight in a covered hole and heal.
-          const flyers = s.engaged.filter((t) => t.name === 'blaze' || t.name === 'ghast');
+          // A blaze in sight shoots from 20 blocks off: one that close counts, engaged or not.
+          const flyers = s.threats.filter((t) => FIREBALLERS.has(t.name) && (t.engage || (t.visible && t.dist < 22)));
           const volley = flyers.length >= 3 || (flyers.length >= 1 && s.health <= 12);
-          if (this.shelter || (s.health > 6 && !volley) || !s.engaged.length || !s.onGround || s.inWater || s.inLava) return undefined;
+          if (this.shelter || (s.health > 6 && !volley) || (!s.engaged.length && !volley) || !s.onGround || s.inWater || s.inLava) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
           const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
           if (!volley && !ranAndFailed && s.health > 4) return undefined;
@@ -527,7 +537,16 @@ export class Reflexes {
         priority: 70,
         urgent: true,
         maxMs: 8000,
-        check: (s) => (s.onGround && !s.inLava && breathAt(bot, 0.6) && !onPillar(bot) ? "standing in the dragon's breath" : undefined),
+        check: (s) => {
+          if (!s.onGround || s.inLava || !breathAt(bot, 0.6) || onPillar(bot)) {
+            this.breathSince = undefined;
+            return undefined;
+          }
+          this.breathSince ??= s.now;
+          // The dragon fight steps out of it itself: give it a moment before stopping the fight.
+          if (claimed(bot, 'breath') && s.now - this.breathSince < BREATH_GRACE_MS) return undefined;
+          return "standing in the dragon's breath";
+        },
         run: (c) => leaveBreath(c),
       },
       {

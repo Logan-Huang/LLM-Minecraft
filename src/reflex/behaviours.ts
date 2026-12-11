@@ -397,8 +397,16 @@ export async function flee(
       // Clear once nothing would set the flee trigger off again, with a margin: an archer that has
       // been shooting and can still see the bot counts until it is well past its 16-block range
       // (skeletons drop their target beyond 16), or it just steps back into range.
+      // A blaze or ghast shoots from well past 16 blocks whether or not its last fireball was put down
+      // to it (the burning that follows has no source): clear only out of its sight or past 22.
       const t = threats().filter(
-        (x) => x.engage || (x.kind === 'ranged' ? x.attackedUs && x.visible && x.dist < SAFE_RANGED : x.dist < SAFE),
+        (x) =>
+          x.engage ||
+          (FIREBALLERS.has(x.name)
+            ? x.visible && x.dist < SAFE_RANGED
+            : x.kind === 'ranged'
+              ? x.attackedUs && x.visible && x.dist < SAFE_RANGED
+              : x.dist < SAFE),
       );
       if (!t.length) {
         safe = true;
@@ -453,6 +461,9 @@ export async function flee(
     targets: first.map((t) => t.entity),
   };
 }
+
+/** Mobs that shoot fireballs from afar. */
+export const FIREBALLERS = new Set(['blaze', 'ghast']);
 
 /** The direction (radians in the x/z plane) most away from the threats, nearer ones weighing more. */
 function awayFrom(bot: Bot, threats: Threat[]): number {

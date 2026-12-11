@@ -5,7 +5,8 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import { ARROW, SNOWBALL, solveArcs, type Arc, type Projectile } from '../bot/aim.js';
-import { breathAt, breathOver, outOfCloud } from '../bot/breath.js';
+import { breathAt, breathOver, clearLine, outOfCloud } from '../bot/breath.js';
+import { claim } from '../bot/claims.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { bestFood, eat, equipBest } from './base.js';
@@ -394,6 +395,22 @@ function fountain(ctx: SkillContext): Vec3 | undefined {
 }
 
 /**
+ * A spot `radius` blocks from the fountain, as near the bot's own bearing as it can be, that is
+ * not under the dragon's breath and can be walked to in a straight line without going through
+ * any. Undefined when every way is covered.
+ */
+export function ringSpot(bot: { entity: { position: Vec3 }; entities: Record<string, Entity> }, top: Vec3, radius: number): Vec3 | undefined {
+  const me = bot.entity.position;
+  const base = Math.hypot(me.x - top.x, me.z - top.z) > 1 ? Math.atan2(me.z - top.z, me.x - top.x) : 0;
+  for (const step of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6]) {
+    const a = base + (step * Math.PI) / 6;
+    const spot = new Vec3(top.x + Math.cos(a) * radius, me.y, top.z + Math.sin(a) * radius);
+    if (!breathOver(bot as never, spot, 1.5) && clearLine(bot as never, me, spot)) return spot;
+  }
+  return undefined;
+}
+
+/**
  * fightDragon(): wait beside the fountain in the middle of the island; when the dragon comes down to
  * perch, hit it (a sword swing at full strength each time), and shoot it with a bow when it flies
  * within range. Moves out of its purple breath. Stops when the dragon is dead or health is low.
@@ -416,114 +433,122 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   let headTries = 0;
   let healthAtTry: number | undefined;
   let retreats = 0;
-  while (timeLeft(ctx) > 6000) {
-    checkAbort(ctx);
-    const dragon = entities(ctx, 'ender_dragon')[0];
-    if (!dragon) {
-      note = '; the dragon is gone (dead?)';
-      break;
-    }
-    if (bot.health <= 10) {
-      // As a player does: back well off the fountain, out of any breath, eat, and wait there for the
-      // health to come back (it does with food at 18 or more), then go back in.
-      retreats++;
-      const me = bot.entity.position;
-      const off = Math.hypot(me.x - top.x, me.z - top.z);
-      if (off < 20 || breathAt(bot, 1.5)) {
-        const k = off > 1 ? 24 / off : 0;
-        const spot = off > 1 ? new Vec3(top.x + (me.x - top.x) * k, me.y, top.z + (me.z - top.z) * k) : top.offset(24, 0, 0);
-        await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 2), 8000).catch(() => {});
-      }
-      const until = Date.now() + Math.min(45_000, timeLeft(ctx) - 8000);
-      while (Date.now() < until && bot.health < 16) {
-        checkAbort(ctx);
-        if (bot.food < 20 && bestFood(ctx)) await eat(ctx).catch(() => {});
-        else if (bot.food < 18) break; // nothing to eat: no healing to wait for
-        const cloud = breathAt(bot, 1.5);
-        if (cloud) {
-          const away = outOfCloud(bot, cloud, 3);
-          await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 1), 4000).catch(() => {});
-        }
-        await sleepCtx(ctx, 500);
-      }
-      if (bot.health < 12) {
-        note = `; backed off with health ${Math.round(bot.health)}/20${bot.food < 18 && !bestFood(ctx) ? ' and nothing to eat' : ''}`;
+  // This loop steps out of the breath itself; the reflex only steps in if it doesn't.
+  const release = claim(bot, 'breath');
+  // Walking somewhere else: stop at the edge of a cloud rather than walk through it.
+  const intoBreath = () => (breathAt(bot, 1) ? "the dragon's breath is in the way" : undefined);
+  try {
+    while (timeLeft(ctx) > 6000) {
+      checkAbort(ctx);
+      const dragon = entities(ctx, 'ender_dragon')[0];
+      if (!dragon) {
+        note = '; the dragon is gone (dead?)';
         break;
       }
-      await equipBest(ctx, 'weapon').catch(() => {});
-      continue;
-    }
-    const me = bot.entity.position;
-    // Its breath leaves clouds that hurt (the one it breathes while perched is 6 or more blocks
-    // across): step out of them, well clear of the edge.
-    const cloud = breathAt(bot, 1.5);
-    if (cloud) {
-      const away = outOfCloud(bot, cloud, 3);
-      await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 1), 4000).catch(() => {});
-      continue;
-    }
-    const d = dragon.position;
-    closest = Math.min(closest, d.distanceTo(me));
-    const perched = Math.hypot(d.x - top.x, d.z - top.z) < 8 && d.y < top.y + 6;
-    if (perched) {
-      // The head takes full damage, the rest of it a quarter (plus one): stand by the head and hit
-      // that. The game numbers the dragon's parts after it, head first, and the head sits about 6.5
-      // blocks out in front. Which way is in front is a guess from its yaw; if a few head hits do
-      // nothing (out of reach: the guess was the tail), try the other end, then the body.
-      const head = headSide !== 0 ? d.offset(Math.sin(dragon.yaw) * 6.5 * headSide, 1, Math.cos(dragon.yaw) * 6.5 * headSide) : undefined;
-      const aim = head ?? d.offset(0, 1.5, 0);
-      // While it breathes, the cloud spreads in front of its head: wait outside it, as players do,
-      // and go in once the flame is over (it roars and looks about for a while after).
-      if (breathOver(bot, new Vec3(aim.x, top.y + 1, aim.z), 2.5)) {
-        if (Math.hypot(me.x - aim.x, me.z - aim.z) < 10) {
-          const cloud = breathAt(bot, 6);
-          const off = Math.hypot(me.x - d.x, me.z - d.z) || 1;
-          const away = cloud ? outOfCloud(bot, cloud, 4) : new Vec3(me.x + ((me.x - d.x) / off) * 6, me.y, me.z + ((me.z - d.z) / off) * 6);
-          await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 1), 3000).catch(() => {});
+      if (bot.health <= 10) {
+        // As a player does: back well off the fountain, out of any breath, eat, and wait there for the
+        // health to come back (it does with food at 18 or more), then go back in.
+        retreats++;
+        const me = bot.entity.position;
+        const off = Math.hypot(me.x - top.x, me.z - top.z);
+        if (off < 20 || breathAt(bot, 1.5)) {
+          const k = off > 1 ? 24 / off : 0;
+          const spot = off > 1 ? new Vec3(top.x + (me.x - top.x) * k, me.y, top.z + (me.z - top.z) * k) : top.offset(24, 0, 0);
+          await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 2), 8000).catch(() => {});
         }
-        await sleepCtx(ctx, 250);
+        const until = Date.now() + Math.min(45_000, timeLeft(ctx) - 8000);
+        while (Date.now() < until && bot.health < 16) {
+          checkAbort(ctx);
+          if (bot.food < 20 && bestFood(ctx)) await eat(ctx).catch(() => {});
+          else if (bot.food < 18) break; // nothing to eat: no healing to wait for
+          const cloud = breathAt(bot, 1.5);
+          if (cloud) {
+            const away = outOfCloud(bot, cloud, 3);
+            await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 1), 4000).catch(() => {});
+          }
+          await sleepCtx(ctx, 500);
+        }
+        if (bot.health < 12) {
+          note = `; backed off with health ${Math.round(bot.health)}/20${bot.food < 18 && !bestFood(ctx) ? ' and nothing to eat' : ''}`;
+          break;
+        }
+        await equipBest(ctx, 'weapon').catch(() => {});
         continue;
       }
-      if (Math.hypot(me.x - aim.x, me.z - aim.z) > 3) {
-        await gotoGoal(ctx, new goals.GoalNear(aim.x, top.y, aim.z, 2), 4000).catch(() => {});
+      const me = bot.entity.position;
+      // Its breath leaves clouds that hurt (the one it breathes while perched is 6 or more blocks
+      // across): step out of them, well clear of the edge.
+      const cloud = breathAt(bot, 1.5);
+      if (cloud) {
+        const away = outOfCloud(bot, cloud, 3);
+        await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 1), 4000).catch(() => {});
+        continue;
       }
-      if (Date.now() - lastSwing > 650) {
-        await abortable(ctx, bot.lookAt(aim, true));
-        if (head && bot.entity.position.offset(0, 1.62, 0).distanceTo(head) <= 5.5) {
-          bot.attack({ id: dragon.id + 1 } as unknown as Entity);
-          headTries++;
-          if (headTries % 4 === 0) {
-            const now = dragonHealth(dragon);
-            if (now !== undefined && healthAtTry !== undefined && now >= healthAtTry) headSide = headSide === 1 ? -1 : 0;
-            healthAtTry = now;
+      const d = dragon.position;
+      closest = Math.min(closest, d.distanceTo(me));
+      const perched = Math.hypot(d.x - top.x, d.z - top.z) < 8 && d.y < top.y + 6;
+      if (perched) {
+        // The head takes full damage, the rest of it a quarter (plus one): stand by the head and hit
+        // that. The game numbers the dragon's parts after it, head first, and the head sits about 6.5
+        // blocks out in front. Which way is in front is a guess from its yaw; if a few head hits do
+        // nothing (out of reach: the guess was the tail), try the other end, then the body.
+        const head = headSide !== 0 ? d.offset(Math.sin(dragon.yaw) * 6.5 * headSide, 1, Math.cos(dragon.yaw) * 6.5 * headSide) : undefined;
+        const aim = head ?? d.offset(0, 1.5, 0);
+        // While it breathes, the cloud spreads in front of its head: wait outside it, as players do,
+        // and go in once the flame is over (it roars and looks about for a while after).
+        if (breathOver(bot, new Vec3(aim.x, top.y + 1, aim.z), 2.5)) {
+          if (Math.hypot(me.x - aim.x, me.z - aim.z) < 10) {
+            const cloud = breathAt(bot, 6);
+            const off = Math.hypot(me.x - d.x, me.z - d.z) || 1;
+            const away = cloud ? outOfCloud(bot, cloud, 4) : new Vec3(me.x + ((me.x - d.x) / off) * 6, me.y, me.z + ((me.z - d.z) / off) * 6);
+            await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 1), 3000).catch(() => {});
           }
-        } else bot.attack(dragon);
+          await sleepCtx(ctx, 250);
+          continue;
+        }
+        if (Math.hypot(me.x - aim.x, me.z - aim.z) > 3) {
+          await gotoGoal(ctx, new goals.GoalNear(aim.x, top.y, aim.z, 2), 4000, { stopIf: intoBreath }).catch(() => {});
+        }
+        if (Date.now() - lastSwing > 650) {
+          await abortable(ctx, bot.lookAt(aim, true));
+          if (head && bot.entity.position.offset(0, 1.62, 0).distanceTo(head) <= 5.5) {
+            bot.attack({ id: dragon.id + 1 } as unknown as Entity);
+            headTries++;
+            if (headTries % 4 === 0) {
+              const now = dragonHealth(dragon);
+              if (now !== undefined && healthAtTry !== undefined && now >= healthAtTry) headSide = headSide === 1 ? -1 : 0;
+              healthAtTry = now;
+            }
+          } else bot.attack(dragon);
+          lastSwing = Date.now();
+          hits++;
+        }
+        await sleepCtx(ctx, 100);
+        continue;
+      }
+      // Flying: shoot it, leading it, while it is in range (a full-strength arrow carries a long way);
+      // otherwise wait a little way off the fountain.
+      if (launcher(ctx)?.item === 'bow' && d.distanceTo(me) < 64 && Date.now() - lastSwing > 1200) {
+        if (await shootMoving(ctx, dragon, new Vec3(0, 2, 0)).catch(() => false)) shots++;
         lastSwing = Date.now();
-        hits++;
+        try {
+          await equipBest(ctx, 'weapon');
+        } catch {
+          /* fists */
+        }
+        continue;
       }
-      await sleepCtx(ctx, 100);
-      continue;
-    }
-    // Flying: shoot it, leading it, while it is in range (a full-strength arrow carries a long way);
-    // otherwise wait a little way off the fountain.
-    if (launcher(ctx)?.item === 'bow' && d.distanceTo(me) < 64 && Date.now() - lastSwing > 1200) {
-      if (await shootMoving(ctx, dragon, new Vec3(0, 2, 0)).catch(() => false)) shots++;
-      lastSwing = Date.now();
-      try {
-        await equipBest(ctx, 'weapon');
-      } catch {
-        /* fists */
+      // Not right by the fountain: when it lands there it breathes over everything in front of it.
+      // Its fireballs leave clouds where they land, often where the bot stood: go round them.
+      const off = Math.hypot(me.x - top.x, me.z - top.z);
+      if (off > 16 || off < 11) {
+        const spot = ringSpot(bot, top, 13);
+        if (spot) await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 2), 6000, { stopIf: intoBreath }).catch(() => {});
       }
-      continue;
+      await sleepCtx(ctx, 250);
     }
-    // Not right by the fountain: when it lands there it breathes over everything in front of it.
-    const off = Math.hypot(me.x - top.x, me.z - top.z);
-    if (off > 16 || off < 11) {
-      const k = off > 1 ? 13 / off : 0;
-      const spot = off > 1 ? new Vec3(top.x + (me.x - top.x) * k, me.y, top.z + (me.z - top.z) * k) : top.offset(13, 0, 0);
-      await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 2), 6000).catch(() => {});
-    }
-    await sleepCtx(ctx, 250);
+  } finally {
+    release();
   }
   const left = entities(ctx, 'ender_dragon')[0];
   const hp = left ? dragonHealth(left) : undefined;

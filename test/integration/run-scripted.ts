@@ -224,6 +224,9 @@ for (let i = 0; i < runs; i++) {
           // Into the Nether, on solid ground under the roof, within --spread blocks of --at (default 0 0).
           await teleport(bot, `execute in minecraft:the_nether run spreadplayers ${cx} ${cz} 0 ${spread ?? 200} under 110 false ${bot.username}`);
         } else if (spread !== undefined) await teleport(bot, `spreadplayers ${cx} ${cz} 0 ${spread} false ${bot.username}`);
+        // What earlier test bots dropped when they died here: chunks out of sight keep it, and a
+        // second kit lying about would make the stage easier than it is.
+        if (values.give) fs.appendFileSync(cmdFile, `execute at ${bot.username} run kill @e[type=minecraft:item,distance=..96]\n`);
         start = bot.entity.position.floored().toString();
         log.info(`${name} starting at ${start}`);
         if (process.env.DEBUG) {

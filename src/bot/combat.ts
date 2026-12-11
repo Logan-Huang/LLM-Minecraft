@@ -102,10 +102,12 @@ export class ShieldGuard {
 /**
  * mineflayer-pvp swings on a tick counter that stops for good when one of its swings fails part-way
  * (the counter is left below zero and is only reset by a new target). Watch for its swings; when
- * the mob is in reach and none has come for 1.5 s, hit it by hand and restart the counter.
+ * the mob has been in reach for a second and none has come for 1.5 s, hit it by hand and restart
+ * the counter.
  */
 export class PvpWatch {
   private last = Date.now();
+  private reachSince?: number;
   stalls = 0;
   private readonly onSwing = () => {
     this.last = Date.now();
@@ -125,8 +127,13 @@ export class PvpWatch {
     const pvp = (this.bot as unknown as { pvp?: { target?: unknown; timeToNextAttack?: number } }).pvp;
     if (!pvp?.target) return false;
     const mid = target.position.offset(0, (target.height ?? 1) / 2, 0);
-    if (this.bot.entity.position.offset(0, 1.62, 0).distanceTo(mid) > 3) return false;
-    if (Date.now() - this.last < 1500) return false;
+    if (this.bot.entity.position.offset(0, 1.62, 0).distanceTo(mid) > 3) {
+      this.reachSince = undefined;
+      return false;
+    }
+    // In reach for a second (it swings on the next tick once a chase ends) and no swing for 1.5 s.
+    this.reachSince ??= Date.now();
+    if (Date.now() - this.reachSince < 1000 || Date.now() - this.last < 1500) return false;
     this.last = Date.now();
     this.stalls++;
     await this.bot.lookAt(mid, true).catch(() => {});

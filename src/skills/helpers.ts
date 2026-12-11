@@ -94,8 +94,9 @@ export async function surface(ctx: SkillContext, ms: number): Promise<void> {
 /**
  * Walk to a pathfinder goal. Stops 3 s before the action's deadline (SkillError) if not there yet,
  * and stops and swims up if the route runs under water and the bot is running out of air.
+ * `stopIf` is checked four times a second: a reason from it stops the walk (SkillError).
  */
-export async function gotoGoal(ctx: SkillContext, goal: Goal, maxMs = Infinity): Promise<void> {
+export async function gotoGoal(ctx: SkillContext, goal: Goal, maxMs = Infinity, opts: { stopIf?: () => string | undefined } = {}): Promise<void> {
   checkAbort(ctx);
   const { bot } = ctx;
   const budget = Math.min(maxMs, timeLeft(ctx) - 3000);
@@ -118,6 +119,11 @@ export async function gotoGoal(ctx: SkillContext, goal: Goal, maxMs = Infinity):
     if (air >= 0 && air <= 8 && headUnderWater(bot)) {
       drowning = true;
       halt(new SkillError('Stopped walking: the route went under water and the bot was running out of air. Try another direction.'));
+      return;
+    }
+    const why = opts.stopIf?.();
+    if (why) {
+      halt(new SkillError(`Stopped walking: ${why}`));
       return;
     }
     // Digging or placing blocks on the way legitimately keeps the bot in place.

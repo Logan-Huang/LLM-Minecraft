@@ -35,7 +35,7 @@ import {
   toVec3,
 } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
-import { isFlyer, PvpWatch, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
+import { isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -770,6 +770,12 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   const flyer = isFlyer(target);
   if (flyer && bot.inventory.slots[45]?.name !== 'shield') await equipBest(ctx, 'shield').catch(() => {});
   const startHealth = bot.health;
+  // On a ledge or beside lava one knock-back ends it all (an enderman's hit threw a bot into the
+  // Nether's lava sea): step onto firm ground first, and hold it while the footing is bad.
+  if (riskyFooting(bot)) {
+    const spot = safeFooting(bot, 5);
+    if (spot) await gotoGoal(ctx, new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch(() => {});
+  }
   // Flyers (blazes, ghasts) are fought from the ground, shield up: mineflayer-pvp would chase them.
   if (!flyer) void bot.pvp.attack(target).catch(() => {});
   const stopCrits = startCriticalHits(bot);
@@ -785,9 +791,10 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
       checkAbort(ctx);
       if (!bot.entities[target.id] || !target.isValid) break;
       lastPos = target.position.clone();
-      if (flyer || unsafeToChase(bot, target)) {
+      if (flyer || unsafeToChase(bot, target) || riskyFooting(bot)) {
         // A blaze or ghast: don't chase it (over lava, off an edge). Step to the safe spot nearest
-        // under it, face it with the shield up, and hit it when it comes close.
+        // under it, face it with the shield up, and hit it when it comes close. The same on bad
+        // footing: hold this ground and let the mob come.
         if (bot.pvp.target) bot.pvp.forceStop();
         const reach = bot.entity.position.offset(0, 1.62, 0).distanceTo(target.position.offset(0, (target.height ?? 1) / 2, 0));
         if (reach > 3 && Date.now() - lastStep > 2500) {
