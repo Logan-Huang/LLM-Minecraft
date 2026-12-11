@@ -37,6 +37,7 @@ import {
 import { headUnderWater, readAir } from '../bot/water.js';
 import { isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
+import { dangerAt, dangerZones, geared } from '../bot/danger.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -126,6 +127,15 @@ export function surfaceWater(bot: Bot, from: Vec3, dx: number, dz: number, dist:
 }
 
 /** The direction whose end point lies furthest from where the bot has been; it keeps its heading unless that got stuck. */
+/** Does the straight line from `from`, `dist` blocks along (dx, dz), pass within `r` of `p`? */
+export function segmentNear(from: { x: number; z: number }, dx: number, dz: number, dist: number, p: { x: number; z: number }, r: number): boolean {
+  const len = Math.hypot(dx, dz) || 1;
+  const ux = dx / len;
+  const uz = dz / len;
+  const t = Math.max(0, Math.min(dist, (p.x - from.x) * ux + (p.z - from.z) * uz));
+  return Math.hypot(from.x + ux * t - p.x, from.z + uz * t - p.z) <= r;
+}
+
 export function freshDirection(
   trail: Array<{ x: number; z: number }>,
   from: { x: number; z: number },
@@ -184,8 +194,11 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
   }
   if (dir === 'random' || !DIRECTIONS[dir]) {
     const dim = dimOf(bot);
-    dir = freshDirection(travel.trail.filter((p) => p.dim === dim), bot.entity.position, dist, travel.last, travel.lastStuck, Math.random, (ddx, ddz) =>
-      surfaceWater(bot, bot.entity.position, ddx, ddz, dist),
+    // Not towards a place where mobs swarmed or killed the bot, until it is geared.
+    const zones = geared(bot) ? [] : dangerZones(bot);
+    const me = bot.entity.position;
+    dir = freshDirection(travel.trail.filter((p) => p.dim === dim), me, dist, travel.last, travel.lastStuck, Math.random, (ddx, ddz) =>
+      surfaceWater(bot, me, ddx, ddz, dist) + (zones.some((z) => segmentNear(me, ddx, ddz, dist, z.pos, z.radius)) ? 1 : 0),
     );
   }
   const [dx, dz] = DIRECTIONS[dir]!;
@@ -271,6 +284,8 @@ function miningCost(ctx: SkillContext, p: Vec3, me: Vec3): number {
   let cost = p.distanceTo(me) + 2 * Math.max(0, p.y - me.y - 1);
   if (water > 0) cost += 24; // under or beside water
   if (open === 0 && water === 0) cost += 3; // buried: has to be dug to
+  // Where mobs swarmed or killed the bot: any other block within reach first, until it is geared.
+  if (dangerAt(ctx.bot, p) && !geared(ctx.bot)) cost += 60;
   return cost;
 }
 

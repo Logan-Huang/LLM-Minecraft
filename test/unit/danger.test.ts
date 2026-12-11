@@ -1,0 +1,78 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Vec3 } from 'vec3';
+import { dangerAt, dangerStepCost, describeDanger, geared, markDanger, noteMobDeath, DANGER_MS } from '../../src/bot/danger.js';
+import { junk, mobDeath } from '../../src/reflex/deaths.js';
+import { segmentNear } from '../../src/skills/base.js';
+
+function fakeBot(items: string[] = [], worn: Record<number, string> = {}) {
+  const slots: Array<{ name: string } | null> = Array(46).fill(null);
+  for (const [s, name] of Object.entries(worn)) slots[Number(s)] = { name };
+  return {
+    game: { dimension: 'minecraft:overworld' },
+    entity: { position: new Vec3(0, 64, 0) },
+    inventory: { items: () => items.map((name) => ({ name })), slots },
+  } as never;
+}
+
+test('two mob deaths near each other make a dangerous place; one does not', () => {
+  const bot = fakeBot();
+  const t = 1_000_000;
+  assert.equal(noteMobDeath(bot, new Vec3(100, 53, 100), 'shot by Skeleton', 'overworld', t), undefined);
+  assert.equal(dangerAt(bot, new Vec3(100, 53, 100), 'overworld', t), undefined);
+  // Far away: still bad luck.
+  assert.equal(noteMobDeath(bot, new Vec3(300, 64, 300), 'slain by Zombie', 'overworld', t + 1000), undefined);
+  const z = noteMobDeath(bot, new Vec3(110, 52, 104), 'blown up by Creeper', 'overworld', t + 60_000);
+  assert.ok(z);
+  assert.match(z.why, /died there twice/);
+  assert.ok(dangerAt(bot, new Vec3(104, 53, 102), 'overworld', t + 60_000));
+  // Not in another dimension, and forgotten after 15 minutes.
+  assert.equal(dangerAt(bot, new Vec3(104, 53, 102), 'the_nether', t + 60_000), undefined);
+  assert.equal(dangerAt(bot, new Vec3(104, 53, 102), 'overworld', t + 60_000 + DANGER_MS + 1), undefined);
+});
+
+test('a swarm marks the place at once, and marking again renews it', () => {
+  const bot = fakeBot();
+  const a = markDanger(bot, new Vec3(0, 60, 30), 'swarmed by 3 skeletons', 'overworld', 5000);
+  const b = markDanger(bot, new Vec3(5, 60, 35), 'swarmed by 2 zombies and a creeper', 'overworld', 9000);
+  assert.equal(a, b);
+  assert.equal(b.count, 2);
+  assert.equal(b.at, 9000);
+  assert.match(describeDanger(bot, 9000) ?? '', /Dangerous places: \(0, 60, 30\) within 20, 30 blocks away: swarmed by 2 zombies and a creeper.*until you have a sword and armour/);
+});
+
+test('geared means a real weapon and two pieces of armour', () => {
+  assert.equal(geared(fakeBot(['stone_sword'])), false);
+  assert.equal(geared(fakeBot(['wooden_sword', 'iron_helmet'], { 6: 'iron_chestplate' })), false);
+  assert.equal(geared(fakeBot(['stone_sword', 'iron_helmet'], { 6: 'iron_chestplate' })), true);
+  assert.equal(geared(fakeBot(['iron_axe'], { 6: 'iron_chestplate', 8: 'iron_boots' })), true);
+});
+
+test('the pathfinder pays extra to step inside a dangerous place until geared', () => {
+  const bot = fakeBot();
+  const cost = dangerStepCost(bot);
+  assert.equal(cost({ position: new Vec3(0, 60, 30) }), 0);
+  markDanger(bot, new Vec3(0, 60, 30), 'swarmed by 3 skeletons');
+  assert.equal(cost({ position: new Vec3(0, 60, 30) }), 8);
+  assert.equal(cost({ position: new Vec3(0, 60, 80) }), 0);
+  const armed = fakeBot(['iron_sword'], { 6: 'iron_chestplate', 7: 'iron_leggings' });
+  markDanger(armed, new Vec3(0, 60, 30), 'swarmed by 3 skeletons');
+  assert.equal(dangerStepCost(armed)({ position: new Vec3(0, 60, 30) }), 0);
+});
+
+test('explore steers clear of a direction that runs through a dangerous place', () => {
+  // From the origin, 48 east passes (30, 5): within 20.
+  assert.equal(segmentNear({ x: 0, z: 0 }, 1, 0, 48, { x: 30, z: 5 }, 20), true);
+  assert.equal(segmentNear({ x: 0, z: 0 }, -1, 0, 48, { x: 30, z: 5 }, 20), false);
+  assert.equal(segmentNear({ x: 0, z: 0 }, 0, 1, 48, { x: 30, z: 5 }, 20), false);
+});
+
+test('mob deaths and junk', () => {
+  assert.equal(mobDeath('was shot by Skeleton'), true);
+  assert.equal(mobDeath('was blown up by Creeper'), true);
+  assert.equal(mobDeath('fell from a high place'), false);
+  assert.equal(mobDeath('fell from a high place', 'last hit by skeleton'), true);
+  assert.equal(mobDeath('drowned'), false);
+  for (const n of ['dirt', 'cobblestone', 'leaf_litter', 'oak_leaves', 'wheat_seeds', 'rotten_flesh']) assert.equal(junk(n), true, n);
+  for (const n of ['iron_pickaxe', 'raw_iron', 'oak_log', 'cooked_beef', 'torch', 'wooden_pickaxe']) assert.equal(junk(n), false, n);
+});

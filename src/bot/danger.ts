@@ -1,0 +1,120 @@
+// Places a player learns to keep away from: the mouth of a cave full of skeletons, a ravine where
+// the bot was swarmed. Without this a bot that died there walked straight back, for its items and
+// then for the stone around it, and died there five times in four minutes. A player stays away
+// until they have a weapon and armour, and goes for stone and wood somewhere else meanwhile.
+
+import type { Bot } from 'mineflayer';
+import type { Vec3 } from 'vec3';
+
+export interface DangerZone {
+  pos: Vec3;
+  radius: number;
+  dimension: string;
+  /** When it was last marked; it is forgotten 15 minutes after that. */
+  at: number;
+  /** What happened there, for the planner: "swarmed by 3 skeletons and a creeper". */
+  why: string;
+  /** Times marked. */
+  count: number;
+}
+
+export const DANGER_MS = 15 * 60_000;
+const RADIUS = 20;
+const zones = new WeakMap<Bot, DangerZone[]>();
+/** Mob deaths not yet in a zone: a second one near the first makes it one. */
+const mobDeaths = new WeakMap<Bot, Array<{ pos: Vec3; at: number; dimension: string; why: string }>>();
+
+function dimensionOf(bot: Bot): string {
+  return String(bot.game?.dimension ?? 'overworld').replace(/^minecraft:/, '');
+}
+
+function live(bot: Bot, now = Date.now()): DangerZone[] {
+  const list = (zones.get(bot) ?? []).filter((z) => now - z.at < DANGER_MS);
+  zones.set(bot, list);
+  return list;
+}
+
+/** Remember a dangerous place (or make the one already there bigger news). */
+export function markDanger(bot: Bot, pos: Vec3, why: string, dimension = dimensionOf(bot), now = Date.now()): DangerZone {
+  const list = live(bot, now);
+  const near = list.find((z) => z.dimension === dimension && z.pos.distanceTo(pos) <= z.radius);
+  if (near) {
+    near.at = now;
+    near.count++;
+    near.why = why;
+    return near;
+  }
+  const z: DangerZone = { pos: pos.clone(), radius: RADIUS, dimension, at: now, why, count: 1 };
+  list.push(z);
+  return z;
+}
+
+/**
+ * A death to mobs. One alone is bad luck; a second within 30 blocks inside 15 minutes means the
+ * place itself is the trouble. Returns the zone when this death made or renewed one.
+ */
+export function noteMobDeath(bot: Bot, pos: Vec3, why: string, dimension = dimensionOf(bot), now = Date.now()): DangerZone | undefined {
+  const known = dangerAt(bot, pos, dimension, now);
+  if (known) return markDanger(bot, pos, why, dimension, now);
+  const list = (mobDeaths.get(bot) ?? []).filter((d) => now - d.at < DANGER_MS);
+  const earlier = list.find((d) => d.dimension === dimension && d.pos.distanceTo(pos) <= 30);
+  list.push({ pos: pos.clone(), at: now, dimension, why });
+  mobDeaths.set(bot, list);
+  if (!earlier) return undefined;
+  return markDanger(bot, earlier.pos.plus(pos).scaled(0.5), `died there twice (${why})`, dimension, now);
+}
+
+export function dangerZones(bot: Bot, now = Date.now()): DangerZone[] {
+  const dim = dimensionOf(bot);
+  return live(bot, now).filter((z) => z.dimension === dim);
+}
+
+export function dangerAt(bot: Bot, pos: Vec3, dimension = dimensionOf(bot), now = Date.now()): DangerZone | undefined {
+  return live(bot, now).find((z) => z.dimension === dimension && z.pos.distanceTo(pos) <= z.radius);
+}
+
+const WEAPON = /_(sword|axe)$/;
+const ARMOUR = /_(helmet|chestplate|leggings|boots)$/;
+
+/** Ready to go back: a sword or an axe that isn't wood or gold, and at least two pieces of armour. */
+export function geared(bot: Bot): boolean {
+  const items = bot.inventory.items();
+  const weapon = items.some((i) => WEAPON.test(i.name) && !/^(wooden|golden)_/.test(i.name));
+  const worn = [5, 6, 7, 8].filter((s) => bot.inventory.slots[s] && ARMOUR.test(bot.inventory.slots[s]!.name)).length;
+  const carried = items.filter((i) => ARMOUR.test(i.name)).length;
+  return weapon && worn + carried >= 2;
+}
+
+/** One line for the planner, or nothing. */
+export function describeDanger(bot: Bot, now = Date.now()): string | undefined {
+  const here = bot.entity?.position;
+  const list = dangerZones(bot, now);
+  if (!here || !list.length) return undefined;
+  const parts = list.map((z) => {
+    const d = Math.round(z.pos.distanceTo(here));
+    const mins = Math.max(1, Math.round((DANGER_MS - (now - z.at)) / 60_000));
+    return `(${Math.round(z.pos.x)}, ${Math.round(z.pos.y)}, ${Math.round(z.pos.z)}) within ${z.radius}, ${d} blocks away: ${z.why} (for ${mins} more min)`;
+  });
+  return `Dangerous places: ${parts.join('; ')}. Keep away${geared(bot) ? '' : ' until you have a sword and armour'}; get stone and wood elsewhere.`;
+}
+
+/** Extra cost for the pathfinder to step on a block inside a zone while the bot isn't geared. */
+export function dangerStepCost(bot: Bot): (block: { position: Vec3 }) => number {
+  let checked = 0;
+  let armed = false;
+  return (block) => {
+    const list = zones.get(bot);
+    if (!list || !list.length) return 0;
+    const now = Date.now();
+    if (now - checked > 2000) {
+      checked = now;
+      armed = geared(bot);
+    }
+    if (armed) return 0;
+    const dim = dimensionOf(bot);
+    for (const z of list) {
+      if (z.dimension === dim && now - z.at < DANGER_MS && z.pos.distanceTo(block.position) <= z.radius) return 8;
+    }
+    return 0;
+  };
+}

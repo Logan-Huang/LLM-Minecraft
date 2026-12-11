@@ -4,6 +4,7 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import { emptySlots, equipment, inventoryCounts, wearingOut } from './inventory.js';
+import { describeDanger } from './danger.js';
 import type { IndexedData } from 'minecraft-data';
 
 const AIR = new Set(['air', 'cave_air', 'void_air']);
@@ -175,5 +176,7 @@ export function buildSnapshot(bot: Bot, mcData: IndexedData, opts: SnapshotOptio
         : 'none'
     }`,
   );
+  const danger = describeDanger(bot);
+  if (danger) lines.push(danger);
   return lines.join('\n');
 }

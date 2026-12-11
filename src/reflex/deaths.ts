@@ -5,7 +5,8 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import type { Vec3 } from 'vec3';
 import { inventoryCounts } from '../bot/inventory.js';
-import { setDeathSpot, waterSurfaceAbove, underRock } from '../bot/deathSpot.js';
+import { clearDeathSpot, setDeathSpot, waterSurfaceAbove, underRock } from '../bot/deathSpot.js';
+import { dangerAt, noteMobDeath } from '../bot/danger.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import type { DeathRecord } from '../goals/progress.js';
 
@@ -110,15 +111,37 @@ export class DeathTracker {
     this.hooks.record(record);
     this.hooks.log(`Died: ${cause} at ${position}; lost ${lost}`);
     const here = bot.entity.position;
+    // Killed by mobs a second time near the same place: the place is the trouble (a cave mouth full
+    // of skeletons). Remember it and keep away, items and all, until geared.
+    if (mobDeath(cause, p.context)) noteMobDeath(bot, p.pos, cause.replace(/^was /, ''));
+    const den = dangerAt(bot, p.pos);
+    const worth = Object.keys(p.inv).some((n) => (p.inv[n] ?? 0) > (after[n] ?? 0) && !junk(n));
+    if (lostParts.length && (den || !worth)) clearDeathSpot(bot);
     this.hooks.note(
       `You died: ${cause}, at ${position}. Lost: ${lost}. ` +
         `You respawned at (${Math.floor(here.x)}, ${Math.floor(here.y)}, ${Math.floor(here.z)}). ` +
         (lostParts.length
           ? /lava/i.test(cause) || /in lava/.test(p.context)
             ? 'They burned in the lava: there is nothing to go back for.'
-            : 'The dropped items lie where you died and despawn about 5 minutes after death. recoverItems() walks back and picks them up ' +
-              '(if it is not far); do it first unless whatever killed you is still there.'
+            : den
+              ? `That is a dangerous place (${den.why}): going back there without a sword and armour would mean dying again. Leave the items; get wood, stone and food somewhere else, away from it.`
+              : !worth
+                ? 'Only common blocks were lost: not worth the walk back. Get on with the work.'
+                : 'The dropped items lie where you died and despawn about 5 minutes after death. recoverItems() walks back and picks them up ' +
+                  '(if it is not far); do it first unless whatever killed you is still there.'
           : ''),
     );
   }
+}
+
+/** Killed by a mob (shot, slain, blown up by one, or fell or burned while fleeing one). */
+export function mobDeath(cause: string, context = ''): boolean {
+  return /\b(by|escape|escaping|fighting) [A-Z][a-z]/.test(cause) || /last hit by [a-z]/.test(context);
+}
+
+const JUNK = /^(dirt|coarse_dirt|cobblestone|cobbled_deepslate|stone|andesite|diorite|granite|tuff|calcite|gravel|sand|red_sand|netherrack|leaf_litter|short_grass|rotten_flesh|bone|string|arrow|stick|flint|gunpowder|spider_eye|feather|.*_leaves|.*_sapling|.*_seeds|.*_flower|dandelion|poppy|moss_block|mossy_cobblestone|clay_ball)$/;
+
+/** Common stuff a player wouldn't walk back for. */
+export function junk(name: string): boolean {
+  return JUNK.test(name);
 }

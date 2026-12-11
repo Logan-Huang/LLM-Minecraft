@@ -12,6 +12,7 @@ import { installFastBlockSearch } from './fastSearch.js';
 import { installGazeGuard } from './gaze.js';
 import { installDigWatchdog } from './digWatch.js';
 import { installDigGuard } from './digGuard.js';
+import { dangerStepCost } from './danger.js';
 import { trackAir } from './water.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
@@ -81,6 +82,8 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   // lake and sea floors, where the bot drowns. Swim only when there is no reasonable dry route.
   (m as unknown as { liquidCost: number }).liquidCost = 12; // present in the JS, missing from the typings
   m.infiniteLiquidDropdownDistance = false;
+  // Route around places where mobs swarmed or killed the bot, until it has a weapon and armour.
+  (m as unknown as { exclusionAreasStep: Array<(b: { position: Vec3 }) => number> }).exclusionAreasStep.push(dangerStepCost(bot));
   // Throwaway blocks only: cobblestone and cobbled deepslate are needed for tools and furnaces, and
   // the pathfinder would happily tower with the 3 cobblestone meant for a stone pickaxe.
   m.scafoldingBlocks = ['dirt', 'netherrack', 'andesite', 'diorite', 'granite', 'tuff']

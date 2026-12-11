@@ -17,6 +17,7 @@ import { placeAt } from '../skills/base.js';
 import { gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, type Threat } from './senses.js';
+import { markDanger } from '../bot/danger.js';
 
 const { goals } = pathfinderPkg;
 
@@ -484,7 +485,12 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
       // only for each swing. mineflayer-pvp raises it again 150 ms after a swing and lowers it 100 ms
       // before the next, and a raised shield only blocks after a quarter of a second, so it covered
       // about a fifth of the time: two of them took a bot from 18 health to dead in ten seconds.
-      const guarding = HARD_HITTERS.has(target.name ?? '') && bot.inventory.slots[45]?.name === 'shield';
+      // Only against two or more of them: one alone dies faster to the usual fight, which kept a bot at
+      // full health in two of two tries where holding ground lost 5 health in three of three.
+      const guarding =
+        HARD_HITTERS.has(target.name ?? '') &&
+        near.filter((t) => HARD_HITTERS.has(t.name) && t.dist <= 5).length >= 2 &&
+        bot.inventory.slots[45]?.name === 'shield';
       if (isFlyer(target) || unsafeToChase(bot, target) || riskyFooting(bot) || guarding) {
         // A blaze or ghast over lava, or standing by lava or an edge: hold this ground (shield up)
         // and hit it when it is in reach rather than follow it to the edge.
@@ -560,6 +566,9 @@ export async function flee(
   const first = threats();
   const names = summarize(first.map((t) => t.name), 'a ');
   const start = bot.entity.position.clone();
+  // Running from three or more at once: somewhere to keep away from until geared.
+  const hostile = first.filter((t) => t.kind !== 'avoid');
+  if (hostile.length >= 3) markDanger(bot, start, `swarmed by ${summarize(hostile.map((t) => t.name), 'a ')}`);
   let hurt = false;
   let hurtAt = 0;
   const onHurt = (e: Entity) => {

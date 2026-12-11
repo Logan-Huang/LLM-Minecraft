@@ -9,6 +9,7 @@ import { dimensionOf } from '../goals/curriculum.js';
 import { eat } from './base.js';
 import { checkAbort, gotoGoal, sleepCtx, timeLeft } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
+import { dangerAt, geared } from '../bot/danger.js';
 
 const { goals } = pathfinderPkg;
 
@@ -51,6 +52,11 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   }
   const dim = dimensionOf(bot);
   if (dim !== spot.dimension) throw new SkillError(`The items are in the ${spot.dimension}; you are in the ${dim}`);
+  const den = dangerAt(bot, spot.pos, spot.dimension);
+  if (den && !geared(bot)) {
+    clearDeathSpot(bot);
+    throw new SkillError(`The items lie in a dangerous place (${den.why}): not going back there without a sword and armour. Left them.`);
+  }
   const before = inventoryCounts(bot);
   const where = `(${Math.floor(spot.pos.x)}, ${Math.floor(spot.pos.y)}, ${Math.floor(spot.pos.z)})`;
   const startDist = bot.entity.position.distanceTo(spot.pos);
