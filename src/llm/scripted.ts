@@ -277,6 +277,10 @@ export const demoScript: Script = (req) => {
     return reply('Out of wood; get more logs first.', 'collect logs', `return await mineBlock('log', 3);`);
   }
 
+  if (/findFortress\(\) first/.test(lastFailure) && /\(the_nether|\(nether/.test(req.prompt)) {
+    return reply('No fortress around here after all: travel on until one comes into sight.', 'find a nether fortress', `return await findFortress();`);
+  }
+
   // Asked to rethink and no rule above fits: a plain model would at least try somewhere else.
   if (/^# Rethink required/m.test(req.prompt) && !nothingNearby) {
     return reply('The same plan keeps failing here; move somewhere new, then try again.', 'move on', `return await explore('random', 32);`);

@@ -259,6 +259,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   let kills = 0;
   let note = '';
   const explored = new Set<string>();
+  let levelMisses = 0;
   const misses = missesOf(bot);
   const unreachable = new Set<string>();
   // Worth a try: not yet missed twice, or close enough now to hit.
@@ -336,7 +337,30 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           .filter((p) => !explored.has(p.toString()) && Math.abs(p.y + 1 - me.y) <= 6 && floor(p))
           .sort((a, b) => b.distanceTo(me) - a.distanceTo(me))
           .slice(0, 3);
-        if (!far.length) throw new SkillError('No blaze, blaze spawner or fortress nearby: findFortress() first');
+        if (!far.length) {
+          // None at its own level: the fortress is over or under it. Throwing here made a bot alternate
+          // a 1 s failure with a walk for 25 turns, 30 blocks from a fortress above it.
+          const other = bot
+            .findBlocks({ matching: blockIds(ctx, FORTRESS_BLOCKS), maxDistance: 96, count: 600 })
+            .filter((p) => !explored.has(p.toString()) && floor(p))
+            .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+          if (!other) {
+            if (kills || got()) break;
+            throw new SkillError('No blaze, blaze spawner or fortress nearby: findFortress() first');
+          }
+          explored.add(other.toString());
+          const dy = Math.round(other.y + 1 - me.y);
+          ctx.log(`no corridor at this level: to the fortress floor at ${fmt(other)}, ${Math.abs(dy)} blocks ${dy > 0 ? 'up' : 'down'}`);
+          let reached = false;
+          await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, fresh)), async (c) => {
+            reached = await approach(c, other);
+          }).catch(() => {});
+          if (!reached && !nearestBlaze(ctx, 20, fresh) && ++levelMisses >= 2) {
+            note = `; could not reach the fortress floors ${dy > 0 ? 'above' : 'below'} (nearest at ${fmt(other)})`;
+            break;
+          }
+          continue;
+        }
         for (const p of far) explored.add(p.toString());
         const to = far[0]!;
         ctx.log(`no spawner in sight: on through the fortress to ${fmt(to)}`);
