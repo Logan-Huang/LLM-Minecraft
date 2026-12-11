@@ -761,15 +761,18 @@ export class Reflexes {
         maxMs: 30_000,
         check: (s) => (s.headInWater && !s.acting ? 'idle under water' : undefined),
         run: async (c) => {
-          const note = await leaveWater(c, 'Was under water while idle');
-          // Not getting out (a pool with banks too high to reach): after three tries in a minute, leave
-          // it to the agent for a while rather than lift the bot to the surface every few seconds.
+          // Not getting out (a pool with banks too high to reach, a flooded cave): after three tries in
+          // two minutes, leave it to the agent for a while rather than lift the bot to the surface
+          // every few seconds. Counted as each try starts: one that ran out of time never got to the
+          // count after it, and a bot sat in a flooded cave for three tries of 30 s each.
           const now = Date.now();
-          waterTries = /swam to dry ground/.test(note) ? [] : [...waterTries.filter((t) => now - t < 60_000), now];
+          waterTries = [...waterTries.filter((t) => now - t < 120_000), now];
           if (waterTries.length >= 3) {
-            this.cooldown.set('leave-water', now + 45_000);
+            this.cooldown.set('leave-water', now + 30_000 + 45_000);
             waterTries = [];
           }
+          const note = await leaveWater(c, 'Was under water while idle');
+          if (/to dry ground/.test(note)) waterTries = [];
           return note;
         },
       },
