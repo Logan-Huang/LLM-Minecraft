@@ -539,6 +539,8 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
   let pillars = 0;
   let pillarFails = 0;
   let lastWasPillar = false;
+  let swamTried = false;
+  let swam = '';
   // Sky light says so, and nothing solid overhead: the light the bot was sent can be stale (rock
   // filled in after the chunk was lit), and a climb that stopped there stopped in the rock.
   const sky = (p: Vec3) => {
@@ -599,7 +601,19 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
     const filler = bot.inventory.items().find((i) => STEP_BLOCKS.test(i.name));
     const stepOk = standable(bot.blockAt(floor)) || (Boolean(filler) && passable(bot.blockAt(floor)) && !/lava|water/.test(nameAt(bot, floor)));
     if (unsafe || !stepOk) {
-      if (++turns >= 4) {
+      if (++turns >= 4 && !swamTried && /water/.test(unsafe?.why ?? '')) {
+        // Water every way up: a lake or the sea over the mine. A player digs up into it and swims.
+        swamTried = true;
+        const r = await swimUp(ctx);
+        log.debug(`climbUp: water every way at ${fmt(feet)}: ${r ?? 'no way to swim up from here'}`);
+        if (r) {
+          swam = `; ${r}`;
+          steps++;
+          turns = 0;
+          continue;
+        }
+      }
+      if (turns >= 4) {
         // Every way up shut here (water or lava over the next step): a few blocks aside and up from
         // there, as a player does, rather than hand it back. Recording 34 was told to tunnel on, did
         // not, and spent its last turns 60 blocks down with no wood, water every way up.
@@ -612,6 +626,7 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
           });
           log.debug(`climbUp: ${unsafe?.why ?? 'nothing to step on'} every way at ${fmt(feet)}; tunnelled ${dirName}: ${r}`);
           dirName = COMPASS_ORDER[(COMPASS_ORDER.indexOf(dirName) + 1) % 4]!;
+          swamTried = false;
           continue;
         }
         throw new SkillError(`No safe way up from ${fmt(feet)} (${unsafe?.why ?? 'nothing to step on'} every way, and ${sidesteps} tunnels aside). Tunnel further on (8 blocks or more) and try again.`);
@@ -655,7 +670,79 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
     } else dirName = COMPASS_ORDER[(COMPASS_ORDER.indexOf(dirName) + 1) % 4]!;
   }
   const end = bot.entity.position.floored();
-  return `Climbed from y ${start.y} to y ${end.y} at ${fmt(end)} (${steps} steps${pillars ? `, ${pillars} of them straight up` : ''})${note}`;
+  return `Climbed from y ${start.y} to y ${end.y} at ${fmt(end)} (${steps} steps${pillars ? `, ${pillars} of them straight up` : ''}${swam})${note}`;
+}
+
+const isWaterAt = (bot: Bot, p: Vec3) => /^(water|bubble_column)$/.test(nameAt(bot, p));
+
+/**
+ * The way up through a lake or the sea over the bot, if there is one: up to 4 blocks of rock over its
+ * head that it can dig standing where it is, then water, 16 deep at most, then air. None of the rock
+ * but the top block may have water beside it (the water would be in before the digging was done:
+ * digging under water takes five times as long), there must be no lava next to any of it, nor sand
+ * or gravel in it. Undefined where there is no such way (a pocket of water shut in the rock has no
+ * air over it). Pure: it looks, and digs nothing.
+ */
+export function swimWay(bot: Bot, feet: Vec3): { rock: Vec3[]; water: number; top: Vec3 } | undefined {
+  const at = (dy: number) => feet.offset(0, dy, 0);
+  const rock: Vec3[] = [];
+  let dy = 2;
+  for (; dy <= 5 && !isWaterAt(bot, at(dy)); dy++) {
+    const b = bot.blockAt(at(dy));
+    if (!b) return undefined;
+    if (passable(b)) continue;
+    if (UNBREAKABLE.has(b.name) || FALLS.test(b.name) || b.name === 'lava') return undefined;
+    rock.push(at(dy));
+  }
+  if (!isWaterAt(bot, at(dy))) return undefined;
+  const first = dy;
+  while (dy < first + 16 && isWaterAt(bot, at(dy))) dy++;
+  const top = at(dy);
+  const tb = bot.blockAt(top);
+  if (!tb || !passable(tb) || FLUIDS.has(tb.name) || !passable(bot.blockAt(top.offset(0, 1, 0)))) return undefined;
+  for (let y = 2; y < dy; y++) if (SIX.some((d) => nameAt(bot, at(y).plus(d)) === 'lava')) return undefined;
+  for (const p of rock.slice(0, -1)) if (SIDES.some((d) => isWaterAt(bot, p.plus(d)))) return undefined;
+  return { rock, water: dy - first, top };
+}
+
+/**
+ * Dig up into the water over the bot and swim to the air above it (see swimWay), as a player does
+ * under a lake. Recording 40, climbing out of its mine for a bow, found water every way up at y 55
+ * and set the bow aside; recording 34 spent its last turns 60 blocks down, water every way up.
+ * Returns what it did, or undefined if there is no such way here or the air is short.
+ */
+export async function swimUp(ctx: SkillContext): Promise<string | undefined> {
+  const { bot } = ctx;
+  const feet = bot.entity.position.floored();
+  const way = swimWay(bot, feet);
+  if (!way) return undefined;
+  const air = readAir(bot);
+  if (air >= 0 && air < 15) return undefined;
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  if (way.rock.some((p) => eye.distanceTo(p.offset(0.5, 0.5, 0.5)) > 4.4)) return undefined;
+  bot.pathfinder.setGoal(null);
+  bot.clearControlStates();
+  for (const p of way.rock) {
+    checkAbort(ctx);
+    const b = bot.blockAt(p);
+    if (!b || passable(b)) continue;
+    await abortable(ctx, bot.tool.equipForBlock(b, {})).catch(() => {});
+    await abortableWithin(ctx, bot.dig(b, true), 12_000, `Digging ${b.name} at ${fmt(p)}`, () => bot.stopDigging());
+  }
+  const y0 = bot.entity.position.y;
+  bot.setControlState('jump', true);
+  const t0 = Date.now();
+  try {
+    while (Date.now() - t0 < 12_000) {
+      checkAbort(ctx);
+      await sleepCtx(ctx, 100);
+      if (bot.entity.position.y >= way.top.y - 0.8 && !headUnderWater(bot)) break;
+    }
+  } finally {
+    bot.setControlState('jump', false);
+  }
+  const p = bot.entity.position;
+  return `dug ${way.rock.length} block(s) up into water ${way.water} deep and swam up ${Math.round(p.y - y0)} blocks${headUnderWater(bot) ? ', head still under water' : ' to the air'}`;
 }
 
 /**
