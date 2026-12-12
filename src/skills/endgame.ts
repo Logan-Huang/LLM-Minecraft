@@ -88,6 +88,9 @@ export function forestSpot(ctx: SkillContext, me: Vec3): Vec3 | undefined {
   return spots[Math.floor(Math.random() * spots.length)];
 }
 
+/** How far off the hunt stares an enderman down; the game's limit is 64, but aim counts for more further out. */
+const STARE_RANGE = 48;
+
 /** An enderman that has turned on someone (the game's "creepy" flag: it shakes and screams). */
 export function angry(bot: Bot, e: Entity): boolean {
   const keys = (bot.registry?.entitiesByName?.enderman as { metadataKeys?: string[] } | undefined)?.metadataKeys;
@@ -386,12 +389,15 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   };
   const fresh = (e: Entity) =>
     (misses.get(e.id) ?? 0) < 2 || ((angry(bot, e) || Date.now() - hurtAt < 3000) && e.position.distanceTo(bot.entity.position) < 8);
-  // One the bot can get at from here: angry (it comes), about level with the bot, or close and in
-  // clear view (a stare brings it). Not one down among the fungi below a ledge: walk down to those.
+  // One the bot can get at from here: angry (it comes), about level with the bot, or in clear view
+  // (a stare brings it: an enderman looked in the eye turns on the player from as far as 64 blocks
+  // and teleports over). Not one down among the fungi below a ledge, out of view: walk to those.
+  // A bot that went after ones 15 to 25 blocks off and 10 below, in view, walked for whole turns
+  // and fought none.
   const level = (e: Entity) => Math.abs(e.position.y - bot.entity.position.y) < 3;
   const reachable = (e: Entity) => {
     const d = e.position.distanceTo(bot.entity.position);
-    return angry(bot, e) ? d < 24 : (level(e) && d < 24) || (d < 16 && inView(bot, e));
+    return angry(bot, e) ? d < 32 : (level(e) && d < 24) || (d < STARE_RANGE && inView(bot, e));
   };
   // Walks stop for an enderman the bot can get at: the loop goes for it.
   const seen = () => Boolean(nearest(ctx, 'enderman', range(), (e) => fresh(e) && reachable(e)));
@@ -424,7 +430,7 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         }
       }
       // An angry one first, then one the bot can get at or stare at.
-      const target = nearest(ctx, 'enderman', 16, (e) => fresh(e) && angry(bot, e)) ?? nearest(ctx, 'enderman', 24, (e) => fresh(e) && reachable(e));
+      const target = nearest(ctx, 'enderman', 24, (e) => fresh(e) && angry(bot, e)) ?? nearest(ctx, 'enderman', STARE_RANGE, (e) => fresh(e) && reachable(e));
       if (target) {
         emptyWalks.delete(bot);
         const d = Math.round(target.position.distanceTo(bot.entity.position));
@@ -433,6 +439,13 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         if (d > 3 || Math.abs(dy) > 1.5) await provoke(ctx, target);
         // Still calm (no clear view for a stare, or another angry one about): walk up and hit it, as
         // a player would, rather than wait for one that never comes.
+        // Far off and still calm after a stare: going over to it is a long walk to a mob that moves
+        // on and teleports, so leave it for now (it is tried once more) and look for another.
+        if (target.isValid && !angry(bot, target) && target.position.distanceTo(bot.entity.position) > 16) {
+          misses.set(target.id, (misses.get(target.id) ?? 0) + 1);
+          ctx.log(`enderman ${d} blocks off did not turn on the bot after a stare`);
+          continue;
+        }
         if (target.isValid && !angry(bot, target)) {
           await walkUpAndHit(ctx, target);
           // It turns a moment after the hit.
