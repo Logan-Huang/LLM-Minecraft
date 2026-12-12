@@ -304,12 +304,24 @@ const demoRules: Script = (req, callIndex) => {
   // The work is underground anyway (iron, diamonds), with a pickaxe and wood for sticks: spend the
   // night down a mine, as a player does on the first nights, rather than 8 minutes in a hole on the
   // surface (run 17). A shaft dug straight down is as safe as the hole, and it is dark below by day too.
+  // Coal for torches is down there too, and so is the iron after the bed: recording 31's first night,
+  // with torches next, was 8 minutes in a hole.
   if (
-    night && ['iron_pickaxe', 'iron_armor', 'diamond_pickaxe'].includes(milestone) &&
+    night && ['torches', 'bed', 'iron_pickaxe', 'iron_armor', 'diamond_pickaxe'].includes(milestone) &&
     /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) && /_(?:log|planks) x|\bstick x/.test(inventory) &&
     !/digDown|No safe way down|Dug down/i.test(`${lastFailure} ${lastAction}`)
   ) {
     return reply('Night, and the work is underground anyway: go down a mine to iron level and work there through the night.', 'mine through the night', `return await digDown(16);`);
+  }
+  // Down a mine at night with the bed to make: the sheep are up top, in the dark, and the bed's plan
+  // would walk up to them. Work ahead on the iron pickaxe down here, and go up for wool by day. And
+  // with nothing in reach down here, a branch tunnel on rather than explore (which climbs out first).
+  const darkBelow = tick >= 13000 && tick <= 22800 && /\(overworld/.test(req.prompt) && !surfaceY && !bedHere;
+  if (darkBelow && ['torches', 'bed'].includes(milestone) && /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory)) {
+    if (nothingNearby) return reply('Night, down a mine, and nothing in reach here: tunnel on to find some.', 'tunnel on', `return await tunnel('ahead', 16);`);
+    if (milestone === 'bed' && !/iron_pickaxe x/.test(inventory)) {
+      return viaSkill(req, 'Night, down a mine: the sheep are up top in the dark. Work on the iron pickaxe down here and make the bed by day.', 'iron by night', S.makeIronPickaxe, 'makeIronPickaxe()');
+    }
   }
   // Nowhere to dig in lately (bare stone with no pickaxe): work on through the night rather than try
   // again every other turn (a bot that lost its pickaxe spent its last 18 turns that way).

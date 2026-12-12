@@ -7,7 +7,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Entity } from 'prismarine-entity';
 import { countItem } from '../bot/inventory.js';
 import { craftItem, equipBest, explore, fightEntity, mineBlock, placeAt } from './base.js';
-import { abortableWithin, checkAbort, gotoGoal, nearestBlock, timeLeft } from './helpers.js';
+import { abortableWithin, checkAbort, gotoGoal, nearestBlock, sleepCtx, timeLeft } from './helpers.js';
 import { breakGravelOnce, pickUpNearby } from './progression.js';
 import { goToSeen } from './survival.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
@@ -100,6 +100,9 @@ export function towardsGrass(bot: Bot, ids: number[]): string {
  * Feathers: hunt chickens until `want` feathers are in hand. None in sight: back to ones seen on the
  * way, else out over the grass, 64 blocks a look, for as long as the action has time. A bot that
  * looked twice 40 blocks off at random, saw none and gave up set the bow aside in 3 of 4 tries.
+ * A chicken in sight that it has given up on (missed twice: up a cliff, over water) is no reason not
+ * to look further: goToSeen answered "in sight already" at once, the loop went straight round, and
+ * 1.5 million turns of it in 20 s held up everything else until the server dropped the bot.
  */
 async function feathers(ctx: SkillContext, want: number): Promise<string> {
   const { bot } = ctx;
@@ -107,6 +110,8 @@ async function feathers(ctx: SkillContext, want: number): Promise<string> {
   let looked = 0;
   while (countItem(bot, 'feather') < want && timeLeft(ctx) > 10_000) {
     checkAbort(ctx);
+    // Never round without letting the rest run (the physics, the connection, the reflexes).
+    await sleepCtx(ctx, 50);
     // As far as the server says where mobs are: a player sees a chicken across a valley.
     const chicken = nearestMob(ctx, ['chicken'], 96);
     if (!chicken) {
@@ -120,7 +125,7 @@ async function feathers(ctx: SkillContext, want: number): Promise<string> {
         checkAbort(ctx);
         return err instanceof SkillError ? '' : Promise.reject(err);
       });
-      if (!back || /none here now/.test(back)) {
+      if (!back || !nearestMob(ctx, ['chicken'], 96)) {
         const ids = ['grass_block', 'short_grass', 'tall_grass'].map((n) => ctx.mcData.blocksByName[n]?.id).filter((id): id is number => id !== undefined);
         await explore(ctx, towardsGrass(bot, ids), 64);
       }

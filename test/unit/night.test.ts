@@ -177,6 +177,21 @@ test('scripted: night with no bed, while the work is underground, goes down a mi
   assert.equal(code(prompt({ tick: 15000, inventory: inv, failure: 'SkillError: No safe way down from (1, 64, 2)' })), 'return await waitOutNight();');
 });
 
+test('scripted: torches or the bed to make at night: down a mine; down there, iron for the bed, and a tunnel when nothing is in reach', () => {
+  const inv = 'stone_sword x1, stone_pickaxe x1, cobblestone x30, spruce_log x3';
+  const at = (m: string, o: Parameters<typeof prompt>[0]) => code(prompt(o).replace('[milestone:iron_pickaxe]', `[milestone:${m}]`));
+  assert.equal(at('torches', { tick: 15000, inventory: inv }), 'return await digDown(16);');
+  assert.equal(at('bed', { tick: 15000, inventory: inv }), 'return await digDown(16);');
+  // Down there: the iron pickaxe, not the sheep up top in the dark.
+  assert.match(at('bed', { tick: 15000, y: 48, inventory: inv }), /makeIronPickaxe\(\)/);
+  // By day down there: the bed's own plan (up to the sheep).
+  assert.match(at('bed', { tick: 6000, y: 48, inventory: inv }), /makeBed\(\)/);
+  // Nothing in reach down there at night: a tunnel on, not explore (which climbs out into the night).
+  assert.equal(at('torches', { tick: 15000, y: 48, inventory: inv, failure: 'SkillError: No coal_ore within 48 blocks' }), "return await tunnel('ahead', 16);");
+  // With an iron pickaxe already: the bed's plan.
+  assert.match(at('bed', { tick: 15000, y: 48, inventory: `${inv}, iron_pickaxe x1` }), /makeBed\(\)/);
+});
+
 test('scripted: a remedy cut short by a reflex goes on next turn', () => {
   const recent = (lines: string[]) =>
     `${prompt({ tick: 6000, y: 70, inventory: 'stone_sword x1, stone_pickaxe x1, chicken x2' })}\n# Recent actions (oldest first)\n${lines.join('\n')}`;
