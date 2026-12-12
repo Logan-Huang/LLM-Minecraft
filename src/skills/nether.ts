@@ -346,7 +346,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
     const home = pickSpawner(48);
     const here = bot.entity.position;
     const offLevel = home !== undefined && (Math.abs(home.y + 1 - here.y) > 4 || home.distanceTo(here) > 16);
-    return (shooter ? nearestBlaze(ctx, 32, (e) => fresh(e) && canSee(bot, e)) : undefined) ?? nearestBlaze(ctx, 24, offLevel ? inView : fresh);
+    // One out of sight goes on the list only when close (it comes at the bot): a bot picked one 17
+    // blocks off behind the fortress wall, found nowhere to see it from, and stood 20 s for nothing.
+    const near = (e: Entity) => e.position.distanceTo(here) < 8 || canSee(bot, e);
+    return (shooter ? nearestBlaze(ctx, 32, (e) => fresh(e) && canSee(bot, e)) : undefined) ?? nearestBlaze(ctx, 24, (e) => (offLevel ? inView(e) : fresh(e)) && near(e));
   }
 
   async function blazeLoop(): Promise<string> {

@@ -454,7 +454,9 @@ export class Reflexes {
     // A pillar is for getting out of melee reach; against arrows alone it only makes a better target.
     const melee = threats.filter((t) => t.kind === 'melee' && t.dist < 10);
     if (!melee.length || melee.some((t) => CLIMBERS.has(t.name))) return undefined;
-    if (archers) return undefined;
+    // Nor with blazes or ghasts about: up there it is in plain view of their fireballs (a bot built
+    // one from a wither skeleton with blazes round a spawner and was fireballed from 13 health to 0).
+    if (archers || fireballers) return undefined;
     const pillar = pillarPlan(bot, this.mcData, feet, melee.map((t) => t.entity));
     return pillar.ok ? { type: 'pillar', plan: pillar.plan } : undefined;
   }
