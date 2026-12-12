@@ -19,7 +19,7 @@ import { zonesToAvoid } from '../bot/danger.js';
 import { restUp } from './survival.js';
 import { approach, fetchDrops } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
-import { centre, digAt, digDown, digSafety, digTowards, fmt, pickUpNearby, standable, tunnel } from './progression.js';
+import { centre, climbUp, digAt, digDown, digSafety, digTowards, fmt, pickUpNearby, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 export { safeDrop };
@@ -1183,6 +1183,12 @@ export async function fillEndPortal(ctx: SkillContext): Promise<string> {
   return `Placed ${placed} eyes; ${empty} of ${frames.length} frames are still empty${countItem(bot, 'ender_eye') ? '' : ' and there are no eyes left'}`;
 }
 
+/** Solid rock (or anything solid) over p within 30 blocks: under the ground. */
+function rockOver(bot: Bot, p: Vec3): boolean {
+  for (let dy = 2; dy <= 30; dy++) if (bot.blockAt(p.offset(0, dy, 0).floored())?.boundingBox === 'block') return true;
+  return false;
+}
+
 /**
  * travelTo(x, y, z): go to a place that may be far off (a portal, a base): in legs of up to 64
  * blocks, walking where there is a way and tunnelling where there is none, then the last few blocks
@@ -1197,6 +1203,7 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   const start = bot.entity.position.clone();
   let stalls = 0;
   let wentDown = false;
+  let wentUp = false;
   while (timeLeft(ctx) > 12_000) {
     checkAbort(ctx);
     const me = bot.entity.position;
@@ -1214,6 +1221,18 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
         return err.message;
       });
       log.debug(`travelTo: ${Math.round(me.y - ty)} blocks over (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}): ${r}`);
+      continue;
+    }
+    // And far up with rock overhead (back to the surface from a mine): straight up first, as climbUp
+    // leaves a mine. Recording 42, at y -31 with sheep seen at y 93 16 blocks across, spent 6 minutes
+    // on walks through the rock, 2 to 7 blocks a turn, and met a skeleton at 8 health on the way.
+    if (d <= 32 && ty - me.y >= 24 && !wentUp && rockOver(bot, me) && timeLeft(ctx) > 20_000) {
+      wentUp = true;
+      const r = await climbUp(ctx, ty).catch((err: Error) => {
+        checkAbort(ctx);
+        return err.message;
+      });
+      log.debug(`travelTo: ${Math.round(ty - me.y)} blocks under (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}): ${r}`);
       continue;
     }
     if (d <= 24) {
