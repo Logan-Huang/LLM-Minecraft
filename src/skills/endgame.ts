@@ -331,12 +331,44 @@ export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: num
   let lastDebug = 0;
   let floor = bot.health;
   const lost = () => Math.max(0, Math.round(startHealth - bot.health));
+  const nook = nooks.get(bot);
+  // An enderman can stand on the ground right over the tunnel, the nearest it gets to the bot by its
+  // own reckoning, out of reach both ways, and stay there: one did for three turns. Then the bot
+  // steps along to the tunnel's first block, beside the pit, to draw it down into the pit, and back
+  // to the end the moment it comes (in the pit it could reach the bot at the first block).
+  const flat = (e: Entity, p: Vec3) => Math.hypot(e.position.x - p.x - 0.5, e.position.z - p.z - 0.5);
+  let overSince = 0;
+  let baitUntil = 0;
+  let baits = 0;
   while (Date.now() < end) {
     checkAbort(ctx);
     if (!target.isValid || !bot.entities[target.id]) {
       return `Killed enderman from a nook two high off a pit, where it could not reach (${hits} hits, lost ${lost()} health, health ${Math.round(bot.health)}/20)`;
     }
+    const atMid = Boolean(nook && bot.entity.position.floored().equals(nook.mid));
+    if (nook && atMid) {
+      const down = Object.values(bot.entities).some((e) => e.name === 'enderman' && e.position.y < nook.pit.y + 2 && flat(e, nook.pit) < 1.2);
+      if (down || Date.now() > baitUntil || bot.health < floor - 0.5) {
+        await gotoGoal(ctx, new goals.GoalBlock(nook.end.x, nook.end.y, nook.end.z), 2500).catch(() => {});
+        overSince = 0;
+      } else {
+        await sleepCtx(ctx, 50);
+      }
+      continue;
+    }
     if (!inNook(bot)) return `Out of the nook before the enderman was dead (${hits} hits)`;
+    const over = Boolean(nook && angry(bot, target) && target.position.y >= nook.pit.y + 2.5 && Math.min(flat(target, nook.end), flat(target, nook.mid)) < 1.6);
+    if (over && nook) {
+      lastNear = Date.now();
+      overSince ||= Date.now();
+      if (Date.now() - overSince > 5000) {
+        if (baits >= 2) return `The enderman stood on the ground over the nook and would not come down into the pit (${hits} hits)`;
+        baits++;
+        await gotoGoal(ctx, new goals.GoalBlock(nook.mid.x, nook.mid.y, nook.mid.z), 2500).catch(() => {});
+        baitUntil = Date.now() + 6000;
+        continue;
+      }
+    } else overSince = 0;
     // Hurt in the pit. An enderman can drop in beside the bot (the pit is open above, and only the bot
     // is in the way): then it is in sword reach all the time, so keep hitting unless health is low.
     // Hurt with none in the pit: something else reaches it (arrows): leave the fight.
