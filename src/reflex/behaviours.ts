@@ -787,6 +787,8 @@ export interface Shelter {
 
 /** Mobs that climb walls: a pillar is no escape from them. */
 export const CLIMBERS = new Set(['spider', 'cave_spider']);
+/** Archers: a pillar puts the bot in their sight with nowhere to go. */
+export const ARCHERS = new Set(['skeleton', 'stray', 'bogged', 'parched', 'pillager']);
 
 /** Blocks safe to use as a roof: full cubes that don't fall and aren't worth keeping. */
 const COVER_PREFERENCE = ['dirt', 'cobblestone', 'netherrack', 'cobbled_deepslate', 'andesite', 'diorite', 'granite', 'tuff', 'stone', 'deepslate', 'blackstone', 'basalt', 'coarse_dirt', 'mud_bricks', 'end_stone'];

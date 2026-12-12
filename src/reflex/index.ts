@@ -22,6 +22,7 @@ import { log } from '../log/logger.js';
 import {
   boxIn,
   boxPlan,
+  ARCHERS,
   CLIMBERS,
   digIn,
   digOut,
@@ -408,9 +409,15 @@ export class Reflexes {
     // (a bot at 4 health stood in the open under a skeleton 10.5 blocks away, as the hole wanted 10.6).
     const nearestWalker = Math.min(Infinity, ...threats.filter((t) => !FIREBALLERS.has(t.name) && t.kind !== 'ranged').map((t) => t.dist));
     const hole = shelterPlan(bot, this.mcData, feet);
+    // Archers in sight: a pillar only lifts the bot into their view, with nowhere to go (a bot at 6
+    // health built one away from a zombie with two skeletons shooting, and was shot dead on top).
+    const archers = threats.filter((t) => ARCHERS.has(t.name) && t.dist < 16 && t.visible).length;
     if (hole.ok) {
       const safe = holeSafeDistance(bot, hole.cells);
       if (nearestWalker >= safe && nearest >= Math.min(safe, 6)) return { type: 'hole' };
+      // Shot at as well: dig in all the same unless a walker is right on it. One that follows the
+      // bot in is a fight in a hole, which beats arrows on a pillar.
+      if (archers && nearestWalker >= 2.5) return { type: 'hole' };
     }
     // A wither skeleton close by: walls take seconds to put up, and it hits through the gaps meanwhile
     // (a bot at full health walling in from four blazes was killed by one before the roof was on).
@@ -429,6 +436,7 @@ export class Reflexes {
     // A pillar is for getting out of melee reach; against arrows alone it only makes a better target.
     const melee = threats.filter((t) => t.kind === 'melee' && t.dist < 10);
     if (!melee.length || melee.some((t) => CLIMBERS.has(t.name))) return undefined;
+    if (archers) return undefined;
     const pillar = pillarPlan(bot, this.mcData, feet);
     return pillar.ok ? { type: 'pillar', plan: pillar.plan } : undefined;
   }

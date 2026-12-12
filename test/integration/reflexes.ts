@@ -670,6 +670,33 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'hide-from-zombie-and-skeletons'(c) {
+    // Health 6, a zombie 5 blocks off and two skeletons shooting from 10: a pillar would get it away
+    // from the zombie and lift it into the archers' view (a bot was shot dead on top of one). It
+    // digs in instead, and takes on the zombie down there if it follows.
+    cmd(`give ${c.name} stone_shovel`);
+    cmd(`give ${c.name} stone_sword`);
+    cmd(`give ${c.name} dirt 8`);
+    cmd(`effect give ${c.name} hunger 8 255 true`);
+    await waitFor(() => c.bot.food === 0, 10_000);
+    cmd(`damage ${c.name} 14 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 6 && countItem(c.bot, 'dirt') === 8, 3000);
+    cmd(`effect give ${c.name} resistance 60 2 true`); // keep the test about the decision, not luck
+    cmd(`summon zombie ${CX + 5} ${P + 1} ${CZ}`);
+    cmd(`summon skeleton ${CX - 10} ${P + 1} ${CZ + 2}`);
+    cmd(`summon skeleton ${CX - 9} ${P + 1} ${CZ - 3}`);
+    const hid = await waitFor(() => Boolean(c.reflexes.sheltered) || c.host.deaths.length > 0, 25_000);
+    const kind = c.reflexes.sheltered?.type ?? 'none';
+    await trace(c, 6000);
+    const alive = c.host.deaths.length === 0;
+    cmd(`kill @e[type=!player,x=${CX},y=${P},z=${CZ},distance=..40]`);
+    const notes = c.reflexes.history.filter((h) => ['hide', 'flee', 'fight', 'hit-from-pillar'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    return {
+      ok: hid && kind === 'hole' && alive,
+      detail: `${notes.join(' / ')} | shelter ${kind} | health ${c.bot.health}`,
+    };
+  },
+
   async 'wall-in-on-bridge'(c) {
     // Three blazes round a bot on a narrow bridge in the air (a fortress bridge over the lava sea):
     // no hole can be dug and running gives them more shots, so it walls itself in where it stands.
