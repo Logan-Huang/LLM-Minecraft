@@ -15,7 +15,8 @@ import { dropJunk, freeSlots } from '../bot/housekeeping.js';
 import { log } from '../log/logger.js';
 import { explore, mineBlock, placeAt } from './base.js';
 import { markAvoid, zonesToAvoid } from '../bot/danger.js';
-import { abortable, abortableWithin, checkAbort, FALLS, gotoGoal, resolveBlockNames, blockIds, sleepCtx, timeLeft } from './helpers.js';
+import { abortable, abortableWithin, checkAbort, FALLS, gotoGoal, headUnderWater, resolveBlockNames, blockIds, sleepCtx, surface, timeLeft } from './helpers.js';
+import { readAir } from '../bot/water.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -332,13 +333,49 @@ export function overWater(bot: Bot): boolean {
   return /^(frosted_)?ice$/.test(nameAt(bot, feet.offset(0, -1, 0))) || (fall.depth <= 1 && FLUIDS.has(fall.onto));
 }
 
-/** Walk to the nearest dry ground within `radius` (see dryGround). */
+/**
+ * Walk to the nearest dry ground within `radius` (see dryGround). A swim on the way comes up for air
+ * whenever the air runs low and goes on, as a player does: the walk's own guard stopped a bot in a
+ * cave full of falling water at y 44 on the way out, turn after turn, and it never left (recording 38).
+ */
 export async function toDryLand(ctx: SkillContext, radius = 48): Promise<string> {
   const { bot } = ctx;
   const spot = dryGround(bot, bot.entity.position, radius);
   if (!spot) throw new SkillError(`No dry ground within ${radius} blocks; explore() away from the water first`);
-  await gotoGoal(ctx, new goals.GoalBlock(spot.x, spot.y + 1, spot.z));
-  return `Walked to dry ground at ${fmt(spot.offset(0, 1, 0))}`;
+  const goal = new goals.GoalBlock(spot.x, spot.y + 1, spot.z);
+  let breaths = 0;
+  let noPath = 0;
+  for (;;) {
+    let low = false;
+    const lowAir = () => {
+      const air = readAir(bot);
+      if (!headUnderWater(bot) || air < 0 || air > 8) return undefined;
+      low = true;
+      return 'low on air';
+    };
+    try {
+      await gotoGoal(ctx, goal, Infinity, { forAir: true, longSwim: true, stopIf: lowAir });
+      break;
+    } catch (err) {
+      // No way found from where it bobbed up to (one test run of three): once more from where it is now.
+      if (!low && /No path/i.test((err as Error).message) && noPath++ < 1) {
+        await sleepCtx(ctx, 500);
+        continue;
+      }
+      if (!low || breaths >= 4) throw err;
+    }
+    breaths++;
+    // Up for air, and tread water until the bar is full again.
+    await surface(ctx, Math.max(0, Math.min(8000, timeLeft(ctx) - 2000)));
+    if (headUnderWater(bot)) throw new SkillError(`Out of air on the way to dry ground at ${fmt(spot.offset(0, 1, 0))}, with rock over the water: try another direction`);
+    bot.setControlState('jump', true);
+    try {
+      for (let i = 0; i < 40 && readAir(bot) < 19; i++) await sleepCtx(ctx, 100);
+    } finally {
+      bot.setControlState('jump', false);
+    }
+  }
+  return `Walked to dry ground at ${fmt(spot.offset(0, 1, 0))}${breaths ? ` (up for air ${breaths} time${breaths > 1 ? 's' : ''} on the way)` : ''}`;
 }
 
 /**
