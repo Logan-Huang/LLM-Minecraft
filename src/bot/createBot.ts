@@ -13,6 +13,7 @@ import { installGazeGuard } from './gaze.js';
 import { installDigWatchdog } from './digWatch.js';
 import { installDigGuard } from './digGuard.js';
 import { dangerStepCost } from './danger.js';
+import { burnStepCost } from './burns.js';
 import { pileStepCost } from './housekeeping.js';
 import { installToolEconomy } from './toolEconomy.js';
 import { trackAir } from './water.js';
@@ -118,6 +119,11 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
             if ((dx || dz || dy) && bot.blockAt(p.offset(dx, dy, dz))?.type === lava) v = true;
           }
         }
+        // Corner to corner too, at body height: a diagonal step (and a swim, which drifts) brushes
+        // the corner blocks it passes.
+        for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
+          for (const dy of [0, 1]) if (!v && bot.blockAt(p.offset(dx, dy, dz))?.type === lava) v = true;
+        }
         seen.set(k, v);
       }
       return v;
@@ -126,6 +132,8 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   }
   // Junk dropped on the ground is picked straight back up by walking over it.
   m.exclusionAreasStep.push(pileStepCost(bot) as (b: { position: Vec3 }) => number);
+  // Lava it has touched lately: well clear of it, wherever there is another way.
+  m.exclusionAreasStep.push(burnStepCost(bot) as (b: { position: Vec3 }) => number);
   // Magma burns each step on it: a detour of a few blocks is cheaper (a cost, not a ban: the basalt
   // deltas are full of it). The pathfinder passes the cell the feet move into.
   const magma = mcData.blocksByName.magma_block?.id;

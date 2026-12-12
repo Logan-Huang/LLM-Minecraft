@@ -299,7 +299,10 @@ const demoRules: Script = (req) => {
   ) {
     return reply('Night, and the work is underground anyway: go down a mine to iron level and work there through the night.', 'mine through the night', `return await digDown(16);`);
   }
-  if (night && !restCutShort && !/No spot to dig in|waitOutNight|no need to wait/i.test(lastFailure)) {
+  // Nowhere to dig in lately (bare stone with no pickaxe): work on through the night rather than try
+  // again every other turn (a bot that lost its pickaxe spent its last 18 turns that way).
+  const digInFailed = recentActions.trim().split('\n').slice(-4).some((l) => /No spot to dig in/.test(l));
+  if (night && !restCutShort && !digInFailed && !/No spot to dig in|waitOutNight|no need to wait/i.test(lastFailure)) {
     return reply('Night on the surface with no bed and no armour: dig in and wait for morning instead of working in the dark.', 'wait out the night', `return await waitOutNight();`);
   }
   if (/without the right tool|Craft one first/i.test(lastFailure) || (milestone === 'stone_pickaxe' && noPickaxe && !nothingNearby)) {

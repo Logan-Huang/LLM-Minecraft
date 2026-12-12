@@ -187,3 +187,13 @@ test('scripted: short of wood deep down, climb before going for a log', () => {
   // Not in the Nether, where there is no surface to climb to.
   assert.notEqual(code(prompt({ tick: 6000, y: 35, failure, inventory, dim: 'the_nether' })), 'return await climbUp(64);');
 });
+
+test('scripted: nowhere to dig in lately, work on through the night', () => {
+  const lines = [
+    'Turn 33 [wait out the night] FAILED in 0.0s → SkillError: No spot to dig in within 5 blocks of (109, 60, -6): stone takes too long to dig by hand. | inventory: no change',
+    'Turn 34 [find stone] OK in 25.0s → Explored north: moved 1 blocks | inventory: no change',
+  ];
+  const p = `${prompt({ tick: 15000, inventory: 'dirt x3' })}\n# Recent actions (oldest first)\n${lines.join('\n')}`;
+  assert.notEqual(code(p), 'return await waitOutNight();');
+  assert.equal(code(`${prompt({ tick: 15000, inventory: 'dirt x3' })}\n# Recent actions (oldest first)\n${lines[1]}`), 'return await waitOutNight();');
+});

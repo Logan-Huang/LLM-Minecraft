@@ -18,6 +18,7 @@ import { placeAt } from '../skills/base.js';
 import { FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, threatWeight, touchingLava, type Threat } from './senses.js';
+import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
 
 const { goals } = pathfinderPkg;
@@ -108,6 +109,7 @@ export async function escapeLava(c: ReflexCtx): Promise<string> {
   };
   let escaped = !inLava();
   if (!escaped) {
+    noteBurn(bot);
     let spots = findSafeSpots(bot, 5, {}, 4);
     if (!spots.length) spots = findSafeSpots(bot, 5, { avoidLava: false }, 4);
     const out = () => !inLava() && bot.entity.onGround;
