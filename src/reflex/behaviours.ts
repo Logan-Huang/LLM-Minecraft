@@ -122,6 +122,8 @@ export async function escapeLava(c: ReflexCtx): Promise<string> {
       const after = flat(bot.entity.position);
       log.debug(`escape-lava: toward ${spot} ${before.toFixed(1)} -> ${after.toFixed(1)}, at ${bot.entity.position.toString()}`);
       stalls = before - after < 0.3 ? stalls + 1 : 0;
+      // Walled in (its own box, a tunnel): dig the block in the way, if it comes away quickly.
+      if (!escaped && stalls && after >= 1.3 && (await digToward(c, spot))) stalls = 0;
       if (!escaped && stalls >= (after < 1.3 ? 2 : 1)) {
         i++;
         stalls = 0;
@@ -137,6 +139,39 @@ export async function escapeLava(c: ReflexCtx): Promise<string> {
   return escaped
     ? `Escaped lava near ${at(start)}${extra} (${hp(bot)}).`
     : `Tried to get out of lava near ${at(start)} but could not (${hp(bot)}).`;
+}
+
+/**
+ * Dig out the block at head or feet height one step toward `spot` (horizontally), if one is in the
+ * way and comes away in under 1.5 s from where the bot is (five times slower off the ground, as in
+ * lava). Not one with lava behind it. Returns whether it dug anything.
+ */
+async function digToward(c: ReflexCtx, spot: Vec3): Promise<boolean> {
+  const { bot } = c;
+  const me = bot.entity.position;
+  const dx = spot.x + 0.5 - me.x;
+  const dz = spot.z + 0.5 - me.z;
+  const step = Math.abs(dx) > Math.abs(dz) ? new Vec3(Math.sign(dx), 0, 0) : new Vec3(0, 0, Math.sign(dz));
+  const cell = me.floored().plus(step);
+  let dug = false;
+  for (const q of [cell.offset(0, 1, 0), cell]) {
+    const b = bot.blockAt(q);
+    if (!b || b.boundingBox !== 'block' || !b.diggable) continue;
+    if (isLava(bot.blockAt(q.plus(step)))) continue;
+    const ms = fastestDigMs(bot, b) * (bot.entity.onGround ? 1 : 5);
+    if (ms > 1500) continue;
+    await guard(bot.tool.equipForBlock(b, {}), c.signal).catch((err) => {
+      if (err instanceof ReflexAborted) throw err;
+    });
+    await guard(bot.dig(b, true), c.signal).then(
+      () => (dug = true),
+      (err) => {
+        if (err instanceof ReflexAborted) throw err;
+      },
+    );
+  }
+  if (dug) log.debug(`escape-lava: dug through toward ${spot}`);
+  return dug;
 }
 
 /** If burning: pour a water bucket at our feet, or run into water nearby. Returns true if it helped. */
@@ -1389,18 +1424,26 @@ export async function digOut(c: ReflexCtx, s: Shelter): Promise<string> {
   const { bot } = c;
   if (s.type === 'pillar') return climbDown(c, s);
   if (s.type === 'box') {
-    // Take the walls down (getting the blocks back), roof first.
+    // Take the walls down (getting the blocks back), roof first; but not one with lava against it.
+    // Lava that crept up to the box while the bot sat in it came in when the wall came down, and the
+    // bot, boxed in by the rest of its walls, burned.
     let dug = 0;
+    let kept = 0;
+    const faces = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const;
     for (const p of [...(s.placed ?? [])].reverse()) {
       const b = bot.blockAt(p);
       if (!b || b.boundingBox !== 'block' || bot.entity.position.offset(0, 1.6, 0).distanceTo(p.offset(0.5, 0.5, 0.5)) > 4.5) continue;
+      if (faces.some(([x, y, z]) => isLava(bot.blockAt(p.offset(x, y, z))))) {
+        kept++;
+        continue;
+      }
       await guard(bot.tool.equipForBlock(b, {}), c.signal).catch(() => {});
       await guard(bot.dig(b, true), c.signal).catch((err) => {
         if (err instanceof ReflexAborted) throw err;
       });
       dug++;
     }
-    return `Took down the walls at ${at(s.origin)} (${dug} blocks).`;
+    return `Took down the walls at ${at(s.origin)} (${dug} blocks${kept ? `; left ${kept} with lava behind them` : ''}).`;
   }
   const roof = bot.blockAt(s.cover);
   if (roof && roof.boundingBox === 'block' && bot.entity.position.distanceTo(s.cover) < 4) {
