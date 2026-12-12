@@ -1143,6 +1143,9 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
     // The bow back in the bag, the sword in hand, for whatever comes up next.
     if (lastShotAny && weapon && bot.heldItem?.name !== weapon.name) bot.equip(weapon, 'hand').catch(() => {});
   }
+  // An arrow still in flight when the fight ended: a moment for it to land before the count (a blaze
+  // shot dead from below was told as "nothing killed").
+  if (shots && alive(target) && isFlyer(target)) await sleep(1200, c.signal).catch(() => {});
   const lost = Math.max(0, Math.round(startHealth - bot.health));
   const killed = [...targeted].filter((e) => !alive(e)).map((e) => e.name ?? 'mob');
   const summary = killed.length ? `killed ${summarize(killed)}` : 'nothing killed';
