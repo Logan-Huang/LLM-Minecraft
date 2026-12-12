@@ -52,6 +52,8 @@ function build(): void {
   inNether(`forceload add ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
   // Clear a box of air around it (lava sea and netherrack alike), in slices under the fill limit.
   for (let y = F - 14; y <= F + 26; y += 4) inNether(`fill ${C - 24} ${y} ${C - 24} ${C + 24} ${Math.min(y + 3, F + 26)} ${C + 24} air`);
+  // A ceiling over it all: a lavafall from the Nether's roof spread over the floor once.
+  inNether(`fill ${C - 24} ${F + 27} ${C - 24} ${C + 24} ${F + 27} ${C + 24} netherrack`);
   inNether(`fill ${C - R} ${F - 1} ${C - R} ${C + R} ${F} ${C + R} nether_bricks`);
   // The spawner on a 3 x 3 pedestal a block up, as in a fortress.
   inNether(`fill ${C - 1} ${F + 1} ${C - 1} ${C + 1} ${F + 1} ${C + 1} nether_bricks`);
@@ -138,6 +140,8 @@ async function main() {
   const turns: string[] = [];
   for (let turn = 1; turn <= TURNS; turn++) {
     if (countItem(bot, 'blaze_rod') >= 7 || deaths) break;
+    // As the agent does before each turn: let the reflexes finish (a hide waits for its shelter).
+    await reflexes.waitForCalm(30_000);
     const release = await host.control.acquire('action');
     host.acting = true;
     host.abort = new AbortController();

@@ -8,9 +8,10 @@ import { claim } from '../bot/claims.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { log } from '../log/logger.js';
-import { fightEntity } from './base.js';
+import { eat, fightEntity } from './base.js';
 import { launcher } from './end.js';
 import { canSee } from '../reflex/senses.js';
+import { shelterOf } from '../reflex/index.js';
 import { restUp } from './survival.js';
 import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { Vec3 } from 'vec3';
@@ -535,9 +536,37 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         restocked = Date.now();
         await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), (c) => restockFiller(c, 40)).catch(() => {});
       }
+      // Walled in or down a covered hole by the reflexes and still hurt: heal there, as a player
+      // does, rather than walk out (a bot at 6 health walked out of its walls into 16 blazes, dead).
+      if (shelterOf(bot) && bot.health < 16) {
+        const h0 = bot.health;
+        while (shelterOf(bot) && bot.health < 16 && timeLeft(ctx) > 12_000) {
+          if (bot.food < 18) await eat(ctx).catch(() => {});
+          await sleepCtx(ctx, 1000);
+        }
+        ctx.log(`healed in the shelter: health ${Math.round(h0)} → ${Math.round(bot.health)}/20`);
+        if (bot.health < 16) {
+          note = `; healing in the reflexes' shelter (health ${Math.round(bot.health)}/20): call again to go on`;
+          break;
+        }
+      }
       // A crowd (two spawners, or blazes left to gather): a player falls back out of their range and
       // takes on the ones that follow one at a time, instead of standing in four volleys at once.
       const crowd = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 20).length;
+      // Far too many: a spawner keeps making blazes while a player is within 16 blocks of it, and
+      // those that drift off no longer count against its cap, so hiding near it only grows the crowd
+      // (a bot hid by one for four minutes; 4 blazes became 16, and they killed it). Leave it: they
+      // despawn once the bot is 32 blocks or more off. Another spawner, or this one in a few minutes.
+      if (crowd >= 7) {
+        const home = pickSpawner(32);
+        if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
+        ctx.log(`${crowd} blazes within 20 blocks: leaving ${home ? `the spawner at ${fmt(home)}` : 'them'} for a few minutes`);
+        release();
+        await backOff(ctx, 40);
+        release = claim(bot, 'mob:blaze');
+        note = `; left ${crowd} blazes${home ? ` round the spawner at ${fmt(home)}` : ''} (too many at once; they despawn with the bot 32 blocks off): another spawner, or this one in 5 minutes`;
+        break;
+      }
       if (crowd >= 4 && Date.now() - retreatedAt() > 60_000) {
         ctx.log(`${crowd} blazes within 20 blocks: falling back to take them one at a time`);
         release();
@@ -546,7 +575,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         lastRetreat.set(bot, Date.now());
         continue;
       }
-      if (bot.health < 14) {
+      if (bot.health < 14 && !shelterOf(bot)) {
         // As a player does: back off out of the blazes' range (they shoot from 20 blocks or more and
         // set the bot alight, and there is no water here to put it out), heal, then go back in.
         // Meanwhile the reflexes look after any blaze that follows.

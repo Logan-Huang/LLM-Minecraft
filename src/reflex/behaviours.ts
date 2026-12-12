@@ -2099,6 +2099,104 @@ export async function digOut(c: ReflexCtx, s: Shelter): Promise<string> {
   }
 }
 
+/** From the eye to the nearest point of an entity's box: what sword reach is measured against. */
+function reachTo(bot: Bot, e: Entity): number {
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  const w = (e.width ?? 0.6) / 2;
+  const h = e.height ?? 1.8;
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const near = new Vec3(clamp(eye.x, e.position.x - w, e.position.x + w), clamp(eye.y, e.position.y, e.position.y + h), clamp(eye.z, e.position.z - w, e.position.z + w));
+  return eye.distanceTo(near);
+}
+
+/**
+ * Healed in a covered hole (or a box) with blazes still about: open the roof and fight them from
+ * inside, as a player does by a spawner. A blaze that cannot see its target flies straight at it, so
+ * they come over the opening one at a time, where the sword reaches them, and the walls keep off the
+ * fireballs of the rest; a rod dropped over the hole falls in to the bot. Under 12 health the roof
+ * goes back on. A bot by a spawner hid from three blazes at full health, came out after 30 s to the
+ * same three, and hid again, all through its last 13 turns: 0 rods.
+ */
+export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000): Promise<string> {
+  const { bot, mcData } = c;
+  const roof = s.cover;
+  const where = `the ${s.type === 'hole' ? 'hole' : 'walls'} at ${at(s.origin)}`;
+  const open = bot.blockAt(roof);
+  if (open && open.boundingBox === 'block') {
+    if (bot.entity.position.offset(0, 1.62, 0).distanceTo(roof.offset(0.5, 0.5, 0.5)) > 4.5) return `Could not reach the roof of ${where} to open it.`;
+    // Lava on or against the roof pours in the moment it opens (a lavafall had spread over a box's
+    // roof on a fortress floor, and the bot opened it into the lava).
+    const lava = [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].find(([x, y, z]) => isLava(bot.blockAt(roof.offset(x!, y!, z!))));
+    if (lava) return `Left the roof of ${where} shut: lava against it at ${at(roof.offset(lava[0]!, lava[1]!, lava[2]!))}.`;
+    await guard(bot.tool.equipForBlock(open, {}), c.signal).catch((err) => {
+      if (err instanceof ReflexAborted) throw err;
+    });
+    await guard(bot.dig(open, true), c.signal);
+  }
+  let kills = 0;
+  const onDead = (e: Entity) => {
+    if (e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 8) kills++;
+  };
+  bot.on('entityDead', onDead);
+  const rods0 = countItem(bot, 'blaze_rod');
+  const start = Date.now();
+  let lastSeen = Date.now();
+  let lastHit = 0;
+  let lastShot = 0;
+  let end = '';
+  try {
+    while (Date.now() - start < maxMs) {
+      if (bot.health < 12) {
+        // Back under cover to heal: the roof again, from what it was built of.
+        const item = coverItem(bot, mcData);
+        if (item && bot.blockAt(roof)?.boundingBox !== 'block') {
+          await placeAt(skillCtx(c, 3000), item, roof).catch((err) => {
+            if (err instanceof ReflexAborted) throw err;
+          });
+        }
+        end = `put the roof back on at ${hp(bot)}${bot.blockAt(roof)?.boundingBox === 'block' ? '' : ' (it would not go in)'}`;
+        break;
+      }
+      const me = bot.entity.position;
+      const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(me) < 24);
+      if (blazes.length) lastSeen = Date.now();
+      else if (Date.now() - lastSeen > 8000) {
+        end = 'no blaze within 24 blocks for 8 s';
+        break;
+      }
+      // Over the opening and in reach: the sword (an iron one kills in four hits).
+      const close = blazes.filter((e) => reachTo(bot, e) <= 2.9 && canSee(bot, e)).sort((a, b) => reachTo(bot, a) - reachTo(bot, b))[0];
+      if (close) {
+        if (Date.now() - lastHit > 650) {
+          const sword = bestWeapon(bot);
+          if (sword && bot.heldItem?.name !== sword.name) await guard(bot.equip(sword, 'hand'), c.signal).catch(() => {});
+          await guard(bot.lookAt(close.position.offset(0, (close.height ?? 1.8) / 2, 0), true), c.signal);
+          bot.attack(close);
+          lastHit = Date.now();
+        }
+      } else if (Date.now() - lastShot > 1500) {
+        // In view through the opening but further off: shoot it, if there is a bow.
+        const seen = blazes.filter((e) => canSee(bot, e)).sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
+        const l = seen ? launcher(skillCtx(c, 5000)) : undefined;
+        if (seen && l && l.item !== 'egg') {
+          lastShot = Date.now();
+          await shootMoving(skillCtx(c, 5000), seen, new Vec3(0, (seen.height ?? 1.8) / 2, 0)).catch((err) => {
+            if (c.signal.aborted) throw err;
+          });
+          const sword = bestWeapon(bot);
+          if (sword) await guard(bot.equip(sword, 'hand'), c.signal).catch(() => {});
+        }
+      }
+      await sleep(100, c.signal);
+    }
+  } finally {
+    bot.removeListener('entityDead', onDead);
+  }
+  if (!end) end = `stopped after ${Math.round(maxMs / 1000)} s`;
+  const rods = countItem(bot, 'blaze_rod') - rods0;
+  return `Fought blazes from ${where} with the roof open: ${kills} killed${rods ? `, +${rods} blaze rod${rods === 1 ? '' : 's'}` : ''}; ${end} (${hp(bot)}).`;
+}
+
 /** Dig the pillar back down from the top (getting the blocks back), or step off it if that's slow. */
 async function climbDown(c: ReflexCtx, s: Shelter): Promise<string> {
   const { bot } = c;

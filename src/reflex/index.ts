@@ -28,6 +28,7 @@ import {
   digIn,
   digJunkHole,
   digOut,
+  fightFromCover,
   eat,
   escapeLava,
   FIREBALLERS,
@@ -110,6 +111,23 @@ export function enderUpon(health: number, dist: number): boolean {
 
 const REACH_UP = new Set([...CLIMBERS, 'phantom', 'vex', 'bee', 'enderman', 'slime', 'magma_cube', 'breeze', 'wither', 'ender_dragon']);
 const TICK_MS = 250;
+/** The shelter the reflexes put each bot in, if it is in one. */
+const shelters = new WeakMap<object, Shelter | undefined>();
+
+/**
+ * The shelter (covered hole, walls, pillar) the reflexes put the bot in, while it is in it: a skill
+ * that starts then (the agent waited two minutes and planned anyway) should rest there rather than
+ * walk out. A blaze-rod bot at 6 health walked out of its walls into 16 blazes and died.
+ */
+export function shelterOf(bot: Bot): Shelter | undefined {
+  const sh = shelters.get(bot);
+  if (!sh || !bot.entity) return undefined;
+  const p = bot.entity.position;
+  const over = Math.abs(p.x - (sh.cover.x + 0.5)) < 1 && Math.abs(p.z - (sh.cover.z + 0.5)) < 1;
+  const inside = sh.type === 'pillar' ? p.y >= sh.cover.y + 0.9 : p.y < sh.cover.y;
+  return over && inside ? sh : undefined;
+}
+
 /** How long a skill that handles the dragon's breath itself gets to step out before the reflex does. */
 export const BREATH_GRACE_MS = 1200;
 
@@ -140,7 +158,15 @@ export class Reflexes {
   private readonly fleeMovements: unknown;
   private readonly deaths: DeathTracker;
   private readonly fall: FallGuard;
-  private shelter?: Shelter;
+  private shelterNow?: Shelter;
+  private get shelter(): Shelter | undefined {
+    return this.shelterNow;
+  }
+  /** Kept where skills can ask too (see shelterOf). */
+  private set shelter(v: Shelter | undefined) {
+    this.shelterNow = v;
+    shelters.set(this.bot, v);
+  }
   private corneredAt = 0;
   /** When the hide check last saw a horde that running had failed to shake (see hidePlan). */
   private hordeAt = 0;
@@ -590,11 +616,14 @@ export class Reflexes {
     const start = Date.now();
     let end = start + maxMs;
     let quiet = 0;
-    while (Date.now() < end) {
+    let hideEnd = 0;
+    while (Date.now() < Math.max(end, hideEnd)) {
       if (!this.enabled || !this.timer) return true;
-      // Hiding at low health: wait for the reflexes to come back out (up to two minutes).
+      // Hiding at low health: wait for the reflexes to come back out (up to two minutes, five while
+      // health is under 14: a bot planned anyway at 6 health after two minutes walled in by a blaze
+      // spawner, and its next code walked it out into 16 blazes).
       const hiding = this.shelter?.kind === 'emergency';
-      if (hiding) end = Math.max(end, this.shelter!.since + 120_000);
+      hideEnd = hiding ? this.shelter!.since + (this.bot.health < 14 ? 300_000 : 120_000) : 0;
       const s = this.sense();
       // Low on health, or after the last few actions were all cut short, a mob still prowling in
       // sight comes straight back once code starts, and the reflex that follows wastes the model
@@ -1182,11 +1211,18 @@ export class Reflexes {
         priority: 12,
         urgent: false,
         maxMs: 8000,
-        check: (s) => (!s.engaged.length && freeSlots(bot) <= 2 && junk(bot).length ? `inventory almost full (${freeSlots(bot)} free slots)` : undefined),
+        // Not in a shelter: walled in or down a hole, what it throws lands at its feet and comes straight
+        // back (a bot in a box by a blaze spawner threw the same 50 soul soil out six times in 12 s).
+        check: (s) => (!s.engaged.length && !this.shelter && freeSlots(bot) <= 2 && junk(bot).length ? `inventory almost full (${freeSlots(bot)} free slots)` : undefined),
         run: async (c) => {
           const sc: SkillContext = { bot, mcData, signal: c.signal, deadline: Date.now() + 7000, log: (...a: unknown[]) => log.debug(`auto-drop: ${a.map(String).join(' ')}`) };
           const dropped = await dropJunk(bot, 4, { hole: () => digJunkHole(sc), pile: freeSlots(bot) === 0 });
           if (!dropped.length) this.cooldown.set('auto-drop', Date.now() + 60_000);
+          // Picked straight back up (dropped where it could only fall back to the bot): leave it a minute.
+          else {
+            await sleep(1500, c.signal);
+            if (freeSlots(bot) <= 2) this.cooldown.set('auto-drop', Date.now() + 60_000);
+          }
           return dropped.length ? `Inventory almost full: dropped ${dropped.join(', ')}.` : undefined;
         },
       },
@@ -1231,6 +1267,34 @@ export class Reflexes {
           // One try per pause unless it worked; the cooldown stops retries.
           if (!r.shelter) this.cooldown.set('dig-in', Date.now() + 10 * 60_000);
           return r.note;
+        },
+      },
+      {
+        // Healed in a covered hole or box with blazes still about: fight them from inside, the roof
+        // open, rather than come out to all of them at once (see fightFromCover).
+        name: 'cover-fight',
+        priority: 30,
+        urgent: false,
+        maxMs: 70_000,
+        check: (s) => {
+          const sh = this.shelter;
+          if (!sh || s.paused || sh.kind !== 'emergency' || sh.type === 'pillar' || !this.inShelter()) return undefined;
+          if (s.health < 16 || s.onFire || s.inLava || s.now - sh.since < 3000) return undefined;
+          const threats = this.threatsNow();
+          const blazes = threats.filter((t) => t.name === 'blaze' && t.dist < 24).length;
+          // Only blazes: anything on the ground drops in through an open roof.
+          if (!blazes || threats.some((t) => t.name !== 'blaze' && t.kind !== 'avoid' && t.dist < 16)) return undefined;
+          return `healed (${Math.round(s.health)}/20) with ${blazes} blaze${blazes === 1 ? '' : 's'} about: fighting from the ${sh.type === 'hole' ? 'hole' : 'walls'} with the roof open`;
+        },
+        run: async (c) => {
+          const sh = this.shelter;
+          if (!sh) return undefined;
+          const note = await fightFromCover(c, sh);
+          // Back under the roof to heal: give it a few seconds before opening up again; lava over the
+          // roof: not from this shelter.
+          if (/roof back on/.test(note)) this.cooldown.set('cover-fight', Date.now() + 5000);
+          if (/roof .* shut: lava/.test(note)) this.cooldown.set('cover-fight', Date.now() + 120_000);
+          return note;
         },
       },
       {
