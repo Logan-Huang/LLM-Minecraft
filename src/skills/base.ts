@@ -1140,16 +1140,23 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
   let goal = want;
   let outputName = '';
   let outOfFuel = false;
+  let tookBack = 0;
   // From the furnace window's own copy of the inventory: bot.inventory lags while it is open (a
   // top-up went for a plank already burnt).
   const chooseFuel = (need: number) => {
     const items = furnace.items();
     return fuel && normalizeName(fuel) !== 'auto' ? items.find((i) => i.name === resolveItemName(ctx, fuel)) : pickFuel(ctx, need, items);
   };
+  // Burning? The fuel bar comes in packets that can arrive before mineflayer listens for them, and
+  // a cold furnace sends no more, so `fuel` stays null: read as burning, one bot waited 56 s a turn
+  // by a cold furnace with 1 raw iron in it, turn after turn, coal in its bag. The block's own lit
+  // state settles it then.
+  const lit = (): boolean =>
+    typeof furnace.fuel === 'number' ? furnace.fuel > 0 : Boolean((bot.blockAt(block.position)?.getProperties() as { lit?: boolean | string } | undefined)?.lit?.toString() === 'true');
   // The fire went out with items still to cook: put more in, as a player does, rather than wait.
   const topUp = async (): Promise<boolean> => {
     const left = furnace.inputItem()?.count ?? 0;
-    if (!left || furnace.fuelItem() || furnace.fuel !== 0) return true;
+    if (!left || furnace.fuelItem() || lit()) return true;
     const f = chooseFuel(left);
     if (!f) return false;
     await abortable(ctx, furnace.putFuel(f.type, null, Math.min(f.count, Math.ceil(left / fuelValue(f.name)))));
@@ -1178,7 +1185,7 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
       // Fuel: count what is already burning or loaded, top up as needed.
       const loaded = furnace.fuelItem();
       const loadedUnits = loaded ? fuelValue(loaded.name) * loaded.count : 0;
-      const neededUnits = Math.max(0, want - loadedUnits - (furnace.fuel > 0 ? 1 : 0));
+      const neededUnits = Math.max(0, want - loadedUnits - (lit() ? 1 : 0));
       if (neededUnits > 0) {
         const fuelItem = chooseFuel(neededUnits);
         if (!fuelItem) throw new SkillError(`No fuel (coal, charcoal, planks or logs) in inventory`);
@@ -1203,6 +1210,12 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
       }
       await sleepCtx(ctx, 1000);
     }
+    // Only collecting, and cold with nothing to burn: take what is left back out, as a player does,
+    // so it goes in again with the fuel found by then rather than sit there counted as cooking.
+    if (outOfFuel && want === 0 && furnace.inputItem()?.type === inputItem.id) {
+      const back = furnace.inputItem()!.count;
+      await abortable(ctx, furnace.takeInput()).then(() => (tookBack = back), () => {});
+    }
   } finally {
     furnace.close();
   }
@@ -1221,7 +1234,10 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
     if (have(ctx, 'furnace') > before) carried = '; picked the furnace up again to carry it on';
   }
   const where = `(${block.position.x}, ${block.position.y}, ${block.position.z})`;
-  if (want === 0) return `Collected ${taken} ${outputName || 'items'} from the furnace at ${where}`;
+  if (want === 0) {
+    const cold = tookBack ? `; it had gone out with nothing to burn, so took ${tookBack} ${inputName} back out to smelt with fuel` : '';
+    return `Collected ${taken} ${outputName || 'items'} from the furnace at ${where}${cold}`;
+  }
   return remaining > 0
     ? `Smelted ${taken} ${outputName || 'items'} so far; ${remaining} ${inputName} still in the furnace at ${where}.` +
         (outOfFuel

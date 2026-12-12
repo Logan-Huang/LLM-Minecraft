@@ -42,6 +42,8 @@ const CASES: Array<{
   limitMs?: number;
   /** Then a second call, smeltItem(input, 'auto', 0), that goes back and collects what is left cooking. */
   collectAfter?: boolean;
+  /** Given between the first call and the collecting one. */
+  between?: Array<[string, number]>;
   /** The platform's table moved 14 blocks off, at the end of a stone walkway. */
   farTable?: boolean;
   /** The bot should end within this many blocks of where it started. */
@@ -90,6 +92,27 @@ const CASES: Array<{
     collectAfter: true,
     expect: { iron_ingot: 4, furnace: 1 },
   },
+  // The fire goes out after one ingot (a spare wooden pickaxe was all there was to burn), and coal
+  // turns up later: collecting lights it again (recording 34 waited 56 s a turn by the cold furnace,
+  // coal in its bag, for 10 minutes).
+  {
+    name: 'cold furnace, coal found since',
+    give: [['furnace', 1], ['stone_pickaxe', 1], ['wooden_pickaxe', 1], ['raw_iron', 3]],
+    smelt: ['raw_iron', 'auto', 3],
+    limitMs: 40_000,
+    collectAfter: true,
+    between: [['coal', 1]],
+    expect: { iron_ingot: 3 },
+  },
+  // The same with nothing to burn: the raw iron comes back out, to go in again once there is fuel.
+  {
+    name: 'cold furnace, nothing to burn',
+    give: [['furnace', 1], ['stone_pickaxe', 1], ['wooden_pickaxe', 1], ['raw_iron', 3]],
+    smelt: ['raw_iron', 'auto', 3],
+    limitMs: 40_000,
+    collectAfter: true,
+    expect: { iron_ingot: 1, raw_iron: 2 },
+  },
 ];
 
 async function main() {
@@ -130,6 +153,8 @@ async function main() {
       result = String(c.smelt ? await smelt.run(ctx, ...c.smelt) : await craft.run(ctx, ...c.craft!));
       if (c.collectAfter && c.smelt) {
         const left = inFurnace(ctx, c.smelt[0]);
+        for (const [item, n] of c.between ?? []) cmd(`give ${name} ${item} ${n}`);
+        if (c.between) await sleep(1000);
         const ctx2: SkillContext = { ...ctx, deadline: Date.now() + 60_000 };
         result += ` | ${left} left in the furnace | then: ${String(await smelt.run(ctx2, c.smelt[0], 'auto', 0))} | left now ${inFurnace(ctx2, c.smelt[0])}`;
         if (left === 0 || inFurnace(ctx2, c.smelt[0]) !== 0) result = `threw: expected some left cooking after the first call and none after collecting: ${result}`;
