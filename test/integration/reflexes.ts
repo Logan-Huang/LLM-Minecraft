@@ -28,6 +28,7 @@ import { log } from '../../src/log/logger.js';
 import { fireAround, hotFloor } from '../../src/reflex/behaviours.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
 import { headUnderWater, readAir } from '../../src/bot/water.js';
+import { angry } from '../../src/skills/endgame.js';
 import { gotoGoal } from '../../src/skills/helpers.js';
 import type { SkillContext } from '../../src/skills/types.js';
 import pathfinderPkg from 'mineflayer-pathfinder';
@@ -243,13 +244,19 @@ async function endermanOn(c: Ctx, dist: number, damage: number, expect: string):
   cmd(`damage @e[type=enderman,x=${CX},y=${P},z=${CZ},distance=..16,limit=1] 1 minecraft:player_attack by ${c.name}`);
   const want = new RegExp(`^(${expect})$`);
   const took = await waitFor(() => died || c.reflexes.history.some((h) => want.test(h.name)) || want.test(c.reflexes.busyWith ?? ''), 10_000);
+  // What the bot saw of it when nothing took it on (one run after the wither scenarios saw none).
+  const seenAs = () => {
+    const e = ender();
+    return e ? `enderman ${e.position.distanceTo(c.bot.entity.position).toFixed(1)} off, angry=${angry(c.bot, e)}` : 'no enderman in view';
+  };
+  const atTook = seenAs();
   const killed = await waitFor(() => died || !ender(), 60_000);
   await waitFor(() => died || !c.reflexes.busy, 5000);
   c.bot.removeListener('death', onDeath);
   const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
   return {
     ok: seen && took && killed && !died && !ender(),
-    detail: `${notes.join(' / ')} | health ${h0}→${died ? 'dead' : c.bot.health} | at ${c.bot.entity.position.floored()}`,
+    detail: `${notes.join(' / ')} | health ${h0}→${died ? 'dead' : c.bot.health} | at ${c.bot.entity.position.floored()}${took ? '' : ` | no reflex took it on: ${atTook}; at the end ${seenAs()}`}`,
   };
 }
 
@@ -894,6 +901,54 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // three seconds there). Into the nook if there is time while it comes; if not, up three blocks at
     // once, over its reach (it reaches as high as it is tall). Not running, not a fight in the open.
     return endermanOn(c, 1.5, 12, 'hide|enderman-nook');
+  },
+  async 'enderman-wall'(c) {
+    // A floor one block thick over a cave, so no pit can be dug (a pearl hunt fought two endermen in
+    // the open on such ground and died), and a hill rising to the west. Into the hillside at the
+    // bot's own level, two blocks in, out of the enderman's reach, and kill it from there.
+    cmd(`fill ${CX - 6} ${P - 2} ${CZ - 6} ${CX + 12} ${P - 1} ${CZ + 6} air`);
+    cmd(`fill ${CX - 8} ${P + 1} ${CZ - 5} ${CX - 1} ${P + 6} ${CZ + 5} dirt`);
+    await sleep(500);
+    const r = await endermanOn(c, 10, 9, 'enderman-nook');
+    const p = c.bot.entity.position.floored();
+    const inWall = p.x === CX - 2 && p.y === P + 1 && p.z === CZ;
+    return { ok: r.ok && inWall, detail: `${r.detail}${inWall ? ' (in the hillside)' : ' (not in the hillside nook)'}` };
+  },
+
+  async 'junk-in-tunnel'(c) {
+    // A bag full of cobblestone in a tunnel two high, roofed and walled: nowhere to throw it that the
+    // bot won't walk back over. It digs a hole two deep beside it, tosses the junk in, covers it, and
+    // walking the tunnel both ways over the hole picks none of it back up (recording 25 dropped the
+    // same 180 cobbled deepslate twice in 9 s in such tunnels).
+    const y = P - 6;
+    cmd(`fill ${CX - 8} ${P - 12} ${CZ - 3} ${CX + 8} ${P - 4} ${CZ + 3} stone`);
+    cmd(`fill ${CX - 6} ${y} ${CZ} ${CX + 6} ${y + 1} ${CZ} air`);
+    await sleep(500);
+    await tp(c, CX + 0.5, y, CZ + 0.5);
+    cmd(`give ${c.name} stone_pickaxe`);
+    for (let i = 0; i < 34; i++) cmd(`give ${c.name} cobblestone 64`);
+    const full = await waitFor(() => countItem(c.bot, 'cobblestone') >= 34 * 64, 5000);
+    const dropped = await waitFor(() => c.reflexes.history.some((h) => h.name === 'auto-drop'), 20_000);
+    await waitFor(() => !c.reflexes.busy, 8000);
+    const note = c.reflexes.history.find((h) => h.name === 'auto-drop');
+    const after = countItem(c.bot, 'cobblestone');
+    const stacks = Object.values(c.bot.entities)
+      .filter((e) => e.name === 'item' && e.position.distanceTo(c.bot.entity.position) < 6)
+      .map((e) => `${e.position.x.toFixed(1)},${e.position.y.toFixed(1)},${e.position.z.toFixed(1)}`);
+    log.info(`junk-in-tunnel: bot at ${c.bot.entity.position.floored()}, stacks at ${stacks.join(' ') || 'none in sight'}`);
+    // Covered: one cell of the tunnel floor beside where it stood is no longer stone but a block put back.
+    const floor = [-1, 1].map((dx) => c.bot.blockAt(new Vec3(CX + dx, y - 1, CZ))?.name ?? '?');
+    const covered = floor.some((n) => n !== 'stone' && n !== 'air' && n !== '?');
+    // Along the tunnel and back, over the hole.
+    const ctx: SkillContext = { bot: c.bot, mcData: c.mcData, signal: new AbortController().signal, deadline: Date.now() + 30_000, log: () => {} };
+    for (const x of [CX - 5, CX + 5, CX]) await gotoGoal(ctx, new goals.GoalBlock(x, y, CZ), 10_000).catch(() => {});
+    await sleep(1500);
+    const back = countItem(c.bot, 'cobblestone');
+    const loose = Object.values(c.bot.entities).filter((e) => e.name === 'item' && e.position.y >= y - 0.5 && Math.abs(e.position.z - (CZ + 0.5)) < 2).length;
+    return {
+      ok: full && dropped && Boolean(note?.note?.includes('into a covered hole')) && covered && back <= after + 4 && loose === 0,
+      detail: `${note?.note ?? note?.error ?? 'no auto-drop'} | floor beside: ${floor.join(', ')} | cobblestone ${34 * 64}→${after}→${back} after walking the tunnel | loose stacks in the tunnel: ${loose}`,
+    };
   },
 
   async 'wither-pair-fight'(c) {

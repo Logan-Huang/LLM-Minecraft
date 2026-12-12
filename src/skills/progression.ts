@@ -256,8 +256,15 @@ export function wet(bot: Bot): boolean {
 export function dryGround(bot: Bot, from: Vec3, radius = 48): Vec3 | undefined {
   const c = from.floored();
   const ok = (p: Vec3): boolean => {
-    if (!GROUND.test(nameAt(bot, p)) || !AIRS.has(nameAt(bot, p.offset(0, 1, 0))) || !AIRS.has(nameAt(bot, p.offset(0, 2, 0)))) return false;
-    for (const d of SIDES) for (const dy of [0, 1]) if (FLUIDS.has(nameAt(bot, p.plus(d).offset(0, dy, 0)))) return false;
+    // Room to stand: air, or a snow layer or plants (snowy plains, a meadow), which a player walks through.
+    if (!GROUND.test(nameAt(bot, p)) || !passable(bot.blockAt(p.offset(0, 1, 0))) || !passable(bot.blockAt(p.offset(0, 2, 0)))) return false;
+    // Nor ice beside it: a frozen lake's water lies just under the ice.
+    for (const d of SIDES) {
+      for (const dy of [0, 1]) {
+        const n = nameAt(bot, p.plus(d).offset(0, dy, 0));
+        if (FLUIDS.has(n) || /^(frosted_)?ice$/.test(n)) return false;
+      }
+    }
     return true;
   };
   let best: Vec3 | undefined;
@@ -282,6 +289,18 @@ export function dryGround(bot: Bot, from: Vec3, radius = 48): Vec3 | undefined {
     }
   }
   return best;
+}
+
+/**
+ * Standing on ice or a thin floor over water (a frozen lake or river): a shaft or stairs down from
+ * here only open into the water. A bot on a frozen lake sidestepped across the ice, tunnel after
+ * tunnel, and every way down ended in "water below".
+ */
+export function overWater(bot: Bot): boolean {
+  const feet = bot.entity.position.floored();
+  const fall = dropBelow(bot, feet.offset(0, -2, 0));
+  // Ice turns to water when broken; packed and blue ice do not.
+  return /^(frosted_)?ice$/.test(nameAt(bot, feet.offset(0, -1, 0))) || (fall.depth <= 1 && FLUIDS.has(fall.onto));
 }
 
 /** Walk to the nearest dry ground within `radius` (see dryGround). */
@@ -310,6 +329,16 @@ export function sculkNear(ctx: SkillContext, range = 10): Vec3 | undefined {
   return at;
 }
 
+/** One block straight down: dig the block underfoot and drop into the hole (see shaftSafe). */
+async function shaftStep(ctx: SkillContext, feet: Vec3): Promise<void> {
+  await centre(ctx);
+  await digAt(ctx, feet.offset(0, -1, 0));
+  if (!(await landed(ctx, feet.y - 1))) {
+    // Still standing on the edge of the hole: step into it.
+    await gotoGoal(ctx, new goals.GoalBlock(feet.x, feet.y - 1, feet.z), 4000).catch(() => {});
+  }
+}
+
 export async function digDown(ctx: SkillContext, targetY = -50): Promise<string> {
   const { bot } = ctx;
   const ty = Math.max(-60, Math.floor(Number(targetY)));
@@ -321,7 +350,7 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
   let note = '';
   let lastTorch = start.y;
   let sidesteps = 0;
-  const pre = wet(bot) ? `${await toDryLand(ctx)}. ` : '';
+  const pre = wet(bot) || overWater(bot) ? `${await toDryLand(ctx)}. ` : '';
   while (bot.entity.position.y > ty + 0.5) {
     checkAbort(ctx);
     if (timeLeft(ctx) < 6000) {
@@ -340,12 +369,7 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
       continue;
     }
     if (shaftSafe(bot, feet)) {
-      await centre(ctx);
-      await digAt(ctx, feet.offset(0, -1, 0));
-      if (!(await landed(ctx, feet.y - 1))) {
-        // Still standing on the edge of the hole: step into it.
-        await gotoGoal(ctx, new goals.GoalBlock(feet.x, feet.y - 1, feet.z), 4000).catch(() => {});
-      }
+      await shaftStep(ctx, feet);
       shaft++;
     } else {
       try {
@@ -548,17 +572,27 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
     const floor = front.offset(0, -1, 0);
     if (!standable(bot.blockAt(floor))) {
       const fall = dropBelow(bot, floor);
-      if (fall.depth > 0) {
+      // A gap, or water level with the floor (a hole in the ice of a frozen lake, an underground
+      // pool): a block put down makes the floor, as a player bridges it.
+      if (fall.depth > 0 || FLUIDS.has(fall.onto)) {
         const filler = bot.inventory.items().find((i) => /^(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|blackstone)$/.test(i.name));
         if (!filler || fall.onto === 'lava' || nameAt(bot, floor) === 'lava') {
-          note = ` (stopped: ${fall.onto === 'lava' ? 'lava' : 'a gap'} ahead at ${fmt(floor)})`;
+          note = ` (stopped: ${fall.onto === 'lava' ? 'lava' : fall.depth === 0 ? 'water' : 'a gap'} ahead at ${fmt(floor)})`;
           break;
         }
         await placeAt(ctx, filler.name, floor);
       }
     }
     for (const c of cells) await digAt(ctx, c);
-    await gotoGoal(ctx, new goals.GoalBlock(front.x, front.y, front.z), 6000);
+    try {
+      await gotoGoal(ctx, new goals.GoalBlock(front.x, front.y, front.z), 6000);
+    } catch (err) {
+      // The step did not take: say how far the tunnel got rather than lose it in the error.
+      checkAbort(ctx);
+      if (!dug || !(err instanceof SkillError)) throw err;
+      note = ` (stopped: ${err.message})`;
+      break;
+    }
     heading.set(bot, dirName);
     if (dug % 8 === 4) await lightTheWay(ctx, feet);
   }
@@ -572,13 +606,13 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
  * digs to an ore in sight rather than hunt for a way round. Not upwards: three or more blocks up is
  * left to the walk. True once the block is within reach.
  */
-export async function digTowards(ctx: SkillContext, target: Vec3, ms: number): Promise<boolean> {
+export async function digTowards(ctx: SkillContext, target: Vec3, ms: number, maxSteps = 24): Promise<boolean> {
   const { bot } = ctx;
   const end = Date.now() + ms;
   const centre = target.offset(0.5, 0.5, 0.5);
   const within = () => bot.entity.position.offset(0, 1.62, 0).distanceTo(centre) <= 4.3;
   let stuck = 0;
-  for (let steps = 0; !within() && steps < 24 && stuck < 2; steps++) {
+  for (let steps = 0; !within() && steps < maxSteps && stuck < 2; steps++) {
     checkAbort(ctx);
     if (Date.now() > end - 2000 || timeLeft(ctx) < 5000) break;
     const feet = bot.entity.position.floored();
@@ -589,7 +623,10 @@ export async function digTowards(ctx: SkillContext, target: Vec3, ms: number): P
     const dirName = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north';
     heading.set(bot, dirName);
     try {
-      if (dy <= -2) await stairStep(ctx, true);
+      // Straight down where that is safe, then across: a stair step digs three blocks for one down
+      // (4.5 s a step in deepslate), a shaft one (0.7 s), and the tunnel across is needed either way.
+      if (dy <= -2 && shaftSafe(bot, feet)) await shaftStep(ctx, feet);
+      else if (dy <= -2) await stairStep(ctx, true);
       else {
         const r = await tunnel(ctx, dirName, 1);
         if (/stopped: (?!to stay)/.test(r)) break;
@@ -944,18 +981,48 @@ async function fetchLava(ctx: SkillContext): Promise<string> {
   if (!reachable.length && sources.length) {
     throw new SkillError(`No lava to fill the bucket with (${sources.length} lava source${sources.length === 1 ? '' : 's'} in sight, none with a dry spot within reach)`);
   }
-  for (const { p, stand } of reachable.slice(0, 6) as Array<{ p: Vec3; stand: Vec3 }>) {
-    if (timeLeft(ctx) < 8000) break;
-    try {
-      await gotoGoal(ctx, new goals.GoalBlock(stand.x, stand.y, stand.z), Math.max(15_000, timeLeft(ctx) - 25_000));
-      await useLookingAt(ctx, 'bucket', p.offset(0.5, 0.9, 0.5));
-      if (await waitFor(ctx, () => countItem(bot, 'lava_bucket') > 0, 800)) return `filled a bucket with lava at ${fmt(p)}`;
-      errors.push(`${fmt(p)}: the bucket stayed empty`);
-      bad.add(p.toString());
-    } catch (err) {
+  // Lava far down through the rock is dug to, as a player does, not walked to: the pathfinder's search
+  // for a way there does not finish in time. Run 19 lost 17 minutes to that, and the obsidian check at
+  // its spot showed why: lava 26 blocks down, "700 plans, the last partial, standing" in 35 s.
+  const dugFor = new Map<string, number>(); // source -> how far off the bot was before digging to it
+  const onTheWay = (p: Vec3) => `dug towards the lava at ${fmt(p)}, ${Math.round(bot.entity.position.distanceTo(p))} blocks off now (call again to go on)`;
+  const digTo = async (p: Vec3, stand: Vec3): Promise<string | undefined> => {
+    dugFor.set(p.toString(), bot.entity.position.distanceTo(p));
+    const there = await digTowards(ctx, stand, Math.min(45_000, timeLeft(ctx) - 12_000), 64).catch((e: Error) => {
       checkAbort(ctx);
-      if (bot.entity.position.distanceTo(p) < 6) bad.add(p.toString());
-      errors.push(`${fmt(p)}: ${(err as Error).message}`);
+      log.debug(`fetchLava: digging towards ${fmt(stand)} failed: ${e.message}`);
+      return false;
+    });
+    log.debug(`fetchLava: dug towards ${fmt(stand)} for the lava at ${fmt(p)}: ${there ? 'there' : 'not there yet'}`);
+    return timeLeft(ctx) >= 12_000 ? undefined : onTheWay(p);
+  };
+  for (const { p, stand } of reachable.slice(0, 6) as Array<{ p: Vec3; stand: Vec3 }>) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (timeLeft(ctx) < 8000) break;
+      if ((attempt > 0 || bot.entity.position.y - stand.y > 4) && !dugFor.has(p.toString()) && timeLeft(ctx) > 20_000) {
+        const far = await digTo(p, stand);
+        if (far) return far;
+      }
+      try {
+        await gotoGoal(ctx, new goals.GoalBlock(stand.x, stand.y, stand.z), Math.max(15_000, Math.min(30_000, timeLeft(ctx) - 25_000)));
+        await useLookingAt(ctx, 'bucket', p.offset(0.5, 0.9, 0.5));
+        if (await waitFor(ctx, () => countItem(bot, 'lava_bucket') > 0, 800)) return `filled a bucket with lava at ${fmt(p)}`;
+        errors.push(`${fmt(p)}: the bucket stayed empty`);
+        bad.add(p.toString());
+      } catch (err) {
+        checkAbort(ctx);
+        const msg = (err as Error).message;
+        const walkFailed = err instanceof SkillError && /took longer than|^Stuck|Found no way|No time left/.test(msg);
+        // A walk through rock that ran out of time or found no way: dig the rest of the way, once.
+        if (attempt === 0 && !dugFor.has(p.toString()) && walkFailed && stand.distanceTo(bot.entity.position) <= 40 && timeLeft(ctx) > 20_000) continue;
+        // Dug a good way towards it and the last of the walk did not take: that is progress, to go on
+        // with next time, not a reason to look for lava elsewhere (a bot tunnelled 31 blocks off).
+        const before = dugFor.get(p.toString());
+        if (walkFailed && before !== undefined && bot.entity.position.distanceTo(p) < before - 2) return onTheWay(p);
+        if (bot.entity.position.distanceTo(p) < 6) bad.add(p.toString());
+        errors.push(`${fmt(p)}: ${msg}`);
+      }
+      break;
     }
   }
   throw new SkillError(`No lava to fill the bucket with (${errors.slice(0, 3).join('; ') || 'no lava source within 64 blocks with air above it'})`);
@@ -985,7 +1052,11 @@ export async function makeObsidian(ctx: SkillContext, n = 10): Promise<string> {
       notes.push('stopped to stay within the time limit');
       break;
     }
-    if (countItem(bot, 'lava_bucket') < 1) notes.push(await fetchLava(ctx));
+    if (countItem(bot, 'lava_bucket') < 1) {
+      notes.push(await fetchLava(ctx));
+      // Still digging its way to the lava: that is progress, to go on with next time.
+      if (countItem(bot, 'lava_bucket') < 1) break;
+    }
     // The mould: near where the lava was, dug out the first time.
     if (!mould || bot.entity.position.distanceTo(mould.stand) > 12) {
       mould = findMould(bot);

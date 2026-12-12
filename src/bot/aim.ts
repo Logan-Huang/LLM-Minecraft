@@ -79,3 +79,28 @@ export function solveArcs(p: Projectile, dist: number, dy: number, tolerance = 0
 export function solvePitch(p: Projectile, dist: number, dy: number, tolerance = 0.6): Arc | undefined {
   return solveArcs(p, dist, dy, tolerance)[0];
 }
+
+/**
+ * Wait until the server has the bot's latest look. mineflayer's `look(yaw, pitch, true)` returns
+ * at once, but the new rotation goes out with the next physics tick's position packet; anything
+ * the server aims by the rotation it holds (a stack tossed, a bow let go) goes the old way if it is
+ * sent first. Thrown straight after a look, stacks of junk flew along the look before it (steeply
+ * down at the bot's feet, after digging) and were picked back up; at 30 degrees down, after a pause,
+ * one landed 2 blocks out as aimed. 'physicsTick' fires before that tick's packet, so two of them.
+ */
+export async function lookSent(bot: { once?: (event: string, cb: () => void) => unknown; removeListener?: (event: string, cb: () => void) => unknown }, timeoutMs = 200): Promise<void> {
+  if (typeof bot.once !== 'function') return;
+  for (let i = 0; i < 2; i++) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        bot.removeListener?.('physicsTick', done);
+        resolve();
+      }, timeoutMs);
+      bot.once!('physicsTick', done);
+    });
+  }
+}

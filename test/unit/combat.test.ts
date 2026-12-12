@@ -318,3 +318,22 @@ test('safeDrop: as far as leaves the bot at 14 health or more, 8 blocks at most,
   assert.equal(at(15), 0);
   assert.equal(at(8), 0);
 });
+
+test('nookPlan: into a hillside at the bot\'s own level; a pit only on flat ground', async () => {
+  const { nookPlan } = await import('../../src/skills/endgame.js');
+  // Netherrack up to y 63 everywhere, and a hill rising from x 1 up to y 70; the bot stands at its foot.
+  const world = (hill: boolean) => (p: Vec3) => {
+    const rock = p.y <= 63 || (hill && p.x >= 1 && p.y <= 70);
+    return rock ? { name: 'netherrack', boundingBox: 'block', position: p } : { name: 'air', boundingBox: 'empty', position: p };
+  };
+  const feet = new Vec3(0, 64, 0);
+  const hillBot = { entity: { position: new Vec3(0.5, 64, 0.5) }, blockAt: world(true) } as unknown as Bot;
+  const wall = nookPlan(hillBot, feet);
+  assert.ok(wall.ok, JSON.stringify(wall));
+  assert.ok(wall.nook.pit.equals(feet), 'the bot stands in the mouth');
+  assert.ok(wall.nook.end.equals(new Vec3(2, 64, 0)), `two blocks into the hill: ${wall.nook.end}`);
+  assert.equal(wall.dig.length, 4, 'no shaft');
+  const flatBot = { entity: { position: new Vec3(0.5, 64, 0.5) }, blockAt: world(false) } as unknown as Bot;
+  const pit = nookPlan(flatBot, feet);
+  assert.ok(pit.ok && pit.nook.pit.equals(new Vec3(0, 61, 0)) && pit.dig.length === 7, JSON.stringify(pit));
+});

@@ -15,6 +15,9 @@ import { lowerShield } from '../bot/halt.js';
 import { lastBreath } from '../bot/water.js';
 import { log } from '../log/logger.js';
 import { placeAt } from '../skills/base.js';
+import { digAt, digSafety } from '../skills/progression.js';
+import { countItem } from '../bot/inventory.js';
+import type { JunkHole } from '../bot/housekeeping.js';
 import { FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, threatWeight, touchingLava, type Threat } from './senses.js';
@@ -1385,7 +1388,7 @@ export function pillarPlan(
   // Blocks up until the bot's feet are over the highest mob's head, counted from what it stands on:
   // a wither skeleton caught mid-jump made a 4-block pillar, too high to hit the pair from, and they
   // stood under it until the test gave up.
-  const need = Math.max(2, ...mobs.map((m) => Math.ceil(standingY(bot, m.position) + (m.height ?? 1.95) - feet.y - 1e-6)));
+  const need = Math.max(2, ...mobs.map((m) => Math.ceil(standingY(bot, m.position) + (m.height ?? 1.95) - feet.y - 1e-6)), besideNeed(bot, feet, mobs));
   if (need > 5) return { ok: false, why: `the mobs stand too high over the bot for a pillar (${need} blocks)` };
   const want = Math.max(3, need);
   const ranked = [...counts].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]);
@@ -1397,6 +1400,37 @@ export function pillarPlan(
     if (!isPassable(b) || isWater(b) || isLava(b)) return { ok: false, why: 'no headroom to build up' };
   }
   return { ok: true, plan: { item: pick[0], height, topY: feet.y + height } };
+}
+
+/**
+ * An enderman (three tall) does not stay where it stands: it teleports onto any ground beside the
+ * pillar with room for it. A bot in a warped forest built three blocks up from a dip, with a block a
+ * step higher beside it; an enderman 1.3 blocks off (most likely on that block) reached it on top
+ * and killed it. So the pillar clears the highest ground in the eight cells round it as well (mobs
+ * that walk are taken as they stand; a hit from one that steps up is the raise-pillar reflex's).
+ */
+function besideNeed(bot: Bot, feet: Vec3, mobs: Array<{ height?: number }>): number {
+  const tall = Math.max(0, ...mobs.map((m) => m.height ?? 0));
+  if (tall <= 2.5) return 0;
+  let need = 0;
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      if (!dx && !dz) continue;
+      // The highest ground in that column within 4 blocks up, with room above it for the mob.
+      for (let dy = 4; dy >= -1; dy--) {
+        const g = feet.offset(dx, dy - 1, dz);
+        if (!isStandable(bot.blockAt(g))) continue;
+        const room = Math.ceil(tall);
+        let clear = true;
+        for (let k = 1; k <= room && clear; k++) clear = isPassable(bot.blockAt(g.offset(0, k, 0)));
+        if (clear) {
+          need = Math.max(need, Math.ceil(dy + tall - 1e-6));
+          break;
+        }
+      }
+    }
+  }
+  return need;
 }
 
 function rank(name: string): number {
@@ -1815,4 +1849,51 @@ export async function leaveBreath(c: ReflexCtx): Promise<string | undefined> {
   await gotoGoal(skillCtx(c, 6000), new goals.GoalNearXZ(Math.round(to.x), Math.round(to.z), 1), 6000).catch(() => {});
   const out = !breathAt(bot, 0.3);
   return `${out ? 'Stepped out of' : 'Tried to get out of'} the dragon's breath near ${at(cloud.position)} (health ${start} → ${Math.round(bot.health)}/20).`;
+}
+
+/** Blocks to shut a junk hole with, commonest first. */
+const COVER = ['cobblestone', 'cobbled_deepslate', 'netherrack', 'dirt', 'stone', 'deepslate', 'andesite', 'diorite', 'granite', 'tuff', 'blackstone', 'basalt'];
+const SIDES = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+
+/**
+ * Where to dig a hole for junk beside the bot, behind it first: a cell beside the feet open to toss
+ * through, and the two blocks under it solid, quick to dig (no harder than deepslate, with a pickaxe
+ * for what needs one) and safe to dig (no lava or water let in). The bottom cell is returned. Two
+ * down, under a block put back over it, a stack is out of a player's pickup reach (half a block
+ * below the feet), walked over or not.
+ */
+export function junkHoleSpot(bot: Bot): Vec3 | undefined {
+  const feet = bot.entity.position.floored();
+  const back = new Vec3(Math.sin(bot.entity.yaw), 0, Math.cos(bot.entity.yaw));
+  const pickaxe = bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'));
+  const quick = (p: Vec3) => {
+    const b = bot.blockAt(p);
+    if (!b || !isStandable(b) || (b.hardness ?? 99) > 3 || (b.hardness ?? 99) < 0) return false;
+    if (b.harvestTools && !pickaxe) return false;
+    return digSafety(bot, p).ok;
+  };
+  for (const d of [...SIDES].sort((a, b) => b.dot(back) - a.dot(back))) {
+    const side = feet.plus(d);
+    if (!isPassable(bot.blockAt(side))) continue;
+    const bottom = side.offset(0, -2, 0);
+    if (quick(side.offset(0, -1, 0)) && quick(bottom)) return bottom;
+  }
+  return undefined;
+}
+
+/** Dig the junk hole and say how to shut it again, or undefined if there is no room for one. */
+export async function digJunkHole(ctx: SkillContext): Promise<JunkHole | undefined> {
+  const { bot } = ctx;
+  const at = junkHoleSpot(bot);
+  if (!at) return undefined;
+  const top = at.offset(0, 1, 0);
+  await digAt(ctx, top);
+  await digAt(ctx, at);
+  return {
+    at,
+    cover: async () => {
+      const name = COVER.find((n) => countItem(bot, n) > 0);
+      if (name) await placeAt(ctx, name, top);
+    },
+  };
 }

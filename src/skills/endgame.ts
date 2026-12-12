@@ -253,6 +253,72 @@ export function nookPlan(bot: Bot, feet: Vec3): { ok: true; nook: Nook; dig: Vec
     const safe = digSafety(bot, p);
     return safe.ok ? undefined : (safe.why ?? `unsafe to dig at ${fmt(p)}`);
   };
+  // A tunnel two high and two long off `pit` (the open cell an enderman gets to, two blocks from
+  // the tunnel's end), shut in all round, roofed, floored, and dry.
+  const tunnelFrom = (pit: Vec3, shaft: Vec3[]): { ok: true; nook: Nook; dig: Vec3[] } | { ok: false; why: string } => {
+    let why = 'no way for a tunnel';
+    for (const d of SIDES4) {
+      const mid = pit.plus(d);
+      const end = pit.plus(d.scaled(2));
+      const bad = [mid.offset(0, 1, 0), mid, end.offset(0, 1, 0), end].map(unfit).find(Boolean);
+      if (bad) {
+        why = bad;
+        continue;
+      }
+      if (!solid(mid.offset(0, 2, 0)) || !solid(end.offset(0, 2, 0))) {
+        why = 'no roof over the tunnel';
+        continue;
+      }
+      if (!solid(mid.offset(0, -1, 0)) || !solid(end.offset(0, -1, 0))) {
+        why = 'no floor under the tunnel';
+        continue;
+      }
+      // Solid beside the tunnel: an enderman beside the end or the middle would reach the bot. Beside
+      // the pit's own cell is 2.2 blocks from the end, out of its reach, and open in a hillside.
+      const inside = new Set([pit, mid, end].map((p) => `${p.x},${p.z}`));
+      let open = '';
+      for (const t of [mid, end]) {
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            for (const dy of [0, 1]) {
+              const q = t.offset(dx, dy, dz);
+              const besidePit = (q.x - pit.x) * d.x + (q.z - pit.z) * d.z === 0;
+              if (!inside.has(`${q.x},${q.z}`) && !besidePit && !solid(q)) open = fmt(q);
+            }
+          }
+        }
+      }
+      if (open) {
+        why = `open beside the tunnel at ${open}`;
+        continue;
+      }
+      let wet = '';
+      const xs = [pit.x, end.x];
+      const zs = [pit.z, end.z];
+      for (let x = Math.min(...xs) - 1; x <= Math.max(...xs) + 1 && !wet; x++) {
+        for (let z = Math.min(...zs) - 1; z <= Math.max(...zs) + 1 && !wet; z++) {
+          for (let y = pit.y - 1; y <= Math.max(feet.y, pit.y + 2) && !wet; y++) {
+            const n = bot.blockAt(new Vec3(x, y, z))?.name ?? '';
+            if (FLUID_NAMES.has(n)) wet = `${n} at ${fmt(new Vec3(x, y, z))}`;
+          }
+        }
+      }
+      if (wet) {
+        why = wet;
+        continue;
+      }
+      return { ok: true, nook: { pit, mid, end }, dig: [...shaft, mid.offset(0, 1, 0), mid, end.offset(0, 1, 0), end] };
+    }
+    return { ok: false, why };
+  };
+  // Into a hillside or a cave wall where the bot stands, as a player does: the tunnel straight in at
+  // its own level, the open ground it stands on for the pit. Four blocks to dig, not seven, and no
+  // floor three down needed: one bot on a thin crust over a cave found no room for a pit 22 times in
+  // a turn, fought two endermen in the open and died.
+  if (solid(feet.offset(0, -1, 0))) {
+    const wall = tunnelFrom(feet, []);
+    if (wall.ok) return wall;
+  }
   const pit = feet.offset(0, -3, 0);
   const shaft = [feet.offset(0, -1, 0), feet.offset(0, -2, 0), pit];
   for (const c of shaft) {
@@ -260,57 +326,7 @@ export function nookPlan(bot: Bot, feet: Vec3): { ok: true; nook: Nook; dig: Vec
     if (why) return { ok: false, why };
   }
   if (!solid(pit.offset(0, -1, 0))) return { ok: false, why: 'no floor under the pit' };
-  let why = 'no way for a tunnel';
-  for (const d of SIDES4) {
-    const mid = pit.plus(d);
-    const end = pit.plus(d.scaled(2));
-    const bad = [mid.offset(0, 1, 0), mid, end.offset(0, 1, 0), end].map(unfit).find(Boolean);
-    if (bad) {
-      why = bad;
-      continue;
-    }
-    if (!solid(mid.offset(0, 2, 0)) || !solid(end.offset(0, 2, 0))) {
-      why = 'no roof over the tunnel';
-      continue;
-    }
-    if (!solid(mid.offset(0, -1, 0)) || !solid(end.offset(0, -1, 0))) {
-      why = 'no floor under the tunnel';
-      continue;
-    }
-    const inside = new Set([pit, mid, end].map((p) => `${p.x},${p.z}`));
-    let open = '';
-    for (const t of [mid, end]) {
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dz = -1; dz <= 1; dz++) {
-          for (const dy of [0, 1]) {
-            const q = t.offset(dx, dy, dz);
-            if (!inside.has(`${q.x},${q.z}`) && !solid(q)) open = fmt(q);
-          }
-        }
-      }
-    }
-    if (open) {
-      why = `open beside the tunnel at ${open}`;
-      continue;
-    }
-    let wet = '';
-    const xs = [pit.x, end.x];
-    const zs = [pit.z, end.z];
-    for (let x = Math.min(...xs) - 1; x <= Math.max(...xs) + 1 && !wet; x++) {
-      for (let z = Math.min(...zs) - 1; z <= Math.max(...zs) + 1 && !wet; z++) {
-        for (let y = pit.y - 1; y <= feet.y && !wet; y++) {
-          const n = bot.blockAt(new Vec3(x, y, z))?.name ?? '';
-          if (FLUID_NAMES.has(n)) wet = `${n} at ${fmt(new Vec3(x, y, z))}`;
-        }
-      }
-    }
-    if (wet) {
-      why = wet;
-      continue;
-    }
-    return { ok: true, nook: { pit, mid, end }, dig: [...shaft, mid.offset(0, 1, 0), mid, end.offset(0, 1, 0), end] };
-  }
-  return { ok: false, why };
+  return tunnelFrom(pit, shaft);
 }
 
 /** Get into a nook: back into the one it dug if it is in it still, else dig one here. Returns why not, or undefined once in. */
@@ -336,7 +352,8 @@ export async function digNook(ctx: SkillContext): Promise<string | undefined> {
     if (!plan.ok) return `${here}; and at ${fmt(bot.entity.position)}, on the way to room for one at ${fmt(spot)}: ${plan.why}`;
   }
   const { pit, mid, end } = plan.nook;
-  for (const c of plan.dig.slice(0, 3)) {
+  // The shaft down to the pit (none for a nook straight into a wall).
+  for (const c of plan.dig.slice(0, plan.dig.length - 4)) {
     await centre(ctx);
     await digAt(ctx, c);
     const until = Date.now() + 1500;
@@ -498,6 +515,28 @@ export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: num
  * common in warped forests in the Nether and walk about at night in the Overworld. Heads for a warped
  * forest in sight when none is near.
  */
+/**
+ * What the hunt learnt about the endermen about, kept from one call to the next for a few minutes:
+ * each turn is a new call, and a bot that started afresh each turn waited by its pit for the same
+ * angry enderman, out of reach on the ground over the nook, 15 times in one run (0 hits each).
+ */
+interface HuntMemory {
+  misses: Map<number, number>;
+  stuck: Map<number, number>;
+  leftAlone: Set<number>;
+  at: number;
+}
+const huntMemory = new WeakMap<Bot, HuntMemory>();
+const HUNT_MEMORY_MS = 5 * 60_000;
+
+function memoryOf(bot: Bot): HuntMemory {
+  const old = huntMemory.get(bot);
+  const m = old && Date.now() - old.at < HUNT_MEMORY_MS ? old : { misses: new Map(), stuck: new Map(), leftAlone: new Set<number>(), at: 0 };
+  m.at = Date.now();
+  huntMemory.set(bot, m);
+  return m;
+}
+
 export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   const { bot } = ctx;
   const want = Math.max(1, Math.floor(Number(n) || 12));
@@ -505,7 +544,8 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   const got = () => countItem(bot, 'ender_pearl') - start;
   let kills = 0;
   let note = '';
-  const misses = new Map<number, number>();
+  const memory = memoryOf(bot);
+  const misses = memory.misses;
   const range = () => (dimensionOf(bot) === 'the_nether' ? 40 : 30);
   // Not one already tried twice and left (out of reach), unless it is angry and close: then it is on
   // its way, and with the reflexes leaving endermen to this skill, one left out hit a bot from 20
@@ -518,8 +558,8 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   // no way down to the bot): it counts as close and angry, so it was picked again and again, and a
   // bot waited by its pit for five turns. After two waits it is fought in the open, and if that fails
   // too, left alone unless it hits the bot.
-  const stuck = new Map<number, number>();
-  const leftAlone = new Set<number>();
+  const stuck = memory.stuck;
+  const leftAlone = memory.leftAlone;
   const fresh = (e: Entity) =>
     !onNetherRoof(bot, e) &&
     (leftAlone.has(e.id)
@@ -603,7 +643,7 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         const close = () => target.isValid && angry(bot, target) && target.position.distanceTo(bot.entity.position) < 10;
         if (!noPit) {
           r = await fightFromPit(ctx, target, Math.min(30_000, timeLeft(ctx) - 8000));
-          if (/never came within reach|would not come down/.test(r) && close()) {
+          if (/never came within reach|would not come down|time ran out \(0 hits/.test(r) && close()) {
             const waits = (stuck.get(target.id) ?? 0) + 1;
             stuck.set(target.id, waits);
             if (waits >= 2) {

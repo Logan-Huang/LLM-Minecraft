@@ -5,7 +5,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
-import { ARROW, SNOWBALL, solveArcs, type Arc, type Projectile } from '../bot/aim.js';
+import { ARROW, lookSent, SNOWBALL, solveArcs, type Arc, type Projectile } from '../bot/aim.js';
 import { breathAt, breathOver, clearLine, outOfCloud } from '../bot/breath.js';
 import { claim } from '../bot/claims.js';
 import { countItem } from '../bot/inventory.js';
@@ -139,6 +139,8 @@ export async function shootMoving(ctx: SkillContext, e: Entity, aim: Vec3): Prom
     return false;
   }
   await abortable(ctx, bot.look(Math.atan2(-t.dx, -t.dz), sol.pitch, true));
+  // Letting go of a bow sends no rotation: the arrow flies along the look the server last had.
+  if (l.charge) await abortable(ctx, lookSent(bot as never));
   if (l.charge) bot.deactivateItem();
   else bot.activateItem();
   return true;

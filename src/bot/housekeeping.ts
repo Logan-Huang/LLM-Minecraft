@@ -6,6 +6,8 @@ import type { Bot } from 'mineflayer';
 import type { Item } from 'prismarine-item';
 import { Vec3 } from 'vec3';
 import { ARMOR_SLOTS, ARMOR_TIERS } from './gear.js';
+import { log } from '../log/logger.js';
+import { lookSent } from './aim.js';
 
 const WORN_SLOT: Record<string, number> = { head: 5, torso: 6, legs: 7, feet: 8 };
 const tierOf = (name: string | undefined) => (name ? ARMOR_TIERS.indexOf(name.split('_')[0]!) : -1);
@@ -98,7 +100,7 @@ export function junk(bot: Bot): Array<{ name: string; type: number; count: numbe
  * picked straight back up: one bot dropped 1,026 netherrack and had 1,051 back a turn later, its
  * bag full again with pearls still to pick up.
  */
-export function lavaToToss(bot: Bot): Vec3 | undefined {
+export function lavaToToss(bot: Bot, skip: (p: Vec3) => boolean = () => false): Vec3 | undefined {
   const lava = (bot as unknown as { registry?: { blocksByName?: Record<string, { id: number }> } }).registry?.blocksByName?.lava?.id;
   if (lava === undefined || typeof bot.findBlocks !== 'function') return undefined;
   const me = bot.entity.position;
@@ -106,7 +108,7 @@ export function lavaToToss(bot: Bot): Vec3 | undefined {
     .findBlocks({ matching: lava, maxDistance: 6, count: 40 })
     .filter((p) => {
       const flat = Math.hypot(p.x + 0.5 - me.x, p.z + 0.5 - me.z);
-      return flat >= 1.5 && flat <= 4.5 && p.y <= Math.floor(me.y) && p.y >= Math.floor(me.y) - 4 && tossPitch(flat, me.y + 1.62 - (p.y + 0.9)).miss < 0.4;
+      return !skip(p) && flat >= 1.5 && flat <= 4.5 && p.y <= Math.floor(me.y) && p.y >= Math.floor(me.y) - 4 && tossPitch(flat, me.y + 1.62 - (p.y + 0.9)).miss < 0.4;
     })
     .find((p) => {
       const b = bot.blockAt(p);
@@ -149,31 +151,134 @@ export function tossPitch(dist: number, drop: number): { pitch: number; miss: nu
   return best;
 }
 
-/** Drop junk until at least `want` slots are free (or nothing is left to drop): into lava if any is in reach, else behind the bot. */
-export async function dropJunk(bot: Bot, want = 4): Promise<string[]> {
+/** A covered hole the junk was tossed into: the cell it lands in, and how to shut it after. */
+export interface JunkHole {
+  at: Vec3;
+  cover: () => Promise<void>;
+}
+
+/** What `dropJunk` can call on: a hole dug beside the bot where there is no room to throw. */
+export interface DropOptions {
+  hole?: () => Promise<JunkHole | undefined>;
+}
+
+/** Yaws (mineflayer's: 0 looks towards -z) a toss can go along, behind the bot first. */
+function tossYaws(bot: Bot): number[] {
+  const back = bot.entity.yaw + Math.PI;
+  return [0, 1, -1, 2, -2, 3, -3, 4].map((k) => back + (k * Math.PI) / 4);
+}
+
+/**
+ * How far a toss along `yaw` has before it meets a block: cells open at the feet and the head,
+ * from the bot's own outwards, up to `max`. With no world to look at, all of it.
+ */
+export function openRun(bot: Bot, yaw: number, max = 6): number {
+  if (typeof bot.blockAt !== 'function') return max;
+  const me = bot.entity.position;
+  const dx = -Math.sin(yaw);
+  const dz = -Math.cos(yaw);
+  for (let s = 0.5; s <= max; s += 0.5) {
+    for (const dy of [0.2, 1.2]) {
+      const b = bot.blockAt(new Vec3(Math.floor(me.x + dx * s), Math.floor(me.y + dy), Math.floor(me.z + dz * s)));
+      if (!b || b.boundingBox !== 'empty' || b.name === 'water' || b.name === 'lava') return s - 0.5;
+    }
+  }
+  return max;
+}
+
+/** Room to throw junk clear of where it will walk: 3.5 blocks open, behind the bot if there. */
+const ROOM = 3.5;
+
+/** Lava cells a toss missed lately (the stack landed beside it): not aimed at again for 2 minutes. */
+const missedLava = new WeakMap<Bot, Map<string, number>>();
+const key = (p: Vec3) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
+
+/**
+ * Drop junk until at least `want` slots are free (or nothing is left to drop), where it won't be
+ * picked straight back up: into lava if a toss reaches some; else thrown along the most open way,
+ * behind the bot if that is open; where there is no room to throw (a tunnel, a shaft), into a hole
+ * dug beside the bot and covered over (`opts.hole`), as an item two blocks down is out of a player's
+ * pickup reach. With none of those it keeps the junk. Where the stacks really landed is watched and
+ * noted for the pathfinder to keep off. In recording 25 the bot dropped the same 180 cobbled
+ * deepslate twice in 9 s, and "50 into lava" three times in 34 s, picking each pile back up.
+ */
+export async function dropJunk(bot: Bot, want = 4, opts: DropOptions = {}): Promise<string[]> {
   const dropped: string[] = [];
   const list = junk(bot);
   if (!list.length) return dropped;
-  const lava = lavaToToss(bot);
-  // Into the lava; or away from where the bot is heading, so it doesn't walk straight back over the pile.
-  const pitch = 0.3;
+  const now = Date.now();
+  const missed = missedLava.get(bot) ?? new Map<string, number>();
+  missedLava.set(bot, missed);
+  for (const [k, until] of missed) if (until < now) missed.delete(k);
+  const lava = lavaToToss(bot, (p) => missed.has(key(p)));
+  const me = bot.entity.position;
+  let where = '';
+  let hole: JunkHole | undefined;
+  let aim: { yaw: number; pitch: number } | undefined;
   if (lava) {
-    const me = bot.entity.position;
     const at = lava.offset(0.5, 0.9, 0.5);
-    const yaw = Math.atan2(-(at.x - me.x), -(at.z - me.z));
-    await bot.look(yaw, tossPitch(Math.hypot(at.x - me.x, at.z - me.z), me.y + 1.62 - at.y).pitch, true);
-  } else await bot.look(bot.entity.yaw + Math.PI, pitch, true);
-  for (const j of list) {
-    if (freeSlots(bot) >= want && dropped.length) break;
-    await bot.toss(j.type, null, j.count);
-    dropped.push(`${j.count} ${j.name}${lava ? ' into lava' : ''}`);
+    aim = { yaw: Math.atan2(-(at.x - me.x), -(at.z - me.z)), pitch: tossPitch(Math.hypot(at.x - me.x, at.z - me.z), me.y + 1.62 - at.y).pitch };
+    where = ' into lava';
+  } else {
+    const runs = tossYaws(bot).map((yaw) => ({ yaw, run: openRun(bot, yaw) }));
+    const open = runs.find((r) => r.run >= ROOM);
+    // Under a roof (a tunnel, a cave) a pile on the floor is on the way back: into a hole with it.
+    const low = typeof bot.blockAt === 'function' && bot.blockAt(me.floored().offset(0, 2, 0))?.boundingBox === 'block';
+    if ((low || !open) && opts.hole) hole = await opts.hole().catch(() => undefined);
+    if (hole) {
+      // Through the opening at floor level, a little short of its middle: on into the far wall and
+      // down. Aimed at the bottom instead, the stacks crossed the floor half a block out, on the rim,
+      // and were picked back up.
+      const at = hole.at.offset(0.5, 0, 0.5);
+      const here = bot.entity.position;
+      const flatTo = Math.hypot(at.x - here.x, at.z - here.z);
+      aim = { yaw: Math.atan2(-(at.x - here.x), -(at.z - here.z)), pitch: tossPitch(Math.max(0.6, flatTo - 0.15), here.y + 1.62 - (hole.at.y + 2)).pitch };
+      where = ' into a covered hole';
+    } else if (open) {
+      // Out past the pickup reach, short of the first block; flat under a low ceiling.
+      const dist = Math.min(open.run - 0.5, 4);
+      aim = { yaw: open.yaw, pitch: Math.min(tossPitch(dist, 1.62).pitch, low ? 0 : 0.6) };
+    } else return dropped;
   }
-  if (!lava && dropped.length) {
-    // Where it lands (about 3 blocks behind), for the pathfinder to keep off until it despawns.
-    const me = bot.entity.position;
-    const yaw = bot.entity.yaw;
-    const d = tossLanding(pitch, 1.62);
-    notePile(bot, new Vec3(me.x - Math.sin(yaw) * d, me.y, me.z - Math.cos(yaw) * d));
+  // The stacks as they leave: item entities that appear while tossing.
+  const spawned = new Set<number>();
+  const onSpawn = (e: { id: number; name?: string }) => {
+    if (e.name === 'item') spawned.add(e.id);
+  };
+  const watch = typeof bot.on === 'function';
+  if (watch) bot.on('entitySpawn', onSpawn as never);
+  try {
+    await bot.look(aim.yaw, aim.pitch, true);
+    await lookSent(bot as never);
+    for (const j of list) {
+      if (freeSlots(bot) >= want && dropped.length) break;
+      await bot.toss(j.type, null, j.count);
+      dropped.push(`${j.count} ${j.name}${where}`);
+    }
+    if (watch && dropped.length) await new Promise((r) => setTimeout(r, 900));
+  } finally {
+    if (watch) bot.removeListener('entitySpawn', onSpawn as never);
+  }
+  // Where they came to rest: stacks still about after a toss into lava missed it, and ones still at
+  // the rim missed the hole.
+  const landed = [...spawned].map((id) => bot.entities?.[id]?.position).filter((p): p is Vec3 => Boolean(p));
+  const stray = hole ? landed.filter((p) => p.y > hole!.at.y + 0.9) : landed;
+  if (landed.length) log.debug(`dropJunk: ${landed.length} stacks${where} at ${landed.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)}`).join(' ')}`);
+  if (lava && stray.length) missed.set(key(lava), now + 120_000);
+  const seen = new Set<string>();
+  for (const p of stray) {
+    if (seen.has(key(p))) continue;
+    seen.add(key(p));
+    notePile(bot, p);
+  }
+  if (!lava && !hole && dropped.length && !spawned.size) {
+    // Not watched: where it lands by the throw (about 3 blocks out), for the pathfinder to keep off.
+    const d = tossLanding(aim.pitch, 1.62);
+    notePile(bot, new Vec3(me.x - Math.sin(aim.yaw) * d, me.y, me.z - Math.cos(aim.yaw) * d));
+  }
+  if (hole && dropped.length) {
+    await hole.cover().catch(() => {});
+    if (stray.length) dropped.push(`(${stray.length} of the ${spawned.size} stacks missed the hole)`);
   }
   return dropped;
 }

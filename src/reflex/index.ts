@@ -25,6 +25,7 @@ import {
   ARCHERS,
   CLIMBERS,
   digIn,
+  digJunkHole,
   digOut,
   eat,
   escapeLava,
@@ -719,8 +720,8 @@ export class Reflexes {
           const enderOnly = s.engaged.length > 0 && s.engaged.every((t) => t.name === 'enderman');
           if (enderOnly && inNook(bot)) return undefined; // out of their reach already
           // An angry enderman at its side and health low: running is no use (it keeps up, and
-          // teleports), so up out of its reach (three blocks: it reaches as high as it is tall) or
-          // into a covered hole at once, without trying to run first.
+          // teleports), so up out of its reach (three blocks over the highest ground round the pillar:
+          // it reaches as high as it is tall) or into a covered hole at once, without running first.
           const enderClose = enderOnly && s.health <= 8 && s.engaged.some((t) => t.dist <= 4 && angry(bot, t.entity));
           if (!burningDown && !enderClose && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
@@ -985,8 +986,9 @@ export class Reflexes {
         urgent: false,
         maxMs: 8000,
         check: (s) => (!s.engaged.length && freeSlots(bot) <= 2 && junk(bot).length ? `inventory almost full (${freeSlots(bot)} free slots)` : undefined),
-        run: async () => {
-          const dropped = await dropJunk(bot);
+        run: async (c) => {
+          const sc: SkillContext = { bot, mcData, signal: c.signal, deadline: Date.now() + 7000, log: (...a: unknown[]) => log.debug(`auto-drop: ${a.map(String).join(' ')}`) };
+          const dropped = await dropJunk(bot, 4, { hole: () => digJunkHole(sc) });
           if (!dropped.length) this.cooldown.set('auto-drop', Date.now() + 60_000);
           return dropped.length ? `Inventory almost full: dropped ${dropped.join(', ')}.` : undefined;
         },

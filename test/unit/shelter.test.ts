@@ -115,3 +115,19 @@ test('pillarPlan: high enough to stand over the heads of the mobs, counting from
   const j = pillarPlan(level.bot, level.mcData, feet, [jumping]);
   assert.ok(j.ok && j.plan.height === 3, JSON.stringify(j));
 });
+
+test('pillarPlan: against an enderman, over the ground beside the pillar too (it teleports up there)', () => {
+  const feet = new Vec3(0, 64, 0);
+  const enderman = { position: new Vec3(0.5, 64, 2.5), height: 2.9 };
+  // Flat bridge: three blocks clear an enderman on it.
+  const flat = bridgeBot([{ name: 'netherrack', count: 10 }]);
+  const f = pillarPlan(flat.bot, flat.mcData, feet, [enderman]);
+  assert.ok(f.ok && f.plan.height === 3, JSON.stringify(f));
+  // A block a step up beside the bot: an enderman standing there reaches a three-block pillar.
+  const step = bridgeBot([{ name: 'netherrack', count: 10 }], [new Vec3(1, 64, 1)]);
+  const s = pillarPlan(step.bot, step.mcData, feet, [enderman]);
+  assert.ok(s.ok && s.plan.height === 4, JSON.stringify(s));
+  // The same step means nothing to a zombie that is not on it.
+  const z = pillarPlan(step.bot, step.mcData, feet, [{ position: new Vec3(0.5, 64, 2.5), height: 1.95 }]);
+  assert.ok(z.ok && z.plan.height === 3, JSON.stringify(z));
+});
