@@ -1696,7 +1696,7 @@ function sidestepCell(bot: Bot, from: Vec3, mobs: Entity[]): Vec3 | undefined {
   const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
   return sides
     .map((d) => from.plus(d))
-    .filter((p) => isStandable(bot.blockAt(p.offset(0, -1, 0))) && [0, 1, 2].every((dy) => isPassable(bot.blockAt(p.offset(0, dy, 0)))) && !pressedAll(bot, p).length)
+    .filter((p) => isStandable(bot.blockAt(p.offset(0, -1, 0))) && [0, 1, 2].every((dy) => isPassable(bot.blockAt(p.offset(0, dy, 0))) && !pressedAll(bot, p.offset(0, dy, 0)).length))
     .map((p) => ({ p, d: Math.min(...mobs.map((m) => Math.hypot(m.position.x - (p.x + 0.5), m.position.z - (p.z + 0.5)))) }))
     .sort((a, b) => b.d - a.d)[0]?.p;
 }
@@ -1719,7 +1719,13 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
       if (bot.heldItem?.type !== id) await guard(bot.equip(item, 'hand'), c.signal);
       await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
       let ok = false;
-      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+      // A tall mob (an enderman, 2.9 high) pressed up beside the bot pokes into the cells the second
+      // and third blocks go in as well as the first: the first may still go in, the next is refused,
+      // and the bot stands a block up beside it with nowhere to step (one died that way in the
+      // pinned-enderman check). Step aside before the first block instead.
+      const tall =
+        i === 0 && !sidestepped ? [...new Set([0, 1, 2].flatMap((dy) => pressedAll(bot, origin.offset(0, dy, 0)).filter((m) => (m.height ?? 0) >= 2.5)))] : [];
+      for (let attempt = 0; attempt < 3 && !ok && !tall.length; attempt++) {
         await waitUntil(c, () => bot.entity.onGround, 1500);
         bot.setControlState('jump', true);
         const high = await waitUntil(c, () => bot.entity.position.y >= cell.y + 1.05, 1000);
@@ -1759,7 +1765,7 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
       // from it, as a player does, and the pillar from there.
       if (!ok && i === 0 && !sidestepped) {
         sidestepped = true;
-        const inWay = pressedAll(bot, cell);
+        const inWay = [...new Set([...pressedAll(bot, cell), ...tall])];
         const away = inWay.length ? sidestepCell(bot, origin, inWay) : undefined;
         if (away) {
           await waitUntil(c, () => bot.entity.onGround, 600);
@@ -1768,13 +1774,20 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
           bot.setControlState('forward', true);
           await waitUntil(c, () => Math.hypot(bot.entity.position.x - centre.x, bot.entity.position.z - centre.z) < 0.3, 700);
           bot.clearControlStates();
-          log.debug(`pillar: ${inWay.map((m) => m.name).join(',')} in the first cell at ${at(origin)}: stepped to ${at(away)} (now at ${at(bot.entity.position)})`);
+          log.debug(`pillar: ${inWay.map((m) => m.name).join(',')} in the ${tall.length ? 'column' : 'first cell'} at ${at(origin)}: stepped to ${at(away)} (now at ${at(bot.entity.position)})`);
           if (bot.entity.position.floored().equals(away)) {
             origin = away;
             await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
             i = -1;
             continue;
           }
+        }
+        // Nowhere to step to (or the step fell short), with a tall mob beside the column: try the
+        // pillar where the bot stands after all.
+        if (tall.length) {
+          origin = bot.entity.position.floored();
+          i = -1;
+          continue;
         }
       }
       if (!ok) throw new Error(`could not place ${plan.item} at ${at(cell)} (a mob in the way?)`);
