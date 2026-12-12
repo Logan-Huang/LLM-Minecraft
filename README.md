@@ -537,7 +537,7 @@ Eyes of ender, the stronghold and the dragon (`src/skills/endgame.ts`, `src/skil
 
 | Skill | What it does |
 | --- | --- |
-| `huntEndermen(n)` | Fights endermen for pearls: in the Nether it heads for a warped forest, where they are common, and walks about in it while none is in sight (they spawn all over it) rather than leave it; after a dozen empty walks it tries elsewhere; in the Overworld it waits for night. Fights only one it can get at from where it stands (angry, about level with the bot, or close and in clear view) and walks down to the others (from a ledge above the forest, say); leaves one it cannot get at after two tries, or at once if it never turned on the bot; stops when health runs low. One with a clear line from the bot's eyes to its head is looked in the eye on purpose, as a player hunting them does: it turns on the bot and comes to it, rather than being chased over rough ground (one at a time; angry ones in reach come first). |
+| `huntEndermen(n)` | Fights endermen for pearls: in the Nether it heads for a warped forest, where they are common, and walks about in it while none is in sight (they spawn all over it) rather than leave it; after a dozen empty walks it tries elsewhere; in the Overworld it waits for night. Fights only one it can get at from where it stands (angry, about level with the bot, or close and in clear view) and walks down to the others (from a ledge above the forest, say); leaves one it cannot get at after two tries, or at once if it never turned on the bot; stops when health runs low. One with a clear line from the bot's eyes to its head is looked in the eye on purpose, as a player hunting them does: it turns on the bot and comes to it, rather than being chased over rough ground (one at a time; angry ones in reach come first). Once one has turned on it, the bot fights it from a nook, as players do: it digs a pit three deep and a tunnel two blocks high and two long off the pit's bottom, and stands at the tunnel's end. An enderman is three blocks tall and can't get into the tunnel; coming for the bot, it drops into the pit, 1.4 blocks off, where its reach (about 0.8 of a block past its body, sideways) falls short and the bot's sword does not. The bot hits it in the legs and looks at the ground between swings: an enderman that a player within 4 blocks looks in the eye teleports away. Where no nook can be dug (lava or water near, open ground under the bot), it fights in the open as before. A plain 1x1 pit two deep was tried first: the enderman dropped into it beside the bot. |
 | `findStronghold()` | Throws an eye of ender, follows it about 220 blocks, throws again; when an eye goes down, or points back the way it came, the stronghold is close, and it digs down until the end portal frames are in sight. Long trips take several calls. |
 | `fillEndPortal()` | Puts an eye into every empty frame and says when the portal opens. |
 | `destroyCrystals()` | Shoots the end crystals on the pillars with a bow (or throws snowballs), aiming above them by as much as the shot will drop on the way, from 16 to 22 blocks out and from a new side after a miss, never from a spot under breath; it steps out of a cloud itself, and its walks go round them. When only caged ones are left, it opens a cage as players do: builds a tower beside the pillar up to the crystal, breaks a 3x3 window in the iron bars (not the crystal itself: it explodes), digs the tower back down and shoots through the window. Caught by the dragon's breath up there, it digs three blocks down out of the cloud, waits for it to fade and climbs back. |
@@ -760,6 +760,15 @@ waypoints).
 
 ```bash
 npm run test:recover
+```
+
+The endermen check builds a roofed netherrack room in the sky at x/z 6000 and runs `huntEndermen`
+against one enderman summoned 8 blocks off, then two at once with the bot at 13 health (how the
+pearl run died). It passes when the bot kills from its nook and lives. First run with the nook:
+both cases killed from the nook (9 hits each, 5 s), no health lost.
+
+```bash
+npm run test:endermen
 ```
 
 The blaze-sight check puts a blaze, held still, 10 blocks off behind a wall 5 wide and 5 high, and

@@ -6,16 +6,18 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import { claim } from '../bot/claims.js';
-import { cliffEdge, riskyFooting, safeFooting } from '../bot/combat.js';
+import { log } from '../log/logger.js';
+import { clearShot, cliffEdge, riskyFooting, safeFooting } from '../bot/combat.js';
 import { stareAt } from '../bot/gaze.js';
 import { countItem } from '../bot/inventory.js';
+import { bestWeapon } from '../bot/gear.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { throwEnderEye, useItemOn, compass } from './advanced.js';
 import { fightEntity } from './base.js';
 import { restUp } from './survival.js';
 import { approach } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
-import { digDown, fmt, pickUpNearby, tunnel } from './progression.js';
+import { centre, digAt, digDown, digSafety, fmt, pickUpNearby, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -96,6 +98,8 @@ async function provoke(ctx: SkillContext, target: Entity): Promise<void> {
     await stareAt(bot, target).catch(() => {});
     await sleepCtx(ctx, 100);
   }
+  // Turned on the bot: it comes, teleporting. Get into a nook for it rather than wait for it here.
+  if (angry(bot, target) && nookPlan(bot, bot.entity.position.floored()).ok) return;
   const comeBy = Date.now() + 5000;
   while (Date.now() < comeBy && !near()) await sleepCtx(ctx, 250);
 }
@@ -112,6 +116,222 @@ async function walkUpAndHit(ctx: SkillContext, target: Entity): Promise<void> {
   await bot.lookAt(target.position.offset(0, (target.height ?? 2.9) * 0.6, 0), true).catch(() => {});
   bot.attack(target);
   await sleepCtx(ctx, 300);
+}
+
+// --- the nook ----------------------------------------------------------------------------------
+//
+// How players fight endermen safely: from a space two blocks high. An enderman is three tall and
+// cannot get into one, and a mob reaches only about 0.8 of a block past its own box, sideways. So:
+// a pit three deep with a tunnel two high off its bottom, two blocks long, and the bot at the
+// tunnel's end. An enderman coming for it drops into the pit, the nearest it can get, 1.4 blocks
+// from the bot: out of its own reach and in the bot's (3). In the open one enderman takes a quarter
+// of an iron-armoured bot's health and two kill it (the pearl run died so, at 13 health; running is
+// no use, they teleport). A plain 1x1 pit two deep was tried first: the endermen dropped into it,
+// beside the bot.
+
+export interface Nook {
+  /** Feet cells: the bottom of the pit, the tunnel's first block, its end (where the bot stands). */
+  pit: Vec3;
+  mid: Vec3;
+  end: Vec3;
+}
+
+const FLUID_NAMES = new Set(['lava', 'water', 'bubble_column']);
+const nooks = new WeakMap<Bot, Nook>();
+const SIDES4 = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+
+/** Is the bot at the end of the nook it dug? */
+export function inNook(bot: Bot): boolean {
+  const n = nooks.get(bot);
+  return Boolean(n && bot.entity.position.floored().equals(n.end));
+}
+
+/**
+ * Where to dig a nook down from `feet`, if one can be dug: every block to dig solid and safe to
+ * dig, floors under the pit and the tunnel, the ground over the tunnel as its roof, the tunnel shut
+ * in all round but for the pit (no other way in, no three-high space beside the bot), and no lava
+ * or water close.
+ */
+export function nookPlan(bot: Bot, feet: Vec3): { ok: true; nook: Nook; dig: Vec3[] } | { ok: false; why: string } {
+  const solid = (p: Vec3) => standable(bot.blockAt(p));
+  const unfit = (p: Vec3): string | undefined => {
+    const b = bot.blockAt(p);
+    if (!standable(b)) return `${b?.name ?? 'nothing loaded'} at ${fmt(p)}`;
+    const safe = digSafety(bot, p);
+    return safe.ok ? undefined : (safe.why ?? `unsafe to dig at ${fmt(p)}`);
+  };
+  const pit = feet.offset(0, -3, 0);
+  const shaft = [feet.offset(0, -1, 0), feet.offset(0, -2, 0), pit];
+  for (const c of shaft) {
+    const why = unfit(c);
+    if (why) return { ok: false, why };
+  }
+  if (!solid(pit.offset(0, -1, 0))) return { ok: false, why: 'no floor under the pit' };
+  let why = 'no way for a tunnel';
+  for (const d of SIDES4) {
+    const mid = pit.plus(d);
+    const end = pit.plus(d.scaled(2));
+    const bad = [mid.offset(0, 1, 0), mid, end.offset(0, 1, 0), end].map(unfit).find(Boolean);
+    if (bad) {
+      why = bad;
+      continue;
+    }
+    if (!solid(mid.offset(0, 2, 0)) || !solid(end.offset(0, 2, 0))) {
+      why = 'no roof over the tunnel';
+      continue;
+    }
+    if (!solid(mid.offset(0, -1, 0)) || !solid(end.offset(0, -1, 0))) {
+      why = 'no floor under the tunnel';
+      continue;
+    }
+    const inside = new Set([pit, mid, end].map((p) => `${p.x},${p.z}`));
+    let open = '';
+    for (const t of [mid, end]) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          for (const dy of [0, 1]) {
+            const q = t.offset(dx, dy, dz);
+            if (!inside.has(`${q.x},${q.z}`) && !solid(q)) open = fmt(q);
+          }
+        }
+      }
+    }
+    if (open) {
+      why = `open beside the tunnel at ${open}`;
+      continue;
+    }
+    let wet = '';
+    const xs = [pit.x, end.x];
+    const zs = [pit.z, end.z];
+    for (let x = Math.min(...xs) - 1; x <= Math.max(...xs) + 1 && !wet; x++) {
+      for (let z = Math.min(...zs) - 1; z <= Math.max(...zs) + 1 && !wet; z++) {
+        for (let y = pit.y - 1; y <= feet.y && !wet; y++) {
+          const n = bot.blockAt(new Vec3(x, y, z))?.name ?? '';
+          if (FLUID_NAMES.has(n)) wet = `${n} at ${fmt(new Vec3(x, y, z))}`;
+        }
+      }
+    }
+    if (wet) {
+      why = wet;
+      continue;
+    }
+    return { ok: true, nook: { pit, mid, end }, dig: [...shaft, mid.offset(0, 1, 0), mid, end.offset(0, 1, 0), end] };
+  }
+  return { ok: false, why };
+}
+
+/** Get into a nook: back into the one it dug if it is in it still, else dig one here. Returns why not, or undefined once in. */
+export async function digNook(ctx: SkillContext): Promise<string | undefined> {
+  const { bot } = ctx;
+  if (inNook(bot)) return undefined;
+  const old = nooks.get(bot);
+  if (old && bot.entity.position.distanceTo(old.end.offset(0.5, 0, 0.5)) < 3.5 && bot.entity.position.y < old.pit.y + 1.5) {
+    await gotoGoal(ctx, new goals.GoalBlock(old.end.x, old.end.y, old.end.z), 4000).catch(() => {});
+    if (inNook(bot)) return undefined;
+  }
+  const plan = nookPlan(bot, bot.entity.position.floored());
+  if (!plan.ok) return plan.why;
+  const { pit, mid, end } = plan.nook;
+  for (const c of plan.dig.slice(0, 3)) {
+    await centre(ctx);
+    await digAt(ctx, c);
+    const until = Date.now() + 1500;
+    while (Date.now() < until && bot.entity.position.y > c.y + 0.05) await sleepCtx(ctx, 50);
+  }
+  if (bot.entity.position.floored().y !== pit.y) return `dug the pit but did not get down into it (at ${fmt(bot.entity.position)})`;
+  for (const t of [mid, end]) {
+    await digAt(ctx, t.offset(0, 1, 0));
+    await digAt(ctx, t);
+    await gotoGoal(ctx, new goals.GoalBlock(t.x, t.y, t.z), 4000).catch(() => {});
+  }
+  nooks.set(bot, plan.nook);
+  return inNook(bot) ? undefined : `dug the nook but did not get to its end (at ${fmt(bot.entity.position)})`;
+}
+
+/**
+ * A point on the enderman's legs the bot can hit from where it stands: within reach, in clear view,
+ * and well away from its eyes. Within 4 blocks, an enderman a player looks in the eye teleports away
+ * (the game checks the look against the line to its eyes, within about 9 degrees): aimed at its
+ * chest from the pit, one took three hits and was gone 70 blocks.
+ */
+function strikePoint(bot: Bot, e: Entity): Vec3 | undefined {
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  const h = e.height ?? 2.9;
+  const eyes = e.position.offset(0, h * 0.88, 0);
+  const toEyes = eyes.minus(eye).normalize();
+  for (const f of [0.08, 0.2, 0.32, 0.44]) {
+    // The near side of its box, at that height.
+    const c = e.position.offset(0, h * f, 0);
+    const d = Math.hypot(c.x - eye.x, c.z - eye.z);
+    const near = d > 0.3 ? c.offset(((eye.x - c.x) / d) * 0.29, 0, ((eye.z - c.z) / d) * 0.29) : c;
+    if (near.distanceTo(eye) > 2.9 || !clearShot(bot, eye, near)) continue;
+    // At least 25 degrees off the line to its eyes.
+    if (near.minus(eye).normalize().dot(toEyes) > Math.cos((25 * Math.PI) / 180)) continue;
+    return near;
+  }
+  return undefined;
+}
+
+/**
+ * Fight endermen from the pit: hit any in reach whenever the sword has recharged, until the target
+ * is dead, or none has come near for 10 s, or the bot is hurt anyway (something can reach it).
+ */
+export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: number): Promise<string> {
+  const { bot } = ctx;
+  const weapon = bestWeapon(bot);
+  if (weapon && bot.heldItem?.name !== weapon.name) await bot.equip(weapon, 'hand').catch(() => {});
+  await bot.look(bot.entity.yaw, -Math.PI / 2, true).catch(() => {});
+  const end = Date.now() + maxMs;
+  const startHealth = bot.health;
+  let hits = 0;
+  let lastSwing = 0;
+  let lastNear = Date.now();
+  let lastDebug = 0;
+  let floor = bot.health;
+  const lost = () => Math.max(0, Math.round(startHealth - bot.health));
+  while (Date.now() < end) {
+    checkAbort(ctx);
+    if (!target.isValid || !bot.entities[target.id]) {
+      return `Killed enderman from a nook two high off a pit, where it could not reach (${hits} hits, lost ${lost()} health, health ${Math.round(bot.health)}/20)`;
+    }
+    if (!inNook(bot)) return `Out of the nook before the enderman was dead (${hits} hits)`;
+    // Hurt in the pit. An enderman can drop in beside the bot (the pit is open above, and only the bot
+    // is in the way): then it is in sword reach all the time, so keep hitting unless health is low.
+    // Hurt with none in the pit: something else reaches it (arrows): leave the fight.
+    if (bot.health < floor - 0.5) {
+      const inWithIt = Object.values(bot.entities).some((e) => e.name === 'enderman' && e.position.y < bot.entity.position.y + 1 && e.position.distanceTo(bot.entity.position) < 1.5);
+      if (bot.health <= 8 || (!inWithIt && startHealth - bot.health >= 4)) return `Hurt in the nook (lost ${lost()} health${inWithIt ? ', an enderman got in beside it' : ''})`;
+    }
+    floor = Math.min(floor, bot.health);
+    const foes = [target, ...Object.values(bot.entities).filter((e) => e.name === 'enderman' && e.id !== target.id && angry(bot, e))];
+    let struck = false;
+    for (const e of foes) {
+      const at = strikePoint(bot, e);
+      if (!at) continue;
+      lastNear = Date.now();
+      // A sword recharges in 0.625 s; a full-strength swing does six times what a rushed one does.
+      if (Date.now() - lastSwing >= 650) {
+        await bot.lookAt(at, true).catch(() => {});
+        bot.attack(e);
+        lastSwing = Date.now();
+        hits++;
+        // Eyes down between swings, as a player keeps them off an enderman's face.
+        await bot.look(bot.entity.yaw, -Math.PI / 2, true).catch(() => {});
+      }
+      struck = true;
+      break;
+    }
+    // One that teleported off still comes back while angry: wait for it longer once it is hurt.
+    if (!struck && Date.now() - lastNear > (hits ? 20_000 : 10_000)) return `The enderman never came within reach of the pit (${hits} hits)`;
+    if (Date.now() - lastDebug > 1000) {
+      lastDebug = Date.now();
+      const me = bot.entity.position;
+      const hp = (target.metadata as unknown[] | undefined)?.[9];
+      log.debug(`pit: me ${me.x.toFixed(1)},${me.y.toFixed(1)},${me.z.toFixed(1)} target ${target.position.x.toFixed(1)},${target.position.y.toFixed(1)},${target.position.z.toFixed(1)} d=${target.position.distanceTo(me).toFixed(1)} hp=${String(hp)} angry=${angry(bot, target)} struck=${struck} hits=${hits}`);
+    }
+    await sleepCtx(ctx, 50);
+  }
+  return `Still fighting from the pit when time ran out (${hits} hits, enderman ${target.isValid ? 'alive' : 'gone'})`;
 }
 
 /**
@@ -176,8 +396,22 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         if (d > 3 || Math.abs(dy) > 1.5) await provoke(ctx, target);
         // Still calm (no clear view for a stare, or another angry one about): walk up and hit it, as
         // a player would, rather than wait for one that never comes.
-        if (target.isValid && !angry(bot, target)) await walkUpAndHit(ctx, target);
-        const r = await fightEntity(ctx, target, Math.min(25, (timeLeft(ctx) - 6000) / 1000));
+        if (target.isValid && !angry(bot, target)) {
+          await walkUpAndHit(ctx, target);
+          // It turns a moment after the hit.
+          const turnBy = Date.now() + 1000;
+          while (Date.now() < turnBy && target.isValid && !angry(bot, target)) await sleepCtx(ctx, 100);
+        }
+        // Angry and on its way: into a pit two deep, where it can't hit back. Where no pit can be dug
+        // (lava near, a ledge, open ground under the bot), the fight in the open as before.
+        let r: string;
+        const noPit = target.isValid && angry(bot, target) ? await digNook(ctx).catch((err) => (err as Error).message) : 'it never turned on the bot';
+        if (!noPit) {
+          r = await fightFromPit(ctx, target, Math.min(30_000, timeLeft(ctx) - 8000));
+        } else {
+          if (target.isValid && angry(bot, target)) ctx.log(`no pit here (${noPit}): fighting in the open`);
+          r = await fightEntity(ctx, target, Math.min(25, (timeLeft(ctx) - 6000) / 1000));
+        }
         ctx.log(`enderman ${d} blocks off: ${r}`);
         if (/^Killed/.test(r)) kills++;
         // One out of reach (up a cliff, across lava): leave it after two tries, or at once if it

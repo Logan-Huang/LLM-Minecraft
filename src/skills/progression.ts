@@ -109,7 +109,7 @@ export async function digAt(ctx: SkillContext, p: Vec3): Promise<void> {
 }
 
 /** Step to the middle of the block the bot stands on, so it drops cleanly down a 1x1 shaft. */
-async function centre(ctx: SkillContext): Promise<void> {
+export async function centre(ctx: SkillContext): Promise<void> {
   const { bot } = ctx;
   const feet = bot.entity.position.floored();
   const target = feet.offset(0.5, 0, 0.5);
