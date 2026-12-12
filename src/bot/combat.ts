@@ -232,6 +232,48 @@ export function standNear(bot: Bot, target: { position: Vec3; height?: number })
   return best;
 }
 
+/** Is the line from `eye` to `aim` clear of blocks? */
+export function clearShot(bot: Bot, eye: Vec3, aim: Vec3): boolean {
+  const dist = eye.distanceTo(aim);
+  if (dist < 1) return true;
+  try {
+    const hit = (bot.world as unknown as { raycast: (from: Vec3, dir: Vec3, range: number) => unknown }).raycast(eye, aim.minus(eye).normalize(), dist);
+    return !hit;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A spot within `radius` of the bot, on firm ground away from lava and edges, from which the target
+ * is in plain sight: the nearest to the bot, or undefined. A blaze over the lava behind a fortress
+ * wall can't be shot from where the bot stands, and it won't come round (one bot stood 20 s at a
+ * time facing a wall, shield up, with a bow and 64 arrows).
+ */
+export function vantage(bot: Bot, target: { position: Vec3; height?: number }, radius = 6): Vec3 | undefined {
+  const base = bot.entity.position.floored();
+  const aim = target.position.offset(0, (target.height ?? 1.8) * 0.6, 0);
+  let best: Vec3 | undefined;
+  let bestD = Infinity;
+  for (let dx = -radius; dx <= radius; dx++) {
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dy = -2; dy <= 2; dy++) {
+        const p = base.offset(dx, dy, dz);
+        const d = Math.abs(dx) + Math.abs(dz) + 2 * Math.abs(dy);
+        if (d >= bestD) continue;
+        if (bot.blockAt(p)?.boundingBox !== 'empty' || bot.blockAt(p.offset(0, 1, 0))?.boundingBox !== 'empty') continue;
+        const floor = bot.blockAt(p.offset(0, -1, 0));
+        if (floor?.boundingBox !== 'block' || floor.name === 'magma_block') continue;
+        if (riskyAt(bot, p)) continue;
+        if (!clearShot(bot, p.offset(0.5, 1.62, 0.5), aim)) continue;
+        best = p;
+        bestD = d;
+      }
+    }
+  }
+  return best;
+}
+
 /**
  * The nearest spot within `radius` where a fight won't end in lava or over an edge: standable, room
  * for the body, no lava within 3 blocks and no deep drop beside it. Undefined if there is none.

@@ -748,6 +748,14 @@ the far end, shows them to the bot, moves it to the near end and calls `goToSeen
 npm run test:sightings
 ```
 
+The blaze-sight check puts a blaze, held still, 10 blocks off behind a wall 5 wide and 5 high, and
+has `attack('blaze')` go at it with a bow: it has to step out to where the blaze is in sight and
+shoot it (first run: killed in 24 s, 13 arrows).
+
+```bash
+npm run test:blaze-sight
+```
+
 The shooting check builds obsidian pillars on a platform at x/z 5300, puts an end crystal on each and
 has the real `shootAt` (the aim used against crystals and the dragon) fire a bow at them: one at the
 bot's level 20 blocks out, one on a 20-block pillar 16 out and one on a 30-block pillar 24 out, where

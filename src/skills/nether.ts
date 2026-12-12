@@ -362,7 +362,8 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // With a bow (or snowballs), any one in sight up to 32 blocks off: fightEntity shoots it.
       const l = launcher(ctx);
       const shooter = Boolean(l && l.item !== 'egg');
-      const blaze = nearestBlaze(ctx, 24, fresh) ?? (shooter ? nearestBlaze(ctx, 32, (e) => fresh(e) && canSee(bot, e)) : undefined);
+      // In sight first, with a bow: one behind a wall means walking round to see it first.
+      const blaze = (shooter ? nearestBlaze(ctx, 32, (e) => fresh(e) && canSee(bot, e)) : undefined) ?? nearestBlaze(ctx, 24, fresh);
       if (blaze) {
         const d = Math.round(blaze.position.distanceTo(bot.entity.position));
         const r = await fightEntity(ctx, blaze, Math.min(20, (timeLeft(ctx) - 6000) / 1000));
