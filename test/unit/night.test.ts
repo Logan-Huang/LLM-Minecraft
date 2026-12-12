@@ -129,6 +129,18 @@ test('scripted: no spare stone pickaxe from the sticks the diamond pickaxe needs
   assert.ok(code(p('iron_pickaxe x1, cobblestone x64, oak_log x1')).includes('craftStonePickaxe'));
 });
 
+test('scripted: no second try at a spare stone pickaxe soon after one failed', () => {
+  const spare = 'return await craftStonePickaxe();';
+  const p = (recent: string, failure?: string) =>
+    prompt({ tick: 6000, y: 30, inventory: 'iron_pickaxe x1, cobblestone x64, stick x4', failure })
+      .replace('[milestone:iron_pickaxe]', '[milestone:iron_armor]')
+      .replace('# Observation', `# Recent actions (oldest first)\n${recent}\n\n# Observation`);
+  const failed = 'Turn 26 [spare stone pickaxe] FAILED in 0.1s → SkillError: This recipe needs a crafting table | inventory: no change';
+  const logs = 'Turn 27 [collect logs] FAILED in 56.0s → SkillError: Could not mine any log: Reaching oak_log took longer than 30s | inventory: no change';
+  assert.ok(code(p('Turn 25 [find iron] OK in 57.0s → Climbed | inventory: +1 raw_iron')).includes('craftStonePickaxe'));
+  assert.notEqual(code(p(`${failed}\n${logs}`, 'SkillError: Could not mine any log: Reaching oak_log took longer than 30s')), spare);
+});
+
 test('scripted: a log short for planks cuts logs, rather than call the same skill again', () => {
   const failure = 'SkillError: Missing ingredients for 8 oak_planks: 1 more oak_log (need 2, have 1)';
   const p = prompt({ tick: 6000, y: 70, failure, inventory: 'iron_pickaxe x1, iron_chestplate x1, iron_ingot x3, oak_log x1' }).replace(

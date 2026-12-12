@@ -186,12 +186,17 @@ async function provoke(ctx: SkillContext, target: Entity): Promise<boolean> {
 /** Walk up to a calm enderman and hit it once, which turns it on the bot. */
 async function walkUpAndHit(ctx: SkillContext, target: Entity): Promise<void> {
   const { bot } = ctx;
-  const close = () => !target.isValid || angry(bot, target) || target.position.distanceTo(bot.entity.position) < 3;
+  // Another one turned on the bot on the way (caught in its view as it walked): stop for that one.
+  // A bot walked on to a calm one for 4 s while another hit it from 20 health to 13, then dug in
+  // with it alongside, and died.
+  const beset = () =>
+    Object.values(bot.entities).some((e) => e.id !== target.id && e.name === 'enderman' && angry(bot, e) && e.position.distanceTo(bot.entity.position) < 12);
+  const close = () => !target.isValid || angry(bot, target) || target.position.distanceTo(bot.entity.position) < 3 || beset();
   if (!close()) {
     const p = target.position.clone();
     await walkUntil(ctx, close, (c) => gotoGoal(c, new goals.GoalNear(p.x, p.y, p.z, 2), Math.min(12_000, timeLeft(ctx) - 8000))).catch(() => {});
   }
-  if (!target.isValid || angry(bot, target) || target.position.distanceTo(bot.entity.position) > 3.5) return;
+  if (!target.isValid || angry(bot, target) || beset() || target.position.distanceTo(bot.entity.position) > 3.5) return;
   await bot.lookAt(target.position.offset(0, (target.height ?? 2.9) * 0.6, 0), true).catch(() => {});
   bot.attack(target);
   await sleepCtx(ctx, 300);
@@ -227,6 +232,19 @@ const SIDES4 = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Ve
 export function inNook(bot: Bot): boolean {
   const n = nooks.get(bot);
   return Boolean(n && bot.entity.position.floored().equals(n.end) && standable(bot.blockAt(n.end.offset(0, -1, 0))));
+}
+
+/**
+ * In the nook and safe there: still whole (an enderman picks up dirt, grass and netherrack, roof
+ * blocks included, and drops in through the gap) and no enderman in it beside the bot. One got in,
+ * the fight from the nook stopped at 8 health as it should, and the reflexes, taking the bot for
+ * safe in its nook, left it standing there while it was killed.
+ */
+export function safeInNook(bot: Bot): boolean {
+  const n = nooks.get(bot);
+  if (!n || !inNook(bot) || !nookIntact(bot, n)) return false;
+  const p = bot.entity.position;
+  return !Object.values(bot.entities).some((e) => e.name === 'enderman' && e.position.y < p.y + 1 && e.position.distanceTo(p) < 2);
 }
 
 /** Is the nook still as it was dug: the pit and the tunnel open two high, floored, and roofed? */
@@ -326,6 +344,16 @@ export function nookPlan(bot: Bot, feet: Vec3): { ok: true; nook: Nook; dig: Vec
     if (why) return { ok: false, why };
   }
   if (!solid(pit.offset(0, -1, 0))) return { ok: false, why: 'no floor under the pit' };
+  // Shut in round the shaft one block over the pit's floor: on a slope, an enderman standing on the
+  // lower ground beside it reaches the bot all the way down (it reaches only as high as it stands
+  // tall, and needs that cell open to stand at or below it). A bot that dug in on a slope with one
+  // at its side was hit from 13 health to 6 on the way down, and died.
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const q = pit.offset(dx, 1, dz);
+      if ((dx || dz) && !solid(q)) return { ok: false, why: `open beside the shaft at ${fmt(q)}` };
+    }
+  }
   return tunnelFrom(pit, shaft);
 }
 

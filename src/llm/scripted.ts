@@ -365,10 +365,14 @@ const demoRules: Script = (req) => {
   const sticksCould = sum(/\bstick x(\d+)/g) + Math.floor(sum(/_planks x(\d+)/g) / 2) * 4 + sum(/_(?:log|stem|wood) x(\d+)/g) * 8;
   const diamondAhead = !/diamond_pickaxe x/.test(inventory) && ['iron_armor', 'water_bucket', 'diamond_pickaxe'].includes(milestone);
   const wood = sticksCould >= (diamondAhead ? 4 : 2);
+  // A spare is not worth a trek: once it has failed lately (no table about and no planks for one),
+  // go on with the iron one, as a player would. Recording 26 went from the spare to the logs for a
+  // table and back, every turn, while the trees up the hill stayed out of the pathfinder's reach.
+  const spareFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[spare stone pickaxe\] FAILED/.test(l));
   if (
     ['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal'].includes(milestone) &&
     /\(overworld/.test(req.prompt) && /iron_pickaxe x/.test(inventory) && !/stone_pickaxe x/.test(inventory) &&
-    cobble >= 3 && wood && !/stone_pickaxe|stick|planks|crafting/i.test(lastFailure)
+    cobble >= 3 && wood && !spareFailed && !/stone_pickaxe|stick|planks|crafting/i.test(lastFailure)
   ) {
     return viaSkill(req, 'A stone pickaxe for the plain rock, so the iron one lasts for the ore.', 'spare stone pickaxe', S.craftStonePickaxe, 'craftStonePickaxe()');
   }

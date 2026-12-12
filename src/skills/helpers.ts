@@ -16,7 +16,7 @@ type Goal = InstanceType<typeof goals.GoalNear> | InstanceType<typeof goals.Goal
 export function checkAbort(ctx: SkillContext): void {
   if (ctx.signal.aborted) {
     const r = ctx.signal.reason;
-    throw r instanceof Error ? r : new Error('Action stopped');
+    throw r instanceof Error ? r : new Error(typeof r === 'string' && r ? `Action stopped: ${r}` : 'Action stopped');
   }
 }
 
@@ -74,7 +74,7 @@ export function abortable<T>(ctx: SkillContext, p: Promise<T>, onAbort?: () => v
         /* best effort */
       }
       const r = ctx.signal.reason;
-      reject(r instanceof Error ? r : new Error('Action stopped'));
+      reject(r instanceof Error ? r : new Error(typeof r === 'string' && r ? `Action stopped: ${r}` : 'Action stopped'));
     };
     if (ctx.signal.aborted) {
       p.catch(() => {});

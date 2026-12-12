@@ -5,7 +5,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
-import { ARROW, lookSent, SNOWBALL, solveArcs, type Arc, type Projectile } from '../bot/aim.js';
+import { ARROW, lookSent, placeUnderFeet, SNOWBALL, solveArcs, type Arc, type Projectile } from '../bot/aim.js';
 import { breathAt, breathOver, clearLine, outOfCloud } from '../bot/breath.js';
 import { claim } from '../bot/claims.js';
 import { countItem } from '../bot/inventory.js';
@@ -203,7 +203,7 @@ async function towerTo(ctx: SkillContext, top: number, ground?: number): Promise
       const high = await waitFor(ctx, () => bot.entity.position.y >= cell.y + 1.05, 1000);
       bot.setControlState('jump', false);
       if (!high) continue;
-      await abortable(ctx, bot.placeBlock(below, new Vec3(0, 1, 0))).catch(() => {});
+      await abortable(ctx, placeUnderFeet(bot as never, below, new Vec3(0, 1, 0))).catch(() => {});
       await waitFor(ctx, () => bot.entity.onGround, 1500);
     }
   } finally {

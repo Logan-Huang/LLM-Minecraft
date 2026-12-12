@@ -9,6 +9,7 @@ import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
+import { placeUnderFeet } from '../bot/aim.js';
 import { breathAt, breathOver, outOfCloud } from '../bot/breath.js';
 import { bestFood, bestWeapon } from '../bot/gear.js';
 import { lowerShield } from '../bot/halt.js';
@@ -604,7 +605,10 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
       if (surfaced && wet()) await breathe(c);
       if (bot.entity.position.distanceTo(spot.offset(0.5, 0, 0.5)) > 4) {
         // (It has just breathed, and the bank is in sight: a swim along the bottom is fine here.)
-        await gotoGoal(skillCtx(c, 20_000), new goals.GoalNear(spot.x, spot.y, spot.z, 2), 20_000, { longSwim: true }).catch((err: unknown) => {
+        // With no air found on the way up, this swim is the way out: the walk's own guard (stop a
+        // route that goes under water as the air runs low) would stop the escape itself. Recording
+        // 26 drowned so, in a flooded pocket at y 34: "the route went under water", then nothing.
+        await gotoGoal(skillCtx(c, 20_000), new goals.GoalNear(spot.x, spot.y, spot.z, 2), 20_000, { longSwim: true, forAir: !surfaced }).catch((err: unknown) => {
           if (c.signal.aborted) throw err;
         });
       }
@@ -1390,15 +1394,26 @@ export function pillarPlan(
   // stood under it until the test gave up.
   const need = Math.max(2, ...mobs.map((m) => Math.ceil(standingY(bot, m.position) + (m.height ?? 1.95) - feet.y - 1e-6)), besideNeed(bot, feet, mobs));
   if (need > 5) return { ok: false, why: `the mobs stand too high over the bot for a pillar (${need} blocks)` };
-  const want = Math.max(3, need);
+  // An enderman (2.9 tall) reaches the top of a pillar three high with a jump, and takes netherrack
+  // or dirt from up to 3 blocks over its feet: against one, five high at once where there is room.
+  // Built to three, the raise-pillar reflex added the rest only after a hit up there, and a bot that
+  // got to the top at 2 health died of that hit, twice in four runs.
+  const tall = mobs.some((m) => (m.height ?? 0) > 2.5);
+  const enough = Math.max(3, need);
+  const want = Math.max(enough, tall ? 5 : 0);
   const ranked = [...counts].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]);
-  const pick = ranked.find(([, n]) => n >= want) ?? ranked.find(([, n]) => n >= need);
+  const pick = ranked.find(([, n]) => n >= want) ?? ranked.find(([, n]) => n >= enough) ?? ranked.find(([, n]) => n >= need);
   if (!pick) return { ok: false, why: need > 2 ? `fewer than ${need} blocks to build over the mobs with` : 'fewer than 2 blocks to build with' };
-  const height = Math.min(want, pick[1]);
+  let height = Math.min(want, pick[1]);
+  // Room for the head over the top: as high as that allows, but not under what the mobs need.
+  let room = 0;
   for (let dy = 2; dy <= height + 1; dy++) {
     const b = bot.blockAt(feet.offset(0, dy, 0));
-    if (!isPassable(b) || isWater(b) || isLava(b)) return { ok: false, why: 'no headroom to build up' };
+    if (!isPassable(b) || isWater(b) || isLava(b)) break;
+    room = dy - 1;
   }
+  if (room < Math.min(height, enough)) return { ok: false, why: 'no headroom to build up' };
+  height = Math.min(height, room);
   return { ok: true, plan: { item: pick[0], height, topY: feet.y + height } };
 }
 
@@ -1476,7 +1491,10 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
         bot.setControlState('jump', true);
         const high = await waitUntil(c, () => bot.entity.position.y >= cell.y + 1.05, 1000);
         bot.setControlState('jump', false);
-        if (!high) continue;
+        if (!high) {
+          log.debug(`pillar: block ${i + 1} try ${attempt + 1} at ${at(cell)}: the jump got no higher than ${(bot.entity.position.y - cell.y).toFixed(2)} over the cell`);
+          continue;
+        }
         // A mob pressed up against the bot pokes into the cell the block goes in, and the block won't
         // go there (two wither skeletons beside a bot kept its pillar from going up). Knock each one
         // back at the top of the jump and place the block the tick after, as a player does: hit
@@ -1490,7 +1508,7 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
         const yAt = bot.entity.position.y;
         let why = '';
         try {
-          await guard(bot.placeBlock(below!, new Vec3(0, 1, 0)), c.signal);
+          await guard(placeUnderFeet(bot as never, below!, new Vec3(0, 1, 0)), c.signal);
         } catch (err) {
           if (err instanceof ReflexAborted) throw err;
           why = (err as Error).message;

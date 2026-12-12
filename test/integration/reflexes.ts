@@ -148,6 +148,9 @@ async function reset(c: Ctx): Promise<void> {
   const n = c.name;
   c.host.reset();
   c.reflexes.history.length = 0;
+  // A reflex that failed in the last scenario (hide, enderman-nook) waits 20 to 30 s before it runs
+  // again: one death made the next two scenarios fail, each with the reflex it needed still waiting.
+  c.reflexes.clearCooldowns();
   // First of all, before waiting on anything: a bot left withering on a pillar at 4 health by the
   // last scenario died during the wait below, at the start of the next one.
   cmd(`effect clear ${n}`);
@@ -204,6 +207,11 @@ async function witherPair(c: Ctx, dist: number, count = 2, damage = 9, hole = fa
     await tp(c, CX + 0.5, P, CZ + 0.5);
   }
   const h0 = c.bot.health;
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
   cmd(`summon wither_skeleton ${CX + dist} ${P + 1} ${CZ}`);
   if (count > 1) cmd(`summon wither_skeleton ${CX - dist} ${P + 1} ${CZ}`);
   // At full health it fights (one, or a pair until health drops under 16): no pillar is needed.
@@ -212,12 +220,16 @@ async function witherPair(c: Ctx, dist: number, count = 2, damage = 9, hole = fa
   const up = damage ? await waitFor(() => c.reflexes.sheltered?.type === 'pillar', 15_000) : true;
   const hUp = c.bot.health;
   const yUp = c.bot.entity.position.y;
-  const killed = await waitFor(() => skels() === 0 || c.host.deaths.length > 0, 60_000);
+  const killed = await waitFor(() => skels() === 0 || died, 60_000);
+  c.bot.removeListener('death', onDeath);
   const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
   // On top, the feet over the skeletons' heads (2.4 tall, standing at P + 1).
   const high = !hole || yUp >= P + 1 + 2.4;
   return {
-    ok: seen && up && killed && skels() === 0 && c.host.deaths.length === 0 && high,
+    // Its own death flag and health, not the host's death list: a death left over from the scenario
+    // before, recorded late, failed this one at once (and a bot at health 0, its death not yet
+    // recorded, passed).
+    ok: seen && up && killed && skels() === 0 && !died && c.bot.health > 0 && high,
     detail: `${notes.join(' / ')} | health ${h0}→${hUp} on the pillar (feet at ${yUp.toFixed(1)})→${c.bot.health}, food ${c.bot.food}`,
   };
 }
@@ -915,6 +927,49 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return { ok: r.ok && inWall, detail: `${r.detail}${inWall ? ' (in the hillside)' : ' (not in the hillside nook)'}` };
   },
 
+  async 'enderman-pressed'(c) {
+    // An angry enderman against a bot at 6 health in iron, close enough to stand in the cell the
+    // pillar's first block goes in (a bot whose pillar never went up so died at 3 health in a warped
+    // forest). Up three if the block goes in; if not, two down into a covered hole. Either way, live.
+    for (const item of ['iron_sword', 'iron_pickaxe', 'iron_shovel', 'netherrack 16']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    // Saturation spent (as in endermanOn), or health comes back a point every half second.
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 17, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    cmd(`damage ${c.name} 14 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 6 && countItem(c.bot, 'netherrack') === 16, 3000);
+    const h0 = c.bot.health;
+    let died = false;
+    const onDeath = () => {
+      died = true;
+    };
+    c.bot.on('death', onDeath);
+    const here = `x=${CX},y=${P},z=${CZ},distance=..16`;
+    const beside = `${CX + 0.5 + 0.75} ${P + 1} ${CZ + 0.5}`;
+    cmd(`summon enderman ${beside}`);
+    await waitFor(() => Object.values(c.bot.entities).some((e) => e.name === 'enderman'), 5000);
+    cmd(`damage @e[type=enderman,${here},limit=1] 1 minecraft:player_attack by ${c.name}`);
+    // Back against the bot after the knock-back of that hit.
+    await sleep(300);
+    cmd(`tp @e[type=enderman,${here}] ${beside}`);
+    const hid = await waitFor(() => died || Boolean(c.reflexes.sheltered), 15_000);
+    const kind = c.reflexes.sheltered?.type ?? 'none';
+    await trace(c, 8000);
+    // Its own death only: one in the scenario before can be recorded a second late, after the reset.
+    const alive = !died && c.bot.health > 0;
+    cmd(`kill @e[type=enderman,${here}]`);
+    c.bot.removeListener('death', onDeath);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    return {
+      ok: hid && alive && (kind === 'hole' || kind === 'pillar'),
+      detail: `${notes.join(' / ')} | sheltered in: ${kind} | health ${h0}→${died ? 'dead' : c.bot.health}`,
+    };
+  },
+
   async 'junk-in-tunnel'(c) {
     // A bag full of cobblestone in a tunnel two high, roofed and walled: nowhere to throw it that the
     // bot won't walk back over. It digs a hole two deep beside it, tosses the junk in, covers it, and
@@ -1177,15 +1232,30 @@ async function main() {
     log.info(`=== ${id}`);
     const t0 = Date.now();
     let r: Check;
+    // A death from the scenario's own reset on counts against it, even one a moment after its check:
+    // a bot left at 2.5 health beside two wither skeletons passed wither-pair-fight, died a second
+    // later, and the death was put down to the next scenario.
+    let diedAt = 0;
+    const onDeath = () => {
+      diedAt ||= Date.now();
+    };
     try {
       if (bot.health <= 0) await once(bot as unknown as NodeJS.EventEmitter, 'spawn');
       await reset(c);
+      bot.on('death', onDeath);
       r = await run(c);
     } catch (err) {
       r = { ok: false, detail: `threw: ${(err as Error).stack}` };
     }
-    // Give a death a moment to be recorded before the next reset moves the bot.
-    await sleep(1000);
+    const checked = Date.now();
+    // Give a death a moment to happen and be recorded before the next reset moves the bot: 3 s, or
+    // while it is still withering (up to 12 s). A bot left at 0.5 health withering on a pillar died
+    // two seconds into the next scenario's reset, and its respawn and fall landed in that scenario.
+    const witherId = mcData.effectsByName?.Wither?.id ?? mcData.effectsByName?.wither?.id;
+    const withering = () => witherId !== undefined && Boolean((bot.entity as unknown as { effects?: Record<string, unknown> }).effects?.[witherId]);
+    await waitFor(() => diedAt > 0 || (Date.now() - checked >= 3000 && !withering()), 12_000);
+    bot.removeListener('death', onDeath);
+    if (diedAt && r.ok) r = { ok: false, detail: `died ${((diedAt - checked) / 1000).toFixed(1)} s after the check passed: ${r.detail}` };
     log.info(`${r.ok ? 'PASS' : 'FAIL'} ${id}: ${r.detail}`);
     results.push({ scenario: id, ok: r.ok, detail: r.detail.slice(0, 160), secs: Math.round((Date.now() - t0) / 1000) });
   }

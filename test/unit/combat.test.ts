@@ -5,6 +5,7 @@ import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { PvpWatch } from '../../src/bot/combat.js';
 import { clearStuckDig } from '../../src/bot/digWatch.js';
+import { enderUpon } from '../../src/reflex/index.js';
 
 function fakeBot(targetAt: Vec3) {
   const bot = new EventEmitter() as EventEmitter & Record<string, unknown>;
@@ -336,4 +337,27 @@ test('nookPlan: into a hillside at the bot\'s own level; a pit only on flat grou
   const flatBot = { entity: { position: new Vec3(0.5, 64, 0.5) }, blockAt: world(false) } as unknown as Bot;
   const pit = nookPlan(flatBot, feet);
   assert.ok(pit.ok && pit.nook.pit.equals(new Vec3(0, 61, 0)) && pit.dig.length === 7, JSON.stringify(pit));
+});
+
+test('nookPlan: no pit at the top of a slope, where an enderman on the lower ground reaches into the shaft', async () => {
+  const { nookPlan } = await import('../../src/skills/endgame.js');
+  // Netherrack up to y 63 for x <= 0; to the east the ground is two blocks lower (up to y 61).
+  const blockAt = (p: Vec3) =>
+    p.y <= (p.x >= 1 ? 61 : 63) ? { name: 'netherrack', boundingBox: 'block', position: p } : { name: 'air', boundingBox: 'empty', position: p };
+  const bot = { entity: { position: new Vec3(0.5, 64, 0.5) }, blockAt } as unknown as Bot;
+  const edge = nookPlan(bot, new Vec3(0, 64, 0));
+  assert.ok(!edge.ok && /open beside the shaft/.test(edge.why), JSON.stringify(edge));
+  // A step back from the edge the shaft is shut in all round.
+  const back = nookPlan(bot, new Vec3(-1, 64, 0));
+  assert.ok(back.ok, JSON.stringify(back));
+});
+
+test('enderUpon: too close to dig in from, closer the lower the health', () => {
+  // At 8 health, 4 blocks off is still time for the nook (the enderman-close scenario).
+  assert.equal(enderUpon(8, 4.2), false);
+  assert.equal(enderUpon(8, 3.4), true);
+  // At 6, the same 4 blocks is not: build up instead.
+  assert.equal(enderUpon(6, 4.2), true);
+  assert.equal(enderUpon(6, 5.4), true);
+  assert.equal(enderUpon(6, 6), false);
 });

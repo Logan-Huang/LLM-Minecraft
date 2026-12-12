@@ -55,7 +55,7 @@ import {
   type ReflexCtx,
   type Shelter,
 } from './behaviours.js';
-import { angry, digNook, fightFromPit, inNook, nookPlan, nookSpot } from '../skills/endgame.js';
+import { angry, digNook, fightFromPit, inNook, nookPlan, nookSpot, safeInNook } from '../skills/endgame.js';
 import type { SkillContext } from '../skills/types.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
@@ -95,6 +95,16 @@ export interface ReflexOptions {
 
 const HEALTH_FLEE = 8;
 /** Mobs that get up a pillar after the bot (or fly to it): a hit from one up there means the pillar is no shelter. */
+/**
+ * An angry enderman too close to dig a nook from (2 or 3 s of digging): within 3.5 blocks, or within
+ * 5.5 at 6 health or less, where it closes the gap in under a second and two hits kill. Knocked 4
+ * blocks back by the hit that angered it, one took a bot at 6 health that had started on a nook to 1.6
+ * and then dead within a second; building up, the same scenario was lived through 9 times in 10.
+ */
+export function enderUpon(health: number, dist: number): boolean {
+  return dist <= 3.5 || (health <= 6 && dist <= 5.5);
+}
+
 const REACH_UP = new Set([...CLIMBERS, 'phantom', 'vex', 'bee', 'enderman', 'slime', 'magma_cube', 'breeze', 'wither', 'ender_dragon']);
 const TICK_MS = 250;
 /** How long a skill that handles the dragon's breath itself gets to step out before the reflex does. */
@@ -189,10 +199,22 @@ export class Reflexes {
     bot.on('death', () => {
       this.current?.abort.abort('the bot died');
       this.shelter = undefined;
+      // A new life somewhere else: what failed, hurt or shot at the bot before has nothing to do with
+      // it now. A hide that had just failed kept the respawned bot from hiding for 30 s more.
+      this.clearCooldowns();
+      this.hpSamples = [];
+      this.attackers.clear();
+      this.shooters.clear();
     });
     // The server doesn't always resend the "on fire" flag after a respawn: it would read as burning.
     bot.on('spawn', () => clearFireFlag(bot));
     this.list = this.buildList();
+  }
+
+  /** Forget every reflex's wait after a failure (each scenario of the reflex tests starts afresh). */
+  clearCooldowns(): void {
+    this.cooldown.clear();
+    this.pillarRaisedAt = 0;
   }
 
   start(): void {
@@ -563,8 +585,12 @@ export class Reflexes {
     const brute = engaged.find((t) => OUTRUN.has(t.name) && (!armed || t.name === 'iron_golem'));
     if (brute && !cornered) return { action: 'flee', why: `${brute.name} attacking`, target: brute };
     // In a nook two high from endermen, out of their reach: stay in it (out in the open is where they
-    // kill; one fled out of its nook at 2 health and died).
-    if (engaged.every((t) => t.name === 'enderman') && inNook(this.bot)) return undefined;
+    // kill; one fled out of its nook at 2 health and died). One that got in beside the bot (through
+    // a roof block it took) is in sword reach: fight it there, as running is no use.
+    if (engaged.every((t) => t.name === 'enderman') && inNook(this.bot)) {
+      if (safeInNook(this.bot)) return undefined;
+      return { action: 'fight', why: `${nearest.name} got into the nook`, target: nearest };
+    }
     if (cornered) return { action: 'fight', why: `cornered by ${nearest.name}`, target: nearest };
     // Alight in the Nether, with no water to put it out, the fire takes about a health a second
     // for several seconds more (and a blaze's next fireball lights it again): count it like withering.
@@ -668,7 +694,7 @@ export class Reflexes {
           if (others.length) return undefined;
           const coming = Object.values(bot.entities).filter((e) => e.name === 'enderman' && angry(bot, e) && e.position.distanceTo(bot.entity.position) <= 16);
           const nearest = Math.min(...coming.map((e) => e.position.distanceTo(bot.entity.position)));
-          if (!coming.length || nearest <= 3.5 || (this.cooldown.get('enderman-nook') ?? 0) > s.now) return undefined;
+          if (!coming.length || enderUpon(s.health, nearest) || (this.cooldown.get('enderman-nook') ?? 0) > s.now) return undefined;
           // Already in one: the pearl hunt fights from it (and the flee and the fight leave it be).
           // The hunt digs its own as it turns one on the bot: leave that to it while health holds.
           if (inNook(bot) || (s.acting && claimed(bot, 'mob:enderman') && s.health > 10)) return undefined;
@@ -722,7 +748,7 @@ export class Reflexes {
           // An angry enderman at its side and health low: running is no use (it keeps up, and
           // teleports), so up out of its reach (three blocks over the highest ground round the pillar:
           // it reaches as high as it is tall) or into a covered hole at once, without running first.
-          const enderClose = enderOnly && s.health <= 8 && s.engaged.some((t) => t.dist <= 4 && angry(bot, t.entity));
+          const enderClose = enderOnly && s.health <= 8 && s.engaged.some((t) => (t.dist <= 4 || enderUpon(s.health, t.dist)) && angry(bot, t.entity));
           if (!burningDown && !enderClose && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
           const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
@@ -776,7 +802,10 @@ export class Reflexes {
         check: (s) => {
           const sh = this.shelter;
           if (sh?.type !== 'pillar' || !this.onPillar() || sh.cover.y - sh.origin.y >= 4 || s.health >= 14) return undefined;
-          if (!this.meleeHitWithin(3000, Math.max(sh.since, this.pillarRaisedAt), (n) => !REACH_UP.has(n))) return undefined;
+          // Endermen too, though they reach up otherwise (by teleporting): one is 2.9 tall, and with a
+          // jump it reaches the top of a pillar three high (a bot on one was hit from 4 health to 2,
+          // and died). Five high is past that, and past the blocks it picks up (up to 3 over its feet).
+          if (!this.meleeHitWithin(3000, Math.max(sh.since, this.pillarRaisedAt), (n) => !REACH_UP.has(n) || n === 'enderman')) return undefined;
           return `hit up the pillar at ${Math.round(s.health)}/20 by a mob jumping at it`;
         },
         run: async (c) => {
@@ -941,6 +970,9 @@ export class Reflexes {
         check: (s) => {
           // Up on a pillar, out of reach of what is below, there is time to eat.
           if ((s.engaged.length && this.shelter?.type !== 'pillar') || s.food >= 20 || burningUnderfoot()) return undefined;
+          // Under water with the air going: out first (a bot ate at 10 health, its air nearly gone in a
+          // flooded pocket, and drowned straight after).
+          if (s.headInWater && s.oxygen < 15) return undefined;
           if (s.food <= 6 && hasFood(true)) return `starving (food ${s.food}/20)`;
           // Badly hurt, food goes all the way up: only at 20 (with saturation) does health come back
           // fast, a point every half second, against one every 4 s at 18 or 19, and withering takes

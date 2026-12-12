@@ -104,3 +104,21 @@ export async function lookSent(bot: { once?: (event: string, cb: () => void) => 
     });
   }
 }
+
+/**
+ * Place a block on top of `below` (the block under the bot, mid-jump) with the look snapped, not
+ * turned. mineflayer's placeBlock looks at the top face's centre first and, unforced, turns the head
+ * 0.15 rad a tick until it gets there; over that centre the yaw is the angle of a near-zero offset,
+ * anything up to half a turn away, and a second's turning put the place packet out after the bot had
+ * landed back in the cell: the server refused the first block of most pillars (feet 1.17 over the
+ * cell, nothing in the way), and two wither skeletons walked into the cell while it tried again.
+ */
+export async function placeUnderFeet(
+  bot: { placeBlock: (ref: never, face: never) => Promise<void> },
+  below: { position: { offset: (x: number, y: number, z: number) => unknown } },
+  up: unknown,
+): Promise<void> {
+  const withOptions = (bot as unknown as { _placeBlockWithOptions?: (ref: unknown, face: unknown, o: object) => Promise<void> })._placeBlockWithOptions;
+  if (typeof withOptions === 'function') return withOptions.call(bot, below, up, { swingArm: 'right', forceLook: true });
+  return bot.placeBlock(below as never, up as never);
+}

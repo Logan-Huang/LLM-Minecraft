@@ -160,6 +160,7 @@ export class Agent {
     this.interruptAction('the bot died');
     this.d.progress.save();
     log.fail('Bot died');
+    log.dumpRecentDebug('the death');
   }
 
   /** Mark milestones complete when their code checks pass. Returns the current one, or null when done. */
