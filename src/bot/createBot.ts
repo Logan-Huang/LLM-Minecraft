@@ -188,6 +188,18 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
       if (parkourOverDrop((p) => bot.blockAt(p), new Vec3(node.x, node.y, node.z), dir, dist)) neighbors.splice(i, 1);
     }
   };
+  // Digging down: the pathfinder takes water any distance below as a landing there (its drop-down
+  // move checks infiniteLiquidDropdownDistance, its dig-down move doesn't). In recording 32 the bot,
+  // looking for sheep, dug through the roof of a flooded cave, dropped 13 blocks beside the water
+  // and lost half its health. Dig down no further than it may drop.
+  const mdn = m as unknown as { getMoveDown: (node: Pt, neighbors: Pt[]) => void };
+  const moveDown = mdn.getMoveDown;
+  mdn.getMoveDown = function (this: { maxDropDown: number; infiniteLiquidDropdownDistance: boolean }, node, neighbors) {
+    const n = neighbors.length;
+    moveDown.call(this, node, neighbors);
+    if (this.infiniteLiquidDropdownDistance) return;
+    for (let i = neighbors.length - 1; i >= n; i--) if (node.y - neighbors[i]!.y > this.maxDropDown) neighbors.splice(i, 1);
+  };
   // The dragon's breath: walk round the clouds (a cost on every move into one, diagonals and jumps
   // included), as a player does, not through them.
   const inCloud = cloudCost(bot);
