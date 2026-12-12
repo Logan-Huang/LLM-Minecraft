@@ -21,6 +21,7 @@ import { trackAir } from './water.js';
 import { slowDigCost } from './slowDigs.js';
 import { trackSightings } from './sightings.js';
 import { trackTrail } from './trail.js';
+import { guardEdges } from './edge.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
 
@@ -252,6 +253,8 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   bot.once('spawn', () => installDigGuard(bot));
   bot.once('spawn', () => installToolEconomy(bot));
   installDigWatchdog(bot);
+  // After the pathfinder's own tick handler, so the crouch applies to the step it has just set up.
+  guardEdges(bot);
 
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => fail(new Error('Timed out after 60s waiting to spawn')), 60_000);
