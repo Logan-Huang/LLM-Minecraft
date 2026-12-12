@@ -1630,7 +1630,8 @@ async function main() {
     const withering = () => witherId !== undefined && Boolean((bot.entity as unknown as { effects?: Record<string, unknown> }).effects?.[witherId]);
     await waitFor(() => diedAt > 0 || (Date.now() - checked >= 3000 && !withering()), 12_000);
     bot.removeListener('death', onDeath);
-    if (diedAt && r.ok) r = { ok: false, detail: `died ${((diedAt - checked) / 1000).toFixed(1)} s after the check passed: ${r.detail}` };
+    // death-record kills the bot itself (its death can land a moment before the check returns).
+    if (diedAt && r.ok && id !== 'death-record') r = { ok: false, detail: `died ${((diedAt - checked) / 1000).toFixed(1)} s after the check passed: ${r.detail}` };
     log.info(`${r.ok ? 'PASS' : 'FAIL'} ${id}: ${r.detail}`);
     results.push({ scenario: id, ok: r.ok, detail: r.detail.slice(0, 160), secs: Math.round((Date.now() - t0) / 1000) });
   }

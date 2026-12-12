@@ -160,9 +160,12 @@ async function netherLeg(ctx: SkillContext, dirName: string, blocks: number, wan
 }
 
 /** Get next to a far block by tunnelling (stepping up or down to its level on the way), then walk the last few blocks. */
+const OPPOSITE: Record<string, string> = { north: 'south', south: 'north', east: 'west', west: 'east' };
+
 export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean> {
   const { bot } = ctx;
   let stuck = 0;
+  let detours = 0;
   while (timeLeft(ctx) > 8000) {
     checkAbort(ctx);
     const me = bot.entity.position;
@@ -199,6 +202,19 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
       if (stuck === 2) {
         // Neither way works through the rock: let the pathfinder find a way over the open ground.
         await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 3), Math.min(25_000, timeLeft(ctx) - 6000)).catch(() => {});
+      }
+      // Both ways toward it shut (lava, a drop) and no way found: round it, as a player goes round a
+      // lava lake, a few blocks to one side and then on toward it. A bot 43 blocks from a spawner gave
+      // up on it, and on the next one, in under a second a turn, and had no rods in 30 turns.
+      if (stuck >= 3 && detours < 4 && bot.entity.position.distanceTo(me) < 1) {
+        const side = [OPPOSITE[dirs[1]!]!, OPPOSITE[dirs[0]!]!][detours % 2]!;
+        detours++;
+        const went = await netherLeg(ctx, side, 6, target.y + 1).catch(() => 0);
+        ctx.log(`both ways toward ${fmt(target)} blocked: ${went >= 2 ? `round by ${Math.round(went)} blocks ${side}` : `nor ${side}`}`);
+        if (went >= 2) {
+          stuck = 0;
+          continue;
+        }
       }
       if (stuck >= 4) return false;
     } else stuck = 0;

@@ -1908,24 +1908,29 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
   const missed: Vec3[] = [];
   const cover = feet.offset(0, 2, 0);
   const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
-  const put = async (p: Vec3): Promise<boolean> => {
+  const put = async (p: Vec3, tries = 1): Promise<boolean> => {
     const item = coverItem(bot, mcData);
     if (!item) return false;
-    try {
-      // A mob standing in the cell keeps the block out (an enderman beside a bot walling in on a
-      // fungus cap left two gaps, and killed it): knock it back first, as the pillar does.
-      const pressed = pressedAll(bot, p);
-      if (pressed.length) {
-        for (const m of pressed) bot.attack(m);
-        await sleep(60, c.signal);
+    for (let t = 0; t < tries; t++) {
+      try {
+        // A mob standing in the cell keeps the block out (an enderman pressed against a bot walling
+        // in on a fungus cap left both cells of that side open, 5 times in 6, and killed it): knock
+        // it back, as the pillar does, and place the moment it is out of the cell (3 or 4 ticks; 60 ms
+        // was too soon). A mob just hit shrugs off another hit for half a second: tries 0.6 s apart.
+        const pressed = pressedAll(bot, p);
+        if (pressed.length) {
+          for (const m of pressed) bot.attack(m);
+          await waitUntil(c, () => pressedAll(bot, p).length === 0, 500);
+        }
+        await placeAt(skillCtx(c, 4000), item, p);
+        placed.push(p);
+        return true;
+      } catch (err) {
+        if (err instanceof ReflexAborted) throw err;
+        if (t + 1 < tries) await sleep(150, c.signal);
       }
-      await placeAt(skillCtx(c, 4000), item, p);
-      placed.push(p);
-      return true;
-    } catch (err) {
-      if (err instanceof ReflexAborted) throw err;
-      return false;
     }
+    return false;
   };
   // Sides at feet height can lean on the floor; head height on what went in below.
   for (let pass = 0; pass < 2; pass++) {
@@ -1939,14 +1944,14 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
           for (const d of sides) if (bot.blockAt(feet.plus(d).offset(0, 1, 0))?.boundingBox === 'block' && (await put(cover.plus(d)))) break;
         }
       }
-      if (!(await put(p))) missed.push(p);
+      if (!(await put(p, pass ? 3 : 1))) missed.push(p);
     }
   }
   const open = sides.flatMap((d) => [feet.plus(d), feet.plus(d).offset(0, 1, 0)]).filter((p) => bot.blockAt(p)?.boundingBox !== 'block').length;
   // Any gap lets fireballs in, and in a shelter the bot neither runs nor fights: all or nothing.
   if (bot.blockAt(cover)?.boundingBox !== 'block' || open > 0) {
     const gaps = sides.flatMap((d) => [feet.plus(d), feet.plus(d).offset(0, 1, 0)]).filter((p) => bot.blockAt(p)?.boundingBox !== 'block');
-    log.debug(`boxIn: gaps ${gaps.map(at).join(' ')}; bot at ${bot.entity.position.x.toFixed(2)}, ${bot.entity.position.z.toFixed(2)}`);
+    log.debug(`boxIn: gaps ${gaps.map((g) => `${at(g)}${pressedAll(bot, g).map((m) => ` ${m.name}`).join('')}`).join(' ')}; bot at ${bot.entity.position.x.toFixed(2)}, ${bot.entity.position.z.toFixed(2)}`);
     return { note: `Tried to wall in at ${at(feet)} but ${open} side gap(s) and ${bot.blockAt(cover)?.boundingBox === 'block' ? 'a roof' : 'no roof'} (placed ${placed.length}).` };
   }
   const shelter: Shelter = { type: 'box', origin: feet, cover, kind, since: Date.now(), placed };
