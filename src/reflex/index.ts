@@ -749,9 +749,15 @@ export class Reflexes {
         urgent: true,
         maxMs: 8000,
         check: (s) => {
-          if (s.engaged.length || s.food >= 20) return undefined;
+          // Up on a pillar, out of reach of what is below, there is time to eat.
+          if ((s.engaged.length && this.shelter?.type !== 'pillar') || s.food >= 20) return undefined;
           if (s.food <= 6 && hasFood(true)) return `starving (food ${s.food}/20)`;
-          if (s.health <= 10 && s.food < 18 && hasFood(false)) return `low health (${Math.round(s.health)}/20) and food ${s.food}/20`;
+          // Badly hurt, food goes all the way up: only at 20 (with saturation) does health come back
+          // fast, a point every half second, against one every 4 s at 18 or 19, and withering takes
+          // one every 2 s. A bot on its pillar at 4 health and food 17 withered away there.
+          if (s.health - s.withering <= 10 && s.food < 20 && hasFood(false)) {
+            return `low health (${Math.round(s.health)}/20${s.withering ? ', withering' : ''}) and food ${s.food}/20`;
+          }
           return undefined;
         },
         run: (c, s) => eat(c, s.food <= 6),
