@@ -1117,6 +1117,71 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     }
   },
 
+  async 'waterfall-step'(c) {
+    // Recording 38 drowned three times in a stream one block wide that pours down a step: at the foot
+    // of the fall the head is in falling water (a full block of it), so the air runs out, while a
+    // ledge a block up beside it is dry. Its surface and leave-water reflexes ran out their 30 s, and
+    // reported "5 blocks of swimming from the nearest air". Here the stream comes down 3 blocks; the
+    // bot's air is run down at the foot of the fall (the way on held shut with glass), then the glass
+    // goes and the reflexes take over.
+    const x0 = CX + 26;
+    const y0 = P + 10;
+    const z0 = CZ - 20;
+    cmd(`fill ${x0 - 7} ${y0 - 1} ${z0 - 3} ${x0 + 7} ${y0 + 6} ${z0 + 3} air`);
+    cmd(`fill ${x0 - 6} ${y0 - 1} ${z0 - 2} ${x0 + 7} ${y0} ${z0 + 2} stone`);
+    // The upper channel (floor at y0 + 3) and its walls, west of the fall.
+    cmd(`fill ${x0 - 6} ${y0 + 1} ${z0 - 2} ${x0 - 1} ${y0 + 3} ${z0 + 2} stone`);
+    // Shut at its west end: water runs only towards the nearest drop, and an open end is one.
+    cmd(`fill ${x0 - 7} ${y0 + 1} ${z0 - 2} ${x0 - 7} ${y0 + 5} ${z0 + 2} stone`);
+    cmd(`fill ${x0 - 6} ${y0 + 4} ${z0 - 2} ${x0 - 1} ${y0 + 5} ${z0 - 1} stone`);
+    cmd(`fill ${x0 - 6} ${y0 + 4} ${z0 + 1} ${x0 - 1} ${y0 + 5} ${z0 + 2} stone`);
+    // The lower channel: a wall to the north up to the upper floor, a dry ledge a block up to the south.
+    cmd(`fill ${x0} ${y0 + 1} ${z0 - 2} ${x0 + 7} ${y0 + 4} ${z0 - 1} stone`);
+    cmd(`fill ${x0} ${y0 + 1} ${z0 + 1} ${x0 + 7} ${y0 + 1} ${z0 + 2} grass_block`);
+    cmd(`setblock ${x0 + 7} ${y0 + 1} ${z0} stone`);
+    cmd(`give ${c.name} iron_pickaxe`);
+    cmd(`give ${c.name} cobblestone 32`);
+    await sleep(700);
+    let minAir = 20;
+    let watch: ReturnType<typeof setInterval> | undefined;
+    c.reflexes.stop();
+    try {
+      // Held shut: the stream fills the foot of the fall.
+      cmd(`fill ${x0 + 1} ${y0 + 1} ${z0} ${x0 + 1} ${y0 + 3} ${z0} glass`);
+      cmd(`setblock ${x0 - 6} ${y0 + 4} ${z0} water`);
+      await sleep(3000);
+      await tp(c, x0 + 0.5, y0 + 1, z0 + 0.5);
+      await sleep(1000);
+      const cell = (dy: number) => {
+        const b = c.bot.blockAt(new Vec3(x0, y0 + dy, z0));
+        return `${b?.name}:${b?.metadata}`;
+      };
+      log.info(`  waterfall-step: at ${c.bot.entity.position.toString()}, cells y+1..y+4 ${[1, 2, 3, 4].map(cell).join(' ')}, upper ${[-7, -6, -5, -4, -3, -2, -1, 0].map((dx) => c.bot.blockAt(new Vec3(x0 + dx, y0 + 4, z0))?.name).join(' ')}, floor ${c.bot.blockAt(new Vec3(x0 - 3, y0 + 3, z0))?.name}`);
+      await waitFor(() => readAir(c.bot) <= 9, 20_000);
+      const startAir = readAir(c.bot);
+      cmd(`fill ${x0 + 1} ${y0 + 1} ${z0} ${x0 + 1} ${y0 + 3} ${z0} air`);
+      await sleep(300);
+      watch = setInterval(() => (minAir = Math.min(minAir, readAir(c.bot))), 100);
+      c.reflexes.start();
+      const wet = () => Boolean((c.bot.entity as unknown as { isInWater?: boolean }).isInWater);
+      // Breathing again, head out of the water (the shallow stream below the fall is no danger).
+      const breathing = await waitFor(() => !headUnderWater(c.bot) && readAir(c.bot) >= 18, 60_000);
+      await waitFor(() => !c.reflexes.busy, 20_000);
+      await sleep(1500); // a death is only recorded a moment after it happens
+      const p = c.bot.entity.position.clone();
+      const notes = c.reflexes.history.filter((h) => h.name === 'surface' || h.name === 'leave-water').map((h) => `${h.name}: ${h.note ?? h.error}`);
+      return {
+        ok: breathing && !headUnderWater(c.bot) && c.host.deaths.length === 0,
+        detail: `air at the start ${startAir}, lowest ${minAir} | ${breathing ? 'breathing' : 'not breathing'}, ${wet() ? 'in the stream' : 'on dry ground'} at ${p.floored()}, health ${c.bot.health} | ${notes.slice(-3).join(' / ') || 'no runs'}`,
+      };
+    } finally {
+      if (watch) clearInterval(watch);
+      c.reflexes.start();
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+      cmd(`fill ${x0 - 7} ${y0 - 1} ${z0 - 3} ${x0 + 7} ${y0 + 6} ${z0 + 3} air`);
+    }
+  },
+
   async 'drowning-waterlogged'(c) {
     // Lush caves: the block at the eyes is a waterlogged dripleaf stem, not water, and it must
     // still count as water for the surface reflex.
