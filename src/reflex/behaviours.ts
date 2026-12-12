@@ -1010,7 +1010,7 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
 /** Mobs that hit hard up close, fought shield up rather than by mineflayer-pvp's swing-and-chase. */
 const HARD_HITTERS = new Set(['wither_skeleton', 'piglin_brute', 'vindicator']);
 
-export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]): Promise<{ note: string; killed: number; lost: number; targets: Entity[] }> {
+export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]): Promise<{ note: string; killed: number; lost: number; targets: Entity[]; outOfReach?: Entity }> {
   if (first.name === 'creeper') return duelCreeper(c, first.entity);
   const { bot } = c;
   const weapon = bestWeapon(bot);
@@ -1045,6 +1045,9 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
   let stepping = false;
   let shots = 0;
   let lastShotAny = false;
+  // A blaze or ghast out of sword reach, with nothing to shoot at it and no ground under it to step to.
+  let outOfReachSince: number | undefined;
+  let outOfReach: Entity | undefined;
   try {
     const end = Date.now() + 20_000;
     let lastSwing = 0;
@@ -1127,6 +1130,18 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
           }
           continue;
         }
+        // Out of reach with nothing to shoot, and stepping toward it brings it no closer: a player
+        // doesn't stand there to be shot, but goes on (a moving target is hard to hit) or into cover.
+        // A bot with a stone sword stood 6 s under a blaze 15 blocks off, from 20 health to 12,
+        // then stepped out of its fire into lava. Let the action go on; the hide reflex covers low health.
+        if (isFlyer(target) && reach > 4.5 && !launcher(skillCtx(c, 1000))) {
+          outOfReachSince ??= Date.now();
+          if (Date.now() - outOfReachSince > 3500 && !(stepping && bot.pathfinder.isMoving())) {
+            outcome = `${target.name} out of reach with nothing to shoot it with`;
+            outOfReach = target;
+            break;
+          }
+        } else outOfReachSince = undefined;
         // Out of reach: step to the safe spot nearest under it, as a player would.
         if (reach > 3 && Date.now() - lastStep > 2500) {
           lastStep = Date.now();
@@ -1190,6 +1205,7 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
     killed: killed.length,
     lost,
     targets: [...targeted],
+    ...(outOfReach ? { outOfReach } : {}),
   };
 }
 

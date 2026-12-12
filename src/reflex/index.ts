@@ -132,6 +132,8 @@ export class Reflexes {
   /** Mobs whose arrows or fireballs were aimed at the bot, hit or miss (when the last one was shot). */
   private readonly shooters = new Map<number, number>();
   private readonly leaveAlone = new Map<number, number>();
+  /** Flyers a fight could neither reach nor shoot: not fought again for a while unless in sword reach. */
+  private readonly untouchable = new Map<number, number>();
   /** When the reflexes last stopped the agent's code (newest last). */
   private readonly interruptedAt: number[] = [];
   private readonly list: Reflex[];
@@ -221,6 +223,7 @@ export class Reflexes {
   /** Forget every reflex's wait after a failure (each scenario of the reflex tests starts afresh). */
   clearCooldowns(): void {
     this.cooldown.clear();
+    this.untouchable.clear();
     this.pillarRaisedAt = 0;
   }
 
@@ -266,6 +269,11 @@ export class Reflexes {
    * start hitting us (or, for a creeper, get close enough to blow up).
    */
   private worthEngaging(t: Threat, now: number): boolean {
+    const out = this.untouchable.get(t.entity.id);
+    if (out !== undefined) {
+      if (out < now) this.untouchable.delete(t.entity.id);
+      else if (t.dist > 4) return false;
+    }
     const until = this.leaveAlone.get(t.entity.id);
     if (!until) return true;
     if (t.kind === 'explosive' && t.dist < 5) return true;
@@ -986,6 +994,7 @@ export class Reflexes {
           });
           // A creeper duel that did not end in a kill: run from creepers for a while, as before.
           if (ch.target.name === 'creeper' && !r.killed) this.creeperDuelBan = Date.now() + 60_000;
+          if (r.outOfReach) this.untouchable.set(r.outOfReach.id, Date.now() + 30_000);
           if (!r.killed && r.lost === 0) {
             // Couldn't get at it (across water, up a cliff) and it isn't hurting us: stop chasing it.
             for (const e of r.targets) this.leaveAlone.set(e.id, Date.now() + 20_000);
