@@ -418,10 +418,68 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
   return `${pre}Dug down from y ${start.y} to y ${end.y} at ${fmt(end)} (${shaft} straight down, ${stairs} stair steps)${wetNote}${note}`;
 }
 
+/** Blocks to stand on that a mine gives back as it is dug (stone gives cobblestone, and so on). */
+const STEP_BLOCKS = /^(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|blackstone)$/;
+
+/** A side the bot could walk out of its cell on: room for feet and head, and a floor under them. */
+function canStepOut(bot: Bot, feet: Vec3): boolean {
+  return SIDES.some((d) => passable(bot.blockAt(feet.plus(d))) && passable(bot.blockAt(feet.plus(d).offset(0, 1, 0))) && standable(bot.blockAt(feet.plus(d).offset(0, -1, 0))));
+}
+
 /**
- * climbUp(y = 64): back up to level y (or open sky, whichever comes first) in a staircase, the way a
- * player leaves a mine: dig the step ahead and the head room, put a block down where a step is
- * missing, turn where lava, water or falling gravel is in the way. Call again to go on.
+ * One block straight up, as a player gets out of a deep mine: dig the block over the head, jump,
+ * and put a block under the feet at the top of the jump. One block dug a step where the staircase
+ * digs three (recording 28 took four turns to climb from y -58 to y 3 by the staircase). Only in a
+ * shaft of solid rock, with every side of the block overhead solid (nothing walks in, nothing to
+ * fall off), nothing over it that falls, and no lava or water beside it. 'no' if it is not the place
+ * for it (nothing was done), 'failed' if the dig or the jump did not take.
+ */
+export async function pillarStep(ctx: SkillContext, feet: Vec3): Promise<'up' | 'no' | 'failed'> {
+  const { bot } = ctx;
+  const head = feet.offset(0, 2, 0);
+  const below = bot.blockAt(feet.offset(0, -1, 0));
+  const block = bot.inventory.items().find((i) => STEP_BLOCKS.test(i.name));
+  if (!block || !bot.entity.onGround || !standable(below)) return 'no';
+  if (!passable(bot.blockAt(feet)) || !passable(bot.blockAt(feet.offset(0, 1, 0)))) return 'no';
+  if (FALLS.test(nameAt(bot, head)) || FALLS.test(nameAt(bot, head.offset(0, 1, 0)))) return 'no';
+  if (!SIDES.every((d) => bot.blockAt(head.plus(d))?.boundingBox === 'block')) return 'no';
+  if (!digSafety(bot, head).ok) return 'no';
+  try {
+    await digAt(ctx, head);
+  } catch (err) {
+    checkAbort(ctx);
+    log.debug(`pillarStep: could not dig ${fmt(head)}: ${(err as Error).message}`);
+    return 'failed';
+  }
+  if (!passable(bot.blockAt(head))) return 'failed';
+  const { placeUnderFeet } = await import('../bot/aim.js');
+  try {
+    const item = bot.inventory.items().find((i) => STEP_BLOCKS.test(i.name));
+    if (!item) return 'no';
+    if (bot.heldItem?.type !== item.type) await abortable(ctx, bot.equip(item, 'hand'));
+    await abortable(ctx, bot.look(bot.entity.yaw, -Math.PI / 2, true));
+    await waitFor(ctx, () => bot.entity.onGround, 1000);
+    bot.setControlState('jump', true);
+    const high = await waitFor(ctx, () => bot.entity.position.y >= feet.y + 1.05, 1000);
+    bot.setControlState('jump', false);
+    if (!high) return 'failed';
+    await abortable(ctx, placeUnderFeet(bot as never, below!, new Vec3(0, 1, 0))).catch((err: Error) => {
+      checkAbort(ctx);
+      log.debug(`pillarStep: the block under ${fmt(feet)} did not go down: ${err.message}`);
+    });
+    await waitFor(ctx, () => bot.entity.onGround, 1500);
+  } finally {
+    bot.setControlState('jump', false);
+  }
+  return bot.entity.position.y > feet.y + 0.5 ? 'up' : 'failed';
+}
+
+/**
+ * climbUp(y = 64): back up to level y (or open sky, whichever comes first) the way a player leaves a
+ * mine: straight up through solid rock, a block under the feet each jump, and a staircase for the
+ * rest (through caves, round gravel, and the last few blocks, so it can walk out at the top): dig the
+ * step ahead and the head room, put a block down where a step is missing, turn where lava, water or
+ * falling gravel is in the way. Call again to go on.
  */
 export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> {
   const { bot } = ctx;
@@ -434,6 +492,9 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
   let sidesteps = 0;
   let lastTorch = start.y;
   let note = '';
+  let pillars = 0;
+  let pillarFails = 0;
+  let lastWasPillar = false;
   // Sky light says so, and nothing solid overhead: the light the bot was sent can be stale (rock
   // filled in after the chunk was lit), and a climb that stopped there stopped in the rock.
   const sky = (p: Vec3) => {
@@ -452,10 +513,24 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
       break;
     }
     const feet = bot.entity.position.floored();
-    if (sky(feet.offset(0, 1, 0)) && steps > 0) {
+    // Out under the sky, unless straight up out of a shaft into the bottom of a hole: on up, then.
+    if (sky(feet.offset(0, 1, 0)) && steps > 0 && (!lastWasPillar || canStepOut(bot, feet))) {
       note = ' (open sky overhead)';
       break;
     }
+    if (pillarFails < 2 && ty - feet.y > 4) {
+      const r = await pillarStep(ctx, feet);
+      if (r === 'up') {
+        steps++;
+        pillars++;
+        turns = 0;
+        lastWasPillar = true;
+        lastTorch = bot.entity.position.y;
+        continue;
+      }
+      if (r === 'failed') pillarFails++;
+    }
+    lastWasPillar = false;
     // Sand or gravel over the bot's own head: every step up digs out the block under it. Tunnel a
     // couple of blocks aside, as a player does, and climb from there. Run 18 threw "no safe way up"
     // here every way, every turn, 200 turns running.
@@ -477,7 +552,7 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
     const unsafe =
       (falls ? { ok: false, why: `${nameAt(bot, falls)} over ${fmt(falls.offset(0, -1, 0))}` } : undefined) ??
       cells.map((c) => (passable(bot.blockAt(c)) ? { ok: true, why: '' } : digSafety(bot, c))).find((r) => !r.ok);
-    const filler = bot.inventory.items().find((i) => /^(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|blackstone)$/.test(i.name));
+    const filler = bot.inventory.items().find((i) => STEP_BLOCKS.test(i.name));
     const stepOk = standable(bot.blockAt(floor)) || (Boolean(filler) && passable(bot.blockAt(floor)) && !/lava|water/.test(nameAt(bot, floor)));
     if (unsafe || !stepOk) {
       if (++turns >= 4) throw new SkillError(`No safe way up from ${fmt(feet)} (${unsafe?.why ?? 'nothing to step on'} every way). Tunnel a few blocks on and try again.`);
@@ -520,7 +595,7 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
     } else dirName = COMPASS_ORDER[(COMPASS_ORDER.indexOf(dirName) + 1) % 4]!;
   }
   const end = bot.entity.position.floored();
-  return `Climbed from y ${start.y} to y ${end.y} at ${fmt(end)} (${steps} steps)${note}`;
+  return `Climbed from y ${start.y} to y ${end.y} at ${fmt(end)} (${steps} steps${pillars ? `, ${pillars} of them straight up` : ''})${note}`;
 }
 
 /**

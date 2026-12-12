@@ -8,7 +8,8 @@
 // With --tool and --block, how quickly it climbs with a pickaxe: a bot with a diamond pickaxe took
 // a minute to climb 13 blocks of deepslate in recording 28.
 //
-// Builds a block of stone in the sky at x/z 6800 (21 wide, y 176 to 184).
+// Builds a block of stone in the sky at x/z 6800 (y 176 up), wide enough for a staircase all the way
+// up (21 wide, or depth + 3 each way from the middle for a deep climb).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,15 +40,20 @@ const cmd = (c: string) => fs.appendFileSync(cmdFile, `${c}\n`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // depth: how many blocks of stone from the bot's feet up to the open air (1: a hole the bot's head is out of).
 const DEPTH = Number(values.depth);
-const C = 6800, FEET = 180, TOP = FEET + DEPTH - 1, R = 10;
+const C = 6800, FEET = 180, TOP = FEET + DEPTH - 1, R = Math.max(10, DEPTH + 3);
 
 async function main() {
   const config = loadConfig([], { ...process.env, MC_USERNAME: `Clb${Math.random().toString(16).slice(2, 7)}` });
   const { bot, mcData } = await createAgentBot(config);
   const name = bot.username;
   cmd(`forceload add ${C - R - 2} ${C - R - 2} ${C + R + 2} ${C + R + 2}`);
-  cmd(`fill ${C - R} ${FEET - 4} ${C - R} ${C + R} ${TOP} ${C + R} ${values.block}`);
-  cmd(`fill ${C - R} ${TOP + 1} ${C - R} ${C + R} ${TOP + 4} ${C + R} air`);
+  // A fill takes up to 32768 blocks: in layers as thick as that allows.
+  const layers = Math.max(1, Math.floor(32768 / (2 * R + 1) ** 2));
+  for (let y = FEET - 4; y <= TOP + 4; y += layers) {
+    const top = Math.min(y + layers - 1, TOP + 4);
+    if (y <= TOP) cmd(`fill ${C - R} ${y} ${C - R} ${C + R} ${Math.min(top, TOP)} ${C + R} ${values.block}`);
+    if (top > TOP) cmd(`fill ${C - R} ${Math.max(y, TOP + 1)} ${C - R} ${C + R} ${top} ${C + R} air`);
+  }
   cmd(`fill ${C} ${FEET} ${C} ${C} ${Math.min(TOP, FEET + 1)} ${C} air`);
   cmd(`gamemode survival ${name}`);
   cmd(`clear ${name}`);
