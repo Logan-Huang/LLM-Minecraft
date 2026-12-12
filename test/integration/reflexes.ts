@@ -336,8 +336,12 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
       cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
     }
     await sleep(500);
+    // Seen first: right after the summon the bot does not know of it yet, and "gone" held at once
+    // (and the last scenario's creeper, killed, may not be gone from the bot's view yet).
+    const before = new Set(Object.values(c.bot.entities).map((e) => e.id));
     cmd(`summon creeper ${CX + 8} ${P + 1} ${CZ}`);
-    const creeperGone = () => !Object.values(c.bot.entities).some((e) => e.name === 'creeper');
+    const creeperGone = () => !Object.values(c.bot.entities).some((e) => e.name === 'creeper' && !before.has(e.id));
+    const seen = await waitFor(() => !creeperGone(), 5000);
     await waitFor(() => creeperGone() || c.host.deaths.length > 0, 40_000);
     await sleep(1000);
     const fights = c.reflexes.history.filter((h) => h.name === 'fight');
@@ -345,7 +349,7 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     const killed = fights.some((h) => h.note?.startsWith('Killed a creeper'));
     return {
       ok: killed && c.host.deaths.length === 0 && c.bot.health >= 10,
-      detail: `${fights.map((h) => h.note ?? h.error).join(' / ') || 'no fight'} | ${fled} flee runs | health ${c.bot.health}`,
+      detail: `${seen ? '' : 'creeper never seen | '}${fights.map((h) => h.note ?? h.error).join(' / ') || 'no fight'} | ${fled} flee runs | health ${c.bot.health}`,
     };
   },
 
