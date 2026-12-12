@@ -1120,6 +1120,33 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return { ok: r.ok && inWall, detail: `${r.detail}${inWall ? ' (in the hillside)' : ' (not in the hillside nook)'}` };
   },
 
+  async 'enderman-roof-taken'(c) {
+    // The enderman-wall hillside. Once the bot is fighting from its nook with the enderman close, the
+    // roof over the tunnel's first block goes, as when an enderman takes it (one did, stepped into
+    // the column it opened, three high then, and hit the bot at the end from 11 health to 7). The bot
+    // puts a block back before it can step in, and takes no hit.
+    cmd(`fill ${CX - 6} ${P - 2} ${CZ - 6} ${CX + 12} ${P - 1} ${CZ + 6} air`);
+    cmd(`fill ${CX - 8} ${P + 1} ${CZ - 5} ${CX - 1} ${P + 6} ${CZ + 5} dirt`);
+    await sleep(500);
+    const roof = new Vec3(CX - 1, P + 3, CZ);
+    let taken = false;
+    const take = (async () => {
+      const ready = await waitFor(() => {
+        const p = c.bot.entity.position.floored();
+        const e = Object.values(c.bot.entities).find((x) => x.name === 'enderman');
+        return p.x === CX - 2 && p.y === P + 1 && p.z === CZ && Boolean(e && e.position.distanceTo(c.bot.entity.position) < 5);
+      }, 40_000);
+      if (!ready) return;
+      cmd(`setblock ${roof.x} ${roof.y} ${roof.z} air`);
+      taken = true;
+    })();
+    const r = await endermanOn(c, 10, 9, 'enderman-nook');
+    await take;
+    const now = c.bot.blockAt(roof)?.name ?? '?';
+    const unhurt = c.bot.health > 7.5; // one enderman hit through the chestplate is about 3.8
+    return { ok: r.ok && taken && now !== 'air' && unhurt, detail: `${r.detail} | roof taken: ${taken}, now ${now}` };
+  },
+
   async 'enderman-cap'(c) {
     // On a huge fungus's cap: wart blocks one thick with air under them (no pit, no nook) and another
     // cap 3 blocks over (no room for a pillar). A pearl hunter fought an enderman in the open there
@@ -1479,6 +1506,35 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return {
       ok: hid && feetY < P - 1 && c.host.deaths.length === 0 && out && c.bot.entity.position.y >= P + 0.9,
       detail: `${notes.join(' / ')} | sheltered feet y=${feetY.toFixed(1)} | health ${c.bot.health} | out y=${c.bot.entity.position.y.toFixed(1)}`,
+    };
+  },
+
+  async 'hole-waits-out-archer'(c) {
+    // Recording 35: health 2, no food, in a covered hole in the day: out after 90 s with a skeleton
+    // about, and running from it again at once. At 6 health or less it waits for the archer to go,
+    // then comes out (in the day, health or not: there is no healing without food).
+    cmd('time set day');
+    cmd(`give ${c.name} stone_shovel`);
+    cmd(`effect give ${c.name} hunger 8 255 true`);
+    await waitFor(() => c.bot.food === 0, 10_000);
+    cmd(`damage ${c.name} 16 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 4 && countItem(c.bot, 'stone_shovel') === 1, 3000);
+    cmd(`effect give ${c.name} resistance 200 3 true`); // keep the test about the decision, not luck
+    const sel = `@e[type=skeleton,x=${CX},y=${P},z=${CZ},distance=..30,limit=1]`;
+    cmd(`summon skeleton ${CX + 12} ${P + 1} ${CZ}`);
+    cmd(`item replace entity ${sel} armor.head with leather_helmet`); // no burning in the sun
+    const hid = await waitFor(() => c.reflexes.sheltered?.type === 'hole' && !c.reflexes.busy, 25_000);
+    // Held where it stands, 16 blocks or less off, for the length of the wait.
+    cmd(`data merge entity ${sel} {NoAI:1b}`);
+    const skel = () => Object.values(c.bot.entities).find((e) => e.name === 'skeleton');
+    const offAt = skel()?.position.distanceTo(c.bot.entity.position);
+    const stayed = hid && !(await waitFor(() => !c.reflexes.sheltered || c.host.deaths.length > 0, 100_000));
+    cmd(`kill @e[type=skeleton,x=${CX},y=${P},z=${CZ},distance=..40]`);
+    const out = await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 20_000);
+    const notes = c.reflexes.history.filter((h) => ['hide', 'dig-out'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    return {
+      ok: hid && stayed && out && c.host.deaths.length === 0 && c.bot.entity.position.y >= P + 0.9,
+      detail: `${notes.join(' / ')} | skeleton ${offAt?.toFixed(1) ?? '?'} off | stayed in 100 s: ${stayed} | out: ${out} | health ${c.bot.health}`,
     };
   },
 

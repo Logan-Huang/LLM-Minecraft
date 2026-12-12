@@ -455,6 +455,38 @@ async function shoreUpRoof(ctx: SkillContext, nook: Nook): Promise<void> {
 }
 
 /**
+ * A roof block over the tunnel gone (an enderman took it): put one back at once, as a player plugs
+ * the gap, before the enderman steps into the column it opened (three high then, its height) and
+ * reaches the bot at the end. One took the roof over the tunnel's first block of a nook in a dirt
+ * hill mid-fight and got in beside the bot (11 health to 7). Not where one already stands (the
+ * server refuses the block), and in a block it cannot take where the bot has one.
+ */
+async function plugRoof(ctx: SkillContext, nook: Nook): Promise<void> {
+  const { bot, mcData } = ctx;
+  for (const t of [nook.mid, nook.end]) {
+    const roof = t.offset(0, 2, 0);
+    if (bot.blockAt(roof)?.boundingBox !== 'empty') continue;
+    const inCell = Object.values(bot.entities).some((e) => {
+      if (e === bot.entity) return false;
+      const w = (e.width ?? 0.6) / 2;
+      const h = e.height ?? 1.8;
+      return e.position.x + w > roof.x && e.position.x - w < roof.x + 1 && e.position.z + w > roof.z && e.position.z - w < roof.z + 1 && e.position.y < roof.y + 1 && e.position.y + h > roof.y;
+    });
+    if (inCell) continue;
+    const item =
+      coverItem(bot, mcData) ?? bot.inventory.items().find((i) => mcData.blocksByName[i.name]?.boundingBox === 'block' && !/sand$|gravel|concrete_powder/.test(i.name))?.name;
+    if (!item) return;
+    try {
+      await placeAt(ctx, item, roof);
+      log.debug(`pit: roof over the tunnel at ${fmt(roof)} gone; put back with ${item}`);
+    } catch (err) {
+      checkAbort(ctx);
+      log.debug(`pit: roof over the tunnel at ${fmt(roof)} gone; could not put it back: ${(err as Error).message}`);
+    }
+  }
+}
+
+/**
  * The nearest spot within `radius` blocks (2 down to 1 up) with room to stand and to dig a nook from.
  * Where the bot stands there often is none in the Nether (a thin floor over a cave, a ledge): one bot
  * found none in 19 of 21 tries and fought in the open, where endermen it could not reach stayed out
@@ -544,6 +576,7 @@ export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: num
       continue;
     }
     if (!inNook(bot)) return `Out of the nook before the enderman was dead (${hits} hits)`;
+    if (nook) await plugRoof(ctx, nook);
     const over = Boolean(nook && angry(bot, target) && target.position.y >= nook.pit.y + 2.5 && Math.min(flat(target, nook.end), flat(target, nook.mid)) < 1.6);
     if (over && nook) {
       lastNear = Date.now();

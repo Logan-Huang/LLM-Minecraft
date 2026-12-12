@@ -1232,7 +1232,14 @@ export class Reflexes {
           const clear =
             this.threatsNow().every((t) => (FIREBALLERS.has(t.name) ? t.dist > 20 : t.dist > 8 || t.kind === 'ranged' || t.kind === 'avoid')) &&
             (s.health >= 14 || !heavyNeutralNear(this.bot, 8));
-          if (recovered && clear) return `safe to come out (${Math.round(s.health)}/20)`;
+          // But at 6 health or less two arrows kill: a bot with no food climbed out at 2 health in the
+          // day with a skeleton about and was running from it again at once. Wait for the archer to go
+          // or burn (up to five minutes in all), as a player does.
+          const archerNear = s.health <= 6 && s.now - sh.since < 300_000 && this.threatsNow().some((t) => t.kind === 'ranged' && !FIREBALLERS.has(t.name) && t.dist <= 16);
+          if (recovered && clear && archerNear && Math.floor(s.now / 10_000) !== Math.floor((s.now - TICK_MS) / 10_000)) {
+            log.debug(`dig-out: staying in at health ${Math.round(s.health)} with an archer within 16 blocks`);
+          }
+          if (recovered && clear && !archerNear) return `safe to come out (${Math.round(s.health)}/20)`;
           // Mobs that won't leave: at full health, come out and let fight/flee deal with them.
           if (s.health >= 18 && s.now - sh.since > 30_000) return `healed up (${Math.round(s.health)}/20); mobs still around`;
           return undefined;
