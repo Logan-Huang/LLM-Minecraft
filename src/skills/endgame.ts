@@ -147,9 +147,15 @@ async function provoke(ctx: SkillContext, target: Entity): Promise<boolean> {
     const spot = safeFooting(bot, 5);
     if (spot) await gotoGoal(ctx, new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch(() => {});
   }
+  // A stare with no clear line to its head does nothing: the step to firm ground can put the ridge
+  // or a stem between them, and it wanders behind one. Stop once it has been out of sight half a
+  // second (the pearl hunt stared 2 s and waited 5 more for ones it could not see, again and again).
   const stareUntil = Date.now() + 2000;
   const t0 = Date.now();
+  let hidden = 0;
   while (Date.now() < stareUntil && !near() && !angry(bot, target)) {
+    if (inView(bot, target)) hidden = 0;
+    else if (++hidden >= 5) break;
     await stareAt(bot, target).catch(() => {});
     await sleepCtx(ctx, 100);
   }
@@ -163,6 +169,7 @@ async function provoke(ctx: SkillContext, target: Entity): Promise<boolean> {
   log.debug(`provoke: stared ${Date.now() - t0} ms at an enderman ${d.toFixed(1)} off: angry=${angry(bot, target)} view=${inView(bot, target)} dot=${dot.toFixed(5)} (needs > ${(1 - 0.025 / d).toFixed(5)})`);
   // Turned on the bot: it comes, teleporting. Get into a nook for it rather than wait for it here.
   if (angry(bot, target) && nookPlan(bot, bot.entity.position.floored()).ok) return true;
+  if (hidden >= 5 && !angry(bot, target)) return true;
   const comeBy = Date.now() + 5000;
   while (Date.now() < comeBy && !near()) await sleepCtx(ctx, 250);
   return true;
