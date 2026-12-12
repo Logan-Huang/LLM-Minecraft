@@ -268,3 +268,18 @@ test('the scripted provider climbs to the surface before the bow stage when deep
   const given = JSON.parse(demoScript(req(p(-54, thrice)), 6)).subgoal;
   assert.ok(given !== 'climb to the surface' && given !== 'tunnel on', `on with the bow, not ${given}`);
 });
+
+test('the scripted provider makes an iron sword before the Nether, between steps that went well', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (inv: string, extra = '') =>
+    `[milestone:nether_portal]\nPosition: x=10 y=-50 z=10 (overworld)\nEquipped: hand=stone_sword, offhand=shield, armor=iron_chestplate\nInventory (5 kinds): ${inv}\n${extra}# Your learned skills\nNone yet.`;
+  // Recording 40 went into the Nether with a stone sword.
+  const stone = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10, cobbled_deepslate x40')), 8));
+  assert.equal(stone.subgoal, 'iron sword');
+  assert.match(stone.code, /makeIronSword\(\)/);
+  const iron = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10, iron_sword x1')), 8));
+  assert.notEqual(iron.subgoal, 'iron sword');
+  // After a failure its own rules come first.
+  const failed = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10', 'LAST ACTION FAILED: SkillError: No lava to fill the bucket with\n')), 8));
+  assert.notEqual(failed.subgoal, 'iron sword');
+});

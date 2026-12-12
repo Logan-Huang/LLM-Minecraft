@@ -245,3 +245,21 @@ test('mining goal: a tunnel beside an ore shut in rock is the end, not only a sp
   const seen = new GoalMineAt(ore, { raycast: () => ({ position: ore }) } as never);
   assert.equal(seen.isEnd(new Vec3(7, 64, 10) as never), true);
 });
+
+test('vein: past the count, only ore touching one just mined and close to the bot', async () => {
+  const { veinNext } = await import('../../src/skills/base.js');
+  const { Vec3 } = await import('vec3');
+  const mined = [new Vec3(10, 42, 10)];
+  const found = [
+    new Vec3(10, 41, 10), // under it
+    new Vec3(11, 42, 11), // edge to edge
+    new Vec3(11, 43, 11), // corner to corner
+    new Vec3(12, 42, 10), // two blocks off: another vein
+    new Vec3(30, 42, 10), // far
+  ];
+  const at = new Vec3(9.5, 42, 10.5);
+  assert.deepEqual(veinNext(found, mined, at).map(String), ['(10, 41, 10)', '(11, 42, 11)', '(11, 43, 11)']);
+  // Touching, but more than 5 blocks from where the bot stands now.
+  assert.deepEqual(veinNext([new Vec3(10, 41, 10)], mined, new Vec3(17, 42, 10)), []);
+  assert.deepEqual(veinNext(found, [], at), []);
+});

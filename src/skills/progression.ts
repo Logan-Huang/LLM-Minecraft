@@ -1151,14 +1151,15 @@ export function lavaStandFor(bot: Bot, p: Vec3): { stand: Vec3; dig: boolean } |
 const lavaFailed = new WeakMap<Bot, Set<string>>();
 
 /** Fill an empty bucket from the nearest lava source the bot can stand next to. */
-async function fetchLava(ctx: SkillContext): Promise<string> {
+/** Fill an empty bucket with lava from a source within `range` blocks, digging to it if far down. */
+export async function fetchLava(ctx: SkillContext, range = 64): Promise<string> {
   const { bot } = ctx;
   const errors: string[] = [];
   let bad = lavaFailed.get(bot);
   if (!bad) lavaFailed.set(bot, (bad = new Set()));
   // Not lava on a warden's ground (the deep dark), whatever the gear.
   const keepOff = zonesToAvoid(bot).filter((z) => z.always);
-  const sources = lavaSources(ctx, 64).filter((q) => !bad!.has(q.toString()) && !keepOff.some((z) => z.pos.distanceTo(q) <= z.radius));
+  const sources = lavaSources(ctx, range).filter((q) => !bad!.has(q.toString()) && !keepOff.some((z) => z.pos.distanceTo(q) <= z.radius));
   const reachable = sources.map((p) => ({ p, stand: lavaStandFor(bot, p)?.stand })).filter((c) => c.stand);
   if (!reachable.length && sources.length) {
     throw new SkillError(`No lava to fill the bucket with (${sources.length} lava source${sources.length === 1 ? '' : 's'} in sight, none with a dry spot within reach)`);
@@ -1213,7 +1214,7 @@ async function fetchLava(ctx: SkillContext): Promise<string> {
       break;
     }
   }
-  throw new SkillError(`No lava to fill the bucket with (${errors.slice(0, 3).join('; ') || 'no lava source within 64 blocks with air above it'})`);
+  throw new SkillError(`No lava to fill the bucket with (${errors.slice(0, 3).join('; ') || `no lava source within ${range} blocks with air above it`})`);
 }
 
 /**

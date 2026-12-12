@@ -170,6 +170,13 @@ export const SCRIPT_SKILLS = {
     keywords: ['iron', 'armor', 'armour', 'chestplate', 'shield'],
     code: `const worn = bot.inventory.slots[6]?.name;\nif (worn !== 'iron_chestplate' && countItem('iron_chestplate') === 0) {\n  await getIronIngots(8);\n  await craftItem('iron_chestplate', 1);\n}\nawait equipBest('armor');\nif (countItem('shield') === 0) {\n  await getIronIngots(1);\n  if (countItem('planks') < 6) {\n    // A log short (run 15 failed on 'need 2, have 1' for seven turns): cut one first.\n    const logs = Math.ceil((6 - countItem('planks')) / 4);\n    if (countItem('log') < logs) await mineBlock('log', logs - countItem('log'));\n    await craftItem('planks', 6 - countItem('planks'));\n  }\n  await craftItem('shield', 1);\n}\nawait equipBest('shield');\n// A stone sword down a mine among skeletons and zombies: one bot died that way with iron to spare.\nif (countItem('iron_sword') + countItem('diamond_sword') + countItem('netherite_sword') === 0) {\n  await getIronIngots(2);\n  if (countItem('stick') < 1) await craftItem('stick', 4);\n  await craftItem('iron_sword', 1);\n}\nawait equipBest('weapon');\nreturn 'chest: ' + bot.inventory.slots[6]?.name + ', shields: ' + countItem('shield') + ', swords: ' + bot.inventory.items().filter((i) => i.name.endsWith('_sword')).map((i) => i.name).join(', ');`,
   },
+  makeIronSword: {
+    name: 'makeIronSword',
+    params: '',
+    description: 'Get 2 iron ingots (getIronIngots) and craft an iron sword, and hold the best weapon.',
+    keywords: ['iron', 'sword', 'weapon'],
+    code: `await getIronIngots(2);\nif (countItem('stick') < 1) await craftItem('stick', 4);\nawait craftItem('iron_sword', 1);\nawait equipBest('weapon');\nreturn 'swords: ' + bot.inventory.items().filter((i) => i.name.endsWith('_sword')).map((i) => i.name).join(', ');`,
+  },
   makeWaterBucket: {
     name: 'makeWaterBucket',
     params: '',
@@ -191,6 +198,7 @@ const SKILL_DEPS: Record<string, string[]> = {
   makeIronPickaxe: ['getIronIngots'],
   makeIronArmor: ['getIronIngots'],
   makeWaterBucket: ['getIronIngots'],
+  makeIronSword: ['getIronIngots'],
 };
 
 /** From nothing (or a wooden pickaxe) to a stone pickaxe: logs, a wooden one, cobblestone. */
@@ -410,6 +418,19 @@ const demoRules: Script = (req, callIndex) => {
     cobble >= 3 && wood && !spareFailed && !/stone_pickaxe|stick|planks|crafting/i.test(lastFailure)
   ) {
     return viaSkill(req, 'A stone pickaxe for the plain rock, so the iron one lasts for the ore.', 'spare stone pickaxe', S.craftStonePickaxe, 'craftStonePickaxe()');
+  }
+  // An iron sword before the Nether. makeIronArmor makes one last, and the milestone is done with the
+  // chestplate and shield, so a call cut short there leaves it out: recording 40 went into the Nether
+  // with a stone sword. Between steps that went well (a failure has its own rules), and not again for
+  // a while once it has failed (no iron near, say).
+  const swordFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[iron sword\] FAILED/.test(l));
+  if (
+    !lastFailure &&
+    ['water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether'].includes(milestone) &&
+    /\(overworld/.test(req.prompt) && !/(?:iron|diamond|netherite)_sword\b/.test(`${inventory} ${equipped}`) &&
+    /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) && !swordFailed
+  ) {
+    return viaSkill(req, 'An iron sword before the Nether: a stone one is too weak for blazes and wither skeletons.', 'iron sword', S.makeIronSword, 'makeIronSword()');
   }
   // The iron pickaxe wore out (or is about to) while diamonds are still to come: make another first,
   // as a player keeps a spare rather than find out at the diamond ore.

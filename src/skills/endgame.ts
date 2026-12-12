@@ -1196,10 +1196,24 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   if (![tx, ty, tz].every(Number.isFinite)) throw new SkillError('travelTo needs three numbers: x, y, z');
   const start = bot.entity.position.clone();
   let stalls = 0;
+  let wentDown = false;
   while (timeLeft(ctx) > 12_000) {
     checkAbort(ctx);
     const me = bot.entity.position;
     const d = Math.hypot(tx - me.x, tz - me.z);
+    // Close across and far down (a portal built down a mine): down to its level first, straight or by
+    // stairs, as mineBlock goes down to ore, then across. Recording 40, 114 blocks over its portal at
+    // y -59 and 7 blocks across, took 2½ minutes to get back to it, two of them on walks through
+    // the rock: a leg of 7 blocks, one of 3, then a 20 s plan that found no way.
+    if (d <= 32 && me.y - ty >= 10 && !wentDown && timeLeft(ctx) > 20_000) {
+      wentDown = true;
+      const r = await digDown(ctx, ty).catch((err: Error) => {
+        checkAbort(ctx);
+        return err.message;
+      });
+      log.debug(`travelTo: ${Math.round(me.y - ty)} blocks over (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}): ${r}`);
+      continue;
+    }
     if (d <= 24) {
       await gotoGoal(ctx, new goals.GoalNear(tx, ty, tz, 2), Math.min(30_000, timeLeft(ctx) - 4000)).catch(() => {});
       if (bot.entity.position.distanceTo(new Vec3(tx, ty, tz)) <= 4) return `Arrived at (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)})`;

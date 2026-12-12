@@ -381,16 +381,28 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
   // instead of one block here and one there.
   let last: Vec3 | undefined;
   const trunkBases: Array<{ pos: Vec3; sapling: string }> = [];
+  // Ore: once the count is in, the rest of the vein the bot stands at, as a player takes it, while
+  // there is room in the bag and time in the call. Recording 40 mined the one iron ore it still
+  // lacked and left two more touching it; it came back for those 3 minutes later, for the bucket.
+  const vein = names.every((n) => n.endsWith('_ore') && !n.startsWith('nether_'));
+  const mined: Vec3[] = [];
+  let veinTaken = 0;
 
-  while (got() < want) {
+  for (;;) {
+    const inVein = got() >= want;
+    if (inVein && !(vein && mined.length && veinTaken < VEIN_MAX && freeSlots(bot) > 0 && timeLeft(ctx) > 20_000)) break;
     checkAbort(ctx);
     if (timeLeft(ctx) < 6000) {
       stoppedEarly = ' (stopped early to stay within the time limit)';
       break;
     }
-    const positions = bot
+    let positions = bot
       .findBlocks({ matching: ids, maxDistance: 48, count: 64 })
       .filter((p) => !failed.has(p.toString()));
+    if (inVein) {
+      positions = veinNext(positions, mined, bot.entity.position);
+      if (!positions.length) break;
+    }
     if (!positions.length) {
       if (got() === 0) {
         // None within 48 blocks: a player looks further, to trees on the skyline. Run 15 started 32
@@ -484,7 +496,7 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
     try {
       // One unreachable block must not eat the whole action's time budget. Too little time left to
       // get anywhere: stop here and report what was mined, rather than fail on a walk cut short.
-      const budget = Math.min(30_000, timeLeft(ctx) - 4000);
+      const budget = Math.min(inVein ? 8000 : 30_000, timeLeft(ctx) - 4000);
       if (budget < 6000 && got() > 0) {
         stoppedEarly = ' (stopped early to stay within the time limit)';
         clearInterval(airWatch);
@@ -523,6 +535,8 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       }
       broken++;
       last = block.position.clone();
+      mined.push(last);
+      if (inVein) veinTaken++;
       const sapling = saplingFor(block.name);
       if (sapling && DIRT.has(bot.blockAt(block.position.offset(0, -1, 0))?.name ?? '')) trunkBases.push({ pos: block.position.clone(), sapling });
       if (dropIds.size && got() <= before) lostDrops++;
@@ -535,6 +549,11 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       }
       checkAbort(ctx);
       failed.add(block.position.toString());
+      // Past the count: leave the rest of the vein rather than spend the call on it.
+      if (inVein && !outOfAir) {
+        log.debug(`mineBlock: left the rest of the vein at ${block.position}: ${(err as Error).message}`);
+        break;
+      }
       // Could not get to it: nor to the rest of that tree or vein, most likely (run 15 spent 56 s on
       // two logs of one trunk up a cliff). Another one next.
       if (!outOfAir && /took longer than|no path|no way there|path was stopped|cannot reach|could not reach/i.test((err as Error).message)) {
@@ -580,7 +599,19 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
   }
   const lost = lostDrops ? `; drops from ${lostDrops} block(s) were not picked up` : '';
   const planted = await replant(ctx, trunkBases);
-  return `Mined ${got()}/${want} ${name}${stoppedEarly}${lost}${planted}`;
+  const veinNote = veinTaken ? `, ${veinTaken} more block(s) from the same vein` : '';
+  return `Mined ${got()}/${want} ${name}${veinNote}${stoppedEarly}${lost}${planted}`;
+}
+
+/** At most this many blocks of a vein past the count asked for. */
+const VEIN_MAX = 8;
+
+/**
+ * The rest of a vein: of the ore positions found, those touching a block mined in this call (by a
+ * face, an edge or a corner) and within 5 blocks of the bot, so it is taken without a walk.
+ */
+export function veinNext(positions: Vec3[], mined: Vec3[], at: Vec3): Vec3[] {
+  return positions.filter((p) => p.distanceTo(at) <= 5 && mined.some((m) => m.distanceTo(p) <= 1.8));
 }
 
 const DIRT = new Set(['grass_block', 'dirt', 'coarse_dirt', 'podzol', 'rooted_dirt', 'mud', 'moss_block', 'muddy_mangrove_roots']);
@@ -1157,7 +1188,21 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
   if (want > 0 && have(ctx, inputName) < want) {
     throw new SkillError(`Need ${want} ${inputName} to smelt, have ${have(ctx, inputName)}`);
   }
-  if (want > 0 && (!fuel || normalizeName(fuel) === 'auto')) await planksForFuel(ctx, want);
+  const auto = !fuel || normalizeName(fuel) === 'auto';
+  if (want > 0 && auto) await planksForFuel(ctx, want);
+  // Nothing to burn down a mine, with an empty bucket and lava close by: a bucket of lava burns for
+  // 100 items, as a player deep down uses one. Recording 40, by its portal at y -59 with gold to
+  // smelt and a bucket in its bag, climbed 50 blocks for wood twice instead (5 minutes).
+  let lavaFuel = false;
+  if (want > 0 && auto && !pickFuel(ctx, 1) && countItem(bot, 'bucket') > 0 && countItem(bot, 'lava_bucket') === 0 && timeLeft(ctx) > 25_000) {
+    const { fetchLava } = await import('./progression.js');
+    const r = await fetchLava(ctx, 24).catch((err: Error) => {
+      checkAbort(ctx);
+      return err.message;
+    });
+    lavaFuel = countItem(bot, 'lava_bucket') > 0;
+    log.debug(`smeltItem: no fuel, so lava: ${r}`);
+  }
   const block = await ensureFurnace(ctx, cookingFurnace(ctx, inputName));
   const furnace = await abortable(ctx, bot.openFurnace(block));
   let taken = 0;
@@ -1169,7 +1214,8 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
   // top-up went for a plank already burnt).
   const chooseFuel = (need: number) => {
     const items = furnace.items();
-    return fuel && normalizeName(fuel) !== 'auto' ? items.find((i) => i.name === resolveItemName(ctx, fuel)) : pickFuel(ctx, need, items);
+    if (!auto) return items.find((i) => i.name === resolveItemName(ctx, fuel));
+    return pickFuel(ctx, need, items) ?? (lavaFuel ? items.find((i) => i.name === 'lava_bucket') : undefined);
   };
   // Burning? The fuel bar comes in packets that can arrive before mineflayer listens for them, and
   // a cold furnace sends no more, so `fuel` stays null: read as burning, one bot waited 56 s a turn
@@ -1241,6 +1287,8 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
       await abortable(ctx, furnace.takeInput()).then(() => (tookBack = back), () => {});
     }
   } finally {
+    // Lava burnt leaves its bucket in the fuel slot: take it back, as a player does.
+    if (furnace.fuelItem()?.name === 'bucket') await Promise.race([furnace.takeFuel(), sleepCtx(ctx, 2000)]).catch(() => {});
     furnace.close();
   }
   const remaining = furnace.inputItem()?.count ?? 0;
