@@ -54,6 +54,11 @@ export class FallGuard {
     this.enabled = on;
   }
 
+  /** Falling now (off the ground, out of water, going down), whether or not the bucket comes out. */
+  get airborne(): boolean {
+    return this.falling !== undefined;
+  }
+
   private tick(): void {
     const bot = this.bot;
     const e = bot.entity as unknown as { position: Vec3; velocity: Vec3; onGround: boolean; isInWater?: boolean; isInLava?: boolean; isInWeb?: boolean; yaw: number };

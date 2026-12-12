@@ -669,7 +669,9 @@ export class Reflexes {
       const harried = this.interruptedAt.filter((t) => s.now - t < 90_000).length >= 3 && !this.inShelter();
       if (weak || harried) end = Math.max(end, start + (weak ? 120_000 : 60_000));
       const prowling = (weak || harried) && this.threatsNow().some((t) => t.dist < 16 && (t.visible || t.dist < 8) && this.worthEngaging(t, s.now));
-      const calm = !this.chain && !hiding && (this.inShelter() || (s.engaged.length === 0 && !prowling));
+      // Nor while falling: in recording 42 the fall reflex cut a dig short 24 blocks up, the next turn
+      // began at once, and its code dug and walked in mid-air.
+      const calm = !this.chain && !hiding && !this.fall.airborne && (this.inShelter() || (s.engaged.length === 0 && !prowling));
       quiet = calm ? quiet + 1 : 0;
       if (quiet >= (weak || harried ? 12 : 4)) return true;
       await new Promise((r) => setTimeout(r, TICK_MS));

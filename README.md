@@ -427,6 +427,11 @@ food, air, fire, liquids and nearby mobs, and starts the most urgent reflex whos
 
 Fall damage is checked on every physics tick instead: when a fall is going to hurt and the bot
 carries a water bucket, it looks down, pours the water just before landing, and scoops it back up.
+No turn starts while the bot is falling. In recording 42 this reflex cut a dig short with the bot
+24 blocks up, the next turn began at once, and its code dug and walked in mid-air. The wait before
+each turn now holds until it is down: on the test server (calm-after-landing, a 30-block fall with a
+bucket) the old code said calm after 0.75 s with the bot still 12.7 blocks up, the new one after 2 s,
+on the floor.
 
 The reflexes and the LLM's code share a lock (`src/agent/control.ts`). The urgent reflexes (the
 first eleven) stop the running action; the rest wait until no code is running (the LLM is thinking,
@@ -727,7 +732,7 @@ Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/neth
 
 | Skill | What it does |
 | --- | --- |
-| `digDown(targetY)` | Digs down to a level (default -50, the diamond level): straight down where the next blocks are safe, otherwise a staircase step, never into lava, water or a drop of more than 2. Walks to dry land first if it stands in water or on the ice of a frozen lake (a bot on one sidestepped across the ice for 25 turns, every way down ending in "water below"; dry land now includes grass under snow or plants, which it used to pass over), works its way sideways over a cave rather than drop in, and puts a torch down every 6 levels. |
+| `digDown(targetY)` | Digs down to a level (default -50, the diamond level): straight down where the next blocks are safe, otherwise a staircase step, never into lava, water or a drop of more than 2. Walks to dry land first if it stands in water or on the ice of a frozen lake (a bot on one sidestepped across the ice for 25 turns, every way down ending in "water below"; dry land now includes grass under snow or plants, which it used to pass over), works its way sideways over a cave rather than drop in, and puts a torch down every 6 levels. A stalactite (pointed dripstone) is not ground to it: one hanging under the block it was about to dig read as the cave's floor, and in recording 42 the stairs broke into a cave 24 blocks deep; the stalactite fell after the bot and killed it a second after its water bucket broke the fall. The pathfinder's dig-down move has the same rule. In the stalactite check (a cave 22 deep, a stalactite under the shaft) the old code fell in and died; the new one tunnelled 8 blocks past the cave and dug down beside it to the level asked, the stalactite untouched. |
 | `climbUp(y)` | The way back up out of a mine (default y 64, or open sky), as a player leaves one: straight up through solid rock, digging the block overhead and putting a block (cobblestone, cobbled deepslate, the rock it digs gives them back) under its feet at the top of each jump; only where every side of the block overhead is solid, nothing that falls is over it, and no lava or water is next to it. One block dug a step where a staircase digs three: through 30 of deepslate with a diamond pickaxe 38 s (77 s by the staircase), through 20 with a stone one 44 s (83 s), in the climb check. Through caves, round sand and gravel, and for the last 4 blocks (to walk out at the top), and with nothing to stand on (bare hands dig stone for nothing): a staircase, a block put down where a step is missing, turning where lava, water or gravel is in the way. With sand or gravel over its own head (every step up would dig out the block under it) it tunnels 3 blocks aside, the same way while the tunnel goes, and climbs from there: recording 24 threw "no safe way up" every way under a gravel bed for 850 turns. With water every way up (a lake or an aquifer over the mine) and still none after the tunnels aside, it digs up into the water, where at most 4 blocks of rock part them, the water is at most 16 deep with air over it and no lava by the way, and swims to the top holding jump, as a player does; only with 15 or more of its 20 air: recording 40's bot, climbing out of its mine for a bow, found water every way up at y 16 and then at y 55, and set the bow aside. Open sky means sky light and nothing solid overhead too: the light the bot is sent can be stale. The stand-in uses it when there is nothing to burn or cut underground. When the pathfinder's step up does not take, with room over the next block and the bot still at the bottom, it jumps onto it as a player does: faces it, holds forward and jump until it lands (`hopOnto`). Recording 25's bot respawned with nothing, dug itself a block down while walking, and stood in that hole for 13 minutes: walks "moved 0 blocks" and a jump by hand got it out. The likely cause was the slow plans through rock (see walking above), not fully confirmed. Checked against the server from 5 deep and 1 deep with bare hands (`npm run test:climb-bare`, with `--hop` for the jump alone), and after a death while digging down (`npm run test:respawn-walk`): out, and 12 blocks on. |
 | `tunnel(direction, length)` | A 1x2 tunnel, bridging small gaps and water level with its floor (a hole in the ice) with a block, with torches, stopping at lava, water beside it or deep drops. A step that does not take ends the tunnel with how far it got, rather than an error that hides it. |
 | `getDiamonds(n)` | Digs down to diamond level and mines diamond ore, tunnelling on when none is in sight. |
@@ -1020,6 +1025,15 @@ the 90 s ran out).
 
 ```bash
 npm run test:flint
+```
+
+The stalactite check builds a block of stone in the sky at x/z 6700 with a cave 22 blocks deep in
+it and a stalactite hanging from the cave's roof under the bot, and has `digDown` take the bot down
+to the cave's floor level. It passes when the bot never enters the cave and the stalactite is still
+there. The code before dug straight in and died; the new code went round (one run each).
+
+```bash
+npm run test:stalactite
 ```
 
 The deep-ore check puts one iron ore 28 blocks down in a block of stone in the sky at x/z 6200 and

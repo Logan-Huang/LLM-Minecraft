@@ -152,3 +152,71 @@ test('no route digs a block with lava over it or beside it', async () => {
   assert.equal(safe(8, 62, 8), true, 'lava under it: the lava stays put');
   assert.equal(safe(4, 61, 4), true, 'well away from it');
 });
+
+/** Stone to y 63 over a cave from y 40 to 62 under the bot's column, a stalactite hanging from its roof at y 62. */
+async function stalactiteCave() {
+  const world = new World(null);
+  await world.setColumn(0, 0, new Chunk({ minY: -64, worldHeight: 384 }));
+  for (let x = 0; x < 16; x++)
+    for (let z = 0; z < 16; z++)
+      for (let y = 0; y <= 63; y++) {
+        const inCave = Math.abs(x - 8) <= 3 && Math.abs(z - 8) <= 3 && y <= 62 && y >= 40;
+        const name = x === 8 && z === 8 && y === 62 ? 'pointed_dripstone' : inCave ? 'air' : 'stone';
+        if (name !== 'air') await world.setBlockStateId(new Vec3(x, y, z), mcData.blocksByName[name].defaultState);
+      }
+  return world.sync;
+}
+
+test('a stalactite under the block to dig is no floor: no dig down, and the shaft check says no', async () => {
+  // Recording 42: the stairs broke into a cave 24 blocks deep over a stalactite read as solid ground;
+  // the stalactite fell after the bot and killed it.
+  const { configureMovements } = await import('../../src/bot/createBot.js');
+  const { standable } = await import('../../src/skills/progression.js');
+  const world = await stalactiteCave();
+  assert.equal(standable(world.getBlock(new Vec3(8, 62, 8))), false);
+  assert.equal(standable(world.getBlock(new Vec3(8, 63, 8))), true);
+  const bot = {
+    registry: mcData,
+    game: { minY: -64 },
+    entity: { position: new Vec3(8.5, 64, 8.5), effects: {} },
+    inventory: { items: () => [], slots: [] },
+    heldItem: null,
+    pathfinder: { bestHarvestTool: () => ({ type: mcData.itemsByName.diamond_pickaxe.id }), setMovements: () => {} },
+    collectBlock: {},
+    blockAt: (p: Vec3) => world.getBlock(p),
+    on: () => {},
+  };
+  const m = configureMovements(bot as never, mcData) as unknown as { getMoveDown: (n: unknown, out: Array<{ y: number }>) => void };
+  const out: Array<{ y: number }> = [];
+  m.getMoveDown({ x: 8, y: 64, z: 8, remainingBlocks: 0 }, out);
+  assert.deepEqual(out, [], 'no dig down onto the stalactite');
+});
+
+test('the fall guard says when the bot is in the air, so no turn starts mid-fall', async () => {
+  const { FallGuard } = await import('../../src/reflex/fall.js');
+  const handlers: Record<string, () => void> = {};
+  const entity = { position: new Vec3(0.5, 40, 0.5), velocity: new Vec3(0, 0, 0), onGround: true, yaw: 0 };
+  const bot = {
+    entity,
+    health: 20,
+    heldItem: null,
+    inventory: { items: () => [] },
+    blockAt: (p: Vec3) => ({ name: p.y < 10 ? 'stone' : 'air', boundingBox: p.y < 10 ? 'block' : 'empty', position: p }),
+    on: (ev: string, fn: () => void) => (handlers[ev] = fn),
+  };
+  const guard = new FallGuard(bot as never, { interrupt: () => {}, log: () => {}, note: () => {} });
+  handlers.physicsTick!();
+  assert.equal(guard.airborne, false, 'standing');
+  entity.onGround = false;
+  entity.velocity = new Vec3(0, 0.4, 0);
+  handlers.physicsTick!();
+  assert.equal(guard.airborne, false, 'a jump going up');
+  entity.velocity = new Vec3(0, -1.2, 0);
+  entity.position = new Vec3(0.5, 30, 0.5);
+  handlers.physicsTick!();
+  assert.equal(guard.airborne, true, 'falling');
+  entity.onGround = true;
+  entity.position = new Vec3(0.5, 10, 0.5);
+  handlers.physicsTick!();
+  assert.equal(guard.airborne, false, 'landed');
+});

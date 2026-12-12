@@ -53,9 +53,14 @@ export function passable(b: Block | null): boolean {
   return AIRS.has(b.name) || b.boundingBox === 'empty';
 }
 
-/** Solid enough to stand on. */
+/**
+ * Solid enough to stand on. Not pointed dripstone: a stalactite under the block about to be dug
+ * read as the floor, and in recording 42 the bot's stairs broke into a cave 24 blocks deep; the
+ * stalactite, its block gone, fell after it and killed it a second after its water bucket broke
+ * the fall.
+ */
 export function standable(b: Block | null): boolean {
-  return Boolean(b && b.boundingBox === 'block' && !FLUIDS.has(b.name) && b.name !== 'magma_block' && !b.name.includes('powder_snow'));
+  return Boolean(b && b.boundingBox === 'block' && !FLUIDS.has(b.name) && b.name !== 'magma_block' && b.name !== 'pointed_dripstone' && !b.name.includes('powder_snow'));
 }
 
 /**

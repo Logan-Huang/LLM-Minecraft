@@ -1301,6 +1301,27 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'calm-after-landing'(c) {
+    // Recording 42: the fall reflex cut a dig short 24 blocks up and the next turn began at once, its
+    // code digging and walking in mid-air. waitForCalm (what the agent does before each turn) must not
+    // say calm until the bot is down.
+    cmd(`give ${c.name} water_bucket`);
+    await sleep(500);
+    await tp(c, CX + 8.5, P + 30, CZ + 8.5);
+    await waitFor(() => (c.bot.entity as unknown as { velocity: { y: number } }).velocity.y < -0.5, 5000);
+    const t0 = Date.now();
+    const calm = await c.reflexes.waitForCalm(15_000);
+    const ms = Date.now() - t0;
+    const e = c.bot.entity as unknown as { onGround: boolean; isInWater?: boolean; position: { y: number } };
+    const down = e.onGround || Boolean(e.isInWater);
+    const y = e.position.y;
+    await sleep(2000);
+    return {
+      ok: calm && down && y < P + 3,
+      detail: `calm ${calm} after ${ms} ms, on the ground ${e.onGround}, in water ${Boolean(e.isInWater)}, y ${y.toFixed(1)} (floor ${P})`,
+    };
+  },
+
   async 'fall-without-bucket'(c) {
     await tp(c, CX + 8.5, P + 11, CZ - 8.5);
     await waitFor(() => c.bot.entity.onGround, 10_000);

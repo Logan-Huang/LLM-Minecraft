@@ -232,11 +232,16 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   // and lost half its health. Dig down no further than it may drop.
   const mdn = m as unknown as { getMoveDown: (node: Pt, neighbors: Pt[]) => void };
   const moveDown = mdn.getMoveDown;
+  // Nor onto pointed dripstone: a stalactite hanging under the block it digs is not a floor (it
+  // falls when that block goes, and the bot after it: recording 42), and a stalagmite doubles a fall.
+  const dripstone = mcData.blocksByName.pointed_dripstone?.id;
   mdn.getMoveDown = function (this: { maxDropDown: number; infiniteLiquidDropdownDistance: boolean }, node, neighbors) {
     const n = neighbors.length;
     moveDown.call(this, node, neighbors);
-    if (this.infiniteLiquidDropdownDistance) return;
-    for (let i = neighbors.length - 1; i >= n; i--) if (node.y - neighbors[i]!.y > this.maxDropDown) neighbors.splice(i, 1);
+    for (let i = neighbors.length - 1; i >= n; i--) {
+      const to = neighbors[i]!;
+      if ((!this.infiniteLiquidDropdownDistance && node.y - to.y > this.maxDropDown) || (dripstone !== undefined && bot.blockAt(new Vec3(to.x, to.y - 1, to.z))?.type === dripstone)) neighbors.splice(i, 1);
+    }
   };
   // The dragon's breath: walk round the clouds (a cost on every move into one, diagonals and jumps
   // included), as a player does, not through them.
