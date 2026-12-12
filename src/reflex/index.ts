@@ -575,8 +575,8 @@ export class Reflexes {
     const archers = threats.filter((t) => ARCHERS.has(t.name) && t.dist < 16 && t.visible).length;
     // Blazes alone, the bot still healthy, with a bow to shoot back: walls rather than a
     // hole, as a player builds a bunker by a spawner and shoots from a window in it (cover-fight). A
-    // hole only waits them out: a bot at full health dug in from three to five blazes four times in
-    // three minutes, came out to them again each time, and killed none.
+    // hole only waits them out: a bot at full health dug in from three to five blazes five times in
+    // two and a half minutes, came out to them again each time, and killed none.
     const shooter = bot.inventory.items().some((i) => i.name === 'bow' || i.name === 'crossbow') && bot.inventory.items().some((i) => i.name === 'arrow');
     // (Not ghasts: their fireballs blow walls apart.)
     const onlyBlazes = threats.every((t) => t.name === 'blaze' || t.dist > 16 || t.kind === 'avoid');

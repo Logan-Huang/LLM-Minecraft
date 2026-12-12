@@ -616,7 +616,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       }
       // A rod lying in sight on firm ground: a player runs over for it between shots, more blazes about
       // or not, while healthy. Round a spawner there is always another in view, and a bot that waited
-      // for a moment with none shot blazes dead for half an hour there and never fetched a rod.
+      // for a moment with none shot blazes dead there through a 30-turn run and never fetched a rod.
       const rod = rodToFetch();
       if (rod && timeLeft(ctx) > 15_000) {
         dashed.add(rod.id);
