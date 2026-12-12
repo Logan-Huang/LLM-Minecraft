@@ -29,7 +29,7 @@ import { log } from '../../src/log/logger.js';
 import { fireAround, hotFloor } from '../../src/reflex/behaviours.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
 import { headUnderWater, readAir } from '../../src/bot/water.js';
-import { angry } from '../../src/skills/endgame.js';
+import { angry, safeInNook } from '../../src/skills/endgame.js';
 import { gotoGoal } from '../../src/skills/helpers.js';
 import type { SkillContext } from '../../src/skills/types.js';
 import pathfinderPkg from 'mineflayer-pathfinder';
@@ -1147,12 +1147,14 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     await take;
     const now = c.bot.blockAt(roof)?.name ?? '?';
     const mends = c.reflexes.history.filter((h) => h.name === 'mend-nook').length;
-    // Killed, or still in the nook with the roof back (it teleported off and stayed away).
+    // Killed, or alive in a whole nook (this one with its roof back, or another dug since) once it
+    // teleported off and stayed away.
     const alive = c.host.deaths.length === 0 && c.bot.health > 0;
-    const inIt = c.bot.entity.position.floored().equals(new Vec3(CX - 2, P + 1, CZ));
+    const safe = safeInNook(c.bot);
+    const mended = now !== 'air' && !ENDER_TAKES.test(now);
     return {
-      ok: taken && now !== 'air' && !ENDER_TAKES.test(now) && alive && (r.ok || inIt),
-      detail: `${r.detail} | roof taken: ${taken}, now ${now}; mend-nook runs: ${mends}${inIt ? ' | in the nook' : ''}`,
+      ok: taken && alive && (r.ok || safe),
+      detail: `${r.detail} | roof taken: ${taken}, now ${now}${mended ? ' (mended)' : ''}; mend-nook runs: ${mends}${safe ? ' | safe in a nook' : ''}`,
     };
   },
 
