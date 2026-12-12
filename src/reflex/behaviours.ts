@@ -14,7 +14,7 @@ import { bestFood, bestWeapon } from '../bot/gear.js';
 import { lowerShield } from '../bot/halt.js';
 import { log } from '../log/logger.js';
 import { placeAt } from '../skills/base.js';
-import { gotoGoal } from '../skills/helpers.js';
+import { FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, threatWeight, type Threat } from './senses.js';
 import { markDanger } from '../bot/danger.js';
@@ -223,10 +223,35 @@ export async function unbury(c: ReflexCtx): Promise<string | undefined> {
   const { bot } = c;
   let dug = 0;
   let what = '';
+  let stepped = '';
   const end = Date.now() + 8000;
   while (Date.now() < end) {
     const b = buriedIn(bot);
     if (!b) break;
+    // More sand or gravel over this one: each block dug lets the next one down (run 15 dug 12 off
+    // its head in 30 s and still died under the column). Out sideways instead, as a player does,
+    // into a cell with nothing that falls over it, digging through stone to get there if need be.
+    if (!stepped && FALLS.test(b.name) && FALLS.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '')) {
+      const side = sideways(bot);
+      if (side) {
+        for (const cell of [side.offset(0, 1, 0), side]) {
+          const sb = bot.blockAt(cell);
+          if (sb && !isPassable(sb)) {
+            await guard(bot.tool.equipForBlock(sb, {}), c.signal).catch((err) => {
+              if (err instanceof ReflexAborted) throw err;
+            });
+            await guard(bot.dig(sb, true), c.signal).catch((err) => {
+              if (err instanceof ReflexAborted) throw err;
+            });
+          }
+        }
+        await gotoGoal(skillCtx(c, 2500), new goals.GoalBlock(side.x, side.y, side.z), 2500).catch(() => {});
+        if (bot.entity.position.floored().equals(side)) {
+          stepped = ` and stepped out of the column to ${side.x}, ${side.y}, ${side.z}`;
+          continue;
+        }
+      }
+    }
     what = b.name;
     try {
       await guard(bot.tool.equipForBlock(b, {}), c.signal);
@@ -241,8 +266,38 @@ export async function unbury(c: ReflexCtx): Promise<string | undefined> {
       await sleep(150, c.signal);
     }
   }
-  if (!dug) return undefined;
-  return `Dug ${dug} ${what}${dug === 1 ? '' : ' blocks'} off its head: it was buried and suffocating (${hp(bot)}).`;
+  if (!dug && !stepped) return undefined;
+  return `Dug ${dug} ${what}${dug === 1 ? '' : ' blocks'} off its head${stepped}: it was buried and suffocating (${hp(bot)}).`;
+}
+
+/**
+ * A cell beside the bot to step into out of a falling column: something to stand on, feet and head
+ * cells open or diggable (not sand or gravel, not next to lava or water), and nothing above the head
+ * cell that would fall in. Open cells first.
+ */
+export function sideways(bot: Bot): Vec3 | undefined {
+  const feet = bot.entity.position.floored();
+  const fluid = (p: Vec3) => {
+    const n = bot.blockAt(p)?.name ?? '';
+    return n === 'lava' || n === 'water';
+  };
+  const ok = (p: Vec3) => {
+    const b = bot.blockAt(p);
+    if (!b || fluid(p) || FALLS.test(b.name)) return false;
+    if (isPassable(b)) return true;
+    return b.diggable && !['bedrock', 'obsidian', 'crying_obsidian', 'reinforced_deepslate'].includes(b.name) &&
+      ![[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]].some(([x, y, z]) => fluid(p.offset(x!, y!, z!)));
+  };
+  const cand: Array<{ p: Vec3; open: number }> = [];
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    const p = feet.offset(dx, 0, dz);
+    if (!isStandable(bot.blockAt(p.offset(0, -1, 0)))) continue;
+    if (!ok(p) || !ok(p.offset(0, 1, 0))) continue;
+    if (FALLS.test(bot.blockAt(p.offset(0, 2, 0))?.name ?? '')) continue;
+    cand.push({ p, open: Number(isPassable(bot.blockAt(p))) + Number(isPassable(bot.blockAt(p.offset(0, 1, 0)))) });
+  }
+  cand.sort((a, b) => b.open - a.open);
+  return cand[0]?.p;
 }
 
 /**

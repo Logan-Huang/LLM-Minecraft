@@ -460,3 +460,6 @@ export async function goNear(ctx: SkillContext, pos: Vec3, range = 2): Promise<v
   if (ctx.bot.entity.position.distanceTo(pos.offset(0.5, 0.5, 0.5)) <= range + 0.5) return;
   await gotoGoal(ctx, new goals.GoalNear(pos.x, pos.y, pos.z, range));
 }
+
+/** Blocks that fall when what holds them up is dug away. */
+export const FALLS = /^(sand|red_sand|gravel|suspicious_sand|suspicious_gravel|\w+_concrete_powder)$/;

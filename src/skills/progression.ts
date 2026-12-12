@@ -12,7 +12,7 @@ import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { countItem } from '../bot/inventory.js';
 import { mineBlock, placeAt } from './base.js';
-import { abortable, abortableWithin, checkAbort, gotoGoal, resolveBlockNames, blockIds, sleepCtx, timeLeft } from './helpers.js';
+import { abortable, abortableWithin, checkAbort, FALLS, gotoGoal, resolveBlockNames, blockIds, sleepCtx, timeLeft } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -382,7 +382,12 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
     const d = COMPASS[dirName]!;
     const floor = feet.plus(d);
     const cells = [feet.offset(0, 2, 0), floor.offset(0, 1, 0), floor.offset(0, 2, 0)];
-    const unsafe = cells.map((c) => (passable(bot.blockAt(c)) ? { ok: true, why: '' } : digSafety(bot, c))).find((r) => !r.ok);
+    // Sand or gravel resting on the top of the step: it comes down into it, and onto the bot (run
+    // 15 climbed into a gravel bed that buried it four times and killed it). Another way.
+    const falls = [feet.offset(0, 3, 0), floor.offset(0, 3, 0)].find((p) => FALLS.test(nameAt(bot, p)));
+    const unsafe =
+      (falls ? { ok: false, why: `${nameAt(bot, falls)} over ${fmt(falls.offset(0, -1, 0))}` } : undefined) ??
+      cells.map((c) => (passable(bot.blockAt(c)) ? { ok: true, why: '' } : digSafety(bot, c))).find((r) => !r.ok);
     const filler = bot.inventory.items().find((i) => /^(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|blackstone)$/.test(i.name));
     const stepOk = standable(bot.blockAt(floor)) || (Boolean(filler) && passable(bot.blockAt(floor)) && !/lava|water/.test(nameAt(bot, floor)));
     if (unsafe || !stepOk) {

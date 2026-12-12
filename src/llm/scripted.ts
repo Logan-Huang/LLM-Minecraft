@@ -166,7 +166,7 @@ export const SCRIPT_SKILLS = {
     params: '',
     description: 'Craft and wear an iron chestplate (8 ingots), then craft a shield (1 ingot, 6 planks) and hold it in the off-hand.',
     keywords: ['iron', 'armor', 'armour', 'chestplate', 'shield'],
-    code: `const worn = bot.inventory.slots[6]?.name;\nif (worn !== 'iron_chestplate' && countItem('iron_chestplate') === 0) {\n  await getIronIngots(8);\n  await craftItem('iron_chestplate', 1);\n}\nawait equipBest('armor');\nif (countItem('shield') === 0) {\n  await getIronIngots(1);\n  if (countItem('planks') < 6) await craftItem('planks', 8);\n  await craftItem('shield', 1);\n}\nawait equipBest('shield');\nreturn 'chest: ' + bot.inventory.slots[6]?.name + ', shields: ' + countItem('shield');`,
+    code: `const worn = bot.inventory.slots[6]?.name;\nif (worn !== 'iron_chestplate' && countItem('iron_chestplate') === 0) {\n  await getIronIngots(8);\n  await craftItem('iron_chestplate', 1);\n}\nawait equipBest('armor');\nif (countItem('shield') === 0) {\n  await getIronIngots(1);\n  if (countItem('planks') < 6) {\n    // A log short (run 15 failed on 'need 2, have 1' for seven turns): cut one first.\n    const logs = Math.ceil((6 - countItem('planks')) / 4);\n    if (countItem('log') < logs) await mineBlock('log', logs - countItem('log'));\n    await craftItem('planks', 6 - countItem('planks'));\n  }\n  await craftItem('shield', 1);\n}\nawait equipBest('shield');\nreturn 'chest: ' + bot.inventory.slots[6]?.name + ', shields: ' + countItem('shield');`,
   },
   makeWaterBucket: {
     name: 'makeWaterBucket',
@@ -289,7 +289,7 @@ const demoRules: Script = (req) => {
   if (/No fuel/i.test(lastFailure)) {
     return reply('Nothing to burn in the furnace: mine coal if there is some close, else cut logs.', 'get fuel', `if (findBlocks('coal_ore', 32, 1).length) return await mineBlock('coal_ore', 3);\nreturn await mineBlock('log', 3);`);
   }
-  if (/Mine some logs|Need logs|more (?:\w+_)?planks|no planks to make one/i.test(lastFailure)) {
+  if (/Mine some logs|Need logs|more (?:\w+_)?(?:planks|log)\b|no planks to make one/i.test(lastFailure)) {
     return reply('Out of wood; get more logs first.', 'collect logs', `return await mineBlock('log', 3);`);
   }
   // Past the iron pickaxe, keep a stone one for plain rock (see toolEconomy.ts): the iron one lasts

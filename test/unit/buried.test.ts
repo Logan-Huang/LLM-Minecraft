@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
-import { buriedIn } from '../../src/reflex/behaviours.js';
+import { buriedIn, sideways } from '../../src/reflex/behaviours.js';
 
-type Cell = { name: string; boundingBox: 'block' | 'empty'; shapes?: number[][] };
+type Cell = { name: string; boundingBox: 'block' | 'empty'; shapes?: number[][]; diggable?: boolean };
 
 /** A bot standing at `pos` among the given blocks (keyed "x,y,z"); everything else is air. */
 function botAt(pos: Vec3, cells: Record<string, Cell>) {
@@ -33,4 +33,24 @@ test('buriedIn: water, leaves and a slab or carpet the bot stands on are no buri
   const at = new Vec3(0.5, 6, 0.5);
   assert.equal(buriedIn(botAt(at, { '0,7,0': { name: 'water', boundingBox: 'block' } })), undefined);
   assert.equal(buriedIn(botAt(at, { '0,7,0': { name: 'oak_leaves', boundingBox: 'block' } })), undefined);
+});
+
+test('sideways: out of a gravel column into the rock beside it, not under more gravel', () => {
+  // A 1x1 shaft in stone (floor at y 5) with gravel coming down it from y 7 up.
+  const stone: Cell = { name: 'stone', boundingBox: 'block', diggable: true };
+  const gravel: Cell = { name: 'gravel', boundingBox: 'block', diggable: true };
+  const cells: Record<string, Cell> = {};
+  for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) for (let y = 5; y <= 12; y++) if (x || z || y === 5) cells[`${x},${y},${z}`] = stone;
+  for (let y = 7; y <= 12; y++) cells[`0,${y},0`] = gravel;
+  const at = new Vec3(0.5, 6, 0.5);
+  const side = sideways(botAt(at, cells));
+  assert.ok(side, 'a way out');
+  assert.equal(side!.y, 6);
+  assert.equal(Math.abs(side!.x) + Math.abs(side!.z), 1, 'next to the bot');
+  // Gravel over three of the four: the fourth.
+  for (const [x, z] of [[1, 0], [0, 1], [0, -1]]) cells[`${x},8,${z}`] = gravel;
+  assert.deepEqual(sideways(botAt(at, cells))?.toArray(), [-1, 6, 0]);
+  // Gravel over all four: no way out sideways.
+  cells['-1,8,0'] = gravel;
+  assert.equal(sideways(botAt(at, cells)), undefined);
 });

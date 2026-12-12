@@ -115,3 +115,12 @@ test('scripted: no spare stone pickaxe with one plank and no sticks or logs', ()
   assert.ok(code(p('iron_pickaxe x1, diamond_pickaxe x1, cobblestone x64, spruce_planks x2, obsidian x10')).includes('craftStonePickaxe'));
   assert.ok(code(p('iron_pickaxe x1, diamond_pickaxe x1, cobblestone x64, oak_log x1, obsidian x10')).includes('craftStonePickaxe'));
 });
+
+test('scripted: a log short for planks cuts logs, rather than call the same skill again', () => {
+  const failure = 'SkillError: Missing ingredients for 8 oak_planks: 1 more oak_log (need 2, have 1)';
+  const p = prompt({ tick: 6000, y: 70, failure, inventory: 'iron_pickaxe x1, iron_chestplate x1, iron_ingot x3, oak_log x1' }).replace(
+    '[milestone:iron_pickaxe]',
+    '[milestone:iron_armor]',
+  );
+  assert.equal(code(p), "return await mineBlock('log', 3);");
+});

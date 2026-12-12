@@ -287,6 +287,26 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'buried-in-shaft'(c) {
+    // Down a 1x1 shaft in stone with a column of gravel 12 high coming down it (run 15 dug 12 blocks
+    // off its head in 30 s and died under the column): out sideways through the stone instead.
+    cmd(`give ${c.name} stone_pickaxe`);
+    await waitFor(() => countItem(c.bot, 'stone_pickaxe') === 1, 3000);
+    cmd(`fill ${CX - 2} ${P + 1} ${CZ - 2} ${CX + 2} ${P + 6} ${CZ + 2} stone`);
+    cmd(`fill ${CX} ${P + 1} ${CZ} ${CX} ${P + 12} ${CZ} gravel`);
+    const buried = await waitFor(() => c.reflexes.history.some((h) => h.name === 'unbury'), 10_000);
+    await waitFor(() => !c.reflexes.busy, 15_000);
+    await sleep(1500);
+    const dug = c.reflexes.history.filter((h) => h.name === 'unbury');
+    const head = c.bot.blockAt(c.bot.entity.position.offset(0, 1.62, 0).floored())?.name;
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    const out = dug.some((h) => /stepped out of the column/.test(h.note ?? ''));
+    return {
+      ok: buried && alive && out && head !== 'gravel' && c.bot.health >= 10,
+      detail: `${dug.map((h) => h.note ?? h.error).join(' / ') || 'no unbury'} | head in ${head} | health ${c.bot.health}`,
+    };
+  },
+
   async 'creeper-flee'(c) {
     cmd(`give ${c.name} stone_sword`);
     cmd(`summon creeper ${CX + 5} ${P + 1} ${CZ}`);
