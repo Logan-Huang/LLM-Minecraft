@@ -64,13 +64,10 @@ async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<string> 
   const id = mcData.blocksByName[kind]!.id;
   const here = bot.entity.position;
   const found = bot
-    .findBlocks({ matching: (blk: Block) => blk.type === id && Number(blk.getProperties().level ?? blk.metadata) === 0, maxDistance: 48, count: 60 })
-    .map((p) => ({ p, open: isOpenAbove(bot, p), d: p.distanceTo(here) }));
-  // Water it could not get to before (up a cliff, behind a wall) goes last.
-  const sources = found
-    .filter((s) => !isUnreachable(bot, s.p))
-    .sort((x, y) => Number(y.open) - Number(x.open) || x.d - y.d)
-    .slice(0, 4);
+    .findBlocks({ matching: (blk: Block) => blk.type === id && Number(blk.getProperties().level ?? blk.metadata) === 0, maxDistance: 48, count: 400 })
+    .map((p) => ({ p, open: isOpenAbove(bot, p) }));
+  // Water it could not get to before (up a cliff, behind a wall) is left out.
+  const sources = rankSources(here, found.filter((s) => !isUnreachable(bot, s.p))).slice(0, 4);
   if (!found.length) throw new SkillError(`No ${kind} source block within 48 blocks`);
   if (!sources.length) throw new SkillError(`The ${kind} within 48 blocks could not be reached; explore to find more`);
   const inReach = (p: Vec3) => bot.entity.position.offset(0, 1.62, 0).distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4.3;
@@ -109,6 +106,27 @@ async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<string> 
     throw new SkillError(`Out of time for this action before reaching the ${kind} (nearest source at ${fmt(sources[0]!.p)}): call fillBucket('${kind}') again`);
   }
   throw new SkillError(`Could not fill the bucket (${errors.join('; ')})`);
+}
+
+/**
+ * Liquid sources, cheapest to get to first. Not by straight-line distance: from the surface, cave
+ * water 18 blocks down is "nearer" than a pond 25 blocks off, but means digging a stair down to
+ * it (run 14 went down to y 2 after an aquifer and never filled the bucket). So a block of height
+ * to go down counts as 2.5 blocks of walking and one to climb as 1.5, past the first block either
+ * way (a pond's surface is a block below the bank). Ones with air over them come first: the
+ * bucket can't reach one under a block.
+ */
+export function rankSources<T extends { p: Vec3; open: boolean }>(here: Vec3, sources: T[]): T[] {
+  const cost = (s: T) => {
+    const flat = Math.hypot(s.p.x - here.x, s.p.z - here.z);
+    const down = Math.max(0, Math.floor(here.y) - s.p.y - 1);
+    const up = Math.max(0, s.p.y - Math.floor(here.y) - 1);
+    return flat + 2.5 * down + 1.5 * up;
+  };
+  return sources
+    .map((s) => ({ s, c: cost(s) }))
+    .sort((a, b) => Number(b.s.open) - Number(a.s.open) || a.c - b.c)
+    .map((x) => x.s);
 }
 
 function isOpenAbove(bot: Bot, p: Vec3): boolean {

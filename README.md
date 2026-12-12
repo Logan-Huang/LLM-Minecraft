@@ -487,7 +487,10 @@ common blocks (dirt, cobblestone, seeds) doesn't send it back either.
 `useItemOn(item, pos)` uses an item on a block, which covers flint and steel on a portal frame, an
 eye of ender in an end portal frame, a bucket on a source block, and seeds or bone meal; it reports
 what the block is afterwards. `fillBucket(liquid)` finds a source block and fills a bucket: from
-where it stands when the water is in arm's reach, else it walks there (15 seconds at most); water it
+where it stands when the water is in arm's reach, else it walks there (15 seconds at most). It
+picks the water that is cheapest to get to, not the nearest in a straight line: each block of
+height to go down counts as 2.5 blocks of walking and each to climb as 1.5, so a pond 25 blocks off
+comes before cave water 18 blocks under its feet (run 14 dug down to y 2 after an aquifer). Water it
 could not get to (up a cliff, behind a wall) is passed over for 10 minutes, so the next try goes to
 other water instead of the same cliff.
 `throwEnderEye()` throws an eye, follows it, and reports the direction it flew, whether it dropped or

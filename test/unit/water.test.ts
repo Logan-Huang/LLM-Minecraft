@@ -4,6 +4,8 @@ import type { Bot } from 'mineflayer';
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
 import { isWaterBlock, readAir, trackAir } from '../../src/bot/water.js';
+import { rankSources } from '../../src/skills/advanced.js';
+import { Vec3 } from 'vec3';
 
 const require = createRequire(import.meta.url);
 const Block = require('prismarine-block')('1.21.4');
@@ -48,4 +50,16 @@ test("the bot's air is its own, not a nearby dolphin's", () => {
   assert.equal(readAir(bot), 0);
   bot.emit('respawn');
   assert.equal(readAir(bot), 20);
+});
+
+test('rankSources: a pond 25 blocks off beats cave water 18 blocks down, and buried water goes last', () => {
+  const here = new Vec3(0.5, 64, 0.5);
+  const pond = { p: new Vec3(25, 62, 0), open: true };
+  const aquifer = { p: new Vec3(2, 50, 8), open: true }; // 16 blocks off in a straight line, the pond 25
+  const cave = { p: new Vec3(4, 46, 19), open: true };
+  const buried = { p: new Vec3(3, 63, 3), open: false };
+  const bank = { p: new Vec3(6, 63, 0), open: true };
+  const order = rankSources(here, [cave, aquifer, buried, pond]).map((s) => s.p.toString());
+  assert.deepEqual(order, [pond.p, aquifer.p, cave.p, buried.p].map(String));
+  assert.equal(rankSources(here, [pond, bank])[0], bank, 'the nearer pond, a block below the bank');
 });
