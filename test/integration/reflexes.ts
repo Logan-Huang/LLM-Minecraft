@@ -138,6 +138,54 @@ interface Ctx {
   name: string;
 }
 
+/** An angry enderman pressed against a bot at 6 health; held at the bot for `pinMs` if given. */
+async function endermanPressed(c: Ctx, pinMs: number): Promise<{ ok: boolean; detail: string }> {
+  for (const item of ['iron_sword', 'iron_pickaxe', 'iron_shovel', 'netherrack 16']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  // Saturation spent (as in endermanOn), or health comes back a point every half second.
+  cmd(`effect give ${c.name} hunger 10 255 true`);
+  await waitFor(() => c.bot.food <= 17, 10_000);
+  cmd(`effect clear ${c.name} hunger`);
+  cmd(`damage ${c.name} 14 minecraft:generic`);
+  await waitFor(() => c.bot.health <= 6 && countItem(c.bot, 'netherrack') === 16, 3000);
+  const h0 = c.bot.health;
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  const here = `x=${CX},y=${P},z=${CZ},distance=..16`;
+  const beside = `${CX + 0.5 + 0.75} ${P + 1} ${CZ + 0.5}`;
+  cmd(`summon enderman ${beside}`);
+  await waitFor(() => Object.values(c.bot.entities).some((e) => e.name === 'enderman'), 5000);
+  cmd(`damage @e[type=enderman,${here},limit=1] 1 minecraft:player_attack by ${c.name}`);
+  // Back against the bot after the knock-back of that hit.
+  await sleep(300);
+  cmd(`tp @e[type=enderman,${here}] ${beside}`);
+  // Pinned: its body over a fifth of the bot's cell (x from CX + 0.8), put back every 100 ms.
+  const pinned = `${CX + 1.1} ${P + 1} ${CZ + 0.5}`;
+  for (const until = Date.now() + pinMs; Date.now() < until && !died; ) {
+    cmd(`tp @e[type=enderman,${here}] ${pinned}`);
+    await sleep(100);
+  }
+  const hid = await waitFor(() => died || Boolean(c.reflexes.sheltered), 15_000);
+  const kind = c.reflexes.sheltered?.type ?? 'none';
+  const at = c.bot.entity.position.floored();
+  await trace(c, 8000);
+  // Its own death only: one in the scenario before can be recorded a second late, after the reset.
+  const alive = !died && c.bot.health > 0;
+  cmd(`kill @e[type=enderman,${here}]`);
+  c.bot.removeListener('death', onDeath);
+  await waitFor(() => !c.reflexes.busy, 5000);
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+  return {
+    ok: hid && alive && (kind === 'hole' || kind === 'pillar'),
+    detail: `${notes.join(' / ')} | sheltered in: ${kind} | health ${h0}→${died ? 'dead' : c.bot.health} | at (${at.x}, ${at.y}, ${at.z})${at.x !== CX || at.z !== CZ ? ' (stepped aside)' : ''}`,
+  };
+}
+
 async function seaCliff(c: Ctx, busy: boolean): Promise<{ ok: boolean; detail: string }> {
   // Real terrain (seed 12345): the blaze-stage bot respawned at sea with nothing but clay, swam to
   // the cliffs at (77, 62, -85) and came up under a stone overhang: one block of air over the
@@ -1241,43 +1289,13 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // An angry enderman against a bot at 6 health in iron, close enough to stand in the cell the
     // pillar's first block goes in (a bot whose pillar never went up so died at 3 health in a warped
     // forest). Up three if the block goes in; if not, two down into a covered hole. Either way, live.
-    for (const item of ['iron_sword', 'iron_pickaxe', 'iron_shovel', 'netherrack 16']) cmd(`give ${c.name} ${item}`);
-    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
-      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
-    }
-    // Saturation spent (as in endermanOn), or health comes back a point every half second.
-    cmd(`effect give ${c.name} hunger 10 255 true`);
-    await waitFor(() => c.bot.food <= 17, 10_000);
-    cmd(`effect clear ${c.name} hunger`);
-    cmd(`damage ${c.name} 14 minecraft:generic`);
-    await waitFor(() => c.bot.health <= 6 && countItem(c.bot, 'netherrack') === 16, 3000);
-    const h0 = c.bot.health;
-    let died = false;
-    const onDeath = () => {
-      died = true;
-    };
-    c.bot.on('death', onDeath);
-    const here = `x=${CX},y=${P},z=${CZ},distance=..16`;
-    const beside = `${CX + 0.5 + 0.75} ${P + 1} ${CZ + 0.5}`;
-    cmd(`summon enderman ${beside}`);
-    await waitFor(() => Object.values(c.bot.entities).some((e) => e.name === 'enderman'), 5000);
-    cmd(`damage @e[type=enderman,${here},limit=1] 1 minecraft:player_attack by ${c.name}`);
-    // Back against the bot after the knock-back of that hit.
-    await sleep(300);
-    cmd(`tp @e[type=enderman,${here}] ${beside}`);
-    const hid = await waitFor(() => died || Boolean(c.reflexes.sheltered), 15_000);
-    const kind = c.reflexes.sheltered?.type ?? 'none';
-    await trace(c, 8000);
-    // Its own death only: one in the scenario before can be recorded a second late, after the reset.
-    const alive = !died && c.bot.health > 0;
-    cmd(`kill @e[type=enderman,${here}]`);
-    c.bot.removeListener('death', onDeath);
-    await waitFor(() => !c.reflexes.busy, 5000);
-    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
-    return {
-      ok: hid && alive && (kind === 'hole' || kind === 'pillar'),
-      detail: `${notes.join(' / ')} | sheltered in: ${kind} | health ${h0}→${died ? 'dead' : c.bot.health}`,
-    };
+    return endermanPressed(c, 0);
+  },
+
+  async 'enderman-pinned'(c) {
+    // The same, with the enderman held for 3 s where its body takes a fifth of the bot's own cell, so
+    // the pillar's first block cannot go in there: the bot steps to a free cell and builds up from it.
+    return endermanPressed(c, 3000);
   },
 
   async 'junk-in-tunnel'(c) {
