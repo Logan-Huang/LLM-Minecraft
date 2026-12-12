@@ -1,7 +1,7 @@
 // killBlazes at a blaze spawner against a real server, no LLM: how many rods a bot in iron gear with
 // a sword, a shield and a bow gets per turn, and what it costs in health.
 //
-//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room]
+//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below]
 //
 // Builds, in the Nether at x/z 7000 (y 70), a nether-brick floor 31 x 31 with a spawner of blazes on
 // a pedestal in the middle, as in a fortress, open to the sky (the Nether's) on every side. The bot
@@ -9,7 +9,10 @@
 // and runs killBlazes(7) in turns of 55 s, the reflexes on (eat, flee, fight) as in a run, until it
 // has 7 rods or the turns run out.
 //
-// The `room` case roofs the floor over 6 blocks up, as the spawner rooms of some fortresses are.
+// The `room` case roofs the floor over 6 blocks up, as the spawner rooms of some fortresses are. The
+// `below` case puts the floor on top of a netherrack cliff 12 blocks high and starts the bot at its
+// foot, 21 blocks off, where it can't see the blazes (how a run's bot spent its turns: fighting
+// blazes it could not see from 11 blocks under their spawner).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,17 +46,22 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const C = 7000, F = 70, R = 15; // centre, floor top, half-width of the floor
 const TURNS = Math.max(1, Number(values.turns) || 10);
 const ROOM = values.case === 'room';
+const BELOW = values.case === 'below';
 
 function build(): void {
   inNether(`forceload add ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
   // Clear a box of air around it (lava sea and netherrack alike), in slices under the fill limit.
-  for (let y = F - 6; y <= F + 26; y += 4) inNether(`fill ${C - 24} ${y} ${C - 24} ${C + 24} ${Math.min(y + 3, F + 26)} ${C + 24} air`);
+  for (let y = F - 14; y <= F + 26; y += 4) inNether(`fill ${C - 24} ${y} ${C - 24} ${C + 24} ${Math.min(y + 3, F + 26)} ${C + 24} air`);
   inNether(`fill ${C - R} ${F - 1} ${C - R} ${C + R} ${F} ${C + R} nether_bricks`);
   // The spawner on a 3 x 3 pedestal a block up, as in a fortress.
   inNether(`fill ${C - 1} ${F + 1} ${C - 1} ${C + 1} ${F + 1} ${C + 1} nether_bricks`);
   inNether(`setblock ${C} ${F + 2} ${C} spawner{SpawnData:{entity:{id:"minecraft:blaze"}}}`);
   if (ROOM) {
     inNether(`fill ${C - R} ${F + 7} ${C - R} ${C + R} ${F + 7} ${C + R} nether_bricks`);
+  }
+  if (BELOW) {
+    inNether(`fill ${C - 24} ${F - 14} ${C - 24} ${C + 24} ${F - 12} ${C + 24} netherrack`);
+    inNether(`fill ${C - R} ${F - 11} ${C - R} ${C + R} ${F - 2} ${C + R} netherrack`);
   }
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
 }
@@ -101,7 +109,7 @@ async function main() {
     'cooked_beef 24', 'cobblestone 64', 'netherrack 64', 'iron_pickaxe',
   ]) cmd(`give ${name} ${item}`);
   const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
-  inNether(`tp ${name} ${C + 10.5} ${F + 1} ${C + 0.5}`);
+  inNether(BELOW ? `tp ${name} ${C + 21.5} ${F - 11} ${C + 0.5}` : `tp ${name} ${C + 10.5} ${F + 1} ${C + 0.5}`);
   await Promise.race([moved, sleep(8000)]);
   await bot.waitForChunksToLoad();
   cmd(`effect give ${name} instant_health 1 10`);
@@ -161,7 +169,7 @@ async function main() {
   const rods = countItem(bot, 'blaze_rod');
   const secs = Math.round((Date.now() - t0) / 1000);
   const ok = rods >= 7 && deaths === 0;
-  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${ROOM ? 'room' : 'open'}: ${rods} rods in ${turns.length} turns (${secs} s), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}`);
+  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}: ${rods} rods in ${turns.length} turns (${secs} s), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}`);
   for (const n of host.interrupts) log.info(`  interrupt: ${n}`);
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
   inNether(`forceload remove ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
