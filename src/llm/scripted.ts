@@ -259,7 +259,9 @@ const demoRules: Script = (req) => {
   // Down a mine it is dark anyway: work on. Not when the last try found nowhere to dig in, or the
   // night was already waited out and something cut it short.
   const equipped = /Equipped: ([^\n]*)/.exec(req.prompt)?.[1] ?? '';
-  const armour = (equipped.match(/_(?:helmet|chestplate|leggings|boots)\b/g) ?? []).length + (inventory.match(/_(?:helmet|chestplate|leggings|boots) x/g) ?? []).length;
+  // A shield counts as a piece: with the chestplate and shield of "Armour and shield" it works on at night.
+  const armour =
+    (equipped.match(/_(?:helmet|chestplate|leggings|boots)\b|\bshield\b/g) ?? []).length + (inventory.match(/(?:_(?:helmet|chestplate|leggings|boots)|\bshield) x/g) ?? []).length;
   const goodWeapon = /(?:stone|copper|iron|diamond|netherite)_(?:sword|axe)\b/.test(`${inventory} ${equipped}`);
   const surfaceY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64) >= 55;
   const restCutShort = /Waited out the night[^\n]*(could not dig in|came out of the shelter)/.test(since) || recentActions.trim().split('\n').slice(-4).filter((l) => /Stopping for the night/.test(l)).length >= 2;

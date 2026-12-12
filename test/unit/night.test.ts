@@ -40,6 +40,8 @@ test('scripted: night on the surface with no bed and no armour waits for morning
   assert.notEqual(code(prompt({ tick: 15000, armour: 'iron_chestplate', inventory: 'iron_sword x1, iron_boots x1, stone_pickaxe x1' })), 'return await waitOutNight();');
   // One piece is not enough.
   assert.equal(code(prompt({ tick: 15000, armour: 'iron_chestplate', inventory: 'stone_sword x1, stone_pickaxe x1' })), 'return await waitOutNight();');
+  // A chestplate and a shield ("Armour and shield" done): work on.
+  assert.notEqual(code(prompt({ tick: 15000, armour: 'iron_chestplate', inventory: 'stone_sword x1, stone_pickaxe x1, shield x1' })), 'return await waitOutNight();');
   // A bed: sleep instead.
   assert.equal(code(prompt({ tick: 15000, inventory: 'white_bed x1, stone_sword x1, stone_pickaxe x1' })), 'return await sleepInBed();');
   // Nowhere to dig in, or the rest was cut short: get on with the work.
