@@ -15,6 +15,7 @@
     "test:sightings": "tsx test/integration/sightings.ts",
     "test:recover": "tsx test/integration/recover.ts",
     "test:endermen": "tsx test/integration/endermen.ts",
+    "test:deep-ore": "tsx test/integration/deep-ore.ts",
     "test:blaze-sight": "tsx test/integration/blaze-sight.ts",
     "test:shooting": "tsx test/integration/shooting.ts",
     "timelapse": "tsx scripts/timelapse.ts"

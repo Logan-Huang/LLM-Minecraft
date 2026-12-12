@@ -316,6 +316,7 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
   const got = () => (dropIds.size ? held() - heldAtStart : broken);
   const failed = new Set<string>();
   const deep = new Set<string>();
+  const dugTowards = new Set<string>();
   let dives = diveFailed.get(bot);
   if (!dives) diveFailed.set(bot, (dives = new Set()));
   const errors: string[] = [];
@@ -372,6 +373,23 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         const weakest = toolNames.find((n) => n?.startsWith('wooden_')) ?? toolNames[0];
         throw new SkillError(`${block.name} drops nothing without the right tool (e.g. ${weakest}). Craft one first.`);
       }
+    }
+    // Ore well below the bot (run 14: iron 27 blocks down, "took longer than 30s" twice a turn for
+    // four turns): dig down to its level first, as a player would, straight down or in a staircase,
+    // then walk over to it. One pathfinder route that digs 27 blocks down and across is more than
+    // the 30 s a block gets. Once per block: if the dig gets nowhere, the walk tries as before.
+    const below = Math.floor(me.y) - block.position.y;
+    if (below >= 10 && Math.hypot(block.position.x - me.x, block.position.z - me.z) <= 24 && !dugTowards.has(block.position.toString()) && timeLeft(ctx) > 15_000) {
+      dugTowards.add(block.position.toString());
+      const { digDown } = await import('./progression.js');
+      try {
+        const r = await digDown(ctx, block.position.y);
+        log.debug(`mineBlock: ${block.name} ${below} blocks down: ${r}`);
+      } catch (err) {
+        checkAbort(ctx);
+        log.debug(`mineBlock: digging down to ${block.name} failed: ${(err as Error).message}`);
+      }
+      continue;
     }
     const before = got();
     // collectBlock walks without gotoGoal's air check: a block whose only open sides are under water

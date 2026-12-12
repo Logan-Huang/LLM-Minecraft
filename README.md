@@ -400,7 +400,10 @@ and say how far they got. `mineBlock` counts what actually reaches the inventory
 that are easy to reach (not up in a tree canopy, not under water), skips blocks next to lava and
 blocks four or more blocks under water (a shipwreck's logs), which the bot can't reach on one breath,
 and gives up on a block when its air runs low on the way (the top of a wreck, open only under
-water): it surfaces and doesn't try that block again in the session.
+water): it surfaces and doesn't try that block again in the session. Ore 10 or more blocks below
+the bot it digs down to first, as a player would (straight down, or in a staircase where lava or a
+cave is under it), and then goes over to: one pathfinder route that digs 28 blocks down and across
+takes longer than the 30 s each block gets (run 14 failed on iron that way for four turns).
 `craftItem` finds or places a crafting table when the recipe needs one (a table it can't get within
 reach of, such as one left up a tree, is skipped and a new one placed), and makes missing planks and
 sticks from logs on the way. `smeltItem` places a furnace from the inventory when none is within 32 blocks,
@@ -760,6 +763,14 @@ waypoints).
 
 ```bash
 npm run test:recover
+```
+
+The deep-ore check puts one iron ore 28 blocks down in a block of stone in the sky at x/z 6200 and
+has `mineBlock('iron_ore')` get it with a stone pickaxe: it digs down 29 blocks and tunnels over
+(34 s). With the old code the bot got to the block over the ore as the 30 s ran out and gave up.
+
+```bash
+npm run test:deep-ore
 ```
 
 The endermen check builds a roofed netherrack room in the sky at x/z 6000 and runs `huntEndermen`
