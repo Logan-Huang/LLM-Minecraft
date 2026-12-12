@@ -322,7 +322,17 @@ const demoRules: Script = (req) => {
     return viaSkill(req, 'No furnace in reach and no cobblestone: mine stone and make a new furnace.', 'craft furnace', S.makeFurnace, 'makeFurnace()');
   }
   if (/No lava to fill the bucket/i.test(lastFailure)) {
-    return reply('No lava within reach here: go deeper, where lava pools are common, or tunnel on.', 'find lava', `if (bot.entity.position.y > -45) return await digDown(-54);\nreturn await tunnel(['north', 'east', 'south', 'west'][Math.floor(Math.random() * 4)], 24);`);
+    return reply('No lava within reach here: go deeper, where lava pools are common, or tunnel on.', 'find lava', [
+      // Down at the lava lakes' level, on in one heading (a new random one each turn went back and
+      // forth over the same 24 blocks), turning only where the way ahead is blocked.
+      'if (bot.entity.position.y > -45) return await digDown(-54);',
+      "let r = await tunnel('ahead', 32);",
+      "for (const dir of ['north', 'east', 'south', 'west'].sort(() => Math.random() - 0.5)) {",
+      '  if (!/Tunnelled [0-3] blocks/.test(r)) break;',
+      "  r += '; ' + (await tunnel(dir, 24));",
+      '}',
+      'return r;',
+    ].join('\n'));
   }
   if (/No wall nearby to dig a mould|No room for a portal here|No safe way down/i.test(lastFailure)) {
     return reply('Not a good spot for this; tunnel a few blocks on to solid rock and try again.', 'move on', `return await tunnel('ahead', 6);`);

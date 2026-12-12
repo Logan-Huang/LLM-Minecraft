@@ -701,9 +701,16 @@ function lavaSources(ctx: SkillContext, range = 40): Vec3[] {
   const { bot, mcData } = ctx;
   const id = mcData.blocksByName.lava!.id;
   const me = bot.entity.position;
+  // The open-air test runs inside the search, so that a lake's sunken sources, which fill the first 80
+  // places found, do not hide the ones on its surface (a bot at y -54 over a lava lake found "none
+  // with air above it" turn after turn).
   return bot
-    .findBlocks({ matching: (b: Block) => b.type === id && Number(b.getProperties().level ?? b.metadata) === 0, maxDistance: range, count: 80 })
-    .filter((p) => AIRS.has(nameAt(bot, p.offset(0, 1, 0))))
+    .findBlocks({
+      matching: (b: Block) => b.type === id && Number(b.getProperties().level ?? b.metadata) === 0,
+      useExtraInfo: (b: Block) => AIRS.has(nameAt(bot, b.position.offset(0, 1, 0))),
+      maxDistance: range,
+      count: 80,
+    })
     .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
 }
 
@@ -737,7 +744,8 @@ async function fetchLava(ctx: SkillContext): Promise<string> {
     let bestCost = Infinity;
     for (let dx = -3; dx <= 3; dx++) {
       for (let dz = -3; dz <= 3; dz++) {
-        for (const dy of [1, 2]) {
+        // From the shore (one up) or a ledge over the lake (up to three up), within the bucket's reach.
+        for (const dy of [1, 2, 3]) {
           if (!dx && !dz) continue;
           const q = p.offset(dx, dy, dz);
           const eye = q.offset(0.5, 1.62, 0.5);
