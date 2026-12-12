@@ -706,8 +706,14 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // set the bot alight, and there is no water here to put it out), heal, then go back in.
         // Meanwhile the reflexes look after any blaze that follows.
         release();
-        await backOff(ctx, 28);
-        await restUp(ctx, 18, 40);
+        // Further each time it is hurt where it rests (a blaze out of range of the first back-off
+        // still in sight of it, setting it alight).
+        for (const range of [28, 44, 60]) {
+          await backOff(ctx, range);
+          const rest = await restUp(ctx, 18, 40);
+          if (!/hurt while resting/.test(rest) || timeLeft(ctx) < 15_000) break;
+          ctx.log(`${rest.replace(/^Rested: /, 'resting: ')}: backing off further`);
+        }
         release = claim(bot, 'mob:blaze');
         if (bot.health < 12) {
           note = `; stopped with health ${Math.round(bot.health)}/20: back off out of sight of the blazes and rest before fighting on`;

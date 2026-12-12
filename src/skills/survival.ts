@@ -14,6 +14,7 @@ import { SkillError, type SkillContext, type SkillDef } from './types.js';
 import { dangerAt, geared } from '../bot/danger.js';
 import { FOOD_ANIMALS, forgetSighting, nearestSighting } from '../bot/sightings.js';
 import { candidateSpots, shelterPlan } from '../reflex/behaviours.js';
+import { isOnFire } from '../reflex/senses.js';
 import { digDown } from './progression.js';
 
 const { goals } = pathfinderPkg;
@@ -179,7 +180,9 @@ const PEACEFUL_UNTIL_HIT = new Set(['enderman', 'zombified_piglin', 'piglin', 's
 
 /**
  * restUp(health = 16): stand still and let health come back, eating when food is below 18 (health
- * only regenerates with food 18 or more). Stops when a hostile mob comes within 10 blocks.
+ * only regenerates with food 18 or more), or below 20 while health is 12 or less (with full food it
+ * comes back several times as fast). Stops when a hostile mob comes within 10 blocks, or when
+ * something it cannot see keeps hurting it there (3 health lost): that is no place to rest.
  */
 export async function restUp(ctx: SkillContext, health = 16, maxSeconds = 40): Promise<string> {
   const { bot, mcData } = ctx;
@@ -187,8 +190,19 @@ export async function restUp(ctx: SkillContext, health = 16, maxSeconds = 40): P
   const start = bot.health;
   const end = Date.now() + Math.max(0, Math.min((Number(maxSeconds) || 40) * 1000, timeLeft(ctx) - 5000));
   let why = '';
+  // Hurt while resting: a blaze 30 blocks off kept setting a bot alight as it stood healing on a
+  // fortress bridge, 16 health to 9 in 12 s, and it stood on. Fire it was already alight with burns
+  // out within 8 s (none of it counts); after that, a fresh burn means it is being shot at.
+  const t0 = Date.now();
+  let peak = bot.health;
   while (bot.health < want && Date.now() < end) {
     checkAbort(ctx);
+    if (isOnFire(bot) && Date.now() - t0 < 8000) peak = bot.health;
+    peak = Math.max(peak, bot.health);
+    if (peak - bot.health >= 3) {
+      why = `; stopped: hurt while resting (health ${Math.round(peak)} → ${Math.round(bot.health)}${isOnFire(bot) ? ', alight' : ''}) by something not close by: no place to rest`;
+      break;
+    }
     const me = bot.entity.position;
     const mob = Object.values(bot.entities).find(
       (e) => e !== bot.entity && isHostile(e, mcData) && !PEACEFUL_UNTIL_HIT.has(e.name ?? '') && e.position.distanceTo(me) < 10,
@@ -197,7 +211,7 @@ export async function restUp(ctx: SkillContext, health = 16, maxSeconds = 40): P
       why = `; stopped: a ${mob.name} came close`;
       break;
     }
-    if (bot.food < 18) {
+    if (bot.food < 18 || (bot.health <= 12 && bot.food < 20)) {
       try {
         await eat(ctx);
       } catch {
