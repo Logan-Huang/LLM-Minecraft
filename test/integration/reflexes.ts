@@ -1928,11 +1928,49 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     const offAt = skel()?.position.distanceTo(c.bot.entity.position);
     const stayed = hid && !(await waitFor(() => !c.reflexes.sheltered || c.host.deaths.length > 0, 100_000));
     cmd(`kill @e[type=skeleton,x=${CX},y=${P},z=${CZ},distance=..40]`);
-    const out = await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 20_000);
+    // 20 s of that is the wait to be sure the archer is gone (see hole-archer-steps-back).
+    const t0 = Date.now();
+    const out = await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 40_000);
     const notes = c.reflexes.history.filter((h) => ['hide', 'dig-out'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
     return {
       ok: hid && stayed && out && c.host.deaths.length === 0 && c.bot.entity.position.y >= P + 0.9,
-      detail: `${notes.join(' / ')} | skeleton ${offAt?.toFixed(1) ?? '?'} off | stayed in 100 s: ${stayed} | out: ${out} | health ${c.bot.health}`,
+      detail: `${notes.join(' / ')} | skeleton ${offAt?.toFixed(1) ?? '?'} off | stayed in 100 s: ${stayed} | out: ${out ? `${((Date.now() - t0) / 1000).toFixed(0)} s after the kill` : 'no'} | health ${c.bot.health}`,
+    };
+  },
+
+  async 'hole-archer-steps-back'(c) {
+    // Recording 42: health 3, no food, in its hole by day, a skeleton within 16 blocks at one check
+    // and past it 5 s later; out it came, and was shot dead 16 s after with the skeleton 5 to 7
+    // blocks off. Here the skeleton steps back to 20 blocks, then to 28, then comes back to 12, 10 s
+    // or less at each: the bot stays in throughout, and comes out once it has been gone a while.
+    cmd('time set day');
+    cmd(`give ${c.name} stone_shovel`);
+    cmd(`effect give ${c.name} hunger 8 255 true`);
+    await waitFor(() => c.bot.food === 0, 10_000);
+    cmd(`damage ${c.name} 16 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 4 && countItem(c.bot, 'stone_shovel') === 1, 3000);
+    cmd(`effect give ${c.name} resistance 300 3 true`); // keep the test about the decision, not luck
+    const sel = `@e[type=skeleton,x=${CX},y=${P},z=${CZ},distance=..32,limit=1]`;
+    cmd(`summon skeleton ${CX + 12} ${P + 1} ${CZ}`);
+    cmd(`item replace entity ${sel} armor.head with leather_helmet`); // no burning in the sun
+    const hid = await waitFor(() => c.reflexes.sheltered?.type === 'hole' && !c.reflexes.busy, 25_000);
+    cmd(`data merge entity ${sel} {NoAI:1b}`);
+    // Past the 90 s after which it comes out by day.
+    let stayed = hid && !(await waitFor(() => !c.reflexes.sheltered || c.host.deaths.length > 0, 95_000));
+    const steps: string[] = [];
+    for (const [dx, ms] of [[20, 10_000], [28, 10_000], [12, 8000]] as const) {
+      cmd(`tp ${sel} ${CX + dx} ${P + 1} ${CZ}`);
+      const left = await waitFor(() => !c.reflexes.sheltered || c.host.deaths.length > 0, ms);
+      steps.push(`${dx} off: ${left ? 'out' : 'in'}`);
+      if (left) stayed = false;
+    }
+    cmd(`kill @e[type=skeleton,x=${CX},y=${P},z=${CZ},distance=..40]`);
+    const t0 = Date.now();
+    const out = await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 45_000);
+    const notes = c.reflexes.history.filter((h) => ['hide', 'dig-out'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    return {
+      ok: hid && stayed && out && c.host.deaths.length === 0 && c.bot.entity.position.y >= P + 0.9,
+      detail: `${notes.join(' / ')} | ${steps.join(', ')} | out ${out ? `${((Date.now() - t0) / 1000).toFixed(0)} s after the kill` : 'never'} | health ${c.bot.health}`,
     };
   },
 

@@ -336,6 +336,9 @@ export class Reflexes {
     for (const [id, at] of this.shooters) if (at < old) this.shooters.delete(id);
   }
 
+  /** When the dig-out check last saw an archer within 24 blocks (see archerNear there). */
+  private archerSeenAt = 0;
+
   private threatsNow(): Threat[] {
     const now = Date.now();
     return senseThreats(this.bot, this.mcData, this.hostileNow(), now).map((t) => (t.engage && !this.worthEngaging(t, now) ? { ...t, engage: false } : t));
@@ -1478,9 +1481,14 @@ export class Reflexes {
           // But at 6 health or less two arrows kill: a bot with no food climbed out at 2 health in the
           // day with a skeleton about and was running from it again at once. Wait for the archer to go
           // or burn (up to five minutes in all), as a player does.
-          const archerNear = s.health <= 6 && s.now - sh.since < 300_000 && this.threatsNow().some((t) => t.kind === 'ranged' && !FIREBALLERS.has(t.name) && t.dist <= 16);
+          // Gone means gone a while: none within 24 blocks for 20 s. Recording 42's bot, in its hole at
+          // 3 health with no food, had a skeleton within 16 at one check and none 5 s later; it climbed
+          // out and was shot dead 16 s after, the skeleton 5 to 7 blocks off.
+          const archer = this.threatsNow().find((t) => t.kind === 'ranged' && !FIREBALLERS.has(t.name) && t.dist <= 24);
+          if (archer) this.archerSeenAt = s.now;
+          const archerNear = s.health <= 6 && s.now - sh.since < 300_000 && (archer !== undefined || s.now - this.archerSeenAt < 20_000);
           if (recovered && clear && archerNear && Math.floor(s.now / 10_000) !== Math.floor((s.now - TICK_MS) / 10_000)) {
-            log.debug(`dig-out: staying in at health ${Math.round(s.health)} with an archer within 16 blocks`);
+            log.debug(`dig-out: staying in at health ${Math.round(s.health)}: ${archer ? `a ${archer.name} ${Math.round(archer.dist)} blocks off` : `an archer about ${Math.round((s.now - this.archerSeenAt) / 1000)} s ago`}`);
           }
           if (recovered && clear && !archerNear) return `safe to come out (${Math.round(s.health)}/20)`;
           // Mobs that won't leave: at full health, come out and let fight/flee deal with them.
