@@ -14,7 +14,7 @@ import { restUp } from './survival.js';
 import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { Vec3 } from 'vec3';
 import { placeAt } from './base.js';
-import { COMPASS, COMPASS_ORDER, digAt, digSafety, facing, fmt, heading, passable, pickUpNearby, stairStep, standable, tunnel } from './progression.js';
+import { COMPASS, COMPASS_ORDER, digAt, digSafety, digTowards, facing, fmt, heading, passable, pickUpNearby, stairStep, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -186,6 +186,18 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
       // blew the block from under it and it fell 27 blocks. The staircase below goes on from there.
       await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 3), Math.min(14_000, timeLeft(ctx) - 4000)).catch(() => {});
       if (bot.entity.position.distanceTo(target) <= 6) return true;
+      // Well over it with no way down found: dig down to it, a shaft where that is safe, else stairs,
+      // as a player does. A bot 15 blocks straight over a fortress floor tried legs to the sides for
+      // two turns, getting no lower, and gave the fortress up.
+      if (target.y + 1 < bot.entity.position.y - 3) {
+        const yBefore = bot.entity.position.y;
+        await digTowards(ctx, target.offset(0, 1, 0), Math.min(40_000, timeLeft(ctx) - 6000)).catch((err) => {
+          checkAbort(ctx);
+          log.debug(`approach: digging down to ${fmt(target)}: ${(err as Error).message}`);
+        });
+        if (bot.entity.position.distanceTo(target) <= 6) return true;
+        if (bot.entity.position.y < yBefore - 1) continue;
+      }
       // No way found: a staircase toward its level (each leg steps up to 8 blocks up or down), sideways
       // in turn, then try again from there.
       const before = bot.entity.position.y;
