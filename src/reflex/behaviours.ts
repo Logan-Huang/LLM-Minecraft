@@ -1213,7 +1213,7 @@ export async function flee(
   c: ReflexCtx,
   threats: () => Threat[],
   why: string,
-): Promise<{ note: string; cornered: boolean; safe: boolean; stuck: boolean; pinned: boolean; targets: Entity[] }> {
+): Promise<{ note: string; cornered: boolean; safe: boolean; stuck: boolean; pinned: boolean; moved: number; hurt: boolean; targets: Entity[] }> {
   const { bot } = c;
   const first = threats();
   const names = summarize(first.map((t) => t.name), 'a ');
@@ -1352,6 +1352,8 @@ export async function flee(
     safe,
     stuck,
     pinned: !safe && ((moved < 2 && hurt) || losing),
+    moved,
+    hurt,
     targets: first.map((t) => t.entity),
   };
 }

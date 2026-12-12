@@ -976,6 +976,11 @@ export class Reflexes {
           // Penned in where they can't reach either: let the agent get on with it instead of fleeing
           // on the spot again and again (they count again the moment they come close or hit).
           if (r.stuck) for (const e of r.targets) this.leaveAlone.set(e.id, Date.now() + 30_000);
+          // Clear at once, without running and unhurt: it was no danger where it stood (a skeleton
+          // fallen into the bot's old hole beside it, in reach of the trigger only now and then). Let
+          // it be unless it hits or shoots. One like that stopped a bot at 2 health every turn for
+          // ten minutes ("got clear after running 0 blocks"), and the turns waited on it to go.
+          else if (r.safe && r.moved < 2 && !r.hurt) for (const e of r.targets) this.leaveAlone.set(e.id, Date.now() + 45_000);
           return r.note;
         },
       },
