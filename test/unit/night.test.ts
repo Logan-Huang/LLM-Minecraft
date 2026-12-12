@@ -98,3 +98,11 @@ test('waitOutNight: asks the loop to rest at night, refuses by day or with nowhe
   await assert.rejects(waitOutNight(ctxFor(platform.bot, platform.mcData, () => asked++)), /No spot to dig in within 5 blocks/);
   assert.equal(asked, 1);
 });
+
+test('scripted: no iron in reach on the surface digs down to iron level; deep down it does not', () => {
+  const failure = 'SkillError: No iron within 48 blocks that the bot could reach (66 more deep under water, too far down to dive for). Try explore() first.';
+  assert.equal(code(prompt({ tick: 6000, failure })), 'return await digDown(16);');
+  assert.notEqual(code(prompt({ tick: 6000, y: 16, failure })), 'return await digDown(16);');
+  // No pickaxe to dig with.
+  assert.notEqual(code(prompt({ tick: 6000, failure, inventory: 'stone_sword x1, dirt x12' })), 'return await digDown(16);');
+});

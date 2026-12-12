@@ -334,6 +334,15 @@ const demoRules: Script = (req) => {
     return reply('No fortress around here after all: travel on until one comes into sight.', 'find a nether fortress', `return await findFortress();`);
   }
 
+  // No iron in reach from up here (run 13: all of it under the sea): a player digs down to where
+  // iron is common, y 16, rather than walk the surface looking for ore in a cliff face. Down there
+  // the next search sees a 48-block ball of rock.
+  if (
+    /No (?:raw_|deepslate_)?iron(?:_ore)?\b[^\n]*within 48 blocks/.test(lastFailure) && /\(overworld/.test(req.prompt) && posY > 24 &&
+    /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory)
+  ) {
+    return reply('No iron in reach from up here: dig down to iron level (y 16), where it is common, and mine it there.', 'dig down for iron', `return await digDown(16);`);
+  }
   // Asked to rethink and no rule above fits: a plain model would at least try somewhere else.
   if (/^# Rethink required/m.test(req.prompt) && !nothingNearby) {
     return reply('The same plan keeps failing here; move somewhere new, then try again.', 'move on', `return await explore('random', 32);`);

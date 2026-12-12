@@ -103,6 +103,11 @@ async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<string> 
       errors.push(`${fmt(p)}: ${(err as Error).message}`);
     }
   }
+  // Out of time before trying any (the bucket was crafted in the same action): say so, so the next
+  // turn just tries again rather than reading an empty failure.
+  if (!errors.length) {
+    throw new SkillError(`Out of time for this action before reaching the ${kind} (nearest source at ${fmt(sources[0]!.p)}): call fillBucket('${kind}') again`);
+  }
   throw new SkillError(`Could not fill the bucket (${errors.join('; ')})`);
 }
 
