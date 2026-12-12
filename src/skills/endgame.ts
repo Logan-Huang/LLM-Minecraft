@@ -112,28 +112,38 @@ function inView(bot: Bot, e: Entity): boolean {
  * As a player hunting endermen does: look one in the eye (with a clear line to its head) until it
  * turns on the bot, then hold firm ground and let it come, rather than chase it over rough ground.
  */
-async function provoke(ctx: SkillContext, target: Entity): Promise<void> {
+async function provoke(ctx: SkillContext, target: Entity): Promise<boolean> {
   const { bot } = ctx;
   const near = () => !bot.entities[target.id] || target.position.distanceTo(bot.entity.position) <= 4;
   // A stare needs a clear line to its head (under the trees of a warped forest most have none), and
   // one at a time: a bot that stared at three, which turned angry but didn't come at once, had all
   // three on it together a minute later.
-  if (angry(bot, target) || !inView(bot, target)) return;
+  if (angry(bot, target) || !inView(bot, target)) return false;
   const me = bot.entity.position;
-  if (Object.values(bot.entities).some((e) => e.id !== target.id && e.name === 'enderman' && e.position.distanceTo(me) < 32 && angry(bot, e))) return;
+  if (Object.values(bot.entities).some((e) => e.id !== target.id && e.name === 'enderman' && e.position.distanceTo(me) < 32 && angry(bot, e))) return false;
   if (riskyFooting(bot)) {
     const spot = safeFooting(bot, 5);
     if (spot) await gotoGoal(ctx, new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch(() => {});
   }
   const stareUntil = Date.now() + 2000;
-  while (Date.now() < stareUntil && !near()) {
+  const t0 = Date.now();
+  while (Date.now() < stareUntil && !near() && !angry(bot, target)) {
     await stareAt(bot, target).catch(() => {});
     await sleepCtx(ctx, 100);
   }
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  const dx = target.position.x - eye.x;
+  const dy = target.position.y + 2.55 - eye.y;
+  const dz = target.position.z - eye.z;
+  const d = Math.hypot(dx, dy, dz);
+  const { yaw, pitch } = bot.entity;
+  const dot = (-Math.sin(yaw) * Math.cos(pitch) * dx + Math.sin(pitch) * dy - Math.cos(yaw) * Math.cos(pitch) * dz) / d;
+  log.debug(`provoke: stared ${Date.now() - t0} ms at an enderman ${d.toFixed(1)} off: angry=${angry(bot, target)} view=${inView(bot, target)} dot=${dot.toFixed(5)} (needs > ${(1 - 0.025 / d).toFixed(5)})`);
   // Turned on the bot: it comes, teleporting. Get into a nook for it rather than wait for it here.
-  if (angry(bot, target) && nookPlan(bot, bot.entity.position.floored()).ok) return;
+  if (angry(bot, target) && nookPlan(bot, bot.entity.position.floored()).ok) return true;
   const comeBy = Date.now() + 5000;
   while (Date.now() < comeBy && !near()) await sleepCtx(ctx, 250);
+  return true;
 }
 
 /** Walk up to a calm enderman and hit it once, which turns it on the bot. */
@@ -436,17 +446,17 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         const d = Math.round(target.position.distanceTo(bot.entity.position));
         const dy = target.position.y - bot.entity.position.y;
         // Out of sword reach (a few blocks off, or down on a fungus top): a stare brings it over.
-        if (d > 3 || Math.abs(dy) > 1.5) await provoke(ctx, target);
-        // Still calm (no clear view for a stare, or another angry one about): walk up and hit it, as
-        // a player would, rather than wait for one that never comes.
+        const stared = d > 3 || Math.abs(dy) > 1.5 ? await provoke(ctx, target) : false;
         // Far off and still calm after a stare: going over to it is a long walk to a mob that moves
         // on and teleports, so leave it for now (it is tried once more) and look for another.
-        if (target.isValid && !angry(bot, target) && target.position.distanceTo(bot.entity.position) > 16) {
+        if (stared && target.isValid && !angry(bot, target) && target.position.distanceTo(bot.entity.position) > 16) {
           misses.set(target.id, (misses.get(target.id) ?? 0) + 1);
           ctx.log(`enderman ${d} blocks off did not turn on the bot after a stare`);
           continue;
         }
         if (target.isValid && !angry(bot, target)) {
+          // Still calm (no clear view for a stare, or another angry one about): walk up and hit it,
+          // as a player would, rather than wait for one that never comes.
           await walkUpAndHit(ctx, target);
           // It turns a moment after the hit.
           const turnBy = Date.now() + 1000;
