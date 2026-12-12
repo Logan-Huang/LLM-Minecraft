@@ -27,6 +27,12 @@ import { buildRetryPrompt, buildSystemPrompt, buildTurnPrompt } from './prompts.
 const { goals } = pathfinderPkg;
 const RECENT_KEPT = 5;
 const FAILS_BEFORE_RETHINK = 3;
+/**
+ * Times in a row an action a reflex broke into is run again as it was, without a new plan: a player
+ * who fights off a hoglin goes back to what they were doing. One Nether run had 13 of its 30 turns
+ * stopped by a reflex, each a model call (and its wait) for the same plan again.
+ */
+const RESUMES_IN_A_ROW = 2;
 
 export interface AgentDeps {
   bot: Bot;
@@ -63,6 +69,8 @@ export class Agent {
   private failStreak = { subgoal: '', errors: [] as string[] };
   private idleStreak = { said: '', count: 0 };
   private rethink?: { subgoal: string; errors: string[] };
+  /** The action a reflex broke into, to carry on with (see RESUMES_IN_A_ROW). */
+  private resume?: { milestone: string; action: Action; times: number; why: string };
   private limitBackoffMs = 15 * 60_000;
   private readonly system: string;
   /** Set while paused for a usage limit; the reflex layer uses it to keep the bot safe. */
@@ -484,10 +492,17 @@ export class Agent {
     }
     log.turn(`#${turn} ${milestone.id}${subgoalBefore ? ` / ${subgoalBefore}` : ''} (prompt ${prompt.length + this.system.length} chars)`);
 
-    // PLAN
+    // PLAN (or carry on with what a reflex broke into: the same milestone, nothing to rethink)
+    const again = this.resume && this.resume.milestone === milestone.id && !rethink ? this.resume : undefined;
+    this.resume = undefined;
     let plan: Awaited<ReturnType<Agent['plan']>>;
     try {
-      plan = await this.plan(prompt, milestone.id);
+      if (again) {
+        log.info(`Carrying on after the reflex (${again.why}): no new plan`);
+        // Nobody reads this turn's prompt: its notes wait for the next one that is planned.
+        this.events.unshift(...events.map((text) => ({ text, count: 1 })));
+      }
+      plan = again ? { action: { ...again.action, skills: undefined }, calls: [] } : await this.plan(prompt, milestone.id);
     } catch (err) {
       if (err instanceof RestartTurn) {
         // Put the notes back for the fresh observation.
@@ -539,6 +554,9 @@ export class Agent {
     st.subgoal = subgoal;
     const moved = startPos && bot.entity ? startPos.distanceTo(bot.entity.position) : 0;
     this.reflect(summary, moved, gainedWorth(delta).length > 0);
+    const broke = result.interrupted && !this.diedSinceLastTurn ? /Interrupted by reflex: (.*)/.exec(result.error ?? '')?.[1] : undefined;
+    const times = (again?.times ?? 0) + 1;
+    if (action && broke && times <= RESUMES_IN_A_ROW) this.resume = { milestone: milestone.id, action, times, why: broke };
     library.flush();
 
     turnLog.turn({
