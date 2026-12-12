@@ -179,6 +179,7 @@ const CSS = `
 #tl-left ol { list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 19px; }
 #tl-left li { color: #7d8b99; white-space: nowrap; }
 #tl-left li.done { color: #8fd694; }
+#tl-left li.aside { color: #e0b46c; }
 #tl-left li.now { color: #ffffff; font-weight: 700; }
 #tl-left li .m { display: inline-block; width: 18px; }
 #tl-right { top: 14px; right: 14px; text-align: right; font-size: 14px; line-height: 21px; }
@@ -237,11 +238,14 @@ function overlayState(agent: Agent, bot: Bot, startedAt: number) {
   const st = agent.progress;
   const i = Math.min(st.milestoneIndex, milestones.length);
   const now = milestones[i];
+  // A milestone set aside (a bed with no sheep about) is behind the index but not done.
+  const aside = new Set(st.setAside ?? []);
   const items = milestones
     .map((m, k) => {
-      const cls = k < st.milestoneIndex ? 'done' : k === st.milestoneIndex ? 'now' : '';
-      const mark = k < st.milestoneIndex ? '✓' : k === st.milestoneIndex ? '▸' : '·';
-      return `<li class="${cls}"><span class="m">${mark}</span>${esc(m.title)}</li>`;
+      const behind = k < st.milestoneIndex;
+      const cls = behind ? (aside.has(m.id) ? 'aside' : 'done') : k === st.milestoneIndex ? 'now' : '';
+      const mark = behind ? (aside.has(m.id) ? '↷' : '✓') : k === st.milestoneIndex ? '▸' : '·';
+      return `<li class="${cls}"><span class="m">${mark}</span>${esc(m.title)}${behind && aside.has(m.id) ? ' (set aside)' : ''}</li>`;
     })
     .join('');
   const left =
@@ -483,7 +487,7 @@ async function main(): Promise<void> {
   await rec.card(
     cardHtml(
       `<h1>${reached ? `Done: ${esc(until.title.toLowerCase())}` : `Stopped at: ${esc((milestones[st.milestoneIndex] ?? until).title.toLowerCase())}`}</h1>` +
-        `<h2>${st.milestoneIndex} of ${milestones.length} milestones in ${clock(realMs)} of real time · ${result.outcome.turns} turns · ${st.stats.deaths} deaths</h2>` +
+        `<h2>${milestones.filter((m) => done.has(m.id)).length} of ${milestones.length} milestones in ${clock(realMs)} of real time · ${result.outcome.turns} turns · ${st.stats.deaths} deaths</h2>` +
         `<div class="cols" style="columns: ${milestones.length > 6 ? 2 : 1}">${list}</div>` +
         `<p class="small" style="margin-top:26px">${esc(planner)} · times are real time since the start</p>`,
     ),
