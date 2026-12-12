@@ -564,6 +564,14 @@ export class Reflexes {
     // Archers in sight: a pillar only lifts the bot into their view, with nowhere to go (a bot at 6
     // health built one away from a zombie with two skeletons shooting, and was shot dead on top).
     const archers = threats.filter((t) => ARCHERS.has(t.name) && t.dist < 16 && t.visible).length;
+    // Blazes alone, the bot still healthy, with a bow to shoot back: walls rather than a
+    // hole, as a player builds a bunker by a spawner and shoots from a window in it (cover-fight). A
+    // hole only waits them out: a bot at full health dug in from three to five blazes four times in
+    // three minutes, came out to them again each time, and killed none.
+    const shooter = bot.inventory.items().some((i) => i.name === 'bow' || i.name === 'crossbow') && bot.inventory.items().some((i) => i.name === 'arrow');
+    // (Not ghasts: their fireballs blow walls apart.)
+    const onlyBlazes = threats.every((t) => t.name === 'blaze' || t.dist > 16 || t.kind === 'avoid');
+    if (shooter && onlyBlazes && bot.health >= 14 && !burning && threats.some((t) => t.name === 'blaze') && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
     if (hole.ok) {
       const safe = holeSafeDistance(bot, hole.cells);
       if (nearestWalker >= safe && nearest >= Math.min(safe, 6)) return { type: 'hole' };
