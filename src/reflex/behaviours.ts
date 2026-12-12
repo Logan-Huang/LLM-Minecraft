@@ -1025,10 +1025,14 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
         const w = bestWeapon(bot);
         if (w) await guard(bot.equip(w, 'hand'), c.signal).catch(() => {});
       }
-      // Hit whatever is closest, preferring what's hitting us: a knocked-back target can wait.
-      const best = near.find((t) => t.attackedUs && t.dist <= 3.5) ?? near[0]!;
+      // Hit whatever is closest, preferring what's hitting us: a knocked-back target can wait. A
+      // wither skeleton in reach comes first, whatever else is closer: at a fortress a bot traded
+      // sword hits with a blaze 2 blocks off while a wither skeleton walked up and took it from 12
+      // health to 4 in three seconds, and the withering did the rest.
+      const hard = near.find((t) => HARD_HITTERS.has(t.name) && t.dist <= 4);
+      const best = hard ?? near.find((t) => t.attackedUs && t.dist <= 3.5) ?? near[0]!;
       const cur = near.find((t) => t.entity === target);
-      if (!alive(target) || !cur || best.dist + 1.5 < cur.dist) {
+      if (!alive(target) || !cur || best.dist + 1.5 < cur.dist || (hard && !HARD_HITTERS.has(target.name ?? ''))) {
         if (best.entity !== target) {
           target = best.entity;
           targeted.add(target);

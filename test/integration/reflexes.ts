@@ -1239,6 +1239,50 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'wither-and-blaze'(c) {
+    // At a fortress: a blaze 2 blocks off and a wither skeleton walking up from 7, at a bot in iron
+    // armour with sword and shield at 15 health. One like it hit the blaze while the skeleton hit it,
+    // from 12 health to 4 in three seconds, and died of the withering. The skeleton should go first,
+    // and the bot should live. (The blaze is held in place, as that one hung beside the bot: a free
+    // one flies off and the bot fights the skeleton alone.)
+    const y = P + 20;
+    const x = CX + 12;
+    const z = CZ - 12;
+    cmd(`fill ${x - 2} ${y} ${z - 9} ${x + 2} ${y} ${z + 9} nether_bricks`);
+    for (const item of ['iron_sword', 'shield', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'shield') === 1, 3000);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    cmd(`damage ${c.name} 5 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 15.5, 3000);
+    const mobs = (name: string) => Object.values(c.bot.entities).filter((e) => e.name === name).length;
+    let skelGone = 0;
+    let blazeGone = 0;
+    const t0 = Date.now();
+    cmd(`summon blaze ${x + 2.5} ${y + 1} ${z + 0.5} {NoAI:1b}`);
+    cmd(`summon wither_skeleton ${x + 0.5} ${y + 1} ${z + 7.5}`);
+    const seen = await waitFor(() => mobs('blaze') === 1 && mobs('wither_skeleton') === 1, 5000);
+    let low = c.bot.health;
+    const done = await waitFor(() => {
+      low = Math.min(low, c.bot.health);
+      if (!skelGone && mobs('wither_skeleton') === 0) skelGone = Date.now() - t0;
+      if (!blazeGone && mobs('blaze') === 0) blazeGone = Date.now() - t0;
+      return Boolean(skelGone) || c.host.deaths.length > 0;
+    }, 40_000);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    cmd(`kill @e[type=wither_skeleton,x=${x},y=${y},z=${z},distance=..40]`);
+    cmd(`fill ${x - 3} ${y} ${z - 10} ${x + 3} ${y + 4} ${z + 10} air`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    return {
+      ok: seen && done && Boolean(skelGone) && c.host.deaths.length === 0 && c.bot.health > 0,
+      detail: `${notes.join(' / ')} | skeleton dead at ${(skelGone / 1000).toFixed(1)} s, blaze ${blazeGone ? `${(blazeGone / 1000).toFixed(1)} s` : 'alive'} | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
   async 'pillar-raise'(c) {
     // On its 3-block hide pillar at 12 health, bare-handed, with a wither skeleton penned on a step
     // a block up beside it: its head comes over the pillar's top, and it hits the bot there. The bot
