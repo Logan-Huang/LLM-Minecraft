@@ -148,6 +148,16 @@ function wearsAtLeast(c: CheckContext, part: keyof CheckContext['worn'], tier: s
   return m !== null && (MATERIAL_RANK[m[1]!] ?? 0) >= (MATERIAL_RANK[tier] ?? 99);
 }
 
+/** Gold ore (either kind) within `radius` blocks. */
+function goldOreNear(c: CheckContext, radius: number): boolean {
+  return c.blockNearby('deepslate_gold_ore', radius) || c.blockNearby('gold_ore', radius);
+}
+
+/** Nothing for the Nether made yet: no blaze rods, pearls or eyes (after them, gold is no use). */
+function beforeTheNether(c: CheckContext): boolean {
+  return ['blaze_rod', 'blaze_powder', 'ender_pearl', 'ender_eye'].every((n) => c.count(n) === 0);
+}
+
 const START = ['wood', 'crafting_table', 'wooden_pickaxe'];
 const EYES = ['blaze_rods', 'ender_pearls', 'eyes_of_ender'];
 
@@ -311,6 +321,31 @@ export const CURRICULUM: Milestone[] = [
     doneWhen: 'a lit nether portal is within 16 blocks (or you are in the Nether)',
     check: (c) => c.blockNearby('nether_portal', 16) || c.dimension === 'the_nether',
     implies: ['diamond_pickaxe', 'obsidian'],
+  },
+  {
+    id: 'gold_helmet',
+    title: 'Gold helmet',
+    goal:
+      'Craft and wear a golden helmet (5 gold ingots): piglins in the Nether attack a player who wears no gold, and leave one who does alone ' +
+      '(unless it hits them, or opens a chest or breaks gold near them). It protects as well as an iron helmet. Gold ore is common at diamond ' +
+      'level (deepslate_gold_ore): mine 5, smelt the raw gold (smeltItem("raw_gold", "auto", 5)), craft the helmet and put it on (bot.equip(helmet, "head")).',
+    doneWhen: 'a piece of gold armour is worn',
+    check: (c) => Object.values(c.worn).some((n) => n?.startsWith('golden_')),
+    // Gold that is close by, as a player picks it up on the way: not a search of its own. Down where
+    // the portal is cast (at the lava, around y -54) there is nearly always some within reach;
+    // elsewhere it waits until some is seen.
+    setAside: {
+      afterTurns: 4,
+      why: 'no gold ore within reach',
+      resumeText: 'gold ore is in sight, before the Nether',
+      progress: (c) => c.count('raw_gold') + c.count('gold_ingot') + 5 * c.count('golden_helmet'),
+      resumeWhen: (c) => c.dimension === 'overworld' && beforeTheNether(c) && goldOreNear(c, 12),
+      putOffWhen: (c) =>
+        c.dimension !== 'overworld' ||
+        !beforeTheNether(c) ||
+        (c.count('golden_helmet') === 0 && c.count('raw_gold') + c.count('gold_ingot') < 5 && !goldOreNear(c, 32)),
+      putOffWhy: 'no gold ore near here',
+    },
   },
   {
     id: 'bow_arrows',

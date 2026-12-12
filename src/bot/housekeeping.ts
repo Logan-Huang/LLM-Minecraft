@@ -10,7 +10,9 @@ import { log } from '../log/logger.js';
 import { lookSent } from './aim.js';
 
 const WORN_SLOT: Record<string, number> = { head: 5, torso: 6, legs: 7, feet: 8 };
-const tierOf = (name: string | undefined) => (name ? ARMOR_TIERS.indexOf(name.split('_')[0]!) : -1);
+// A golden helmet counts as an iron one (the same 2 armour points): worn for the piglins, it is not
+// swapped back for an iron one carried (and the other way round).
+const tierOf = (name: string | undefined) => (name === 'golden_helmet' ? ARMOR_TIERS.indexOf('iron') : name ? ARMOR_TIERS.indexOf(name.split('_')[0]!) : -1);
 
 /** Armour in the inventory that beats what is worn in its slot (lower tier index is better). */
 export function armourUpgrades(bot: Bot): Array<{ item: Item; dest: 'head' | 'torso' | 'legs' | 'feet' }> {

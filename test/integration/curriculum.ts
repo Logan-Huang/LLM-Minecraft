@@ -128,7 +128,7 @@ const steps: Step[] = [
     code: `return await useItemOn('flint_and_steel', {x: ${PORTAL.x0 + 1}, y: ${P + 1}, z: ${PORTAL.z}});`,
   },
   {
-    name: 'portal lit (implies obsidian; bow and arrows carried) → step into it',
+    name: 'portal lit (implies obsidian; no gold ore up here, so the gold helmet is put off; bow and arrows carried) → step into it',
     expect: 'enter_nether',
     check: (t) => (/above it nether_portal/.test(t.last) ? undefined : `useItemOn flint_and_steel: ${t.last}`),
     setup: [`tp N ${PORTAL.x0 + 1.5} ${P + 2} ${PORTAL.z + 0.5}`],

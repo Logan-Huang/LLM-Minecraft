@@ -1232,6 +1232,9 @@ export async function equipBest(ctx: SkillContext, category: string): Promise<st
     const done: string[] = [];
     for (const [piece, dest] of ARMOR_SLOTS) {
       const best = bestOf(items, piece, ARMOR_TIERS);
+      // A golden helmet worn for the piglins stays on for an iron one (the same armour): only a
+      // better one takes its place.
+      if (best && piece === 'helmet' && bot.inventory.slots[5]?.name === 'golden_helmet' && !/^(diamond|netherite)_/.test(best.name)) continue;
       if (best) {
         await abortable(ctx, bot.equip(best, dest));
         done.push(best.name);

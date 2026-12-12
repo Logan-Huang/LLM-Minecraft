@@ -175,6 +175,13 @@ export const SCRIPT_SKILLS = {
     keywords: ['bucket', 'water', 'iron'],
     code: `if (countItem('bucket') === 0 && countItem('water_bucket') === 0) {\n  await getIronIngots(3);\n  await craftItem('bucket', 1);\n}\nif (countItem('water_bucket') === 0) await fillBucket('water');\nreturn 'water buckets: ' + countItem('water_bucket');`,
   },
+  makeGoldHelmet: {
+    name: 'makeGoldHelmet',
+    params: '',
+    description: 'Mine gold ore, smelt 5 gold ingots, craft a golden helmet and wear it (piglins leave a player in gold alone).',
+    keywords: ['gold', 'helmet', 'piglin', 'nether', 'armor', 'armour'],
+    code: `if (countItem('golden_helmet') === 0) {\n  // Raw gold left cooking last time: collect it before mining more.\n  if (inFurnace('raw_gold') > 0) await smeltItem('raw_gold', 'auto', 0);\n  const missing = 5 - countItem('gold_ingot') - countItem('raw_gold') - inFurnace('raw_gold');\n  if (missing > 0) await mineBlock('gold', missing);\n  if (countItem('raw_gold') > 0 && countItem('coal') + countItem('charcoal') === 0 && findBlocks('coal_ore', 24, 1).length) await mineBlock('coal_ore', 2).catch(() => {});\n  const cook = Math.min(countItem('raw_gold'), 5 - countItem('gold_ingot') - inFurnace('raw_gold'));\n  if (cook > 0) await smeltItem('raw_gold', 'auto', cook);\n  if (countItem('gold_ingot') < 5) throw new Error('gold ingots so far: ' + countItem('gold_ingot') + ' of 5 (raw gold ' + countItem('raw_gold') + ', ' + inFurnace('raw_gold') + ' more in the furnace)');\n  await craftItem('golden_helmet', 1);\n}\nconst helmet = bot.inventory.items().find((i) => i.name === 'golden_helmet');\nif (helmet) await bot.equip(helmet, 'head');\nreturn 'head: ' + bot.inventory.slots[5]?.name;`,
+  },
 } satisfies Record<string, ScriptSkill>;
 
 /** Skills a scripted skill calls; sent along with it when they aren't in the library yet. */
@@ -525,6 +532,8 @@ const demoRules: Script = (req, callIndex) => {
           `return await craftItem('diamond_pickaxe', 1);`,
         ].join('\n'),
       );
+    case 'gold_helmet':
+      return viaSkill(req, 'A golden helmet before the Nether: piglins leave a player in gold alone. The gold is close by down here.', 'gold helmet', S.makeGoldHelmet, 'makeGoldHelmet()');
     case 'obsidian':
       return replyUsing(
         req,

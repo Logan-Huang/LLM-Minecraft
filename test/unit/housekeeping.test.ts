@@ -26,6 +26,15 @@ test('armour: a better piece in the bag is an upgrade, a worse one is not', () =
   assert.deepEqual(ups.sort(), ['iron_helmet->head', 'leather_boots->feet']);
 });
 
+test('armour: a golden helmet worn for the piglins stays on for an iron one, and goes on over nothing', () => {
+  const kept = botWith([['iron_helmet', 1]], { 5: 'golden_helmet', 6: 'iron_chestplate' });
+  assert.deepEqual(armourUpgrades(kept).map((u) => u.item.name), []);
+  const bare = botWith([['golden_helmet', 1]], { 6: 'iron_chestplate' });
+  assert.deepEqual(armourUpgrades(bare).map((u) => `${u.item.name}->${u.dest}`), ['golden_helmet->head']);
+  const better = botWith([['diamond_helmet', 1]], { 5: 'golden_helmet' });
+  assert.deepEqual(armourUpgrades(better).map((u) => u.item.name), ['diamond_helmet']);
+});
+
 test('junk: keeps useful amounts and drops the rest, never valuables', () => {
   const bot = botWith([
     ['dirt', 40],

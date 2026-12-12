@@ -95,7 +95,7 @@ test('turn prompt has goal, observation, failure details and rethink', () => {
 test('the curriculum runs from wood to the dragon, every milestone with a check', () => {
   assert.deepEqual(CURRICULUM.map((m) => m.id), [
     'wood', 'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'stone_sword', 'furnace', 'food', 'torches', 'bed',
-    'iron_pickaxe', 'iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'bow_arrows', 'enter_nether', 'blaze_rods',
+    'iron_pickaxe', 'iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether', 'blaze_rods',
     'ender_pearls', 'eyes_of_ender', 'stronghold', 'end_portal', 'enter_end', 'ender_dragon',
   ]);
   const ids = new Set<string>();
@@ -105,10 +105,10 @@ test('the curriculum runs from wood to the dragon, every milestone with a check'
     assert.equal(m.check(ctx({})), false, `${m.id} must not pass on an empty inventory`);
   }
   // Every item a check asks for exists in this game version.
-  for (const name of ['stone_sword', 'furnace', 'torch', 'iron_chestplate', 'shield', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'blaze_rod', 'blaze_powder', 'ender_pearl', 'ender_eye', 'bow', 'arrow', 'string', 'flint', 'feather', 'snowball']) {
+  for (const name of ['stone_sword', 'furnace', 'torch', 'iron_chestplate', 'shield', 'water_bucket', 'diamond_pickaxe', 'golden_helmet', 'raw_gold', 'gold_ingot', 'obsidian', 'blaze_rod', 'blaze_powder', 'ender_pearl', 'ender_eye', 'bow', 'arrow', 'string', 'flint', 'feather', 'snowball']) {
     assert.ok(mcData.itemsByName[name], name);
   }
-  for (const name of ['nether_portal', 'end_portal_frame', 'end_portal', 'dragon_egg']) assert.ok(mcData.blocksByName[name], name);
+  for (const name of ['nether_portal', 'end_portal_frame', 'end_portal', 'dragon_egg', 'gold_ore', 'deepslate_gold_ore']) assert.ok(mcData.blocksByName[name], name);
 });
 
 test('later milestone checks: tools, food, armour worn, dimensions, the dragon', () => {
@@ -156,15 +156,17 @@ test('milestones complete in order; a later one implies earlier ones only where 
   // ...but an iron pickaxe found early does not skip food and torches.
   assert.deepEqual(run(5, ['furnace', 'iron_pickaxe']), ['furnace']);
   // Stumbling on a stronghold while still after blaze rods completes nothing.
-  assert.deepEqual(run(17, ['stronghold']), []);
+  assert.deepEqual(run(18, ['stronghold']), []);
   // Entering the End implies the eyes, the stronghold and the portal.
-  assert.deepEqual(run(17, ['enter_end']), ['blaze_rods*', 'ender_pearls*', 'eyes_of_ender*', 'stronghold*', 'end_portal*', 'enter_end']);
+  assert.deepEqual(run(18, ['enter_end']), ['blaze_rods*', 'ender_pearls*', 'eyes_of_ender*', 'stronghold*', 'end_portal*', 'enter_end']);
   // A lit portal doesn't skip the bow and arrows (blazes hover out of sword reach).
-  assert.deepEqual(run(15, ['enter_nether']), []);
+  assert.deepEqual(run(16, ['enter_nether']), []);
   // Building the portal out of the obsidian implies the obsidian (and the diamond pickaxe, for the bucket method).
   assert.deepEqual(run(12, ['nether_portal']), ['diamond_pickaxe*', 'obsidian*', 'nether_portal']);
-  assert.deepEqual(run(23, ['ender_dragon']), ['ender_dragon']);
-  assert.deepEqual(run(24, ['ender_dragon']), []);
+  // Nor does it skip the gold helmet: that is worn, or put off (set aside), on its own.
+  assert.deepEqual(run(15, ['enter_nether']), []);
+  assert.deepEqual(run(24, ['ender_dragon']), ['ender_dragon']);
+  assert.deepEqual(run(25, ['ender_dragon']), []);
 });
 
 test('--until cuts the curriculum after a milestone', () => {
@@ -275,4 +277,24 @@ test('the bow is put off at once beside a portal deep in a mine, with no chicken
   assert.equal(off(ctx({ y: -53, portal: false })), false, 'no portal in sight');
   assert.equal(off(ctx({ y: -53, portal: true, chickenAt: 10 })), false, 'chickens in the cave');
   assert.equal(off(ctx({ y: -53, portal: true, inv: { bow: 1, arrow: 12 } })), false, 'a bow and arrows already');
+});
+
+test('the gold helmet: worn gold counts; taken up only where gold ore is close, before the Nether', () => {
+  const gold = M('gold_helmet');
+  assert.equal(gold.check(ctx({ golden_helmet: 1 })), false, 'carried, not worn');
+  assert.equal(gold.check(ctx({}, [], { worn: { head: 'golden_helmet' } })), true);
+  assert.equal(gold.check(ctx({}, [], { worn: { head: 'iron_helmet', feet: 'golden_boots' } })), true);
+  assert.equal(gold.check(ctx({}, [], { worn: { head: 'iron_helmet' } })), false);
+  const off = gold.setAside!.putOffWhen!;
+  // Down at the lava where the portal was cast, with deepslate gold ore in reach: on with it.
+  assert.equal(off(ctx({ diamond_pickaxe: 1 }, ['deepslate_gold_ore'])), false);
+  // None within 32 blocks: put off, as a player picks gold up on the way rather than go looking.
+  assert.equal(off(ctx({ diamond_pickaxe: 1 })), true);
+  assert.equal(off(ctx({ raw_gold: 5 })), false, 'the gold is already carried');
+  assert.equal(off(ctx({}, ['gold_ore'], { dimension: 'the_nether' })), true, 'in the Nether already');
+  assert.equal(off(ctx({ blaze_rod: 2 }, ['gold_ore'])), true, 'back from the Nether: no use now');
+  const back = gold.setAside!.resumeWhen;
+  assert.equal(back(ctx({}, ['deepslate_gold_ore'])), true);
+  assert.equal(back(ctx({})), false);
+  assert.equal(back(ctx({ ender_eye: 12 }, ['gold_ore'])), false, 'on the way to the stronghold');
 });
