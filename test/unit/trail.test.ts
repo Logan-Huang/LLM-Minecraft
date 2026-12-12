@@ -45,3 +45,28 @@ test('routeBack: from a respawn closer to the death spot in a straight line, sti
   const route = routeBack(trail, new Vec3(101, 196, 0));
   assert.ok(route[0]!.equals(trail[0]!), `joined at ${route[0]}`);
 });
+
+test('findFortress turns off its own search trail instead of going back along it', async () => {
+  const { overTrail, sideOffTrail, turnFrom } = await import('../../src/skills/nether.js');
+  // Recording 40: a tunnel west along z 275079 from x 162495 to 162328, 16 blocks a leg.
+  const trail: Vec3[] = [];
+  for (let x = 162495; x >= 162328; x -= 16) trail.push(new Vec3(x, 51, 275079));
+  const end = new Vec3(162328, 51, 275079);
+  assert.equal(overTrail(trail, end, 'east'), true, 'east is back along the tunnel');
+  assert.equal(overTrail(trail, end, 'west'), false);
+  assert.equal(overTrail(trail, end, 'north'), false);
+  assert.equal(overTrail(trail, end, 'south'), false);
+  // Blocked west and north: south, not back east.
+  assert.equal(turnFrom('north', false, new Set(['west', 'north']), trail, end), 'south');
+  // Every other way blocked here: back east is all there is.
+  assert.equal(turnFrom('south', false, new Set(['west', 'north', 'south']), trail, end), 'east');
+  // A leg back east along the tunnel, then a side way off it from there.
+  const back = new Vec3(162344, 51, 275079);
+  assert.equal(overTrail(trail, back, 'east'), true);
+  assert.equal(sideOffTrail('east', new Set(), trail, back), 'south');
+  assert.equal(sideOffTrail('east', new Set(['south']), trail, back), 'north');
+  assert.equal(sideOffTrail('east', new Set(['south', 'north']), trail, back), undefined);
+  // With no trail, the old order: a quarter turn first, the side alternating.
+  assert.equal(turnFrom('west', false, new Set(['west']), [], end), 'north');
+  assert.equal(turnFrom('west', true, new Set(['west']), [], end), 'south');
+});

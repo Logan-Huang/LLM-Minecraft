@@ -283,3 +283,23 @@ test('the scripted provider makes an iron sword before the Nether, between steps
   const failed = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10', 'LAST ACTION FAILED: SkillError: No lava to fill the bucket with\n')), 8));
   assert.notEqual(failed.subgoal, 'iron sword');
 });
+
+test('the scripted provider makes iron leggings and boots before the Nether, after the sword', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (inv: string, armor = 'iron_chestplate', extra = '') =>
+    `[milestone:nether_portal]\nPosition: x=10 y=-50 z=10 (overworld)\nEquipped: hand=diamond_pickaxe, offhand=shield, armor=${armor}\nInventory (5 kinds): ${inv}\n${extra}# Your learned skills\nNone yet.`;
+  // Recording 40 went into the Nether in a chestplate alone.
+  const bare = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10, iron_sword x1')), 8));
+  assert.equal(bare.subgoal, 'leggings and boots');
+  assert.match(bare.code, /makeIronLegsBoots\(\)/);
+  const worn = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10, iron_sword x1', 'iron_chestplate iron_leggings iron_boots')), 8));
+  assert.notEqual(worn.subgoal, 'leggings and boots');
+  // The sword first: it is two ingots.
+  const sword = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10, stone_sword x1')), 8));
+  assert.equal(sword.subgoal, 'iron sword');
+  // Not after a failure, nor in the Nether.
+  const failed = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10, iron_sword x1', 'iron_chestplate', 'LAST ACTION FAILED: SkillError: No lava to fill the bucket with\n')), 8));
+  assert.notEqual(failed.subgoal, 'leggings and boots');
+  const nether = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10, iron_sword x1').replace('(overworld)', '(the_nether)')), 8));
+  assert.notEqual(nether.subgoal, 'leggings and boots');
+});

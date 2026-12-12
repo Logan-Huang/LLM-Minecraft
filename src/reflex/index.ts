@@ -65,7 +65,7 @@ import { angry, digNook, fightFromPit, inNook, nookPlan, nookRoofGap, nookSpot, 
 import type { SkillContext } from '../skills/types.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
-import { aimedAt, clearFireFlag, feetCell, heavyNeutralNear, lavaComing, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
+import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, lavaComing, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -1427,6 +1427,19 @@ export class Reflexes {
           const sh = this.shelter;
           if (!sh || s.paused) return undefined;
           if (sh.kind === 'pause') return 'pause is over';
+          // Up a pillar in the Nether with a ghast or a blaze in sight of it: nothing up there stops a
+          // fireball, and a fire on a pillar can't be stepped out of. Down, then into cover on the ground
+          // (see run), unless mobs that hit are still at its foot. Recording 40's bot, up a pillar at 3
+          // health after an enderman, had eaten back to 9 in 30 s when a ghast set it alight up there:
+          // burned to death 6 s later. The pillar-ghast scenario dies the same way without this.
+          if (sh.type === 'pillar' && /nether/.test(String(this.bot.game?.dimension ?? ''))) {
+            const at = this.bot.entity.position;
+            const shooter = Object.values(this.bot.entities).find(
+              (e) => ((e.name === 'ghast' && e.position.distanceTo(at) <= 64) || (e.name === 'blaze' && e.position.distanceTo(at) <= 32)) && canSee(this.bot, e),
+            );
+            const below = this.threatsNow().some((t) => t.kind === 'melee' && !FIREBALLERS.has(t.name) && t.dist < 6);
+            if (shooter && !below) return `a ${shooter.name} ${Math.round(shooter.position.distanceTo(at))} blocks off sees the pillar: down to cover`;
+          }
           // Getting down or out takes a few seconds; zombies circling at 6 blocks are back by then.
           // After 90 s come out anyway, but not at night still badly hurt (no food to heal with).
           const waited = s.now - sh.since > 90_000;
@@ -1456,7 +1469,7 @@ export class Reflexes {
           if (s.health >= 18 && s.now - sh.since > 30_000) return `healed up (${Math.round(s.health)}/20); mobs still around`;
           return undefined;
         },
-        run: async (c) => {
+        run: async (c, _s, reason) => {
           const sh = this.shelter!;
           // Moved away since (a fight, a death): nothing to undo.
           if (c.bot.entity.position.distanceTo(sh.cover) > 6) {
@@ -1464,10 +1477,27 @@ export class Reflexes {
             return undefined;
           }
           sh.leaving = true;
+          let next: typeof this.shelter;
           try {
-            return await digOut(c, sh);
+            const out = await digOut(c, sh);
+            // Down off a pillar in view of a ghast or a blaze, still hurt: into cover on the ground at
+            // once, a hole first (a ghast's fireball blows walls apart), else walls and a roof. A ghast
+            // 40 blocks off is no threat to the hide reflex, which looks 24 blocks round.
+            if (/sees the pillar/.test(reason ?? '') && c.bot.health < 16) {
+              const feet = feetCell(c.bot);
+              const r = shelterPlan(c.bot, this.mcData, feet).ok
+                ? await digIn(c, 'emergency')
+                : boxPlan(c.bot, this.mcData, feet).ok
+                  ? await boxIn(c, 'emergency')
+                  : undefined;
+              if (r?.shelter) {
+                next = r.shelter;
+                return `${out} / ${r.note}`;
+              }
+            }
+            return out;
           } finally {
-            this.shelter = undefined;
+            this.shelter = next;
           }
         },
       },

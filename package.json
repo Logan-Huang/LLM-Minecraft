@@ -30,7 +30,8 @@
     "test:build-down": "tsx test/integration/build-down.ts",
     "test:bed-nook": "tsx test/integration/bed-nook.ts",
     "test:swim-out": "tsx test/integration/swim-out.ts",
-    "test:pit-out": "tsx test/integration/pit-out.ts"
+    "test:pit-out": "tsx test/integration/pit-out.ts",
+    "test:fortress-trail": "tsx test/integration/fortress-trail.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",

@@ -1301,6 +1301,63 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'pillar-ghast'(c) {
+    // Recording 40's bot, up a hide pillar in the Nether at 3 health after an enderman, healed only to
+    // 9 on top in 30 s, and a ghast set it alight up there: dead. In the Nether, hurt on a pillar with
+    // a ghast in sight of it, it has to get down into a hole or walls and a roof.
+    const x = 7300;
+    const y = 100;
+    const z = 7300;
+    const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+    nether(`forceload add ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+    // A room of air 41 across and 28 high on a netherrack floor 3 thick (two fills: one may change
+    // at most 32768 blocks).
+    nether(`fill ${x - 20} ${y - 3} ${z - 20} ${x + 20} ${y - 1} ${z + 20} netherrack`);
+    nether(`fill ${x - 20} ${y} ${z - 20} ${x + 20} ${y + 13} ${z + 20} air`);
+    nether(`fill ${x - 20} ${y + 14} ${z - 20} ${x + 20} ${y + 27} ${z + 20} air`);
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+    cmd(`give ${c.name} iron_pickaxe`);
+    cmd(`give ${c.name} stone_sword`);
+    cmd(`give ${c.name} cobblestone 24`);
+    await sleep(500);
+    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+    nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
+    await Promise.race([moved, sleep(5000)]);
+    await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+    await c.bot.waitForChunksToLoad();
+    await sleep(1500);
+    // No food, saturation spent and food under 18, so it does not heal: the recording's bot healed 6
+    // in 30 s, eating; one with the saturation reset gives healed 13 in 8 s and came down before the
+    // ghast came.
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 17, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    // Health 4, as hide-on-pillar: at 5 it ran from the zombies round the open room instead.
+    cmd(`damage ${c.name} 16 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 4, 3000);
+    const food = c.bot.food;
+    nether(`summon zombie ${x + 3} ${y} ${z}`);
+    nether(`summon zombie ${x - 3} ${y} ${z}`);
+    const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar' && !c.reflexes.busy, 20_000);
+    const first = c.reflexes.sheltered?.type ?? 'none';
+    nether(`kill @e[type=zombie,x=${x},y=${y},z=${z},distance=..40]`);
+    await sleep(1000);
+    const h0 = c.bot.health;
+    nether(`summon ghast ${x + 16} ${y + 12} ${z + 5}`);
+    const covered = up && (await waitFor(() => ['hole', 'box'].includes(c.reflexes.sheltered?.type ?? '') && !c.reflexes.busy, 30_000));
+    await sleep(15_000);
+    const died = c.host.deaths.length > 0;
+    const notes = c.reflexes.history.filter((h) => ['hide', 'dig-out', 'leave-fire'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const h1 = c.bot.health;
+    const now = c.reflexes.sheltered?.type ?? 'none';
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+    nether(`forceload remove ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+    return {
+      ok: up && covered && !died,
+      detail: `${notes.slice(-4).join(' / ')} | food ${food}; first ${first}; health ${h0.toFixed(1)} when the ghast came, ${died ? 'died' : `${h1.toFixed(1)} 15 s after cover`}; now in ${now}`,
+    };
+  },
+
   async 'magma-swarm'(c) {
     // Six small magma cubes (what a big one splits into) round a bot at full health with an iron
     // sword and armour: each dies to one hit, so a player swats them rather than run, as one bot

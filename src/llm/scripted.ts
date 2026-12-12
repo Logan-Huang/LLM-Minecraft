@@ -177,6 +177,13 @@ export const SCRIPT_SKILLS = {
     keywords: ['iron', 'sword', 'weapon'],
     code: `await getIronIngots(2);\nif (countItem('stick') < 1) await craftItem('stick', 4);\nawait craftItem('iron_sword', 1);\nawait equipBest('weapon');\nreturn 'swords: ' + bot.inventory.items().filter((i) => i.name.endsWith('_sword')).map((i) => i.name).join(', ');`,
   },
+  makeIronLegsBoots: {
+    name: 'makeIronLegsBoots',
+    params: '',
+    description: 'Craft and wear iron leggings (7 ingots) and iron boots (4 ingots), whichever are not worn or carried yet.',
+    keywords: ['iron', 'armor', 'armour', 'leggings', 'boots'],
+    code: `for (const [piece, slot, n] of [['iron_leggings', 7, 7], ['iron_boots', 8, 4]]) {\n  if (bot.inventory.slots[slot]?.name === piece || countItem(piece) > 0) continue;\n  await getIronIngots(n);\n  await craftItem(piece, 1);\n}\nawait equipBest('armor');\nreturn 'armour: ' + [5, 6, 7, 8].map((s) => bot.inventory.slots[s]?.name ?? 'none').join(', ');`,
+  },
   makeWaterBucket: {
     name: 'makeWaterBucket',
     params: '',
@@ -197,6 +204,7 @@ export const SCRIPT_SKILLS = {
 const SKILL_DEPS: Record<string, string[]> = {
   makeIronPickaxe: ['getIronIngots'],
   makeIronArmor: ['getIronIngots'],
+  makeIronLegsBoots: ['getIronIngots'],
   makeWaterBucket: ['getIronIngots'],
   makeIronSword: ['getIronIngots'],
 };
@@ -431,6 +439,21 @@ const demoRules: Script = (req, callIndex) => {
     /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) && !swordFailed
   ) {
     return viaSkill(req, 'An iron sword before the Nether: a stone one is too weak for blazes and wither skeletons.', 'iron sword', S.makeIronSword, 'makeIronSword()');
+  }
+  // Iron leggings and boots before the Nether, as a player goes in with more than a chestplate (the
+  // gold helmet takes the head). Recording 40 went in with a chestplate and a shield, lost 11 health to
+  // three hits from an enderman, and a ghast finished it. Once the diamond pickaxe is made, at the
+  // depth where the iron is; between steps that went well, and not again for a while once it fails.
+  const legsFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[leggings and boots\] FAILED/.test(l));
+  const gear = `${inventory} ${equipped}`;
+  if (
+    !lastFailure &&
+    ['obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether'].includes(milestone) &&
+    /\(overworld/.test(req.prompt) && /(?:iron|diamond|netherite)_chestplate/.test(equipped) &&
+    !(/(?:iron|diamond|netherite)_leggings/.test(gear) && /(?:iron|diamond|netherite)_boots/.test(gear)) &&
+    /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) && !legsFailed
+  ) {
+    return viaSkill(req, 'Iron leggings and boots before the Nether: a chestplate alone leaves most hits to land in full.', 'leggings and boots', S.makeIronLegsBoots, 'makeIronLegsBoots()');
   }
   // The iron pickaxe wore out (or is about to) while diamonds are still to come: make another first,
   // as a player keeps a spare rather than find out at the diamond ore.

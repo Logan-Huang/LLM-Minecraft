@@ -336,31 +336,45 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   inNether(ctx);
   const start = bot.entity.position.clone();
   let dirName = String(direction).toLowerCase();
-  if (!COMPASS[dirName]) dirName = heading.get(bot) ?? facing(bot);
+  const chosen = Boolean(COMPASS[dirName]);
+  if (!chosen) dirName = heading.get(bot) ?? facing(bot);
   const turns: string[] = [];
   // Ways that got nowhere from where the bot is now (cleared once a leg gets somewhere).
   const blockedHere = new Set<string>();
+  const trail = searchTrailOf(bot);
+  trail.push({ p: start, at: Date.now() });
+  const walked = () => trail.map((t) => t.p);
+  let offTrail = 0;
   let seen = fortressInSight(ctx);
   while (!seen) {
     checkAbort(ctx);
     if (timeLeft(ctx) < 10_000) break;
+    // On the way back over ground this search has been over (its own tunnel, this call or one
+    // before): off to one side instead, where that is not known to be blocked from here.
+    if (!(chosen && !turns.length) && offTrail < 6 && overTrail(walked(), bot.entity.position, dirName)) {
+      const side = sideOffTrail(dirName, blockedHere, walked(), bot.entity.position);
+      if (side) {
+        dirName = side;
+        turns.push(dirName);
+        offTrail++;
+      }
+    }
     heading.set(bot, dirName);
     if (fillerCount(ctx) < 16) await restockFiller(ctx);
     const before = bot.entity.position.clone();
     const along = await netherLeg(ctx, dirName, 16);
+    if (bot.entity.position.distanceTo(trail[trail.length - 1]!.p) >= 4) trail.push({ p: bot.entity.position.clone(), at: Date.now() });
     if (along < 2 && Math.abs(bot.entity.position.y - before.y) < 1) {
       // Blocked: turn a quarter, alternating sides, so the overall way stays roughly the same; with
       // both sides blocked too, back the way it came (at the end of its own bridge over the lava sea
       // with no blocks left, the way back along the bridge is the only one: alternating east and
       // south only, a bot stood there four turns).
       blockedHere.add(dirName);
-      const k = COMPASS_ORDER.indexOf(dirName);
-      const zig = COMPASS_ORDER[(k + (turns.length % 2 ? 3 : 1)) % 4]!;
-      const next = [zig, COMPASS_ORDER[(k + 1) % 4]!, COMPASS_ORDER[(k + 3) % 4]!, COMPASS_ORDER[(k + 2) % 4]!].find((w) => !blockedHere.has(w));
+      const next = turnFrom(dirName, (turns.length - offTrail) % 2 === 1, blockedHere, walked(), bot.entity.position);
       if (!next) break;
       dirName = next;
       turns.push(dirName);
-      if (turns.length >= 8) break;
+      if (turns.length - offTrail >= 8) break;
     } else blockedHere.clear();
     seen = fortressInSight(ctx);
   }
@@ -375,6 +389,48 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
     return `Reached the nether fortress at ${fmt(seen)} after ${travelled} blocks${way}. Blazes spawn by the spawners inside; killBlazes(n) fights them.`;
   }
   return `A nether fortress is in sight at ${fmt(seen)}, ${dist} blocks away; not there yet. Call findFortress() again to go on.`;
+}
+
+/**
+ * Where findFortress has been, kept across calls for 15 minutes. Recording 40's bot, blocked at the
+ * end of its own tunnel through the basalt, turned back along it, and for four turns went to and
+ * fro along one line 190 blocks long (x 162328 to 162514), each call heading back over ground it had
+ * already searched.
+ */
+const searchTrail = new WeakMap<object, Array<{ p: Vec3; at: number }>>();
+const TRAIL_MS = 15 * 60_000;
+function searchTrailOf(bot: object): Array<{ p: Vec3; at: number }> {
+  const now = Date.now();
+  const list = (searchTrail.get(bot) ?? []).filter((t) => now - t.at < TRAIL_MS);
+  searchTrail.set(bot, list);
+  return list;
+}
+
+/** Is the ground 24 blocks along `dirName` from `at` within 12 blocks across of a place on `trail`? */
+export function overTrail(trail: Vec3[], at: Vec3, dirName: string): boolean {
+  const d = COMPASS[dirName];
+  if (!d) return false;
+  const x = at.x + d.x * 24;
+  const z = at.z + d.z * 24;
+  return trail.some((p) => Math.hypot(p.x - x, p.z - z) < 12);
+}
+
+/** A quarter turn off `dirName` that is not blocked here and does not lead back over the trail. */
+export function sideOffTrail(dirName: string, blocked: Set<string>, trail: Vec3[], at: Vec3): string | undefined {
+  const k = COMPASS_ORDER.indexOf(dirName);
+  return [COMPASS_ORDER[(k + 1) % 4]!, COMPASS_ORDER[(k + 3) % 4]!].find((w) => !blocked.has(w) && !overTrail(trail, at, w));
+}
+
+/**
+ * The way to turn when `dirName` is blocked: a quarter turn (to the left when `left`, else the
+ * right), then the other quarter, then back; of those not blocked here, one that does not lead back
+ * over the trail first.
+ */
+export function turnFrom(dirName: string, left: boolean, blocked: Set<string>, trail: Vec3[], at: Vec3): string | undefined {
+  const k = COMPASS_ORDER.indexOf(dirName);
+  const zig = COMPASS_ORDER[(k + (left ? 3 : 1)) % 4]!;
+  const ways = [zig, COMPASS_ORDER[(k + 1) % 4]!, COMPASS_ORDER[(k + 3) % 4]!, COMPASS_ORDER[(k + 2) % 4]!].filter((w) => !blocked.has(w));
+  return ways.find((w) => !overTrail(trail, at, w)) ?? ways[0];
 }
 
 /**
