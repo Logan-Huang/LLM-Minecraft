@@ -227,9 +227,24 @@ export const demoScript: Script = (req, callIndex) => {
   return reply(`"${again}" keeps failing here: move somewhere new, then try again.`, 'move on', `return await explore('random', 32);`);
 };
 
+/** The failure a since-interrupted action was putting right: up to two interruptions back. */
+export function failureBeforeInterruption(prompt: string): string {
+  const recent = /# Recent actions[^\n]*\n([\s\S]*?)(?:\n\n# |\nLAST ACTION|\nIts log|$)/.exec(prompt)?.[1] ?? '';
+  const lines = recent.trim().split('\n').filter((l) => /^Turn \d+ \[/.test(l));
+  for (let i = lines.length - 1, cut = 0; i >= 0 && cut <= 2; i--, cut++) {
+    if (/\] INTERRUPTED after /.test(lines[i]!)) continue;
+    if (cut === 0) return '';
+    return /\] FAILED in [\d.]+s → (.*?)(?: \| inventory: [^|]*)?$/.exec(lines[i]!)?.[1] ?? '';
+  }
+  return '';
+}
+
 const demoRules: Script = (req) => {
   const milestone = /\[milestone:([a-z0-9_]+)\]/.exec(req.prompt)?.[1] ?? 'unknown';
-  const lastFailure = /LAST ACTION FAILED: ([^\n]*)/.exec(req.prompt)?.[1] ?? '';
+  // A reflex cut the last action short (a fight, a flee): what it was put right goes on, as a
+  // player picks up where they left off. Run 17 went for its furnace three times after a death, cut
+  // short by a zombie each time, and each next turn went back to cooking with no furnace.
+  const lastFailure = /LAST ACTION FAILED: ([^\n]*)/.exec(req.prompt)?.[1] ?? failureBeforeInterruption(req.prompt);
   // A plain model would move somewhere else when nothing is in range or mining keeps failing.
   const nothingNearby = /No .+ (?:within|found)|gave up|took longer|timed out/i.test(lastFailure);
   const S = SCRIPT_SKILLS;

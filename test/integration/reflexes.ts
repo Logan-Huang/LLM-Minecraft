@@ -27,6 +27,10 @@ import type { DeathRecord } from '../../src/goals/progress.js';
 import { log } from '../../src/log/logger.js';
 import { fireAround, hotFloor } from '../../src/reflex/behaviours.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
+import { headUnderWater, readAir } from '../../src/bot/water.js';
+import { gotoGoal } from '../../src/skills/helpers.js';
+import type { SkillContext } from '../../src/skills/types.js';
+import pathfinderPkg from 'mineflayer-pathfinder';
 
 const { values } = parseArgs({
   options: {
@@ -121,8 +125,11 @@ function buildArena(): void {
   cmd(`fill ${POOL.x - 3} ${P - 6} ${POOL.z - 3} ${POOL.x + 3} ${P} ${POOL.z + 3} water`);
 }
 
+const { goals } = pathfinderPkg;
+
 interface Ctx {
   bot: Bot;
+  mcData: SkillContext['mcData'];
   host: FakeHost;
   reflexes: Reflexes;
   name: string;
@@ -577,6 +584,64 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return { ok: /air/.test(reason) && c.bot.health >= 16, detail: `interrupt="${reason}" | ${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health}` };
   },
 
+  async 'flooded-tunnel'(c) {
+    // A dry passage that dips into a sump: 35 blocks of water with a rock roof and no air, then dry
+    // again. A long-run bot drowned twice on routes like this. Asked to walk through, it has to
+    // refuse before it goes in; sent in anyway, it has to turn back to the air it left.
+    const x0 = CX - 22;
+    const y0 = P + 20;
+    const z0 = CZ - 26;
+    cmd(`fill ${x0 - 1} ${y0} ${z0 - 1} ${x0 + 45} ${y0 + 6} ${z0 + 1} bedrock`);
+    cmd(`fill ${x0} ${y0 + 4} ${z0} ${x0 + 44} ${y0 + 5} ${z0} air`);
+    cmd(`fill ${x0 + 4} ${y0 + 1} ${z0} ${x0 + 40} ${y0 + 3} ${z0} water`);
+    cmd(`fill ${x0 + 5} ${y0 + 4} ${z0} ${x0 + 39} ${y0 + 4} ${z0} bedrock`);
+    await sleep(1000);
+    const ctx = (signal: AbortSignal, ms: number): SkillContext => ({ bot: c.bot, mcData: c.mcData, signal, deadline: Date.now() + ms, log: (m) => log.info(`  ${m}`) });
+    const goal = new goals.GoalBlock(x0 + 43, y0 + 4, z0);
+    let minAir = 20;
+    const watch = setInterval(() => (minAir = Math.min(minAir, readAir(c.bot))), 100);
+    try {
+      // 1: asked to walk through. The planned route is refused before the bot is in the water.
+      await tp(c, x0 + 1.5, y0 + 4, z0 + 0.5);
+      let refused = '';
+      const a1 = await c.host.startAction();
+      try {
+        await gotoGoal(ctx(new AbortController().signal, 40_000), goal, 30_000);
+        refused = 'walked through';
+      } catch (e) {
+        refused = (e as Error).message;
+      } finally {
+        a1.stop();
+      }
+      const air1 = minAir;
+      const dry1 = !headUnderWater(c.bot) && c.bot.entity.position.y >= y0 + 3.5;
+      // 2: sent in anyway (as a route planned in pieces would): it has to come back for air.
+      await waitFor(() => !c.reflexes.busy, 10_000);
+      await tp(c, x0 + 1.5, y0 + 4, z0 + 0.5);
+      minAir = 20;
+      const ac = new AbortController();
+      const a2 = await c.host.startAction();
+      void a2.interrupted.then(() => ac.abort());
+      const swim = gotoGoal(ctx(ac.signal, 60_000), goal, 50_000, { longSwim: true }).then(() => 'reached the far end', (e: Error) => e.message);
+      const reason = await Promise.race([a2.interrupted, sleep(45_000).then(() => '')]);
+      a2.stop();
+      ac.abort();
+      const swam = await swim;
+      await waitFor(() => !c.reflexes.busy && !headUnderWater(c.bot), 40_000);
+      await sleep(1500); // a death is only recorded a moment after it happens
+      const p = c.bot.entity.position.clone();
+      const alive = c.host.deaths.length === 0 && c.bot.health >= 12 && !headUnderWater(c.bot);
+      const notes = c.reflexes.history.filter((h) => h.name === 'surface').map((h) => h.note ?? h.error);
+      return {
+        ok: /under water/.test(refused) && dry1 && air1 >= 19 && (alive || /far end/.test(swam)),
+        detail: `refused="${refused.slice(0, 90)}" air ${air1} | 2: interrupt="${reason}" walk="${swam.slice(0, 60)}" | ${notes.at(-1) ?? 'no surface run'} | health ${c.bot.health} air low ${minAir} | at ${p.floored()}`,
+      };
+    } finally {
+      clearInterval(watch);
+      cmd(`fill ${x0 - 1} ${y0} ${z0 - 1} ${x0 + 45} ${y0 + 6} ${z0 + 1} air`);
+    }
+  },
+
   async 'flooded-cave'(c) {
     // A sealed room full of water with the only air 12 blocks off, through a gap in the ceiling at the
     // far end (a bot drowned in a flooded cave in a long run): it has to start for it early and swim
@@ -918,7 +983,7 @@ async function main() {
   const host = new FakeHost();
   const reflexes = new Reflexes(bot, mcData, host);
   reflexes.start();
-  const c: Ctx = { bot, host, reflexes, name };
+  const c: Ctx = { bot, mcData, host, reflexes, name };
   await tp(c, CX + 0.5, P + 1, CZ + 0.5);
   await bot.waitForChunksToLoad();
 

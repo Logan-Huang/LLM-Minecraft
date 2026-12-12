@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import type { IndexedData } from 'minecraft-data';
-import { demoScript } from '../../src/llm/scripted.js';
+import { demoScript, failureBeforeInterruption } from '../../src/llm/scripted.js';
 import type { LLMRequest } from '../../src/llm/types.js';
 import { isNightTime, waitOutNight } from '../../src/skills/survival.js';
 import type { SkillContext } from '../../src/skills/types.js';
@@ -161,4 +161,19 @@ test('scripted: night with no bed, while the work is underground, goes down a mi
   assert.equal(code(prompt({ tick: 15000, inventory: inv }).replace('[milestone:iron_pickaxe]', '[milestone:food]')), 'return await waitOutNight();');
   // The way down failed: wait instead of trying the same again.
   assert.equal(code(prompt({ tick: 15000, inventory: inv, failure: 'SkillError: No safe way down from (1, 64, 2)' })), 'return await waitOutNight();');
+});
+
+test('scripted: a remedy cut short by a reflex goes on next turn', () => {
+  const recent = (lines: string[]) =>
+    `${prompt({ tick: 6000, y: 70, inventory: 'stone_sword x1, stone_pickaxe x1, chicken x2' })}\n# Recent actions (oldest first)\n${lines.join('\n')}`;
+  const furnace = 'Turn 72 [hunt and cook] FAILED in 0.0s → SkillError: No furnace within 32 blocks or in inventory, and crafting one needs 8 cobblestone (have 0). Mine stone first | inventory: no change';
+  const cut = 'Turn 73 [craft furnace] INTERRUPTED after 2.1s → Interrupted by reflex: zombie 7 blocks away | inventory: +1 dirt';
+  assert.equal(failureBeforeInterruption(recent([furnace, cut])).slice(0, 40), 'SkillError: No furnace within 32 blocks ');
+  assert.equal(code(recent([furnace, cut])), 'return await makeFurnace();');
+  // Two interruptions in a row: still on it.
+  const cut2 = 'Turn 74 [craft furnace] INTERRUPTED after 1.0s → Interrupted by reflex: creeper nearby | inventory: no change';
+  assert.equal(code(recent([furnace, cut, cut2])), 'return await makeFurnace();');
+  // The last action went through, or nothing failed before the interruption: nothing to go on with.
+  assert.equal(failureBeforeInterruption(recent([furnace, 'Turn 73 [craft furnace] OK in 40.0s → furnaces: 1 | inventory: +1 furnace'])), '');
+  assert.equal(failureBeforeInterruption(recent(['Turn 71 [hunt and cook] OK in 9.9s → Killed chicken | inventory: +1 chicken', cut])), '');
 });
