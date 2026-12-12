@@ -44,6 +44,8 @@ import {
   putOutFire,
   ReflexAborted,
   shelterPlan,
+  buriedIn,
+  unbury,
   type PillarPlan,
   type ReflexCtx,
   type Shelter,
@@ -548,6 +550,18 @@ export class Reflexes {
         maxMs: 15_000,
         check: (s) => (s.inLava ? 'standing in lava' : undefined),
         run: (c) => escapeLava(c),
+      },
+      {
+        // Sand or gravel fell on it: dig it off before anything else (seconds to live in there).
+        name: 'unbury',
+        priority: 95,
+        urgent: true,
+        maxMs: 9000,
+        check: () => {
+          const b = buriedIn(bot);
+          return b ? `buried in ${b.name}` : undefined;
+        },
+        run: (c) => unbury(c),
       },
       {
         name: 'surface',

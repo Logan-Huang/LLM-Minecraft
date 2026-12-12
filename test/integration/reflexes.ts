@@ -272,6 +272,21 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return { ok: fled && alive, detail: `${c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`).join(' / ')} | health ${c.bot.health}` };
   },
 
+  async 'buried-in-gravel'(c) {
+    // Gravel that caves in on the bot fills its feet and head cells: dig up through the column
+    // before it suffocates, bare-handed (0.9 s a block) against 1 damage every half second.
+    cmd(`fill ${CX} ${P + 1} ${CZ} ${CX} ${P + 4} ${CZ} gravel`);
+    const buried = await waitFor(() => c.reflexes.history.some((h) => h.name === 'unbury'), 10_000);
+    await waitFor(() => !c.reflexes.busy, 10_000);
+    const dug = c.reflexes.history.filter((h) => h.name === 'unbury');
+    const head = c.bot.blockAt(c.bot.entity.position.offset(0, 1.62, 0).floored())?.name;
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    return {
+      ok: buried && alive && head !== 'gravel',
+      detail: `${dug.map((h) => h.note ?? h.error).join(' / ') || 'no unbury'} | head in ${head} | health ${c.bot.health}`,
+    };
+  },
+
   async 'creeper-flee'(c) {
     cmd(`give ${c.name} stone_sword`);
     cmd(`summon creeper ${CX + 5} ${P + 1} ${CZ}`);

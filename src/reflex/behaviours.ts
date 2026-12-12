@@ -191,6 +191,61 @@ export function fireAround(bot: Bot): Block[] {
 }
 
 /**
+ * Is the point inside the solid part of this block? Sand or gravel that fell on the bot, any full
+ * block; not a slab or carpet it stands on, whose cell its feet share.
+ */
+export function smothering(b: Block | null | undefined, point: Vec3): boolean {
+  if (!b || b.boundingBox !== 'block' || /water|lava|leaves|scaffolding|powder_snow/.test(b.name)) return false;
+  const x = point.x - b.position.x;
+  const y = point.y - b.position.y;
+  const z = point.z - b.position.z;
+  const shapes = (b as unknown as { shapes?: number[][] }).shapes ?? [[0, 0, 0, 1, 1, 1]];
+  return shapes.some((sh) => x > sh[0]! && x < sh[3]! && y > sh[1]! && y < sh[4]! && z > sh[2]! && z < sh[5]!);
+}
+
+/** The block the bot's eyes, or its feet, are inside of, if any: it is suffocating. */
+export function buriedIn(bot: Bot): Block | undefined {
+  const p = bot.entity?.position;
+  if (!p) return undefined;
+  for (const point of [p.offset(0, 1.62, 0), p.offset(0, 0.2, 0)]) {
+    const b = bot.blockAt(point.floored());
+    if (smothering(b, point)) return b!;
+  }
+  return undefined;
+}
+
+/**
+ * Sand or gravel fell on the bot (the pathfinder dug up into a column of it) and it is suffocating:
+ * dig it off, as a player does, block after block as the column comes down, until the head is clear.
+ * A bot at y 6 in deepslate suffocated in a wall with gravel coming down on it.
+ */
+export async function unbury(c: ReflexCtx): Promise<string | undefined> {
+  const { bot } = c;
+  let dug = 0;
+  let what = '';
+  const end = Date.now() + 8000;
+  while (Date.now() < end) {
+    const b = buriedIn(bot);
+    if (!b) break;
+    what = b.name;
+    try {
+      await guard(bot.tool.equipForBlock(b, {}), c.signal);
+    } catch (err) {
+      if (err instanceof ReflexAborted) throw err;
+    }
+    try {
+      await guard(bot.dig(b, true), c.signal);
+      dug++;
+    } catch (err) {
+      if (err instanceof ReflexAborted) throw err;
+      await sleep(150, c.signal);
+    }
+  }
+  if (!dug) return undefined;
+  return `Dug ${dug} ${what}${dug === 1 ? '' : ' blocks'} off its head: it was buried and suffocating (${hp(bot)}).`;
+}
+
+/**
  * Get out of a fire block: punching fire puts it out (fire on netherrack never burns out by
  * itself), and if that doesn't clear it, step to the nearest spot next to it with no fire.
  */
