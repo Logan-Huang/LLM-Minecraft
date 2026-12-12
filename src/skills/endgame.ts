@@ -339,8 +339,26 @@ export function nookPlan(bot: Bot, feet: Vec3): { ok: true; nook: Nook; dig: Vec
   return tunnelFrom(pit, shaft);
 }
 
-/** Get into a nook: back into the one it dug if it is in it still, else dig one here. Returns why not, or undefined once in. */
+/**
+ * Get into a nook: back into the one it dug if it is in it still, else dig one here. Returns why not,
+ * or undefined once in. Hit hard before it is in (the one it turned on got there first, or another
+ * joined in), it stops digging so the caller can fight back: a bot that kept digging, standing in a
+ * shaft one deep, went from 20 health to 7 in 5 s with two endermen on it, and died.
+ */
 export async function digNook(ctx: SkillContext): Promise<string | undefined> {
+  const { bot } = ctx;
+  const h0 = bot.health;
+  let hit = false;
+  let why: string | undefined;
+  await walkUntil(
+    ctx,
+    () => (hit = bot.health <= h0 - 4 && !inNook(bot)),
+    async (c) => (why = await digNookHere(c)),
+  );
+  return hit ? `hit from ${Math.round(h0)} to ${Math.round(bot.health)} health while still digging in` : why;
+}
+
+async function digNookHere(ctx: SkillContext): Promise<string | undefined> {
   const { bot } = ctx;
   const old = nooks.get(bot);
   // One dug into since (the pathfinder, a nook below it) is no nook: dig another.
