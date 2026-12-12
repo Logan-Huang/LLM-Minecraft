@@ -124,3 +124,17 @@ test('scripted: a log short for planks cuts logs, rather than call the same skil
   );
   assert.equal(code(p), "return await mineBlock('log', 3);");
 });
+
+test('scripted: a warden sends the bot out of the deep dark and away, whatever the milestone', () => {
+  const p = prompt({ tick: 6000, y: -54, failure: 'ActionAbortedError: Interrupted by reflex: warden nearby' }).replace('[milestone:iron_pickaxe]', '[milestone:obsidian]');
+  assert.equal(code(p), "return await explore('random', 64);");
+});
+
+test('scripted: looking for lava keeps one tunnelling heading, and leaves sculk; the code parses', () => {
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...a: string[]) => unknown;
+  const failure = 'SkillError: No lava to fill the bucket with (no lava source within 64 blocks with air above it)';
+  const c = code(prompt({ tick: 6000, y: -54, failure }).replace('[milestone:iron_pickaxe]', '[milestone:obsidian]'));
+  assert.match(c, /tunnel\('ahead', 32\)/);
+  assert.match(c, /sculk/);
+  assert.doesNotThrow(() => new AsyncFunction('bot', 'digDown', 'tunnel', 'explore', c));
+});
