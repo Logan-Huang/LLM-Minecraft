@@ -803,7 +803,12 @@ export class Reflexes {
           // teleports), so up out of its reach (three blocks over the highest ground round the pillar:
           // it reaches as high as it is tall) or into a covered hole at once, without running first.
           const enderClose = enderOnly && s.health <= 8 && s.engaged.some((t) => (t.dist <= 4 || enderUpon(s.health, t.dist)) && angry(bot, t.entity));
-          if (!burningDown && !enderClose && !horde && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
+          // Running failed (the flee stopped after losing 4 health on the way, "so the hide can wall it
+          // in") with mobs still on it: cover now, not at 6 health. A bot in a cave at y -1, stopped
+          // running at 8 health with three skeletons and a zombie on it and 186 cobblestone in its bag,
+          // ran again, was cornered, and went from 8 to dead in 4 s.
+          const coverNow = Boolean(ranAndFailed) && s.engaged.length > 0 && s.health <= 10;
+          if (!burningDown && !enderClose && !horde && !coverNow && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
           if (!volley && !ranAndFailed && !witherPair && !burningDown && !enderClose && !horde && s.health > 4) return undefined;
           const plan = this.hidePlan(horde);

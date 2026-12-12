@@ -258,3 +258,35 @@ test('a blaze at arm\'s length is fought, not walled in with; one shooting from 
   assert.match(hide.check(sense(11, [blaze(1), blaze(8), blaze(12)])) ?? '', /^3 blazes shooting/);
   assert.match(hide.check(sense(4, [blaze(1)])) ?? '', /^1 blaze shooting \(health 4\/20\)/);
 });
+
+test('running failed with mobs still on it: take cover at 10 health, not wait for 6', async (t) => {
+  const { Reflexes } = await import('../../src/reflex/index.js');
+  const mcData = (await import('minecraft-data')).default('1.21.4');
+  const noop = () => {};
+  const bot = {
+    registry: mcData,
+    pathfinder: { movements: {} },
+    on: noop,
+    _client: { on: noop },
+    game: { dimension: 'overworld' },
+    inventory: { items: () => [], slots: [] },
+  };
+  const host = { control: new ControlLock(), isActing: () => true, isPaused: () => false, interruptAction: noop, note: noop, turnNumber: () => 1, recordDeath: noop };
+  const reflexes = new Reflexes(bot as never, mcData as never, host as never);
+  (reflexes as unknown as { hidePlan: () => object }).hidePlan = () => ({ type: 'box' });
+  const hide = (reflexes as unknown as { list: Array<{ name: string; check: (s: object) => string | undefined }> }).list.find((r) => r.name === 'hide')!;
+  t.mock.timers.enable({ apis: ['Date'], now: 5_000_000 });
+  const mob = (name: string, kind: string, dist: number) => ({ name, kind, engage: true, visible: true, dist, entity: {} });
+  // The death: three skeletons and a zombie, 4 to 10 blocks off, at 8.5 health.
+  const mobs = [mob('zombie', 'melee', 5.6), mob('skeleton', 'ranged', 6.4), mob('skeleton', 'ranged', 7.6), mob('skeleton', 'ranged', 13.8)];
+  const sense = (health: number, engaged: object[]) => ({
+    now: Date.now(), health, withering: 0, onFire: false, inWater: false, inLava: false, onGround: true, acting: true, threats: engaged, engaged,
+  });
+  assert.equal(hide.check(sense(8.5, mobs)), undefined, 'not before running has been tried');
+  (reflexes as unknown as { lastFlee: object }).lastFlee = { at: Date.now(), safe: false };
+  assert.match(hide.check(sense(8.5, mobs)) ?? '', /^cornered at low health \(9\/20\): walling in/);
+  assert.equal(hide.check(sense(12, mobs)), undefined, 'with health to spare, the fight or the flee');
+  assert.equal(hide.check(sense(8.5, [])), undefined, 'nothing on it any more');
+  t.mock.timers.tick(21_000);
+  assert.equal(hide.check(sense(8.5, mobs)), undefined, 'a failed run long ago');
+});
