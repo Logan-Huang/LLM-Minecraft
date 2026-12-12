@@ -1204,8 +1204,10 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
     // Close across and far down (a portal built down a mine): down to its level first, straight or by
     // stairs, as mineBlock goes down to ore, then across. Recording 40, 114 blocks over its portal at
     // y -59 and 7 blocks across, took 2½ minutes to get back to it, two of them on walks through
-    // the rock: a leg of 7 blocks, one of 3, then a 20 s plan that found no way.
-    if (d <= 32 && me.y - ty >= 10 && !wentDown && timeLeft(ctx) > 20_000) {
+    // the rock: a leg of 7 blocks, one of 3, then a 20 s plan that found no way. Only from 24 or more
+    // over: in the pit-out test 60 down and 7 across this got there in 68 and 69 s against 77 and 77,
+    // but 18 down and 14 across the walk alone got as close or closer, as fast.
+    if (d <= 32 && me.y - ty >= 24 && !wentDown && timeLeft(ctx) > 20_000) {
       wentDown = true;
       const r = await digDown(ctx, ty).catch((err: Error) => {
         checkAbort(ctx);

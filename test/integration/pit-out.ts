@@ -21,8 +21,8 @@
 // lavafuel: the same pocket with a stone pickaxe, a furnace, an empty bucket, one raw iron and
 //   nothing to burn, a way 2 blocks east to a lava source in a hole, and a call to smelt the iron.
 //   Recording 40, by its portal at y -59 with gold to smelt and a bucket, climbed for wood twice.
-// down: in a lump 33 blocks across and 27 deep, the same pocket with a stone pickaxe, a pocket 18
-//   blocks under it and 14 across, and a call to travel there. Recording 40, 114 blocks over its
+// down: in a lump 17 blocks across and 69 deep, the same pocket with a stone pickaxe, a pocket 60
+//   blocks under it and 7 across, and a call to travel there. Recording 40, 114 blocks over its
 //   portal and 7 across, took 2½ minutes to get back to it through the rock.
 // aquifer: the same pocket with a stone pickaxe and a bucket, a covered pocket of water in the stone
 //   two blocks east (x+3..4, feet and head high), and a call to fill the bucket. Recording 40's bot,
@@ -70,8 +70,9 @@ const aquifer = values.mode === 'aquifer';
 const vein = values.mode === 'vein';
 const lavafuel = values.mode === 'lavafuel';
 const down = values.mode === 'down';
-// down: the place to go, 18 blocks under the bot and 14 across.
-const DOWN = [12, -18, 8];
+// down: the place to go, 60 blocks under the bot and 7 across, as the portal in recording 40 was
+// (114 under it there).
+const DOWN = [5, -60, 5];
 // vein: five iron ores touching, from 2 to 4 blocks east, and one more 6 blocks the other way.
 const VEIN = [[2, 0, 0], [3, 0, 0], [3, 1, 0], [3, 0, 1], [4, -1, 1]];
 const OTHER = [-5, 0, -3];
@@ -79,8 +80,8 @@ const OTHER = [-5, 0, -3];
 // look and the walk dug on toward the ore anyway, as in no real mine).
 // ore: where the ore is from the bot (--far: 10 east and 8 south, 13 blocks, as in recording 40).
 const [OX, OZ] = values.far ? [10, 8] : [5, 3];
-const C = 7600, FEET = 172, TOP = tower ? FEET + 7 : FEET + 4, R = ore || down ? 16 : 6;
-const BOTTOM = down ? FEET - 22 : ore ? FEET - 10 : FEET - 2;
+const C = 7600, FEET = 172, TOP = tower ? FEET + 7 : FEET + 4, R = ore ? 16 : down ? 8 : 6;
+const BOTTOM = down ? FEET - 64 : ore ? FEET - 10 : FEET - 2;
 
 async function main() {
   const config = loadConfig([], { ...process.env, MC_USERNAME: `Pit${Math.random().toString(16).slice(2, 7)}` });
@@ -135,7 +136,14 @@ async function main() {
     else if (aquifer) result = await fillBucket(ctx, 'water');
     else if (vein) result = await mineBlock(ctx, 'iron', 2);
     else if (lavafuel) result = await smeltItem(ctx, 'raw_iron', 'auto', 1);
-    else if (down) result = await travelTo(ctx, C + DOWN[0]!, FEET + DOWN[1]!, C + DOWN[2]!);
+    else if (down) {
+      // Up to three calls of 55 s, as the agent calls again ("call travelTo again").
+      for (let call = 0; call < 3; call++) {
+        const c = { ...ctx, deadline: Date.now() + budget + 5000 };
+        result = `${call + 1} call(s): ${await travelTo(c, C + DOWN[0]!, FEET + DOWN[1]!, C + DOWN[2]!)}`;
+        if (/Arrived/.test(result)) break;
+      }
+    }
     else await gotoGoal(ctx, new goals.GoalBlock(C + 3, TOP + 1, C), budget);
   } catch (err) {
     result = `threw: ${(err as Error).message}`;

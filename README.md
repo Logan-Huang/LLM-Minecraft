@@ -691,7 +691,7 @@ Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/neth
 | `enterPortal()` | Steps into the portal and waits for the other side. |
 | `findFortress(direction)` | In the Nether: keeps to one direction, walking where it can and tunnelling where it can't, turning when lava blocks the way, until fortress bricks are in sight, then goes there. Low on blocks to bridge with (under 16), it first digs netherrack out of the walls and ceiling round about (never the floor it walks on), walking back to rock if there is none in reach. |
 | `killBlazes(n)` | Waits by a blaze spawner up to 40 s, the longest gap between spawns (walking on through the fortress to find one), and fights blazes until n more rods are in the inventory. Under 14 health it backs off until no blaze is within 28 blocks (they shoot from 20 and more, and in the Nether there is no water to put the fire out) and heals to 18 before going back in; it stops to report if health stays under 12. With a bow and arrows (or snowballs) in the inventory, a fight shoots a blaze or ghast that hovers in sight more than 4.5 blocks off, leading it as it moves, and takes the sword back for when it comes close. Under its spawner's fortress or far from it, it goes on up (through the rock if it has to) past blazes it can't see, stopping only for one in sight or within 6 blocks: a bot 11 blocks under a spawner stood there for blazes it could neither see nor reach. Where a blaze died further off (shot by it or by the reflexes), it walks over for the rod once no other blaze is in sight to shoot, unless the rod fell into lava: a bot shot five dead 18 to 25 blocks off, picked up only what lay within 8 blocks, and had no rods. |
-| `travelTo(x, y, z)` | Goes to a far place (a remembered portal, a base) in legs of up to 64 blocks, walking where it can and tunnelling where it can't; says how far is left when a call runs out of time. A place within 32 blocks across and 10 or more below it digs down to first, straight or by stairs, and then goes across: recording 40, 114 blocks over its portal and 7 across, took 2½ minutes to get back to it, two minutes of that on walks through the rock (one leg of 7 blocks, one of 3, then a 20 s plan that found no way). |
+| `travelTo(x, y, z)` | Goes to a far place (a remembered portal, a base) in legs of up to 64 blocks, walking where it can and tunnelling where it can't; says how far is left when a call runs out of time. A place within 32 blocks across and 24 or more below it digs down to first, straight or by stairs, and then goes across: recording 40, 114 blocks over its portal and 7 across, took 2½ minutes to get back to it, two minutes of that on walks through the rock (one leg of 7 blocks, one of 3, then a 20 s plan that found no way). |
 | `restUp(health)` | Stands still and lets health come back, eating to keep food at 18 or more (health only regenerates then); stops if a hostile mob comes close. The hunting skills rest like this between fights instead of giving up. |
 | `waitOutNight()` | At night on the surface with no bed and no armour: once the action ends the agent waits between turns, paused, while the dig-in reflex makes a covered hole three deep where it stands (or within 5 blocks), and the reflexes climb out at daybreak. Throws by day, in the Nether or the End, and where there is no spot to dig in close by. The agent gives up the wait after 40 s with no shelter up, when the bot leaves the shelter, or after 12 minutes. As a player does on the first nights, rather than hunt or chop in the dark. |
 | `goToSeen(kind)` | Walks back to where animals of that kind (or `'food'`, `'wool'`, `'feathers'`) were seen in the last 20 minutes, up to 400 blocks off, and says whether they are still there. |
@@ -1026,6 +1026,19 @@ bucket, fill the bucket from water in a covered pocket two blocks east. ore pass
 26 s) and got the other in 29 s. aquifer passed 3 of 3 in 8 s; the code before failed 2 of 2,
 "nothing happened" at all four sources in 20 s, as in recording 40. logs (50 s) and punch (78 s)
 still passed with these changes.
+
+Three more test the fixes for what recording 40 did after that. `vein`: with a stone pickaxe, mine 2
+iron from a vein of 5 ores touching each other, with one more ore on its own 6 blocks off. It passed
+3 of 3 in 18 and 19 s, all 5 raw iron ("2 more block(s) from the same vein") and the lone ore left
+standing; the code before stopped at 2 raw iron in 6 and 7 s and left the other three (2 of 2).
+`lavafuel`: with a furnace, raw iron, an empty bucket and nothing to burn, lava 3 blocks off, smelt 1
+iron. It passed 3 of 3 in 40 and 41 s, the bucket back empty and the furnace picked up again; the
+code before stopped at once, "No fuel (coal, charcoal, planks or logs) in inventory" (2 of 2).
+`down`: `travelTo` a pocket 60 blocks under the bot and 7 across, in up to 3 calls. Both the code
+before and after got there in 2 calls; after, by digging down first, in 68 and 69 s, and before in
+77 and 77 s. At 18 down and 14 across the walk alone got there as fast and nearer (46 and 51 s, 1.6
+blocks off, against 45 s and 3.3 to 4.6 blocks for digging down first), so `travelTo` only digs down
+first from 24 blocks over.
 
 ```bash
 npm run test:pit-out -- --mode tower
