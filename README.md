@@ -802,8 +802,8 @@ npm run test:reflexes -- --only creeper-flee,lava-escape
 The curriculum test walks all 25 milestones in a few minutes. Nobody can script the whole game, so a
 stand-in for the model sets up each stage with server commands (items, blocks, teleports) and checks,
 turn by turn, that the real agent loop reports the milestone it should: milestones that complete
-together, the ones a later one implies, and the ones that must not be skipped (a chestplate carried
-but not worn). Where the late-game skills matter, the real ones run: `fillBucket` fills a bucket,
+together, the ones a later one implies, and gear put to use without being asked (a chestplate and a
+shield carried are put on). Where the late-game skills matter, the real ones run: `fillBucket` fills a bucket,
 `useItemOn` lights an obsidian frame with flint and steel and puts the last eye into an End portal
 frame, `craftItem` makes blaze powder and eyes of ender, `sleepInBed` sleeps at midnight, and
 `throwEnderEye`'s direction is compared with the server's `/locate`. The bot walks through a real
@@ -963,6 +963,7 @@ Same server and provider, so again no Claude usage.
 | Skill library: 4 runs to the stone pickaxe, one shared library that starts empty | 4/4. Run 1 defined 3 skills and each was saved after its first call that worked; runs 2 to 4 defined none, found the 3 in their prompts and only called them. After the 4 runs the library recorded, for example, `craftStonePickaxe`: worked 4 of 5 calls (one call ran out of air under water) |
 | 2 runs to the iron pickaxe (9 milestones), fresh library | Run 1: 9/9 in 8 minutes, 18 turns, no deaths; 9 skills defined and saved. Run 2 stuck on food: the scripted hunting skill picked an animal 32 to 48 blocks away, which `attack()` (32 blocks) can't see, and failed 42 times in a row. Fixed in the scripted skill (it now walks closer first) |
 | Curriculum test, all 22 milestones | First run: 22/22 milestones, 14 of 16 stages right. The two misses were a test race (the first check ran before the teleport to the platform) and `sleepInBed` failing with "there's only half bed" when the server hadn't sent the bed's other half yet; both fixed. Second run: 16/16 stages. The first run killed the dragon (`/kill`) and the exit portal completed the last milestone; in the second, the dragon was already dead, so the open exit portal completed it on arrival |
+| Curriculum test, all 25 milestones (after the bed and the gold helmet were added) | Two runs failed on test faults. The first failed 3 stages: the test predated the bed milestone. The second failed 1 stage, which still checked that a chestplate carried stayed in the bag (the bot now puts armour on by itself), and ran out of turns at 24/25: on a server whose dragon was already dead, it looked for the exit portal before the portal had loaded. With the test fixed, the third run passed: 25/25 milestones, all 15 stages |
 
 ### Timelapse recordings
 
