@@ -113,6 +113,15 @@ test('with a stone pickaxe at hand, plain rock is dug with it and the iron one k
   delete entities[1];
   await new Promise((r) => setTimeout(r, 550));
   assert.equal(bot.pathfinder.bestHarvestTool(granite as never), stone);
+  // A diamond pickaxe in the bag: it digs everything, as a player's does.
+  const diamond = { name: 'diamond_pickaxe', type: 3 };
+  times.diamond_pickaxe = 0.3;
+  const graniteD = { name: 'granite', digTime: (type: number) => (type === 3 ? 0.3 : type === 1 ? 0.4 : 0.6) };
+  items.push(diamond);
+  await new Promise((r) => setTimeout(r, 550));
+  assert.equal(bot.pathfinder.bestHarvestTool(graniteD as never), diamond);
+  assert.ok(bot.tool.getDigTime(graniteD as never, diamond) < bot.tool.getDigTime(graniteD as never, stone));
+  items.pop();
   // No stone pickaxe left: back to the fastest.
   items.pop();
   assert.equal(bot.pathfinder.bestHarvestTool(granite as never), iron);

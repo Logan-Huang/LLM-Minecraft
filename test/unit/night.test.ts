@@ -111,9 +111,11 @@ test('scripted: no spare stone pickaxe with one plank and no sticks or logs', ()
   const p = (inventory: string) =>
     prompt({ tick: 6000, y: 30, inventory }).replace('[milestone:iron_pickaxe]', '[milestone:nether_portal]');
   const spare = 'return await craftStonePickaxe();';
-  assert.notEqual(code(p('iron_pickaxe x1, diamond_pickaxe x1, cobblestone x64, spruce_planks x1, obsidian x10')), spare);
-  assert.ok(code(p('iron_pickaxe x1, diamond_pickaxe x1, cobblestone x64, spruce_planks x2, obsidian x10')).includes('craftStonePickaxe'));
-  assert.ok(code(p('iron_pickaxe x1, diamond_pickaxe x1, cobblestone x64, oak_log x1, obsidian x10')).includes('craftStonePickaxe'));
+  assert.notEqual(code(p('iron_pickaxe x1, cobblestone x64, spruce_planks x1, obsidian x10')), spare);
+  assert.ok(code(p('iron_pickaxe x1, cobblestone x64, spruce_planks x2, obsidian x10')).includes('craftStonePickaxe'));
+  assert.ok(code(p('iron_pickaxe x1, cobblestone x64, oak_log x1, obsidian x10')).includes('craftStonePickaxe'));
+  // With a diamond pickaxe, none: it digs everything.
+  assert.ok(!code(p('iron_pickaxe x1, diamond_pickaxe x1, cobblestone x64, oak_log x1, obsidian x10')).includes('craftStonePickaxe'));
 });
 
 test('scripted: no spare stone pickaxe from the sticks the diamond pickaxe needs', () => {
