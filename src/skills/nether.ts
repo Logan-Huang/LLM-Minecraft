@@ -334,6 +334,21 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
     release();
   }
 
+  /**
+   * The blaze to fight now, if any. With a bow, one in sight up to 32 blocks off (one behind a wall
+   * means walking round to see it first). Away from the spawner's level (under its fortress, or far
+   * off), only one in view: go on up to the spawner for the rest, where they can be seen and shot or
+   * reached.
+   */
+  function pickBlaze(): Entity | undefined {
+    const l = launcher(ctx);
+    const shooter = Boolean(l && l.item !== 'egg');
+    const home = pickSpawner(48);
+    const here = bot.entity.position;
+    const offLevel = home !== undefined && (Math.abs(home.y + 1 - here.y) > 4 || home.distanceTo(here) > 16);
+    return (shooter ? nearestBlaze(ctx, 32, (e) => fresh(e) && canSee(bot, e)) : undefined) ?? nearestBlaze(ctx, 24, offLevel ? inView : fresh);
+  }
+
   async function blazeLoop(): Promise<string> {
     const retreatedAt = () => lastRetreat.get(bot) ?? 0;
     let restocked = 0;
@@ -377,16 +392,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         await pickUpNearby(ctx, 12, ['blaze_rod']).catch(() => {});
       }
       // With a bow (or snowballs), any one in sight up to 32 blocks off: fightEntity shoots it.
-      const l = launcher(ctx);
-      const shooter = Boolean(l && l.item !== 'egg');
-      // In sight first, with a bow: one behind a wall means walking round to see it first.
-      // Away from the spawner's level (under its fortress, or far off), only one in view: go on up to
-      // the spawner for the rest, where they can be seen and shot or reached.
-      const home = pickSpawner(48);
-      const here = bot.entity.position;
-      const offLevel = home !== undefined && (Math.abs(home.y + 1 - here.y) > 4 || home.distanceTo(here) > 16);
-      const blaze =
-        (shooter ? nearestBlaze(ctx, 32, (e) => fresh(e) && canSee(bot, e)) : undefined) ?? nearestBlaze(ctx, 24, offLevel ? inView : fresh);
+      const blaze = pickBlaze();
       if (blaze) {
         const d = Math.round(blaze.position.distanceTo(bot.entity.position));
         const r = await fightEntity(ctx, blaze, Math.min(20, (timeLeft(ctx) - 6000) / 1000));
@@ -459,7 +465,9 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), (c) => gotoGoal(c, new goals.GoalNear(to.x, to.y + 1, to.z, 3), Math.min(30_000, timeLeft(ctx) - 8000))).catch(() => {});
         continue;
       }
-      if (spawner.distanceTo(me) > 7) {
+      // Close, and on its level: within 7 blocks but 5 or 6 under it, the bot could see few of the
+      // blazes that spawned and waited there, out of the fight.
+      if (spawner.distanceTo(me) > 7 || Math.abs(spawner.y + 1 - me.y) > 4) {
         ctx.log(`to the spawner at ${fmt(spawner)}, ${Math.round(spawner.distanceTo(me))} blocks off`);
         // Through the rock if it is far, the last blocks on foot; stay a few blocks off the cage.
         // Through the rock if it is far or well above or below (the pathfinder alone found no way up 11
@@ -494,8 +502,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       }
       ctx.log(`waiting by the spawner at ${fmt(spawner)}`);
       const waitUntil = Date.now() + Math.min(40_000, timeLeft(ctx) - 8000);
-      while (Date.now() < waitUntil && !nearestBlaze(ctx, 24, fresh)) await sleepCtx(ctx, 400);
-      if (!nearestBlaze(ctx, 24, fresh)) {
+      // Until there is one to fight by the same test as the fight's: one out of view under the
+      // spawner's level ended the wait at once, and the loop came straight back here, 5 times a second.
+      while (Date.now() < waitUntil && !pickBlaze()) await sleepCtx(ctx, 400);
+      if (!pickBlaze()) {
         const away = Object.values(bot.entities).filter((e) => e.name === 'blaze' && !fresh(e)).length;
         note = away
           ? `; waited by the spawner at ${fmt(spawner)}, but the ${away} blaze${away === 1 ? '' : 's'} there kept out of reach`
