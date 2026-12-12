@@ -955,7 +955,10 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         continue;
       }
       // Some in range but none to get at from here (down below a ledge, say): go down to the nearest.
-      const below = nearest(ctx, 'enderman', range(), (e) => fresh(e) && !onCap(e.position));
+      // Not one high above, up a basalt pillar or a cliff: a player doesn't climb 20 blocks for one
+      // (it comes down if stared at, when in view). A bot in the basalt deltas set off toward endermen
+      // 28 times in 30 turns, up to 20 s each, 10 of them 12 to 33 blocks above it, and killed 4.
+      const below = nearest(ctx, 'enderman', range(), (e) => fresh(e) && !onCap(e.position) && e.position.y - bot.entity.position.y <= 10);
       if (below) {
         const from = bot.entity.position.clone();
         const p = below.position.clone();
