@@ -1932,6 +1932,11 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     for (const [dx, dz] of [[5, 2], [-5, -2], [2, 6]]) cmd(`summon blaze ${x + dx} ${y + 3} ${z + dz}`);
     const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box' && !c.reflexes.busy, 25_000);
     const n0 = c.reflexes.history.length;
+    // And one pressed against the wall, 2 blocks from the bot, as in that run (still, so it stays):
+    // one that close counts as engaged, seen or not, and the eat reflex held off for it.
+    const f = c.bot.entity.position.floored();
+    cmd(`summon blaze ${f.x + 2.5} ${f.y} ${f.z + 0.5} {NoAI:1b}`);
+    await sleep(1000);
     cmd(`effect give ${c.name} hunger 8 255 true`);
     await waitFor(() => c.bot.food <= 14, 10_000);
     cmd(`effect clear ${c.name} hunger`);
