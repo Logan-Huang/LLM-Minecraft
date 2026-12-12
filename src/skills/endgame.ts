@@ -416,15 +416,39 @@ async function shoreUpRoof(ctx: SkillContext, nook: Nook): Promise<void> {
     if (/sand$|gravel|concrete_powder/.test(bot.blockAt(roof.offset(0, 1, 0))?.name ?? '')) continue;
     const item = coverItem(bot, mcData);
     if (!item || ENDER_HOLDABLE.test(item)) return;
+    // Not with one about to step into the opened column: an enderman 3 tall fits into the nook
+    // through it. One did, the moment the roof block was out (the server refused the new block with
+    // the enderman in the cell), and killed the bot inside. Nor with an angry one near: they teleport.
     const me = bot.entity.position;
-    if (Object.values(bot.entities).some((e) => e.name === 'enderman' && e.position.distanceTo(me) < 3)) return;
+    const enders = Object.values(bot.entities).filter((e) => e.name === 'enderman');
+    if (enders.some((e) => e.position.distanceTo(roof) < 8 || (angry(bot, e) && e.position.distanceTo(me) < 16))) return;
     try {
       await digAt(ctx, roof);
-      await placeAt(ctx, item, roof);
-      log.debug(`digNook: roof at ${fmt(roof)} swapped for ${item}`);
     } catch (err) {
       checkAbort(ctx);
-      log.debug(`digNook: could not swap the roof at ${fmt(roof)}: ${(err as Error).message}`);
+      log.debug(`digNook: could not dig the roof at ${fmt(roof)}: ${(err as Error).message}`);
+      return;
+    }
+    // Then the new block, at once and again for a moment if refused (a mob in the cell); failing
+    // that, any block back in the hole, holdable or not: an open roof is the worst of all.
+    const fallback = bot.inventory.items().find((i) => mcData.blocksByName[i.name]?.boundingBox === 'block' && !/sand$|gravel|concrete_powder/.test(i.name))?.name;
+    const until = Date.now() + 2500;
+    let err: unknown;
+    for (let i = 0; Date.now() < until; i++) {
+      const what = i < 3 || !fallback ? item : fallback;
+      try {
+        await placeAt(ctx, what, roof);
+        log.debug(`digNook: roof at ${fmt(roof)} swapped for ${what}`);
+        err = undefined;
+        break;
+      } catch (e) {
+        checkAbort(ctx);
+        err = e;
+        await sleepCtx(ctx, 150);
+      }
+    }
+    if (err) {
+      log.debug(`digNook: could not put a roof back at ${fmt(roof)}: ${(err as Error).message}`);
       return;
     }
   }
