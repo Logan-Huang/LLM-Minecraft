@@ -30,6 +30,7 @@ import { fireAround, hotFloor } from '../../src/reflex/behaviours.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
 import { headUnderWater, readAir } from '../../src/bot/water.js';
 import { angry, safeInNook } from '../../src/skills/endgame.js';
+import { explore } from '../../src/skills/base.js';
 import { gotoGoal } from '../../src/skills/helpers.js';
 import type { SkillContext } from '../../src/skills/types.js';
 import pathfinderPkg from 'mineflayer-pathfinder';
@@ -135,6 +136,58 @@ interface Ctx {
   host: FakeHost;
   reflexes: Reflexes;
   name: string;
+}
+
+async function seaCliff(c: Ctx, busy: boolean): Promise<{ ok: boolean; detail: string }> {
+  // Real terrain (seed 12345): the blaze-stage bot respawned at sea with nothing but clay, swam to
+  // the cliffs at (77, 62, -85) and came up under a stone overhang: one block of air over the
+  // water and stone above that, with the nearest bank 7 blocks west. It drowned there 10 minutes
+  // later, lifted to the air and sinking back 20 times. It has to get out onto dry ground.
+  cmd(busy ? 'time set midnight' : 'time set noon');
+  cmd(`clear ${c.name}`);
+  cmd(`give ${c.name} clay_ball 8`);
+  await tp(c, 77.5, 58, -83.5);
+  await sleep(2000);
+  let low = c.bot.health;
+  let minAir = 20;
+  const watch = setInterval(() => {
+    minAir = Math.min(minAir, readAir(c.bot));
+    low = Math.min(low, c.bot.health);
+  }, 100);
+  const wet = () => Boolean((c.bot.entity as unknown as { isInWater?: boolean }).isInWater);
+  const isOut = () => !wet() && c.bot.entity.onGround && c.host.deaths.length === 0;
+  const turns: string[] = [];
+  try {
+    let out = false;
+    if (busy) {
+      const until = Date.now() + 150_000;
+      const dirs = ['southeast', 'north', 'east', 'west'];
+      for (let i = 0; Date.now() < until && !out && c.host.deaths.length === 0; i++) {
+        await waitFor(() => !c.reflexes.busy, 30_000);
+        const ac = new AbortController();
+        const a = await c.host.startAction();
+        void a.interrupted.then(() => ac.abort());
+        const sc: SkillContext = { bot: c.bot, mcData: c.mcData, signal: ac.signal, deadline: Date.now() + 60_000, log: (m) => log.info(`  ${m}`) };
+        const r = await explore(sc, dirs[i % dirs.length], 32).catch((e: Error) => `error: ${e.message}`);
+        a.stop();
+        turns.push(r.slice(0, 80));
+        out = isOut() && c.bot.entity.position.y >= 62.5;
+        await sleep(500);
+      }
+      out = out || (await waitFor(isOut, 30_000));
+    } else out = await waitFor(isOut, 150_000);
+    await sleep(1500); // a death is only recorded a moment after it happens
+    const p = c.bot.entity.position.clone();
+    const notes = c.reflexes.history.filter((h) => h.name === 'leave-water' || h.name === 'surface').map((h) => `${h.name}: ${h.note ?? h.error}`);
+    return {
+      ok: out && c.host.deaths.length === 0 && c.bot.health > 0,
+      detail: `${out ? 'out' : 'still in the water'} at ${p.floored()}${busy ? ` after ${turns.length} explores` : ''} | health low ${low}, air low ${minAir} | ${notes.length} runs: ${notes.slice(-3).join(' / ').slice(0, 400)}`,
+    };
+  } finally {
+    clearInterval(watch);
+    cmd('time set midnight');
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+  }
 }
 
 async function tp(c: Ctx, x: number, y: number, z: number): Promise<void> {
@@ -770,36 +823,13 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   },
 
   async 'sea-cliff'(c) {
-    // Real terrain (seed 12345): the blaze-stage bot respawned at sea with nothing but clay, swam to
-    // the cliffs at (77, 62, -85) and came up under a stone overhang: one block of air over the
-    // water, stone above that, and no dry ground at the water line. It drowned there 10 minutes
-    // later, lifted to the air and sinking back 20 times. It has to get out onto dry ground.
-    cmd('time set noon');
-    cmd(`clear ${c.name}`);
-    cmd(`give ${c.name} clay_ball 8`);
-    await tp(c, 77.5, 58, -83.5);
-    await sleep(2000);
-    let low = c.bot.health;
-    let minAir = 20;
-    const watch = setInterval(() => {
-      minAir = Math.min(minAir, readAir(c.bot));
-      low = Math.min(low, c.bot.health);
-    }, 100);
-    const wet = () => Boolean((c.bot.entity as unknown as { isInWater?: boolean }).isInWater);
-    try {
-      const out = await waitFor(() => !wet() && c.bot.entity.onGround && c.host.deaths.length === 0, 150_000);
-      await sleep(1500); // a death is only recorded a moment after it happens
-      const p = c.bot.entity.position.clone();
-      const notes = c.reflexes.history.filter((h) => h.name === 'leave-water' || h.name === 'surface').map((h) => `${h.name}: ${h.note ?? h.error}`);
-      return {
-        ok: out && c.host.deaths.length === 0 && c.bot.health > 0,
-        detail: `${out ? 'out' : 'still in the water'} at ${p.floored()} | health low ${low}, air low ${minAir} | ${notes.length} runs: ${notes.slice(-3).join(' / ').slice(0, 400)}`,
-      };
-    } finally {
-      clearInterval(watch);
-      cmd('time set midnight');
-      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
-    }
+    return seaCliff(c, false);
+  },
+
+  async 'sea-cliff-busy'(c) {
+    // The same at night with the agent's turns going on through it, as in the run: an explore that
+    // a water reflex interrupts, a wait of up to 30 s for calm, then the next explore anyway.
+    return seaCliff(c, true);
   },
 
   async 'open-sea'(c) {
