@@ -319,6 +319,39 @@ function missesOf(bot: object): Map<number, number> {
   return m;
 }
 
+/**
+ * Walk over to the drops (of `names`) lying where a mob died at `at`, as a player does after a kill
+ * from afar: not into lava after them (they burn there), and not for more than 20 s.
+ */
+export async function fetchDrops(ctx: SkillContext, at: Vec3, names: string[], radius = 5): Promise<number> {
+  const { bot } = ctx;
+  await sleepCtx(ctx, 700); // the drop falls to the ground first
+  const wanted = (e: Entity) => {
+    const item = (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
+    return !item || names.includes(item.name);
+  };
+  const drops = Object.values(bot.entities).filter(
+    (e) => e.name === 'item' && Math.hypot(e.position.x - at.x, e.position.z - at.z) <= radius && e.position.y <= at.y + 2 && e.position.y >= at.y - 24 && wanted(e),
+  );
+  const before = names.reduce((n, x) => n + countItem(bot, x), 0);
+  for (const d of drops.slice(0, 3)) {
+    if (timeLeft(ctx) < 10_000 || !bot.entities[d.id]) continue;
+    // Still falling, or come to rest: what it lands on, down the column, is lava or no ground at all.
+    let floor: { name: string; y: number } | undefined;
+    for (let dy = 0; dy <= 30 && !floor; dy++) {
+      const b = bot.blockAt(d.position.floored().offset(0, -dy, 0));
+      if (!b) break;
+      if (b.name === 'lava' || b.boundingBox === 'block') floor = { name: b.name, y: b.position.y };
+    }
+    if (!floor || floor.name === 'lava') continue;
+    ctx.log(`to the drop where a mob died, ${Math.round(d.position.distanceTo(bot.entity.position))} blocks off`);
+    // To where it lands, not where it is in the air.
+    await gotoGoal(ctx, new goals.GoalNear(d.position.x, floor.y + 1, d.position.z, 1), Math.min(20_000, timeLeft(ctx) - 8000)).catch(() => {});
+    await sleepCtx(ctx, 250);
+  }
+  return names.reduce((n, x) => n + countItem(bot, x), 0) - before;
+}
+
 export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   const { bot } = ctx;
   inNether(ctx);
@@ -354,10 +387,19 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   // still step in at low health, for a creeper or a wither skeleton, or to dig in from a volley),
   // instead of stopping it each time one comes close, after which the next turn starts it over.
   let release = claim(bot, 'mob:blaze');
+  // Where blazes died, shot from afar by this skill or the reflexes: a rod drops there, and a player
+  // walks over for it. A bot shot five dead 18 to 25 blocks off, picked up only what lay within 8
+  // blocks, and had no rods.
+  const deaths: Vec3[] = [];
+  const onDead = (e: Entity) => {
+    if (e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 48) deaths.push(e.position.clone());
+  };
+  bot.on('entityDead', onDead);
   try {
     return await blazeLoop();
   } finally {
     release();
+    bot.removeListener('entityDead', onDead);
   }
 
   /**
@@ -420,6 +462,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       if (Object.values(bot.entities).some((e) => e.name === 'item' && e.position.distanceTo(bot.entity.position) < 12)) {
         await pickUpNearby(ctx, 12, ['blaze_rod']).catch(() => {});
       }
+      // And where one died further off, unless another blaze is in sight to shoot first.
+      while (deaths.length && !pickBlaze() && timeLeft(ctx) > 15_000) {
+        await walkUntil(ctx, () => Boolean(pickBlaze()), (c) => fetchDrops(c, deaths.shift()!, ['blaze_rod'])).catch(() => {});
+      }
       // With a bow (or snowballs), any one in sight up to 32 blocks off: fightEntity shoots it.
       const blaze = pickBlaze();
       if (blaze) {
@@ -430,6 +476,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // One hovering out of reach (over lava or a drop): leave it after two tries.
         else misses.set(blaze.id, (misses.get(blaze.id) ?? 0) + 1);
         await pickUpNearby(ctx, 8, ['blaze_rod']);
+        if (/^Killed/.test(r) && d > 6 && !deaths.length) deaths.push(blaze.position.clone());
         continue;
       }
       // Just fell back from a crowd: hold this ground a while and take on the ones that follow,

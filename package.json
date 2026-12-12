@@ -24,7 +24,8 @@
     "test:blaze-spawner": "tsx test/integration/blaze-spawner.ts",
     "test:climb-bare": "tsx test/integration/climb-bare.ts",
     "test:respawn-walk": "tsx test/integration/respawn-walk.ts",
-    "test:bare-walk": "tsx test/integration/bare-walk.ts"
+    "test:bare-walk": "tsx test/integration/bare-walk.ts",
+    "test:fetch-drops": "tsx test/integration/fetch-drops.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",
