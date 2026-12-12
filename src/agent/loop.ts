@@ -19,6 +19,7 @@ import { createBotProxy, type BotProxyHandle } from '../sandbox/botProxy.js';
 import { runSandboxed, type RunResult } from '../sandbox/runner.js';
 import type { SkillRegistry } from '../skills/registry.js';
 import { SkillLibrary } from '../skills/library.js';
+import { isNightTime } from '../skills/survival.js';
 import type { SkillContext } from '../skills/types.js';
 import { parseAction, type Action } from './parse.js';
 import { buildRetryPrompt, buildSystemPrompt, buildTurnPrompt } from './prompts.js';
@@ -66,6 +67,11 @@ export class Agent {
   private readonly system: string;
   /** Set while paused for a usage limit; the reflex layer uses it to keep the bot safe. */
   paused = false;
+  /** waitOutNight() asked for it: before the next turn, wait for morning in a covered hole. */
+  private nightRestWanted = false;
+  /** Waiting out a night between turns (the reflexes dig in as for a pause). */
+  private resting = false;
+  private shelterProbe?: () => boolean;
   readonly pauseListeners = new Set<(paused: boolean) => void>();
   /** Held by the running action, or by a reflex while it steers the bot. */
   readonly control = new ControlLock();
@@ -99,7 +105,16 @@ export class Agent {
   }
 
   isPaused(): boolean {
-    return this.paused;
+    return this.paused || this.resting;
+  }
+
+  pauseReason(): string | undefined {
+    return this.resting && !this.paused ? 'night with no bed or armour: waiting for morning in a covered hole' : undefined;
+  }
+
+  /** The reflex layer says whether the bot is in a shelter it made (see Reflexes.sheltered). */
+  setShelterProbe(fn: () => boolean): void {
+    this.shelterProbe = fn;
   }
 
   turnNumber(): number {
@@ -309,6 +324,10 @@ export class Agent {
         if (!milestone) return { reason: 'complete', turns };
         if (turns >= this.d.config.maxTurns) return { reason: 'max-turns', turns };
         await this.waitUntilAlive();
+        if (this.nightRestWanted) {
+          await this.restUntilDay();
+          await this.waitUntilAlive();
+        }
         turns++;
         try {
           await this.runTurn(milestone);
@@ -328,6 +347,62 @@ export class Agent {
     } finally {
       this.d.progress.save();
     }
+  }
+
+  /**
+   * Wait for morning between turns, as asked by waitOutNight(): paused, so the reflexes dig a covered
+   * hole and stay in it (fighting only what gets in); they climb out once this ends. Gives up when
+   * no shelter is up after 40 s (nowhere to dig), the bot leaves it, or after 12 minutes.
+   */
+  private async restUntilDay(): Promise<void> {
+    const { bot } = this.d;
+    this.nightRestWanted = false;
+    if (!(bot.entity && bot.health > 0) || !isNightTime(bot)) return;
+    const start = Date.now();
+    const from = bot.time.timeOfDay;
+    const p = bot.entity.position;
+    const where = `(${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})`;
+    const hp0 = bot.health;
+    this.d.turnLog.event('night_rest', { timeOfDay: from, position: where, health: hp0 });
+    log.info(`Waiting out the night near ${where} (time ${from})`);
+    this.resting = true;
+    let inside = false;
+    let why = 'morning came';
+    try {
+      while (isNightTime(bot)) {
+        if (this.stopRequested) {
+          why = 'the run was stopped';
+          break;
+        }
+        await this.sleep(2000);
+        if (!(bot.entity && bot.health > 0) || this.diedSinceLastTurn) {
+          why = 'the bot died';
+          break;
+        }
+        const sheltered = this.shelterProbe?.() ?? false;
+        if (sheltered) inside = true;
+        else if (inside) {
+          why = 'it came out of the shelter';
+          break;
+        } else if (Date.now() - start > 40_000) {
+          why = 'it could not dig in there';
+          break;
+        }
+        if (Date.now() - start > 12 * 60_000) {
+          why = 'it waited 12 minutes';
+          break;
+        }
+      }
+    } finally {
+      this.resting = false;
+    }
+    const mins = ((Date.now() - start) / 60_000).toFixed(1);
+    this.d.turnLog.event('night_rest_end', { timeOfDay: bot.time.timeOfDay, why, minutes: Number(mins), health: bot.health });
+    log.info(`Night rest over: ${why} (${mins} min)`);
+    this.note(
+      `Waited out the night near ${where} from time ${from} to ${bot.time.timeOfDay} (${mins} min; ${why}); health ${Math.round(hp0)} → ${Math.round(bot.health)}/20.`,
+    );
+    await this.sleep(1000); // give the reflexes a tick to start climbing out
   }
 
   private async waitUntilAlive(): Promise<void> {
@@ -640,7 +715,16 @@ export class Agent {
         interrupt: interrupt.signal,
         globals: (rt) => {
           handle = createBotProxy(bot, rt.signal);
-          const ctx: SkillContext = { bot, mcData, signal: rt.signal, deadline: rt.deadline, log: rt.log };
+          const ctx: SkillContext = {
+            bot,
+            mcData,
+            signal: rt.signal,
+            deadline: rt.deadline,
+            log: rt.log,
+            restUntilDay: () => {
+              this.nightRestWanted = true;
+            },
+          };
           const bound = skills.bind(ctx);
           const findSkills = (query?: unknown) => {
             const q = typeof query === 'string' ? query : '';

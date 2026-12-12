@@ -778,7 +778,7 @@ export interface Shelter {
   origin: Vec3;
   /** Hole: the block placed over its head. Pillar: the top block of the pillar. */
   cover: Vec3;
-  /** Made for a usage-limit pause, or to get away from mobs at low health. */
+  /** Made while the agent is paused (a usage limit, a night waited out), or to get away from mobs at low health. */
   kind: 'pause' | 'emergency';
   since: number;
   /** Box: the blocks it placed, taken down again on the way out. */
@@ -1062,7 +1062,7 @@ export async function digIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
   await placeAt(skillCtx(c, 10_000), item, cover);
   const shelter: Shelter = { type: 'hole', origin: feet, cover, kind, since: Date.now() };
   return kind === 'pause'
-    ? { note: `Dug into a covered hole 3 blocks down at ${at(feet)} (roofed with ${item}) to stay safe while paused.`, shelter }
+    ? { note: `Dug into a covered hole 3 blocks down at ${at(feet)} (roofed with ${item}) to wait there in safety.`, shelter }
     : {
         note:
           `Hid from mobs in a covered hole 3 blocks down at ${at(feet)} (roofed with ${item}, ${hp(bot)}). ` +
@@ -1071,7 +1071,7 @@ export async function digIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
       };
 }
 
-function candidateSpots(bot: Bot, radius: number): Vec3[] {
+export function candidateSpots(bot: Bot, radius: number): Vec3[] {
   const base = bot.entity.position.floored();
   const out: Vec3[] = [];
   for (let dx = -radius; dx <= radius; dx++)

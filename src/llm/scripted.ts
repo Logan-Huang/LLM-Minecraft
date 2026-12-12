@@ -254,6 +254,21 @@ const demoRules: Script = (req) => {
   if (tick >= 12542 && tick <= 23400 && bedHere && /\(overworld/.test(req.prompt) && !bedRefused && !/Could not sleep|getting into bed/.test(lastFailure)) {
     return reply('Night has fallen and I have a bed: sleep through it instead of fighting in the dark.', 'sleep', `return await sleepInBed();`);
   }
+  // Night on the surface with no bed and no armour: dig in and wait for morning, as a player does on
+  // the first nights, rather than hunt or chop in the dark (run 12 died twice in one night that way).
+  // Down a mine it is dark anyway: work on. Not when the last try found nowhere to dig in, or the
+  // night was already waited out and something cut it short.
+  const equipped = /Equipped: ([^\n]*)/.exec(req.prompt)?.[1] ?? '';
+  const armour = (equipped.match(/_(?:helmet|chestplate|leggings|boots)\b/g) ?? []).length + (inventory.match(/_(?:helmet|chestplate|leggings|boots) x/g) ?? []).length;
+  const goodWeapon = /(?:stone|copper|iron|diamond|netherite)_(?:sword|axe)\b/.test(`${inventory} ${equipped}`);
+  const surfaceY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64) >= 55;
+  const restCutShort = /Waited out the night[^\n]*(could not dig in|came out of the shelter)/.test(since) || recentActions.trim().split('\n').slice(-4).filter((l) => /Stopping for the night/.test(l)).length >= 2;
+  if (
+    tick >= 13000 && tick <= 22800 && /\(overworld/.test(req.prompt) && !bedHere && surfaceY && !(armour >= 2 && goodWeapon) &&
+    !restCutShort && !/No spot to dig in|waitOutNight|no need to wait/i.test(lastFailure)
+  ) {
+    return reply('Night on the surface with no bed and no armour: dig in and wait for morning instead of working in the dark.', 'wait out the night', `return await waitOutNight();`);
+  }
   if (/without the right tool|Craft one first/i.test(lastFailure) || (milestone === 'stone_pickaxe' && noPickaxe && !nothingNearby)) {
     return reply(
       'No pickaxe that can mine this (lost or worn out?), so make a stone one: a wooden one first if needed, to mine the cobblestone.',

@@ -9,6 +9,11 @@ export interface SkillContext {
   /** Epoch ms when the current action will be killed; long skills stop early and report progress. */
   deadline: number;
   log: (...args: unknown[]) => void;
+  /**
+   * Ask the agent to wait out the night once this action ends: between turns, while the reflexes
+   * keep the bot in a covered hole. Only set inside the agent loop.
+   */
+  restUntilDay?: () => void;
 }
 
 export interface SkillDef {

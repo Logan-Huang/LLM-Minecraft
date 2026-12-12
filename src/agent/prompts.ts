@@ -54,6 +54,7 @@ Code outside your control keeps the bot alive during and between your actions: i
 - When a reflex needs the bot it stops your running code. That action then shows as INTERRUPTED with the reason, and "Since your last turn" says what the reflex did. Your code was not wrong: check the situation and carry on.
 - Reflexes only react. Staying safe is still your plan: carry food, make a sword and armour early, and have a shelter or torches before night.
 - Once you have a bed, sleep through each night (sleepInBed() from about time 12542): it skips the dark, when monsters spawn everywhere. If monsters are too close to sleep, deal with them or move away, then try again.
+- No bed yet and no armour, at night on the surface: don't hunt, chop or explore in the dark. Call waitOutNight(): the bot digs a covered hole and waits there for morning. Down a mine, working on is fine.
 - Tools wear out. When the observation shows "Wearing out:", make a new one before it breaks, above all an iron or diamond pickaxe (diamonds need iron or better, obsidian needs diamond).`;
 }
 

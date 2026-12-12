@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Vec3 } from 'vec3';
+import type { Bot } from 'mineflayer';
+import type { IndexedData } from 'minecraft-data';
+import { demoScript } from '../../src/llm/scripted.js';
+import type { LLMRequest } from '../../src/llm/types.js';
+import { isNightTime, waitOutNight } from '../../src/skills/survival.js';
+import type { SkillContext } from '../../src/skills/types.js';
+
+const req = (prompt: string): LLMRequest => ({ system: '', prompt, purpose: 'plan' });
+
+function prompt(o: { tick: number; y?: number; armour?: string; inventory?: string; since?: string; failure?: string; dim?: string }): string {
+  return [
+    '[milestone:iron_pickaxe]',
+    o.since ? `# Since your last turn\n${o.since}\n` : '',
+    '# Observation',
+    `Position: x=10.5 y=${o.y ?? 64} z=3.5 (${o.dim ?? 'overworld'}, standing on grass_block)`,
+    'Health: 20/20  Food: 20/20  Saturation: 5',
+    `Time: night (${o.tick}/24000)`,
+    `Equipped: hand=empty, offhand=empty, armor=${o.armour ?? 'none'}`,
+    `Inventory (20 empty slots): ${o.inventory ?? 'stone_sword x1, stone_pickaxe x1, cobblestone x30, dirt x12'}`,
+    '',
+    o.failure ? `LAST ACTION FAILED: ${o.failure}` : '',
+  ].join('\n');
+}
+
+const code = (p: string) => JSON.parse(demoScript(req(p), 0)).code as string;
+
+test('scripted: night on the surface with no bed and no armour waits for morning', () => {
+  assert.equal(code(prompt({ tick: 15000 })), 'return await waitOutNight();');
+  // Not by day, nor in the last minutes of the night.
+  assert.notEqual(code(prompt({ tick: 6000 })), 'return await waitOutNight();');
+  assert.notEqual(code(prompt({ tick: 23000 })), 'return await waitOutNight();');
+  // Down a mine it is dark anyway.
+  assert.notEqual(code(prompt({ tick: 15000, y: 30 })), 'return await waitOutNight();');
+  // Not in the Nether.
+  assert.notEqual(code(prompt({ tick: 15000, dim: 'the_nether' })), 'return await waitOutNight();');
+  // Armour (two pieces, worn or carried) and a real weapon: work on.
+  assert.notEqual(code(prompt({ tick: 15000, armour: 'iron_chestplate', inventory: 'iron_sword x1, iron_boots x1, stone_pickaxe x1' })), 'return await waitOutNight();');
+  // One piece is not enough.
+  assert.equal(code(prompt({ tick: 15000, armour: 'iron_chestplate', inventory: 'stone_sword x1, stone_pickaxe x1' })), 'return await waitOutNight();');
+  // A bed: sleep instead.
+  assert.equal(code(prompt({ tick: 15000, inventory: 'white_bed x1, stone_sword x1, stone_pickaxe x1' })), 'return await sleepInBed();');
+  // Nowhere to dig in, or the rest was cut short: get on with the work.
+  assert.notEqual(code(prompt({ tick: 15000, failure: 'SkillError: No spot to dig in within 5 blocks of (1, 2, 3): liquid next to the hole.' })), 'return await waitOutNight();');
+  assert.notEqual(
+    code(prompt({ tick: 15000, since: '- Waited out the night near (1, 64, 2) from time 14000 to 14800 (0.7 min; it could not dig in there); health 20 → 20/20.' })),
+    'return await waitOutNight();',
+  );
+});
+
+/** Flat dirt up to y 63, air above; the bot stands at y 64. */
+function flatBot(timeOfDay: number, dimension = 'overworld') {
+  const blockAt = (p: Vec3) =>
+    p.y <= 63
+      ? { name: 'dirt', type: 1, boundingBox: 'block', diggable: true, position: p }
+      : { name: 'air', type: 0, boundingBox: 'empty', diggable: false, position: p };
+  const bot = {
+    time: { timeOfDay },
+    game: { dimension },
+    entity: { position: new Vec3(0.5, 64, 0.5) },
+    blockAt,
+    digTime: () => 750,
+    inventory: { items: () => [{ name: 'dirt', type: 1, count: 10 }] },
+  } as unknown as Bot;
+  const mcData = { blocks: { 1: { drops: [1] } }, items: { 1: { name: 'dirt' } }, blocksByName: { dirt: { boundingBox: 'block' } } } as unknown as IndexedData;
+  return { bot, mcData };
+}
+
+function ctxFor(bot: Bot, mcData: IndexedData, rest?: () => void): SkillContext {
+  return { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 60_000, log: () => {}, restUntilDay: rest };
+}
+
+test('waitOutNight: asks the loop to rest at night, refuses by day or with nowhere to dig', async () => {
+  const night = flatBot(15000);
+  assert.equal(isNightTime(night.bot), true);
+  let asked = 0;
+  const note = await waitOutNight(ctxFor(night.bot, night.mcData, () => asked++));
+  assert.equal(asked, 1);
+  assert.match(note, /Stopping for the night \(time 15000\).*covered hole here/);
+
+  const day = flatBot(3000);
+  assert.equal(isNightTime(day.bot), false);
+  await assert.rejects(waitOutNight(ctxFor(day.bot, day.mcData, () => asked++)), /It is day/);
+  const nether = flatBot(15000, 'the_nether');
+  assert.equal(isNightTime(nether.bot), false);
+  await assert.rejects(waitOutNight(ctxFor(nether.bot, nether.mcData, () => asked++)), /no night in the the_nether/);
+  await assert.rejects(waitOutNight(ctxFor(night.bot, night.mcData)), /needs the agent loop/);
+  assert.equal(asked, 1);
+
+  // Standing on a floating platform (air under the top block): no hole three deep anywhere close.
+  const platform = flatBot(15000);
+  (platform.bot as unknown as { blockAt: (p: Vec3) => unknown }).blockAt = (p: Vec3) =>
+    p.y === 63 ? { name: 'dirt', type: 1, boundingBox: 'block', diggable: true, position: p } : { name: 'air', type: 0, boundingBox: 'empty', position: p };
+  await assert.rejects(waitOutNight(ctxFor(platform.bot, platform.mcData, () => asked++)), /No spot to dig in within 5 blocks/);
+  assert.equal(asked, 1);
+});

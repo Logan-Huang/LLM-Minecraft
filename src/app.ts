@@ -78,6 +78,7 @@ export async function runAgent(config: Config, opts: RunAgentOptions = {}): Prom
     reflexes = new Reflexes(bot, mcData, agent, { enabled: config.reflexes });
     reflexes.start();
     if (config.reflexes) agent.setCalmWaiter((ms) => reflexes!.waitForCalm(ms));
+    if (config.reflexes) agent.setShelterProbe(() => reflexes!.sheltered !== undefined);
     if (!config.reflexes) log.warn('Reflexes are off (--no-reflexes): the bot only does what the LLM\'s code tells it.');
     await opts.onStart?.(agent, reflexes);
     const st = progress.state;

@@ -10,6 +10,7 @@ import { eat } from './base.js';
 import { checkAbort, gotoGoal, sleepCtx, timeLeft } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 import { dangerAt, geared } from '../bot/danger.js';
+import { candidateSpots, shelterPlan } from '../reflex/behaviours.js';
 
 const { goals } = pathfinderPkg;
 
@@ -149,6 +150,43 @@ export async function restUp(ctx: SkillContext, health = 16, maxSeconds = 40): P
   return `Rested: health ${Math.round(start)} → ${Math.round(bot.health)}/20${why}`;
 }
 
+/**
+ * Night in the overworld: monsters spawn in the dark from about time 13000 until the sun is up
+ * (zombies and skeletons burn from about 23500).
+ */
+export function isNightTime(bot: Bot): boolean {
+  const t = bot.time.timeOfDay;
+  return /overworld/.test(dimensionOf(bot)) && t >= 12600 && t < 23500;
+}
+
+/**
+ * waitOutNight(): at night with no bed and no armour, stop for the night as a player would: once
+ * this action ends the bot digs a covered hole (three deep, roofed) where it stands, or close by,
+ * and waits there until morning; the reflexes climb out at daybreak. Throws when it is day or
+ * there is nowhere to dig in close by.
+ */
+export async function waitOutNight(ctx: SkillContext): Promise<string> {
+  const { bot, mcData } = ctx;
+  const t = bot.time.timeOfDay;
+  if (!/overworld/.test(dimensionOf(bot))) throw new SkillError(`There is no night in the ${dimensionOf(bot)}; nothing to wait out.`);
+  if (!isNightTime(bot)) throw new SkillError(`It is day (time ${t}): no need to wait for morning.`);
+  if (!ctx.restUntilDay) throw new SkillError('Waiting out the night needs the agent loop, which is not running here.');
+  const feet = bot.entity.position.floored();
+  const here = shelterPlan(bot, mcData, feet);
+  if (!here.ok && !candidateSpots(bot, 5).some((p) => shelterPlan(bot, mcData, p).ok)) {
+    throw new SkillError(
+      `No spot to dig in within 5 blocks of (${feet.x}, ${feet.y}, ${feet.z}): ${here.why}. ` +
+        'Walk onto plain ground (dirt or stone with no water close, and some dirt or cobblestone for the roof), then call waitOutNight() again.',
+    );
+  }
+  ctx.restUntilDay();
+  const minutes = Math.round((((23500 - t + 24000) % 24000) / 20 / 60) * 10) / 10;
+  return (
+    `Stopping for the night (time ${t}): when this action ends the bot digs a covered hole ${here.ok ? 'here' : 'close by'} ` +
+    `and waits in it until morning (about ${minutes} min). The reflexes still eat, and fight anything that gets in.`
+  );
+}
+
 export const SURVIVAL_SKILLS: SkillDef[] = [
   {
     name: 'recoverItems',
@@ -166,5 +204,14 @@ export const SURVIVAL_SKILLS: SkillDef[] = [
     keywords: ['rest', 'heal', 'health', 'regenerate', 'wait', 'low'],
     source: 'base',
     run: (ctx, health, maxSeconds) => restUp(ctx, health, maxSeconds),
+  },
+  {
+    name: 'waitOutNight',
+    signature: 'waitOutNight()',
+    description:
+      'At night with no bed and no armour: after this action the bot digs a covered hole where it stands and waits there until morning (the reflexes climb out at daybreak). Safer than hunting or chopping in the dark.',
+    keywords: ['night', 'dark', 'shelter', 'hide', 'wait', 'morning', 'sleep', 'hole', 'monsters'],
+    source: 'base',
+    run: (ctx) => waitOutNight(ctx),
   },
 ];

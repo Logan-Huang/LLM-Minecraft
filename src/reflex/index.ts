@@ -56,7 +56,10 @@ import { aimedAt, clearFireFlag, heavyNeutralNear, OUTRUN, senseAll, senseThreat
 export interface ReflexHost {
   readonly control: ControlLock;
   isActing(): boolean;
+  /** True while the agent waits between turns: a usage-limit pause, or a night waited out. */
   isPaused(): boolean;
+  /** Why it is paused, for the dig-in note (a usage-limit pause when not given). */
+  pauseReason?(): string | undefined;
   interruptAction(reason: string): void;
   note(text: string): void;
   turnNumber(): number;
@@ -795,7 +798,7 @@ export class Reflexes {
           const plan = shelterPlan(bot, mcData, bot.entity.position.floored());
           const need = plan.ok ? holeSafeDistance(bot, plan.cells) : 12;
           if (this.threatsNow().some((t) => t.dist < need)) return undefined;
-          return 'usage-limit pause: hiding until it ends';
+          return this.host.pauseReason?.() ?? 'usage-limit pause: hiding until it ends';
         },
         run: async (c) => {
           const r = await digIn(c, 'pause');
