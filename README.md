@@ -112,11 +112,16 @@ With `--viewer`, open <http://localhost:3007> to watch the bot in your browser. 
 only knows block data up to 1.21.4, so the agent translates 26.1 blocks to their 1.21.4 equivalents
 on the way out; blocks newer than that show as stone or air. Add `--follow` for a camera that
 follows the bot from behind, moves in front of leaves, and underground shows the bot in its tunnel
-as a cutaway (rock is see-through from inside). It goes into rock but not out the far side of it:
-from the air beyond a rock fin, a trunk or the ground over a shallow tunnel, the viewer draws the face
-the rock turns to the camera, and that hid the bot (in recording 31, along a ravine, half the
-picture was such a face); it now stops just short of where its line of sight leaves the rock, and
-keeps its place while it has 4 blocks of room rather than hop to another. Without `--follow` the camera stays where the bot started
+as a cutaway (rock is see-through from inside). Which of the two it does depends on what is over
+the bot's head. Under rock, it goes into rock but not out the far side of it: from the air beyond a
+rock fin, a trunk or the ground over a shallow tunnel, the viewer draws the face the rock turns to
+the camera, and that hid the bot (in recording 31, along a ravine, half the picture was such a
+face), so it stops just short of where its line of sight leaves the rock. Under the open sky it stops
+in front of rock, as Minecraft's own third-person view does: in recording 32 the bot stood on the
+grass at the foot of a hill, the camera sat inside the hill, and the picture was the hill's caves
+seen through its rock. The switch between the two waits a second, so a bot walking under an
+overhang doesn't flip it back and forth. Either way it keeps its place while it has 4 blocks of
+room rather than hop to another. Without `--follow` the camera stays where the bot started
 and you move it with the mouse. The chase camera moves on critically damped springs (the
 SmoothDamp of game engines): it eases in and out of every turn, takes the bot's hops and steps
 without bobbing, and only cuts when the bot jumps a long way at once (a respawn, a portal).

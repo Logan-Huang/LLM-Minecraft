@@ -260,9 +260,9 @@ class DampedVec {
  * picture), the camera glides after its spot, and it swings round behind the direction of travel
  * with an easing turn. Leaves in the way pull it in, or up, or to the side; where there is no room at
  * all (inside a tree's crown) it glides into the bot's eyes and looks where the bot looks, steadied.
- * Only a jump of many blocks in one step (teleport, respawn) cuts. Underground it goes into the rock
+ * Only a jump of many blocks in one step (teleport, respawn) cuts. Under rock it goes into the rock
  * but not out of it: rock is see-through from inside, so it shows the bot in its tunnel like a
- * cutaway, where from outside the rock's face would hide it.
+ * cutaway, where from outside the rock's face would hide it. Under the sky it stays in front of rock.
  */
 export class FollowCamera {
   /** The camera's heading (yaw, radians; mineflayer convention: 0 = north/-z, π/2 = west/-x). */
@@ -278,6 +278,9 @@ export class FollowCamera {
   private dist: number;
   private spot = 0;
   private modeSince = 0;
+  /** Rock over the bot's head (a mine, a cave): the camera may go into the rock for a cutaway. */
+  private under = false;
+  private underSince = -Infinity;
   private clock = 0;
   private yaw = 0;
   private pitch = 0;
@@ -329,6 +332,12 @@ export class FollowCamera {
     this.heading = wrapAngle(this.heading + this.turnRate * dt);
 
     const target = this.target.p;
+    // Under rock or out under the sky, held for a second before it changes (a cave mouth, an overhang).
+    const under = this.rockOverhead(target);
+    if (under !== this.under && (cut || this.clock - this.underSince > 1)) {
+      this.under = under;
+      this.underSince = this.clock;
+    }
     const best = this.pickSpot(target);
     const tight = this.inside ? best.free < 3 : best.free < 1.8;
     if (tight !== this.inside && (cut || this.clock - this.modeSince > 1)) {
@@ -373,6 +382,18 @@ export class FollowCamera {
    * The spot to stand: behind the bot, else higher, else to either side, whichever has the most room
    * (leaves in the way). The current spot is kept unless it gets blocked, so the camera doesn't hop.
    */
+  /** Rock (a full cube that isn't see-through) in the 24 blocks straight over the point. */
+  private rockOverhead(p: Vec3): boolean {
+    const world = this.bot.world as any;
+    if (typeof world.getBlock !== 'function') return false;
+    try {
+      for (let dy = 1; dy <= 24; dy++) if (isRock(world.getBlock(p.offset(0, dy, 0)))) return true;
+    } catch {
+      /* not loaded */
+    }
+    return false;
+  }
+
   private pickSpot(target: Vec3): { dir: Vec3; free: number } {
     const { distance: d, height: h } = this.o;
     const spots: Array<[number, number, number]> = [
@@ -392,7 +413,13 @@ export class FollowCamera {
       try {
         const hit = world.raycast(target, dir, len, hidesBot);
         if (hit?.intersect) free = Math.max(this.o.minDist, hit.intersect.distanceTo(target) - 0.4);
-        if (typeof world.getBlock === 'function') free = Math.min(free, Math.max(this.o.minDist, rockExit((q) => world.getBlock(q), target, dir, free)));
+        if (typeof world.getBlock === 'function') {
+          const line = rockLine((q) => world.getBlock(q), target, dir, free);
+          // Underground: into the rock for a cutaway, but not out of it. Out under the sky: in front
+          // of it, as a player's third-person view does (from inside a hill beside the bot the
+          // picture was an x-ray of the caves in it).
+          free = Math.min(free, Math.max(this.o.minDist, this.under ? line.exit : line.entry));
+        }
       } catch {
         /* chunk not loaded */
       }
@@ -413,21 +440,19 @@ export class FollowCamera {
   }
 }
 
+const isRock = (b: { boundingBox?: string; transparent?: boolean } | null | undefined) => Boolean(b && b.boundingBox === 'block' && !b.transparent);
+
 /**
- * How far out from `from` along `dir` (a unit vector) the camera can go, up to `len`, without coming
- * out of rock on the far side. From inside rock the viewer culls the rock's faces, so a camera in the
- * rock sees through to the bot (a cutaway of it in its tunnel); but one that comes out into the air
- * beyond sees the face the rock turns to it, and that hides the bot: in recording 31, walking along a
- * ravine, half the picture was the face of the rock fin between the camera and the bot, and over a
- * tunnel just under the ground the camera showed the grass. So it stops 0.3 short of where the line
- * comes out of rock into anything else (air, water, a slab). Full cubes that aren't see-through are
- * rock here; leaves and glass are hidesBot's.
+ * Where a line from `from` along `dir` (a unit vector) first goes into rock (`entry`, 0.4 short of
+ * it) and first comes out of rock on the far side (`exit`, 0.3 short of it); `len` for either if it
+ * doesn't within `len`. From inside rock the viewer culls the rock's faces, so a camera in the rock
+ * sees through to the bot (a cutaway of it in its tunnel); one that comes out into the air beyond
+ * sees the face the rock turns to it, and that hides the bot: in recording 31, along a ravine, half
+ * the picture was the face of the rock fin between the camera and the bot, and over a tunnel just
+ * under the ground the camera showed the grass. Rock is any full cube that isn't see-through (leaves
+ * and glass are hidesBot's); out of rock is into anything else (air, water, a slab).
  */
-export function rockExit(blockAt: (p: Vec3) => { boundingBox?: string; transparent?: boolean } | null | undefined, from: Vec3, dir: Vec3, len: number): number {
-  const rock = (p: Vec3) => {
-    const b = blockAt(p);
-    return Boolean(b && b.boundingBox === 'block' && !b.transparent);
-  };
+export function rockLine(blockAt: (p: Vec3) => { boundingBox?: string; transparent?: boolean } | null | undefined, from: Vec3, dir: Vec3, len: number): { entry: number; exit: number } {
   const cell = [Math.floor(from.x), Math.floor(from.y), Math.floor(from.z)];
   const pos = [from.x, from.y, from.z];
   const d = [dir.x, dir.y, dir.z];
@@ -435,18 +460,25 @@ export function rockExit(blockAt: (p: Vec3) => { boundingBox?: string; transpare
   // Distance along the line to the next cell boundary on each axis, and between boundaries.
   const tMax = d.map((v, i) => (v > 0 ? (cell[i]! + 1 - pos[i]!) / v : v < 0 ? (cell[i]! - pos[i]!) / v : Infinity));
   const tDelta = d.map((v) => (v ? Math.abs(1 / v) : Infinity));
-  let inRock = rock(new Vec3(cell[0]!, cell[1]!, cell[2]!));
+  let inRock = isRock(blockAt(new Vec3(cell[0]!, cell[1]!, cell[2]!)));
+  let entry = inRock ? 0 : len;
   for (let n = 0; n < 256; n++) {
     const axis = tMax[0]! < tMax[1]! ? (tMax[0]! < tMax[2]! ? 0 : 2) : tMax[1]! < tMax[2]! ? 1 : 2;
     const t = tMax[axis]!;
     if (t > len) break;
     cell[axis]! += step[axis]!;
     tMax[axis]! += tDelta[axis]!;
-    const now = rock(new Vec3(cell[0]!, cell[1]!, cell[2]!));
-    if (inRock && !now) return Math.max(0, t - 0.3);
+    const now = isRock(blockAt(new Vec3(cell[0]!, cell[1]!, cell[2]!)));
+    if (!inRock && now && entry === len) entry = Math.max(0, t - 0.4);
+    if (inRock && !now) return { entry, exit: Math.max(0, t - 0.3) };
     inRock = now;
   }
-  return len;
+  return { entry, exit: len };
+}
+
+/** How far the camera can go along the line without coming out of rock on the far side (rockLine). */
+export function rockExit(blockAt: (p: Vec3) => { boundingBox?: string; transparent?: boolean } | null | undefined, from: Vec3, dir: Vec3, len: number): number {
+  return rockLine(blockAt, from, dir, len).exit;
 }
 
 /**

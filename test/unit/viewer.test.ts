@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { Bot } from 'mineflayer';
 import { createRequire } from 'node:module';
 import { Vec3 } from 'vec3';
-import { FollowCamera, rockExit, STEADY_CAMERA } from '../../src/viewer/index.js';
+import { FollowCamera, rockExit, rockLine, STEADY_CAMERA } from '../../src/viewer/index.js';
 
 const require = createRequire(import.meta.url);
 const VERSION = '1.21.4';
@@ -157,6 +157,20 @@ test('a wall of rock behind the bot with air beyond: the camera does not come ou
   assert.ok(eye.distanceTo(new Vec3(8.5, 65.2, 8.5)) > 3, 'not pressed against the bot');
 });
 
+test('out under the sky with a hill behind the bot, the camera stays out of the hill (no x-ray of its caves)', async () => {
+  // Recording 32: on the grass at the foot of a hill, the camera sat inside the hill and the picture
+  // was the caves in it. Rock from z 10 on, open sky over the bot.
+  const world = await realWorld(solid(56, 76, (_x, _y, z) => z < 10));
+  const { bot } = botIn(world);
+  const cam = new FollowCamera(bot);
+  for (let i = 0; i < 40; i++) {
+    const { eye } = cam.step(0.05);
+    const b = world.getBlock(eye.floored());
+    assert.ok(!(b.boundingBox === 'block' && !b.transparent), `camera not inside the rock, at ${eye} (${b.name})`);
+    assert.ok(seen(world, eye), `the bot in sight from ${eye}`);
+  }
+});
+
 test('in a tunnel just under the grass the camera stays under the ground, not up in the sky looking at grass', async () => {
   // Ground up to y 66 (its top at 67), a tunnel two high along z at x 8, the bot in it.
   const world = await realWorld(solid(58, 66, (x, y, z) => x === 8 && (y === 64 || y === 65)));
@@ -178,6 +192,9 @@ test('rockExit: where a line comes out of rock, 0.3 short of it; the full length
   // On a slant, out through the top face where x = 3.5 + 4.5.
   const dir = new Vec3(1, 1, 0).normalize();
   assert.ok(near(rockExit(rockBelow, new Vec3(0.5, 5.5, 0.5), dir, 20), 4.5 * Math.SQRT2 - 0.3, 1e-9));
+  // Coming down from the air: into the rock at y 10, 0.4 short of it; never out again.
+  const down = rockLine(rockBelow, new Vec3(0.5, 15.5, 0.5), new Vec3(0, -1, 0), 20);
+  assert.ok(near(down.entry, 5.5 - 0.4) && down.exit === 20, JSON.stringify(down));
 });
 
 test('inside a tree crown, the camera looks through the bot\'s eyes, and backs out once there is room', async () => {
