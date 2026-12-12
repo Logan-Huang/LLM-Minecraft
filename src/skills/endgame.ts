@@ -627,6 +627,19 @@ export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: num
   const lost = () => Math.max(0, Math.round(startHealth - bot.health));
   let nook = nooks.get(bot);
   let deepened = 0;
+  // One block further into the rock (twice at most; once it finds no room, not again).
+  let noRoom = false;
+  const deeper = async (): Promise<boolean> => {
+    if (!nook || deepened >= 2 || noRoom) return false;
+    if (!(await deepenNook(ctx, nook))) {
+      noRoom = true;
+      return false;
+    }
+    deepened++;
+    nook = nooks.get(bot);
+    floor = bot.health;
+    return true;
+  };
   // An enderman can stand on the ground right over the tunnel, the nearest it gets to the bot by its
   // own reckoning, out of reach both ways, and stay there: one did for three turns. Then the bot
   // steps along to the tunnel's first block, beside the pit, to draw it down into the pit, and back
@@ -658,16 +671,17 @@ export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: num
     // the roof is mended: the gap is where the enderman stands, so the block will not go in, and a
     // test bot that tried first took three hits (11 health) in the two seconds that cost.
     // And with the gap left open and an enderman close by: in now, before it comes through.
-    const near = Object.values(bot.entities).filter((e) => e.name === 'enderman' && e.position.y < bot.entity.position.y + 1);
-    const beside = near.some((e) => e.position.distanceTo(bot.entity.position) < 1.5);
-    if (nook && !beside) await plugRoof(ctx, nook);
-    const open = Boolean(nook && roofGaps(bot, nook).length && near.some((e) => e.position.distanceTo(bot.entity.position) < 4));
-    if ((beside || open) && nook && deepened < 2 && (await deepenNook(ctx, nook))) {
-      deepened++;
-      nook = nooks.get(bot);
-      floor = bot.health;
-      continue;
-    }
+    // One at a gap's column already (it stands in the gap, or over it, about to drop in) leaves no
+    // time to mend: the block will not go in while it is there, and in the second that refusal takes
+    // it hits (a test bot went from 11 health to 7 so, then died out of the nook).
+    const me = bot.entity.position;
+    const endermen = Object.values(bot.entities).filter((e) => e.name === 'enderman');
+    const beside = endermen.some((e) => e.position.y < me.y + 1 && e.position.distanceTo(me) < 1.5);
+    const holes = nook ? [nook.mid, nook.end].map((t) => t.offset(0, 2, 0)).filter((r) => bot.blockAt(r)?.boundingBox === 'empty') : [];
+    const atGap = holes.some((r) => endermen.some((e) => Math.abs(e.position.y - r.y) < 4 && Math.hypot(e.position.x - (r.x + 0.5), e.position.z - (r.z + 0.5)) < 2.5));
+    if (nook && !beside && !atGap) await plugRoof(ctx, nook);
+    const open = Boolean(nook && holes.some((r) => bot.blockAt(r)?.boundingBox === 'empty') && endermen.some((e) => angry(bot, e) && e.position.distanceTo(me) < 6));
+    if ((beside || atGap || open) && (await deeper())) continue;
     const over = Boolean(nook && angry(bot, target) && target.position.y >= nook.pit.y + 2.5 && Math.min(flat(target, nook.end), flat(target, nook.mid)) < 1.6);
     if (over && nook) {
       lastNear = Date.now();
@@ -685,6 +699,8 @@ export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: num
     // Hurt with none in the pit: something else reaches it (arrows): leave the fight.
     if (bot.health < floor - 0.5) {
       const inWithIt = Object.values(bot.entities).some((e) => e.name === 'enderman' && e.position.y < bot.entity.position.y + 1 && e.position.distanceTo(bot.entity.position) < 1.5);
+      // In with it: one block further in first, out of its reach, rather than out into the open.
+      if (inWithIt && (await deeper())) continue;
       if (bot.health <= 8 || (!inWithIt && startHealth - bot.health >= 4)) return `Hurt in the nook (lost ${lost()} health${inWithIt ? ', an enderman got in beside it' : ''})`;
     }
     floor = Math.min(floor, bot.health);
