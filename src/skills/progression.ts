@@ -245,25 +245,47 @@ export function wet(bot: Bot): boolean {
 }
 
 /**
- * Walk to the nearest dry ground within `radius`: a solid block with two blocks of air above it and
- * no water around, so a hole dug there stays dry.
+ * The nearest dry ground within `radius` blocks across and 8 up or down: a solid block with two of
+ * air above it and no water or lava beside them, so a hole dug there stays dry. Column by column, in
+ * rings out from the bot, the first such block going down each column. (It used to take the 400
+ * nearest ground blocks and keep the dry ones; underground all 400 lay inside the rock, and a bot on
+ * a cave floor by an underground lake was told there was no dry ground within 48 blocks.)
  */
+export function dryGround(bot: Bot, from: Vec3, radius = 48): Vec3 | undefined {
+  const c = from.floored();
+  const ok = (p: Vec3): boolean => {
+    if (!GROUND.test(nameAt(bot, p)) || !AIRS.has(nameAt(bot, p.offset(0, 1, 0))) || !AIRS.has(nameAt(bot, p.offset(0, 2, 0)))) return false;
+    for (const d of SIDES) for (const dy of [0, 1]) if (FLUIDS.has(nameAt(bot, p.plus(d).offset(0, dy, 0)))) return false;
+    return true;
+  };
+  let best: Vec3 | undefined;
+  let bestD = Infinity;
+  for (let r = 0; r <= radius; r++) {
+    // Nothing on a later ring can beat one found by more than the ring's width.
+    if (best && r > bestD + 1) break;
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dz = -r; dz <= r; dz++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+        for (let dy = 8; dy >= -8; dy--) {
+          const p = c.offset(dx, dy, dz);
+          if (!ok(p)) continue;
+          const d = p.offset(0.5, 1, 0.5).distanceTo(from);
+          if (d < bestD) {
+            best = p;
+            bestD = d;
+          }
+          break;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/** Walk to the nearest dry ground within `radius` (see dryGround). */
 export async function toDryLand(ctx: SkillContext, radius = 48): Promise<string> {
   const { bot } = ctx;
-  const ids = Object.values(ctx.mcData.blocksByName)
-    .filter((b) => GROUND.test(b.name))
-    .map((b) => b.id);
-  const me = bot.entity.position;
-  const spot = bot
-    .findBlocks({ matching: ids, maxDistance: radius, count: 400 })
-    .filter((p) => {
-      const up1 = bot.blockAt(p.offset(0, 1, 0));
-      const up2 = bot.blockAt(p.offset(0, 2, 0));
-      if (!up1 || !up2 || !AIRS.has(up1.name) || !AIRS.has(up2.name)) return false;
-      for (const d of SIDES) for (const dy of [0, 1]) if (FLUIDS.has(nameAt(bot, p.plus(d).offset(0, dy, 0)))) return false;
-      return true;
-    })
-    .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+  const spot = dryGround(bot, bot.entity.position, radius);
   if (!spot) throw new SkillError(`No dry ground within ${radius} blocks; explore() away from the water first`);
   await gotoGoal(ctx, new goals.GoalBlock(spot.x, spot.y + 1, spot.z));
   return `Walked to dry ground at ${fmt(spot.offset(0, 1, 0))}`;
