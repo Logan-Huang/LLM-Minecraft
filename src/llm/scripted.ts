@@ -140,7 +140,7 @@ export const SCRIPT_SKILLS = {
     params: 'cookAt = 2',
     description: 'Cook raw meat once there are cookAt pieces; otherwise hunt the nearest cow, pig, sheep, chicken or rabbit in sight, trying the next one when one cannot be reached (explores when there are none, or none can be reached).',
     keywords: ['food', 'hunt', 'cook', 'meat', 'animal', 'beef', 'porkchop'],
-    code: `const raw = ['beef', 'porkchop', 'mutton', 'chicken', 'rabbit'];\nfor (const r of raw) {\n  if (countItem(r) >= cookAt) return await smeltItem(r, 'auto', countItem(r));\n}\nconst animals = ['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom'];\nconst me = bot.entity.position;\nconst seen = Object.values(bot.entities)\n  .filter((e) => animals.includes(e.name) && e.position.distanceTo(me) < 64)\n  .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))\n  .slice(0, 3);\nif (!seen.length) {\n  for (const r of raw) if (countItem(r) > 0) return await smeltItem(r, 'auto', countItem(r));\n  // Back to animals seen on the way, before a random look round.\n  try { return await goToSeen('food'); } catch { /* none seen lately */ }\n  await explore('random', 64);\n  return 'no animals in sight; explored';\n}\n// One across water or up a cliff may not be reachable: try the next one, as a player would.\nfor (const target of seen) {\n  if (!bot.entities[target.id]) continue;\n  if (target.position.distanceTo(bot.entity.position) > 20) {\n    const p = target.position;\n    try { await goTo(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)); } catch { /* as close as it got */ }\n  }\n  if (!bot.entities[target.id] || target.position.distanceTo(bot.entity.position) > 28) continue;\n  // Every one of its kind passed over (no way to get to them): the next kind.\n  try { return await attack(target.name, 25); } catch (e) { if (!/passed over/.test(String(e && e.message))) throw e; }\n}\nawait explore('random', 64);\nreturn 'could not get to the animals in sight; explored';`,
+    code: `const raw = ['beef', 'porkchop', 'mutton', 'chicken', 'rabbit'];\nfor (const r of raw) {\n  if (countItem(r) >= cookAt) return await smeltItem(r, 'auto', countItem(r));\n}\nconst animals = ['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom'];\nconst me = bot.entity.position;\nconst seen = Object.values(bot.entities)\n  .filter((e) => animals.includes(e.name) && e.position.distanceTo(me) < 64)\n  .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))\n  .slice(0, 3);\nif (!seen.length) {\n  for (const r of raw) if (countItem(r) > 0) return await smeltItem(r, 'auto', countItem(r));\n  // Back to animals seen on the way, before a random look round.\n  try { return await goToSeen('food'); } catch { /* none seen lately */ }\n  await explore('random', 64);\n  return 'no animals in sight; explored';\n}\n// One across water or up a cliff may not be reachable: try the next kind, as a player would, then\n// look elsewhere (recording 41 went after the same three chickens for seven minutes, one at a time).\nconst unreachable = new Set();\nfor (const target of seen) {\n  if (!bot.entities[target.id] || unreachable.has(target.name)) continue;\n  if (target.position.distanceTo(bot.entity.position) > 20) {\n    const p = target.position;\n    try { await goTo(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)); } catch { /* as close as it got */ }\n  }\n  if (!bot.entities[target.id] || target.position.distanceTo(bot.entity.position) > 28) continue;\n  // Every one of its kind passed over (no way to get to them): the next kind.\n  try {\n    const r = await attack(target.name, 25);\n    if (!/Could not get within reach/.test(r)) return r;\n  } catch (e) { if (!/passed over/.test(String(e && e.message))) throw e; }\n  unreachable.add(target.name);\n}\nawait explore('random', 64);\nreturn 'could not get to the animals in sight; explored';`,
   },
   makeTorches: {
     name: 'makeTorches',
@@ -354,6 +354,26 @@ const demoRules: Script = (req, callIndex) => {
   const digInFailed = recentActions.trim().split('\n').slice(-4).some((l) => /No spot to dig in/.test(l));
   if (night && !restCutShort && !digInFailed && !/No spot to dig in|waitOutNight|no need to wait/i.test(lastFailure)) {
     return reply('Night on the surface with no bed and no armour: dig in and wait for morning instead of working in the dark.', 'wait out the night', `return await waitOutNight();`);
+  }
+  // Gear dropped in the Nether, the bot respawned in the Overworld (or the other way): its clock
+  // stands still while the bot is away, so after the night rules, and before starting over with wood,
+  // walk back to the portal and through it for the items, as a player goes back for a diamond pickaxe.
+  // Recording 40 died in the Nether with its diamond pickaxe and iron armour, and made a new stone
+  // pickaxe instead.
+  const dimHere = /^Position: [^\n]*\((overworld|the_nether|the_end)/m.exec(req.prompt)?.[1] ?? 'overworld';
+  const droppedAway = /# Items you dropped when you died\n- At [^\n]* in the (?:Nether|Overworld); you are in the/.test(req.prompt);
+  const portalHere = new RegExp(`^- nether portal \\(${dimHere}\\):`, 'm').test(req.prompt) || /Blocks within \d+: [^\n]*\bnether_portal\b/.test(req.prompt);
+  if (droppedAway && portalHere && !/no portal|Could not find a way to the death spot/i.test(lastFailure)) {
+    return reply(
+      'My gear lies where I died, on the other side of the portal, and it does not age while I am away: back through the portal for it.',
+      'recover items',
+      [
+        `if (findBlocks('nether_portal', 32, 1).length) return await recoverItems();`,
+        `const p = recall('nether portal (${dimHere})');`,
+        `if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+        `throw new Error('The items are through the portal, and no portal known this side');`,
+      ].join('\n'),
+    );
   }
   // Short of wood for it: the wood rule below first (a bot with 6 planks and no logs called this nine
   // times, each "Need 1 more planks: mine a log first", wandering between).

@@ -560,6 +560,10 @@ drop, the void or lava: it places the floor block without sneaking, and when the
 has often stepped off already (a bot walked off that way 37 blocks above the Nether's floor).
 For the same reason it jumps (parkour) only over gaps with a floor within 3 blocks below, never
 across a ravine or off a cliff (a bot that had just respawned hopped at a cliff edge and fell 50 blocks).
+It plans a diagonal jump up a block only with both corners clear: past a solid corner, under leaves
+that cut the jump short, the bot's body caught on the corner and it dropped back, and the planner
+planned the same jump again. Recording 41's bot stood that way in a hole one block deep by its
+crafting table, under an oak's leaves, for seven minutes, while a straight jump up to the north was open.
 Nor does it sprint-jump or walk-jump where the flight passes over a deeper drop: it takes a point of
 its path as reached while still in the air, and when the next point needs a block broken or placed it
 stops the bot dead there and puts it back over the middle of the block; a bot crossing the basalt
@@ -644,6 +648,20 @@ every step inside it, mining picks blocks elsewhere, `explore` heads another way
 leaves items that lie there, and the planner sees a "Dangerous places" line. A death that lost only
 common blocks (dirt, cobblestone, seeds) doesn't send it back either.
 
+Dropped items despawn after 5 minutes, but they age only while their chunk ticks: within a player's
+simulation distance (10 chunks by default) in their own dimension. The bot counts their age that way
+(`src/bot/deathSpot.ts`, brought up to date on every reflex tick), so gear dropped in the Nether keeps
+while the bot is in the Overworld. The prompt has an "Items you dropped when you died" section saying
+where they are and how long is left, `recoverItems()` goes through a nether portal within 32 blocks
+when they are on its other side, and the scripted planner walks to the remembered portal for them,
+after the night rules (the items' clock has stopped, so there is no hurry). Recording 40 burned to
+death in the Nether with its diamond pickaxe, iron pickaxe, iron chestplate, shield, water bucket and
+flint and steel, respawned in the Overworld at night, waited the night out, called them despawned
+7 minutes later ("Too late") and made a new stone pickaxe. Its first turn after that death was also
+planned a second after it, before the death note came (it died while the loop waited for calm), so it
+dug in for the night without being told where its gear lay; the loop now waits for the respawn and
+the note again when the bot dies during that wait.
+
 Mob spawners come first. Before each turn in the Overworld, a spawner within 20 blocks (a dungeon's
 zombie or skeleton cage, a mineshaft's cave spider one, a stronghold's silverfish one) takes the
 turn, whatever the plan was: with a pickaxe, 12 health or more and three hostile mobs or fewer within
@@ -707,7 +725,7 @@ Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/neth
 | `restUp(health)` | Stands still and lets health come back, eating to keep food at 18 or more (health only regenerates then); stops if a hostile mob comes close. The hunting skills rest like this between fights instead of giving up. |
 | `waitOutNight()` | At night on the surface with no bed and no armour: once the action ends the agent waits between turns, paused, while the dig-in reflex makes a covered hole three deep where it stands (or within 5 blocks), and the reflexes climb out at daybreak. Throws by day, in the Nether or the End, and where there is no spot to dig in close by. The agent gives up the wait after 40 s with no shelter up, when the bot leaves the shelter, or after 12 minutes. As a player does on the first nights, rather than hunt or chop in the dark. |
 | `goToSeen(kind)` | Walks back to where animals of that kind (or `'food'`, `'wool'`, `'feathers'`) were seen in the last 20 minutes, up to 400 blocks off, and says whether they are still there. |
-| `recoverItems()` | After a death: walks back to where it died and picks the dropped items up before they despawn (5 minutes), over several calls if it is far; says so when they burned in lava or lie out of reach (in a flooded cave under rock, unless the way out to air is 10 blocks of swimming or less, a dive a player makes for an iron pickaxe and a bed). An item it has twice failed to get to (down a hole, bobbing in a flooded cave) is left, so the bot doesn't spend minutes on a few cobblestone. To a spot underground, or far above or below it, it goes back the way it came: the bot keeps a trail (a point every 3 blocks it walks, the last 1200), and walks it in short legs from where joining it is cheapest, loops cut out, down its own stairs; one path from the surface to a mine 60 blocks down is more than the pathfinder can plan in time (recording 20 lost its iron gear at y 6 that way). Failing that, over the spot first, then down. The death note in the next prompt suggests it. |
+| `recoverItems()` | After a death: walks back to where it died and picks the dropped items up before they despawn (5 minutes near them: items age only in ticking chunks, so gear left in the Nether keeps while the bot is in the Overworld, and it goes back through a nether portal within 32 blocks for it), over several calls if it is far; says so when they burned in lava or lie out of reach (in a flooded cave under rock, unless the way out to air is 10 blocks of swimming or less, a dive a player makes for an iron pickaxe and a bed). An item it has twice failed to get to (down a hole, bobbing in a flooded cave) is left, so the bot doesn't spend minutes on a few cobblestone. To a spot underground, or far above or below it, it goes back the way it came: the bot keeps a trail (a point every 3 blocks it walks, the last 1200), and walks it in short legs from where joining it is cheapest, loops cut out, down its own stairs; one path from the surface to a mine 60 blocks down is more than the pathfinder can plan in time (recording 20 lost its iron gear at y 6 that way). Failing that, over the spot first, then down. The death note in the next prompt suggests it. |
 
 A bow and arrows for the End (`src/skills/ranged.ts`):
 
@@ -943,6 +961,30 @@ waypoints).
 
 ```bash
 npm run test:recover
+```
+
+The Nether-gear check builds a glass platform with a lit portal in the Overworld sky at x/z 7000 and a
+glass box in the Nether round the portal it links to (nothing spawns on glass), sends the bot through
+with a diamond pickaxe, an iron chestplate, a shield, a water bucket and flint and steel, kills it 14
+blocks from the portal on the Nether side and keeps it in the Overworld for 6 minutes, longer than
+dropped items last. Then `recoverItems()`: back through the portal and everything picked up, in 2
+runs of 2, 15 and 14 s after the wait. The code before said "Too late" (1 run of 1).
+
+```bash
+npm run test:nether-gear
+```
+
+The corner-jump check builds a stone floor in the sky at x/z 7200 with a hole one block deep in it,
+two blocks of stone east of the hole, and oak leaves three blocks over the hole's floor above the
+corner and the cell north of it, as round recording 41's bot, and walks the bot from the hole to three
+places north-east of it. The code before planned the diagonal jump past the corner first for two of
+them and stood stuck 20 s each time (1 of 3 reached, in each of 3 runs); now 3 of 3 in each of 3 runs,
+4.1 to 4.4 s each, with a straight jump north first. Without the leaves the old diagonal jump works (3
+of 3 in each of 3 runs). On a copy of recording 41's own ground, from the hole to four places where
+its chickens had been, the code before reached none in 2 runs and the new code all four in 2 runs.
+
+```bash
+npm run test:corner-jump
 ```
 
 The deep-ore check puts one iron ore 28 blocks down in a block of stone in the sky at x/z 6200 and

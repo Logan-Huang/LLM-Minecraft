@@ -5,7 +5,7 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import type { Vec3 } from 'vec3';
 import { inventoryCounts } from '../bot/inventory.js';
-import { clearDeathSpot, setDeathSpot, waterSurfaceAbove, underRock } from '../bot/deathSpot.js';
+import { clearDeathSpot, deathSpot, setDeathSpot, waterSurfaceAbove, underRock } from '../bot/deathSpot.js';
 import { dangerAt, markAvoid, noteMobDeath } from '../bot/danger.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { swimRoute } from './senses.js';
@@ -137,8 +137,11 @@ export class DeathTracker {
               ? `That is a dangerous place (${den.why}): going back there without a sword and armour would mean dying again. Leave the items; get wood, stone and food somewhere else, away from it.`
               : !worth
                 ? 'Only common blocks were lost: not worth the walk back. Get on with the work.'
-                : 'The dropped items lie where you died and despawn about 5 minutes after death. recoverItems() walks back and picks them up ' +
-                  '(if it is not far); do it first unless whatever killed you is still there.'
+                : deathSpot(bot) && deathSpot(bot)!.dimension !== dimensionOf(bot)
+                  ? `The dropped items lie where you died, in the ${deathSpot(bot)!.dimension === 'the_nether' ? 'Nether' : deathSpot(bot)!.dimension}, and you are in the ${dimensionOf(bot) === 'overworld' ? 'Overworld' : dimensionOf(bot)}: ` +
+                    'they do not age while you are away (they despawn after about 5 minutes near them). Go back through the portal for them; recoverItems() fetches them from there.'
+                  : 'The dropped items lie where you died and despawn about 5 minutes after death. recoverItems() walks back and picks them up ' +
+                    '(if it is not far); do it first unless whatever killed you is still there.'
           : ''),
     );
   }

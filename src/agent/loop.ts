@@ -432,22 +432,28 @@ export class Agent {
 
   private async waitUntilAlive(): Promise<void> {
     const { bot } = this.d;
-    if (!(bot.entity && bot.health > 0)) {
-      log.info('Waiting for respawn...');
-      await Promise.race([new Promise<void>((r) => bot.once('spawn', () => r())), this.sleep(30_000)]);
+    // Again when the bot dies while it waits for calm: recording 40 burned to death in a ghast fight
+    // during that wait, and the next turn was planned a second later, before the death note said
+    // where its gear lay, so it dug in for the night instead of going back for it.
+    for (let round = 0; round < 3; round++) {
+      if (!(bot.entity && bot.health > 0)) {
+        log.info('Waiting for respawn...');
+        await Promise.race([new Promise<void>((r) => bot.once('spawn', () => r())), this.sleep(30_000)]);
+      }
+      if (this.diedSinceLastTurn) {
+        // mineflayer respawns on its own, often before this runs; the world around the respawn
+        // point arrives over the next seconds, and until then every block search comes back empty.
+        this.diedSinceLastTurn = false;
+        await Promise.race([bot.waitForChunksToLoad(), this.sleep(20_000)]);
+        await this.sleep(2000); // the death note arrives shortly after the respawn
+      }
+      // Let a running reflex (a fight, eating) finish, so the observation isn't taken mid-fight, and
+      // give the reflexes a moment to deal with danger before spending a model call.
+      const release = await this.control.acquire('observe');
+      release();
+      if (this.calmWaiter && !(await this.calmWaiter(30_000))) log.info('Still in danger after waiting; planning anyway');
+      if (!this.diedSinceLastTurn && bot.entity && bot.health > 0) return;
     }
-    if (this.diedSinceLastTurn) {
-      // mineflayer respawns on its own, often before this runs; the world around the respawn
-      // point arrives over the next seconds, and until then every block search comes back empty.
-      this.diedSinceLastTurn = false;
-      await Promise.race([bot.waitForChunksToLoad(), this.sleep(20_000)]);
-      await this.sleep(2000); // the death note arrives shortly after the respawn
-    }
-    // Let a running reflex (a fight, eating) finish, so the observation isn't taken mid-fight, and
-    // give the reflexes a moment to deal with danger before spending a model call.
-    const release = await this.control.acquire('observe');
-    release();
-    if (this.calmWaiter && !(await this.calmWaiter(30_000))) log.info('Still in danger after waiting; planning anyway');
   }
 
   private calmWaiter?: (maxMs: number) => Promise<boolean>;

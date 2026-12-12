@@ -211,6 +211,21 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
       if (parkourOverDrop((p) => bot.blockAt(p), new Vec3(node.x, node.y, node.z), dir, dist)) neighbors.splice(i, 1);
     }
   };
+  // A diagonal jump up only with both corners clear. Past a solid one, under leaves or a ledge that
+  // cut the jump short, the bot's body catches on the corner and drops back, and the planner, finding
+  // the same move cheapest, plans it again. In recording 41 the bot stood in a hole one block deep by
+  // its crafting table, under an oak's leaves, for seven minutes, every walk "stuck" with a plan in
+  // hand, while a straight jump up to the north was open (test:corner-jump).
+  const mdg = m as unknown as { getMoveDiagonal: (node: Pt, dir: { x: number; z: number }, neighbors: Pt[]) => void };
+  const moveDiagonal = mdg.getMoveDiagonal;
+  mdg.getMoveDiagonal = function (this: { getBlock: (n: Pt, dx: number, dy: number, dz: number) => { physical: boolean; safe: boolean } }, node, dir, neighbors) {
+    if (this.getBlock(node, dir.x, 0, dir.z).physical) {
+      for (const [sx, sz] of [[0, dir.z], [dir.x, 0]] as const) {
+        for (const dy of [1, 2]) if (!this.getBlock(node, sx, dy, sz).safe) return;
+      }
+    }
+    moveDiagonal.call(this, node, dir, neighbors);
+  };
   // Digging down: the pathfinder takes water any distance below as a landing there (its drop-down
   // move checks infiniteLiquidDropdownDistance, its dig-down move doesn't). In recording 32 the bot,
   // looking for sheep, dug through the roof of a flooded cave, dropped 13 blocks beside the water

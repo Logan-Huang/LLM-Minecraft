@@ -18,6 +18,7 @@ import { claimed } from '../bot/claims.js';
 import { bestFood } from '../bot/gear.js';
 import { ShieldGuard } from '../bot/combat.js';
 import { haltBot } from '../bot/halt.js';
+import { ageDeathSpot } from '../bot/deathSpot.js';
 import { armourUpgrades, dropJunk, freeSlots, junk, wearBest } from '../bot/housekeeping.js';
 import type { DeathRecord } from '../goals/progress.js';
 import { log } from '../log/logger.js';
@@ -352,6 +353,7 @@ export class Reflexes {
 
   private tick(): void {
     const bot = this.bot;
+    ageDeathSpot(bot);
     if (!bot.entity || bot.health <= 0) return;
     this.deaths.sample();
     if (!this.enabled) return;

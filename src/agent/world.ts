@@ -13,6 +13,7 @@ import { dimensionOf } from '../goals/curriculum.js';
 import type { Place, ProgressStore } from '../goals/progress.js';
 import { log } from '../log/logger.js';
 import { describeSightings } from '../bot/sightings.js';
+import { deathSpot, itemTimeLeft, TICK_RANGE } from '../bot/deathSpot.js';
 
 const MAX_NOTES = 30;
 const MAX_MODEL_PLACES = 30;
@@ -194,6 +195,18 @@ export class WorldMemory {
     const parts: string[] = [];
     const here = this.bot.entity?.position;
     const dim = dimensionOf(this.bot);
+    // What the bot dropped at its last death, while there is time to go back for it.
+    const spot = deathSpot(this.bot);
+    const left = spot && !spot.lostForGood ? itemTimeLeft(this.bot) : 0;
+    if (spot && left > 0) {
+      const mins = Math.max(1, Math.floor(left / 60_000));
+      parts.push(
+        '# Items you dropped when you died\n' +
+          (spot.dimension === dim
+            ? `- At ${fmt(spot.pos)}${here ? `, ${Math.round(here.distanceTo(spot.pos))} blocks away` : ''}: about ${mins} min before they despawn (they age only while you are within about ${TICK_RANGE} blocks of them). recoverItems() walks back for them.`
+            : `- At ${fmt(spot.pos)} in the ${pretty(spot.dimension)}; you are in the ${pretty(dim)}, so they do not age until you are back near them (about ${mins} min left then). Go back through the portal; recoverItems() fetches them.`),
+      );
+    }
     const places = Object.entries(this.st.places);
     if (places.length) {
       parts.push(

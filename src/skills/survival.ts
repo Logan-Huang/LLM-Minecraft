@@ -3,7 +3,7 @@
 import type { Bot } from 'mineflayer';
 import type { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
-import { clearDeathSpot, deathSpot, ITEM_LIFETIME_MS } from '../bot/deathSpot.js';
+import { clearDeathSpot, deathSpot, itemTimeLeft, TICK_RANGE } from '../bot/deathSpot.js';
 import { routeBack, trailBefore } from '../bot/trail.js';
 import { inventoryCounts } from '../bot/inventory.js';
 import { isHostile } from '../bot/observe.js';
@@ -15,7 +15,7 @@ import { dangerAt, geared } from '../bot/danger.js';
 import { FOOD_ANIMALS, forgetSighting, nearestSighting } from '../bot/sightings.js';
 import { candidateSpots, shelterPlan } from '../reflex/behaviours.js';
 import { isOnFire } from '../reflex/senses.js';
-import { digDown } from './progression.js';
+import { digDown, enterPortal } from './progression.js';
 
 const { goals } = pathfinderPkg;
 
@@ -43,6 +43,8 @@ function gained(before: Record<string, number>, after: Record<string, number>): 
 /** Dropped items the bot has failed to get to, by entity id: how many times. */
 const dropMisses = new WeakMap<Bot, Map<number, number>>();
 
+const dimName = (d: string) => (d === 'the_nether' ? 'Nether' : d === 'the_end' ? 'End' : d === 'overworld' ? 'Overworld' : d);
+
 const hasPickaxe = (bot: Bot) => bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'));
 
 /** Rock over a spot within 30 blocks (where that much is loaded): it lies underground, in a cave or a mine. */
@@ -59,13 +61,27 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
     clearDeathSpot(bot);
     throw new SkillError(`Nothing to fetch: ${spot.lostForGood}`);
   }
-  const left = ITEM_LIFETIME_MS - (Date.now() - spot.at);
+  const left = itemTimeLeft(bot);
   if (left <= 0) {
     clearDeathSpot(bot);
-    throw new SkillError('Too late: the dropped items despawn 5 minutes after death');
+    throw new SkillError('Too late: the dropped items despawn after 5 minutes near them');
   }
   const dim = dimensionOf(bot);
-  if (dim !== spot.dimension) throw new SkillError(`The items are in the ${spot.dimension}; you are in the ${dim}`);
+  if (dim !== spot.dimension) {
+    // Died in the Nether, respawned in the Overworld: their clock stands still until the bot is near
+    // them again. Through the portal by it, as a player goes back for a diamond pickaxe.
+    const viaNether = [dim, spot.dimension].every((d) => d === 'overworld' || d === 'the_nether');
+    const portalId = ctx.mcData.blocksByName.nether_portal?.id;
+    if (viaNether && portalId !== undefined && bot.findBlock({ matching: portalId, maxDistance: 32 })) {
+      const went = await enterPortal(ctx);
+      if (dimensionOf(bot) === spot.dimension) return `${went}, back for the items dropped at death: call recoverItems() again`;
+    }
+    throw new SkillError(
+      viaNether
+        ? `The items are in the ${dimName(spot.dimension)}; you are in the ${dimName(dim)}. Their 5 minutes stand still while you are away: go back to the portal (recall('nether portal (${dim})')), then call recoverItems() by it`
+        : `The items are in the ${dimName(spot.dimension)}; you are in the ${dimName(dim)}`,
+    );
+  }
   const den = dangerAt(bot, spot.pos, spot.dimension);
   if (den?.always) {
     clearDeathSpot(bot);
@@ -78,8 +94,9 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   const before = inventoryCounts(bot);
   const where = `(${Math.floor(spot.pos.x)}, ${Math.floor(spot.pos.y)}, ${Math.floor(spot.pos.z)})`;
   const startDist = bot.entity.position.distanceTo(spot.pos);
-  // A player runs at about 5.6 blocks a second; paths wind, so allow for half that.
-  if (startDist / 2.8 > left / 1000 + 30) {
+  // A player runs at about 5.6 blocks a second; paths wind, so allow for half that. Only the last
+  // stretch counts: further off than a player keeps chunks ticking, the items do not age.
+  if (Math.min(startDist, TICK_RANGE) / 2.8 > left / 1000 + 30) {
     clearDeathSpot(bot);
     throw new SkillError(`The death spot ${where} is ${Math.round(startDist)} blocks away: too far to get there before the items despawn`);
   }

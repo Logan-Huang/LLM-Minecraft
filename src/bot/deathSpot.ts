@@ -16,6 +16,10 @@ export interface DeathSpot {
    * there, and going back down to the bottom for it is how a bot nearly drowned a second time.
    */
   surface?: Vec3;
+  /** How long the dropped items have been ticking (ageing towards their despawn), in ms. */
+  aged?: number;
+  /** When `aged` was last brought up to date. */
+  checkedAt?: number;
 }
 
 const WET = new Set(['water', 'bubble_column', 'seagrass', 'tall_seagrass', 'kelp', 'kelp_plant']);
@@ -53,3 +57,45 @@ export function clearDeathSpot(bot: Bot): void {
 
 /** Dropped items despawn 6000 ticks after they drop; leave a margin for the walk back. */
 export const ITEM_LIFETIME_MS = 5 * 60_000;
+
+/** A player's simulation distance in chunks (the vanilla default; a server may set less). */
+const TICK_CHUNKS = 10;
+/** About how far off, in blocks, a player keeps dropped items ageing. */
+export const TICK_RANGE = TICK_CHUNKS * 16;
+
+function dimensionName(bot: Bot): string {
+  return String(bot.game?.dimension ?? 'overworld').replace(/^minecraft:/, '');
+}
+
+/**
+ * Whether items lying at the spot age now. An item counts towards its despawn only while its chunk
+ * ticks: within a player's simulation distance, in the same dimension (or in the Overworld's spawn
+ * chunks, which may tick with nobody there). Away in another dimension, or far off, the 5 minutes
+ * stand still. Recording 40 burned to death in the Nether with its diamond pickaxe, iron armour,
+ * bucket and flint and steel, respawned in the Overworld at night and waited the night out there;
+ * 7 minutes on it called them despawned ("Too late") and started over with wood, though the clock
+ * on them had stopped when it left the Nether.
+ */
+export function itemsTicking(spot: Pick<DeathSpot, 'pos' | 'dimension'>, dimension: string, pos: Vec3 | undefined, worldSpawn?: Vec3): boolean {
+  const chunks = (a: { x: number; z: number }, b: { x: number; z: number }) =>
+    Math.max(Math.abs(Math.floor(a.x / 16) - Math.floor(b.x / 16)), Math.abs(Math.floor(a.z / 16) - Math.floor(b.z / 16)));
+  if (spot.dimension === 'overworld' && worldSpawn && chunks(spot.pos, worldSpawn) <= 4) return true;
+  return Boolean(pos) && dimension === spot.dimension && chunks(spot.pos, pos!) <= TICK_CHUNKS;
+}
+
+/** Bring the age of the dropped items up to now; called on every reflex tick (the gap counts as now). */
+export function ageDeathSpot(bot: Bot, now = Date.now()): void {
+  const spot = spots.get(bot);
+  if (!spot) return;
+  const last = spot.checkedAt ?? spot.at;
+  const spawn = (bot as { spawnPoint?: Vec3 }).spawnPoint;
+  if (itemsTicking(spot, dimensionName(bot), bot.entity?.position, spawn)) spot.aged = (spot.aged ?? 0) + Math.max(0, now - last);
+  spot.checkedAt = now;
+}
+
+/** How long the dropped items have left before they despawn, in ms (0 with no death spot). */
+export function itemTimeLeft(bot: Bot, now = Date.now()): number {
+  ageDeathSpot(bot, now);
+  const spot = spots.get(bot);
+  return spot ? ITEM_LIFETIME_MS - (spot.aged ?? 0) : 0;
+}

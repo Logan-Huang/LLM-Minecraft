@@ -17,7 +17,7 @@ import { lastBreath } from '../bot/water.js';
 import { log } from '../log/logger.js';
 import { isHostile } from '../bot/observe.js';
 import { placeAt } from '../skills/base.js';
-import { centre, digAt, digSafety } from '../skills/progression.js';
+import { centre, digAt, digSafety, standable } from '../skills/progression.js';
 import { countItem } from '../bot/inventory.js';
 import type { JunkHole } from '../bot/housekeeping.js';
 import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
@@ -89,6 +89,32 @@ const hp = (bot: Bot) => `health ${Math.round(bot.health)}/20`;
  * time, the check missed it, and it hopped on over the far side (16 blocks down). Checked every tick,
  * and it lets go of forward once over the cell.
  */
+/**
+ * Out on a bank for good: dry, on the ground at the bank's level, over solid footing (not the lip with
+ * water under the bot's middle), for 300 ms. Counted out after one tick on the lip, a bot went back
+ * into the water (most likely sliding off as the reflex let go) and round again every second or two:
+ * recording 41 did so 77 times in under three minutes by a pool at y 57, recording 40 about 20 times
+ * in each of two half-minute bursts. A copy of recording 41's spot did not reproduce it (its bank
+ * had become flowing water), so this rule is not yet shown to fix it.
+ */
+function steadyOn(bot: Bot, spot: Vec3): () => boolean {
+  let since = 0;
+  return () => {
+    const p = bot.entity.position;
+    const ok =
+      !(bot.entity as unknown as { isInWater?: boolean }).isInWater &&
+      bot.entity.onGround &&
+      p.y >= spot.y - 0.2 &&
+      standable(bot.blockAt(p.floored().offset(0, -1, 0)));
+    if (!ok) {
+      since = 0;
+      return false;
+    }
+    since ||= Date.now();
+    return Date.now() - since >= 300;
+  };
+}
+
 async function scramble(c: ReflexCtx, target: Vec3, until: () => boolean, ms: number): Promise<boolean> {
   const { bot } = c;
   const end = Date.now() + ms;
@@ -739,7 +765,7 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
         if (surfaced && headInWater(bot)) await breathe(c);
         log.debug(`leave-water: swam for ${at(spot)}, now at ${bot.entity.position.floored()} (air ${bot.oxygenLevel ?? 20}/20)`);
       }
-      landed = await scramble(c, spot, () => !wet() && bot.entity.onGround, 5000);
+      landed = await scramble(c, spot, steadyOn(bot, spot), 5000);
       log.debug(`leave-water: scramble onto ${at(spot)}: ${landed ? 'out' : `not out, at ${bot.entity.position.floored()}`} (air ${bot.oxygenLevel ?? 20}/20)`);
       if (landed) break;
       // The bank is too high to jump onto from the water (the pathfinder won't dig its way out of a

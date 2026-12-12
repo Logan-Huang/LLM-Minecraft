@@ -319,3 +319,51 @@ test('the scripted provider makes an iron pickaxe, not another stone one, for or
   const wood = JSON.parse(demoScript(req(p('wooden_pickaxe x1, stick x4', 'SkillError: stone drops nothing without the right tool (e.g. stone_pickaxe). Craft one first.')), 8));
   assert.equal(wood.subgoal, 'remake pickaxe');
 });
+
+test('dropped items age only while the bot is near them in their dimension', async () => {
+  const { setDeathSpot, itemTimeLeft, itemsTicking, clearDeathSpot, ITEM_LIFETIME_MS } = await import('../../src/bot/deathSpot.js');
+  const nether = { pos: new Vec3(162381, 56, 275079), dimension: 'the_nether' };
+  assert.equal(itemsTicking(nether, 'the_nether', new Vec3(162400, 60, 275100)), true);
+  assert.equal(itemsTicking(nether, 'overworld', new Vec3(162400, 60, 275100)), false, 'another dimension');
+  assert.equal(itemsTicking(nether, 'the_nether', new Vec3(162381 + 400, 60, 275079)), false, 'far off');
+  // Overworld spawn chunks may tick with nobody there.
+  const home = { pos: new Vec3(10, 64, 10), dimension: 'overworld' };
+  assert.equal(itemsTicking(home, 'the_nether', new Vec3(0, 64, 0), new Vec3(0, 64, 0)), true);
+
+  const { bot, world } = setup();
+  // Ends a few seconds ahead of the clock, so describe() below adds no time of its own.
+  const t0 = Date.now() - 8 * 60_000 + 5000;
+  setDeathSpot(bot as never, { at: t0, pos: nether.pos, dimension: 'the_nether', items: { diamond_pickaxe: 1 } });
+  // Recording 40: died in the Nether, respawned in the Overworld, 7 minutes there.
+  bot.game = { dimension: 'minecraft:overworld' };
+  for (let t = t0; t <= t0 + 7 * 60_000; t += 1000) itemTimeLeft(bot as never, t);
+  assert.equal(itemTimeLeft(bot as never, t0 + 7 * 60_000), ITEM_LIFETIME_MS);
+  // Back through the portal and near them: now they age.
+  bot.game = { dimension: 'minecraft:the_nether' };
+  bot.entity = { position: new Vec3(162417, 70, 275047) };
+  for (let t = t0 + 7 * 60_000; t <= t0 + 8 * 60_000; t += 1000) itemTimeLeft(bot as never, t);
+  assert.equal(itemTimeLeft(bot as never, t0 + 8 * 60_000), ITEM_LIFETIME_MS - 60_000);
+
+  // The prompt says where they are, and that the clock stands still while the bot is away.
+  assert.match(world.describe(), /# Items you dropped when you died\n- At \(162381, 56, 275079\), \d+ blocks away: about 4 min/);
+  bot.game = { dimension: 'minecraft:overworld' };
+  assert.match(world.describe(), /- At \(162381, 56, 275079\) in the Nether; you are in the Overworld, so they do not age/);
+  clearDeathSpot(bot as never);
+  assert.doesNotMatch(world.describe(), /Items you dropped/);
+});
+
+test('the scripted provider goes back through the portal for gear dropped in the Nether', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const dropped = '# Items you dropped when you died\n- At (162381, 56, 275079) in the Nether; you are in the Overworld, so they do not age until you are back near them (about 4 min left then). Go back through the portal; recoverItems() fetches them.';
+  const places = '# Places you know (recall(name) gives {x, y, z, dimension})\n- nether portal (overworld): (1299341, -58, 2200380) in the Overworld, 220 blocks away';
+  const p = (extra: string, time = 6000) =>
+    `[milestone:stone_pickaxe]\nTime: day (${time}/24000)\nPosition: x=1299290 y=64 z=2200164 (overworld)\nEquipped: hand=none, offhand=none, armor=\nInventory (1 kinds): dirt x4\n\n${extra}\n\n# Your learned skills\nNone yet.`;
+  const back = JSON.parse(demoScript(req(p(`${dropped}\n\n${places}`)), 8));
+  assert.equal(back.subgoal, 'recover items');
+  assert.match(back.code, /recall\('nether portal \(overworld\)'\)/);
+  assert.match(back.code, /return await recoverItems\(\)/);
+  // No portal known this side: start over with wood, as before.
+  assert.equal(JSON.parse(demoScript(req(p(dropped)), 8)).subgoal, 'remake pickaxe');
+  // At night with no armour the night comes first: the items' clock stands still meanwhile.
+  assert.equal(JSON.parse(demoScript(req(p(`${dropped}\n\n${places}`, 15000)), 8)).subgoal, 'wait out the night');
+});
