@@ -205,8 +205,11 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
     // a player scans the horizon (a bot that respawned in the ocean picked a new way every 32 blocks).
     const atSea = Object.values(DIRECTIONS).every(([ddx, ddz]) => surfaceWater(bot, me, ddx, ddz, dist) >= 0.9);
     const reach = atSea ? 128 : dist;
-    dir = freshDirection(travel.trail.filter((p) => p.dim === dim), me, dist, travel.last, travel.lastStuck, Math.random, (ddx, ddz) =>
-      surfaceWater(bot, me, ddx, ddz, reach) + (zones.some((z) => segmentNear(me, ddx, ddz, dist, z.pos, z.radius)) ? 1 : 0),
+    // At sea, land is the point, wherever the bot has been: weighed against "away from the trail",
+    // the shore it swam out from always lost, and run 15's bot swam on out for 8 legs, 380 blocks.
+    // So at sea: no trail, no dice, just the least water (the old heading where it is all the same).
+    dir = freshDirection(atSea ? [] : travel.trail.filter((p) => p.dim === dim), me, dist, travel.last, travel.lastStuck, atSea ? () => 0.5 : Math.random, (ddx, ddz) =>
+      (atSea ? 4 : 1) * surfaceWater(bot, me, ddx, ddz, reach) + (zones.some((z) => segmentNear(me, ddx, ddz, dist, z.pos, z.radius)) ? 1 : 0),
     );
     if (atSea && /random/.test(normalizeName(direction))) seaNote = ` (at sea: headed for the least water within ${reach} blocks)`;
   }

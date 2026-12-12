@@ -126,6 +126,12 @@ test('exploring heads for new ground and keeps its heading unless it got stuck',
   // On a coast with the sea to the north: not out over the water, even with the trail behind it.
   const sea = (dx: number, dz: number) => (dz < 0 ? 1 : 0);
   assert.doesNotMatch(freshDirection(trail, { x: 0, z: 0 }, 40, 'north', false, still, sea), /^north/);
+  // Out at sea, having swum north from the shore (explore passes no trail at sea, and weighs water
+  // fourfold): back towards the shore, not on out because that is new ground.
+  const out = (dx: number, dz: number) => 4 * (dz > 0 ? 0.6 : 1);
+  assert.match(freshDirection([], { x: 0, z: -48 }, 48, 'north', false, () => 0.5, out), /^south/);
+  // With the trail counted, as before, it swam on out.
+  assert.doesNotMatch(freshDirection(trail, { x: 0, z: -48 }, 48, 'north', false, () => 0.5, (dx, dz) => (dz > 0 ? 0.6 : 1)), /^south/);
 });
 
 test('fuel: the cheapest kind with enough in one stack for the batch', async () => {
