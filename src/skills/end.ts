@@ -96,6 +96,37 @@ export async function shootAt(ctx: SkillContext, target: Vec3): Promise<boolean>
   return true;
 }
 
+/**
+ * The first block an arrow on `arc` from `eye` towards `target` would hit before it gets there, if
+ * any. An arrow meets blocks along its centre line, so a small margin is kept and no more. From a
+ * window a block high the arc rises over the line of sight: a blaze well above it is in sight, and
+ * the arrow hits the wall over the window (a bot in its walls shot 35 arrows for one blaze, 46 for
+ * none, and ran out of its 64 with one rod).
+ */
+export function arcBlocker(bot: Pick<Bot, 'blockAt'>, eye: Vec3, target: Vec3, arc: Arc): string | undefined {
+  const dx = target.x - eye.x;
+  const dz = target.z - eye.z;
+  const dist = Math.hypot(dx, dz) || 1;
+  let px = 0;
+  let py = 0;
+  for (const [x, y] of arc.path) {
+    const steps = Math.ceil(Math.hypot(x - px, y - py) / 0.25);
+    for (let i = 1; i <= steps; i++) {
+      const h = px + ((x - px) * i) / steps;
+      const v = py + ((y - py) * i) / steps;
+      const at = new Vec3(eye.x + (dx / dist) * h, eye.y + v, eye.z + (dz / dist) * h);
+      if (at.distanceTo(target) < 1) return undefined;
+      for (const o of [-0.1, 0, 0.1]) {
+        const b = bot.blockAt(at.offset(0, o, 0).floored());
+        if (b?.boundingBox === 'block') return `${b.name} at ${fmt(b.position)}`;
+      }
+    }
+    px = x;
+    py = y;
+  }
+  return undefined;
+}
+
 /** Mobs an arrow must not hit: one hit turns them (zombified piglins: every one nearby) on the bot. */
 const DONT_HIT = new Set(['zombified_piglin', 'piglin', 'enderman', 'iron_golem', 'wolf', 'villager', 'wandering_trader', 'llama', 'trader_llama', 'bee', 'panda', 'polar_bear', 'goat']);
 
@@ -122,6 +153,8 @@ export function inLineOfFire(mobs: Array<{ id: number; name?: string; position: 
   return undefined;
 }
 
+const heldShots = new WeakMap<object, { why: string; at: number }>();
+
 /**
  * Shoot at something flying (the dragon): draw the bow while watching how it moves, then aim where
  * it will be when the arrow gets there, as a player leads a moving target. False if out of range,
@@ -142,11 +175,20 @@ export async function shootMoving(ctx: SkillContext, e: Entity, aim: Vec3): Prom
   const first = toward(e.position.plus(aim));
   const blocking = () => inLineOfFire(Object.values(bot.entities) as never, bot.entity.position.offset(0, 1.62, 0), target, e.id);
   let target = e.position.plus(aim);
-  const inWay = blocking();
-  if (inWay) {
-    ctx.log(`held the shot: a ${inWay} in the way`);
+  // Said once in 5 s at most: a fight from a window tries again every second or so.
+  const held = (why: string) => {
+    const last = heldShots.get(bot);
+    if (!last || last.why !== why || Date.now() - last.at > 5000) ctx.log(`held the shot: ${why} in the way`);
+    heldShots.set(bot, { why, at: Date.now() });
     return false;
-  }
+  };
+  const inWay = blocking();
+  if (inWay) return held(`a ${inWay}`);
+  // A block in the arrow's way as things stand (the wall over a window, with the target high up):
+  // not worth drawing for.
+  const arc0 = solveArcs(l.p, first.dist, target.y - first.eye.y)[0];
+  const wall0 = arc0 && arcBlocker(bot, first.eye, target, arc0);
+  if (wall0) return held(wall0);
   await abortable(ctx, bot.look(Math.atan2(-first.dx, -first.dz), 0, true));
   if (l.charge) bot.activateItem();
   // Watch it for the draw (a bow), or a moment (a snowball).
@@ -172,13 +214,14 @@ export async function shootMoving(ctx: SkillContext, e: Entity, aim: Vec3): Prom
     if (l.charge) bot.deactivateItem();
     return false;
   }
-  // Something walked into the line while the bow was drawn: put the draw down (a change of hotbar
-  // slot ends it without a shot; the caller takes the sword back up).
+  // Something walked into the line while the bow was drawn, or a block is in the arrow's way (the
+  // wall over a window): put the draw down (a change of hotbar slot ends it without a shot; the
+  // caller takes the sword back up).
   const walkedIn = blocking();
-  if (walkedIn) {
-    ctx.log(`held the shot: a ${walkedIn} in the way`);
+  const wall = walkedIn ? undefined : arcBlocker(bot, t.eye, target, sol);
+  if (walkedIn || wall) {
     if (l.charge) bot.setQuickBarSlot((bot.quickBarSlot + 1) % 9);
-    return false;
+    return held(walkedIn ? `a ${walkedIn}` : wall!);
   }
   await abortable(ctx, bot.look(Math.atan2(-t.dx, -t.dz), sol.pitch, true));
   // Letting go of a bow sends no rotation: the arrow flies along the look the server last had.

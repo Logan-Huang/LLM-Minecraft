@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARROW, SNOWBALL, solvePitch } from '../../src/bot/aim.js';
+import { ARROW, SNOWBALL, solveArcs, solvePitch } from '../../src/bot/aim.js';
 import { Vec3 } from 'vec3';
 
 test('a near target at eye height is aimed almost straight at', () => {
@@ -33,4 +33,28 @@ test('no shot with a zombified piglin in the line of fire', async () => {
   assert.equal(inLineOfFire([mob(1, 'zombified_piglin', 10, 0, 61)], eye, blaze, 9), undefined, 'on the floor below the line');
   assert.equal(inLineOfFire([mob(1, 'skeleton', 10, 0)], eye, blaze, 9), undefined, 'a hostile mob can take the arrow');
   assert.equal(inLineOfFire([mob(9, 'zombified_piglin', 20, 0, 65)], eye, blaze, 9), undefined, 'the target itself');
+});
+
+test('arcBlocker: a level shot leaves a one-block window; a steep one hits the wall over it', async () => {
+  const { arcBlocker } = await import('../../src/skills/end.js');
+  // The bot at (0, 64, 0), walled in round its cell two high with a roof, a window at head height east.
+  const solid = new Set<string>();
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const dy of [0, 1]) solid.add(`${dx},${64 + dy},${dz}`);
+  solid.add('0,66,0');
+  solid.delete('1,65,0');
+  const bot = {
+    blockAt: (p: Vec3) => ({ name: solid.has(`${p.x},${p.y},${p.z}`) ? 'netherrack' : 'air', boundingBox: solid.has(`${p.x},${p.y},${p.z}`) ? 'block' : 'empty', position: p }),
+  } as never;
+  const eye = new Vec3(0.5, 65.62, 0.5);
+  const shot = (target: Vec3) => {
+    const arc = solveArcs(ARROW, Math.hypot(target.x - eye.x, target.z - eye.z), target.y - eye.y)[0]!;
+    return arcBlocker(bot, eye, target, arc);
+  };
+  assert.equal(shot(new Vec3(15.5, 65.6, 0.5)), undefined);
+  // A blaze 8 up and 15 out: the arrow leaves the window before it has climbed into the wall over it.
+  assert.equal(shot(new Vec3(15.5, 73.6, 0.5)), undefined);
+  // One 12 up and 8 out: it climbs too steeply and hits the roof or the block over the window.
+  assert.match(shot(new Vec3(8.5, 77.6, 0.5)) ?? '', /netherrack at \([01], 66, 0\)/);
+  // Out the other way there is no window at all.
+  assert.match(shot(new Vec3(-14.5, 65.6, 0.5)) ?? '', /netherrack at \(-1, 65, 0\)/);
 });

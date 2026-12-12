@@ -732,8 +732,12 @@ export class Reflexes {
     // (walls would shut the close one in with the bot), so kill the close one, four hits of a sword, as
     // a player does. Counting them as a crowd sent a bot at 13 health running from two, one 0.3
     // blocks off: it ran onto a fungus canopy, and a fireball knocked it off, 19 blocks down.
+    // Kept up to 5 blocks once the fight with it has begun: a blaze bobs 2.5 to 4 blocks off between
+    // swings, and a bot at a spawner swapped between the fight and running from that one four times
+    // in 2 s, getting neither done.
     const fireballers = engaged.filter((t) => FIREBALLERS.has(t.name));
-    const closeBlaze = fireballers.find((t) => t.name === 'blaze' && t.dist <= 3.5);
+    const onIt = (t: Threat) => this.current?.reflex.name === 'fight' && this.duelling === t.entity.id;
+    const closeBlaze = fireballers.find((t) => t.name === 'blaze' && t.dist <= (onIt(t) ? 5 : 3.5));
     if (armed && closeBlaze && fireballers.length === engaged.length && fireballers.length <= 2) {
       return { action: 'fight', why: `blaze ${closeBlaze.dist.toFixed(1)} blocks away`, target: closeBlaze };
     }
@@ -1068,7 +1072,7 @@ export class Reflexes {
         run: async (c, s) => {
           const ch = this.combatChoice(s) ?? this.combatChoice(this.sense());
           if (!ch) return undefined;
-          if (ch.target.name === 'creeper') this.duelling = ch.target.entity.id;
+          if (ch.target.name === 'creeper' || ch.target.name === 'blaze') this.duelling = ch.target.entity.id;
           const r = await fight(c, ch.target, () => this.threatsNow()).finally(() => {
             this.duelling = undefined;
           });

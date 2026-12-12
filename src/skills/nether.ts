@@ -505,6 +505,26 @@ export async function fetchDrops(ctx: SkillContext, at: Vec3, names: string[], r
 
 /** Where blazes died lately (and when), for the next call to walk over to for the rods. */
 const blazeDeaths = new WeakMap<Bot, { p: Vec3; at: number }[]>();
+/** Bots in a call to killBlazes now (which keeps its own list of deaths meanwhile). */
+const killingBlazes = new WeakSet<Bot>();
+const watchingBlazes = new WeakSet<Bot>();
+
+/**
+ * Notes, from a bot's first call to killBlazes on, where blazes die between calls too: a reflex
+ * often stops the call and then fights on, and its kills were lost. A bot on a fortress ledge killed
+ * 8 blazes so in 30 turns, most of them while no call was running, and came away with 1 rod.
+ */
+function watchBlazeDeaths(bot: Bot): void {
+  if (watchingBlazes.has(bot)) return;
+  watchingBlazes.add(bot);
+  bot.on('entityDead', (e: Entity) => {
+    if (e.name !== 'blaze' || killingBlazes.has(bot) || !bot.entity || e.position.distanceTo(bot.entity.position) > 48) return;
+    const list = (blazeDeaths.get(bot) ?? []).filter((d) => Date.now() - d.at < 240_000).slice(-15);
+    list.push({ p: e.position.clone(), at: Date.now() });
+    blazeDeaths.set(bot, list);
+    log.debug(`a blaze died at ${e.position.floored()} between calls to killBlazes, ${e.position.distanceTo(bot.entity.position).toFixed(1)} blocks off`);
+  });
+}
 
 export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   const { bot } = ctx;
@@ -564,11 +584,14 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       log.debug(`killBlazes: a blaze died at ${e.position.floored()} (${overGround(e) ? 'over ground' : 'over lava or a drop'}), ${e.position.distanceTo(bot.entity.position).toFixed(1)} blocks off`);
     }
   };
+  watchBlazeDeaths(bot);
+  killingBlazes.add(bot);
   bot.on('entityDead', onDead);
   try {
     return await blazeLoop();
   } finally {
     release();
+    killingBlazes.delete(bot);
     bot.removeListener('entityDead', onDead);
     blazeDeaths.set(
       bot,
