@@ -217,20 +217,30 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   let dirName = String(direction).toLowerCase();
   if (!COMPASS[dirName]) dirName = heading.get(bot) ?? facing(bot);
   const turns: string[] = [];
+  // Ways that got nowhere from where the bot is now (cleared once a leg gets somewhere).
+  const blockedHere = new Set<string>();
   let seen = fortressInSight(ctx);
   while (!seen) {
     checkAbort(ctx);
     if (timeLeft(ctx) < 10_000) break;
     heading.set(bot, dirName);
     if (fillerCount(ctx) < 16) await restockFiller(ctx);
+    const before = bot.entity.position.clone();
     const along = await netherLeg(ctx, dirName, 16);
-    if (along < 2 && Math.abs(bot.entity.position.y - start.y) < 1) {
-      // Blocked: turn a quarter, alternating sides, so the overall way stays roughly the same.
+    if (along < 2 && Math.abs(bot.entity.position.y - before.y) < 1) {
+      // Blocked: turn a quarter, alternating sides, so the overall way stays roughly the same; with
+      // both sides blocked too, back the way it came (at the end of its own bridge over the lava sea
+      // with no blocks left, the way back along the bridge is the only one: alternating east and
+      // south only, a bot stood there four turns).
+      blockedHere.add(dirName);
       const k = COMPASS_ORDER.indexOf(dirName);
-      dirName = COMPASS_ORDER[(k + (turns.length % 2 ? 3 : 1)) % 4]!;
+      const zig = COMPASS_ORDER[(k + (turns.length % 2 ? 3 : 1)) % 4]!;
+      const next = [zig, COMPASS_ORDER[(k + 1) % 4]!, COMPASS_ORDER[(k + 3) % 4]!, COMPASS_ORDER[(k + 2) % 4]!].find((w) => !blockedHere.has(w));
+      if (!next) break;
+      dirName = next;
       turns.push(dirName);
       if (turns.length >= 8) break;
-    }
+    } else blockedHere.clear();
     seen = fortressInSight(ctx);
   }
   heading.set(bot, dirName);
