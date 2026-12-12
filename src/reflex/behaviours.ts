@@ -1074,7 +1074,9 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
         // the blaze skill does). With the sword alone a bot by a fortress was hit from 18 health to
         // 13 in each of nine fights with a blaze it could not get at, killed none, and got no rods
         // in 30 turns with a bow and 64 arrows in its bag.
-        const l = isFlyer(target) && reach > 4.5 && reach < 30 && Date.now() - lastShot > 1200 ? launcher(skillCtx(c, 5000)) : undefined;
+        // Anything past sword reach: a blaze hovering 3 to 4.5 blocks off, where the bow was not drawn
+        // and the sword could not reach, shot a bot for 5 s untouched and then drifted off alive.
+        const l = isFlyer(target) && reach > 3 && reach < 30 && Date.now() - lastShot > 1200 ? launcher(skillCtx(c, 5000)) : undefined;
         if (l && l.item !== 'egg' && canSee(bot, target)) {
           lastShot = Date.now();
           guardShield.lower();

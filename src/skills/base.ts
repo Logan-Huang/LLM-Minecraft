@@ -1429,7 +1429,8 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
         const reach = bot.entity.position.offset(0, 1.62, 0).distanceTo(target.position.offset(0, (target.height ?? 1) / 2, 0));
         // Hovering out of sword reach (a blaze over the lava, a ghast): shoot it, as a player does,
         // with a bow, or snowballs (eggs do nothing to either). In sight only: arrows lost in a wall.
-        const l = flyer && reach > 4.5 && reach < 30 && Date.now() - lastShot > 1200 ? launcher(ctx) : undefined;
+        // Anything past sword reach (3): from 3 to 4.5 off neither the bow nor the sword was used.
+        const l = flyer && reach > 3 && reach < 30 && Date.now() - lastShot > 1200 ? launcher(ctx) : undefined;
         const inSight = canSee(bot, target);
         if (inSight) seenAt = Date.now();
         if (l && l.item !== 'egg' && inSight) {
@@ -1462,7 +1463,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
         }
         // Out of sight with something to shoot it with: step to where it is in sight, as a player
         // steps round a wall. Out of sight for 8 s with nowhere to see it from: leave it.
-        const shooter = flyer && !inSight && reach > 4.5 && reach < 30 && (launcher(ctx)?.item ?? 'egg') !== 'egg';
+        const shooter = flyer && !inSight && reach > 3 && reach < 30 && (launcher(ctx)?.item ?? 'egg') !== 'egg';
         if (shooter && Date.now() - lastStep > 2500) {
           lastStep = Date.now();
           const spot = vantage(bot, target, 6);
