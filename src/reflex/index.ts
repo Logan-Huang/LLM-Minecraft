@@ -95,6 +95,8 @@ export class Reflexes {
   /** A chain of reflexes holds (or is waiting for) the control lock. */
   private chain = false;
   private lastFlee?: { at: number; safe: boolean; pinned?: boolean };
+  /** Health over the last 6 s (sampled each tick by the hide check). */
+  private hpSamples: Array<{ at: number; health: number }> = [];
   private readonly cooldown = new Map<string, number>();
   private readonly attackers = new Map<number, number>();
   /** Mobs whose arrows or fireballs were aimed at the bot, hit or miss (when the last one was shot). */
@@ -572,16 +574,28 @@ export class Reflexes {
           // A blaze in sight shoots from 20 blocks off: one that close counts, engaged or not.
           const flyers = s.threats.filter((t) => FIREBALLERS.has(t.name) && (t.engage || (t.visible && t.dist < 22)));
           const volley = flyers.length >= 3 || (flyers.length >= 1 && s.health <= 12);
+          // Alight in the Nether and losing health steadily with nothing in view to fight: fireballs
+          // from out of sight keep lighting it again. A bot stood resting like that for 45 s, eating,
+          // from 10 health to dead. Out of their sight in a covered hole, the fire burns out.
+          this.hpSamples.push({ at: s.now, health: s.health });
+          while (this.hpSamples.length && s.now - this.hpSamples[0]!.at > 6000) this.hpSamples.shift();
+          const lost = Math.max(...this.hpSamples.map((h) => h.health)) - s.health;
+          const burningDown = s.onFire && !s.inWater && /nether/.test(String(this.bot.game?.dimension ?? '')) && s.health <= 10 && lost >= 3;
           // Two wither skeletons on it with health under 16: three blocks up is out of their reach
           // (they can't climb, and a sword reaches down to them), as a player does in a fortress.
           const skels = s.engaged.filter((t) => t.name === 'wither_skeleton' && t.dist <= 8).length;
           const witherPair = skels >= 2 && s.health - s.withering < 16 && flyers.length < 2;
-          if (this.shelter || (s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley) || !s.onGround || s.inWater || s.inLava) return undefined;
+          if (this.shelter || !s.onGround || s.inWater || s.inLava) return undefined;
+          if (!burningDown && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
           const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
-          if (!volley && !ranAndFailed && !witherPair && s.health > 4) return undefined;
+          if (!volley && !ranAndFailed && !witherPair && !burningDown && s.health > 4) return undefined;
           const plan = this.hidePlan();
           if (!plan) return undefined;
+          if (burningDown && !volley && !witherPair) {
+            if (plan.type === 'pillar') return undefined;
+            return `burning (health ${Math.round(s.health)}/20, ${Math.round(lost)} lost in 6 s) with nothing in view: ${plan.type === 'hole' ? 'digging in' : 'walling in'} out of sight`;
+          }
           if (witherPair && !volley) {
             if (plan.type !== 'pillar' && s.health > 6) return undefined;
             return `${skels} wither skeletons on it (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;

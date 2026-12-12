@@ -135,6 +135,37 @@ test('a skill that claims a mob (killBlazes) keeps the fight and flee reflexes o
   assert.equal(choose(sense({ engaged: [blaze(1, 4)] }))?.action, 'fight');
 });
 
+test('alight in the Nether and losing health with nothing in view: hide out of sight', async (t) => {
+  const { Reflexes } = await import('../../src/reflex/index.js');
+  const mcData = (await import('minecraft-data')).default('1.21.4');
+  const noop = () => {};
+  const bot = {
+    registry: mcData,
+    pathfinder: { movements: {} },
+    on: noop,
+    _client: { on: noop },
+    game: { dimension: 'the_nether' },
+    inventory: { items: () => [], slots: [] },
+  };
+  const host = { control: new ControlLock(), isActing: () => true, isPaused: () => false, interruptAction: noop, note: noop, turnNumber: () => 1, recordDeath: noop };
+  const reflexes = new Reflexes(bot as never, mcData as never, host as never);
+  (reflexes as unknown as { hidePlan: () => object }).hidePlan = () => ({ type: 'box' });
+  const hide = (reflexes as unknown as { list: Array<{ name: string; check: (s: object) => string | undefined }> }).list.find((r) => r.name === 'hide')!;
+  t.mock.timers.enable({ apis: ['Date'], now: 5_000_000 });
+  const sense = (health: number, over: object = {}) => ({
+    now: Date.now(), health, withering: 0, onFire: true, inWater: false, inLava: false, onGround: true, acting: true, threats: [], engaged: [], ...over,
+  });
+  assert.equal(hide.check(sense(10)), undefined);
+  t.mock.timers.tick(2000);
+  assert.equal(hide.check(sense(9)), undefined, 'one health lost');
+  t.mock.timers.tick(2000);
+  assert.match(hide.check(sense(7)) ?? '', /^burning \(health 7\/20, 3 lost in 6 s\) with nothing in view: walling in/);
+  // Not alight, or in the Overworld (water puts it out there): no.
+  assert.equal(hide.check(sense(7, { onFire: false })), undefined);
+  bot.game.dimension = 'overworld';
+  assert.equal(hide.check(sense(7)), undefined);
+});
+
 test('threat weight: blazes and wither skeletons count double, small slimes and magma cubes less', () => {
   const m = (name: string, size?: number) => ({ name, entity: { metadata: size === undefined ? [] : Object.assign([], { 16: size }) } });
   assert.equal(threatWeight(m('zombie')), 1);
