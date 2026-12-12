@@ -21,7 +21,8 @@ import { countItem } from '../bot/inventory.js';
 import type { JunkHole } from '../bot/housekeeping.js';
 import { FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
-import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
+import { launcher, shootMoving } from '../skills/end.js';
+import { canSee, findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
 
@@ -1010,12 +1011,15 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
   };
   bot.on('entityHurt', onHurt);
   let stepping = false;
+  let shots = 0;
+  let lastShotAny = false;
   try {
     const end = Date.now() + 20_000;
     let lastSwing = 0;
     let lastStep = 0;
     let jumpedAt = 0;
     let reEquipped = 0;
+    let lastShot = 0;
     let tickMs = 150;
     while (Date.now() < end) {
       await sleep(tickMs, c.signal);
@@ -1029,7 +1033,7 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
       log.debug(`fight #${target.id}: alive=${alive(target)} near=${near.map((t) => `${t.name}@${t.dist.toFixed(1)}`).join(',')} health=${bot.health} held=${bot.heldItem?.name ?? '-'} ${watch.state()}`);
       if (!near.length) break;
       // Something else swapped the sword out (an action still winding down, a bow drawn): put it back.
-      if (weapon && bot.heldItem?.name !== weapon.name && Date.now() - reEquipped > 2000) {
+      if (weapon && bot.heldItem?.name !== weapon.name && Date.now() - reEquipped > 2000 && Date.now() - lastShot > 3000) {
         reEquipped = Date.now();
         const w = bestWeapon(bot);
         if (w) await guard(bot.equip(w, 'hand'), c.signal).catch(() => {});
@@ -1064,6 +1068,29 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
         // and hit it when it is in reach rather than follow it to the edge.
         if (bot.pvp.target) bot.pvp.forceStop();
         const reach = bot.entity.position.offset(0, 1.62, 0).distanceTo(target.position.offset(0, (target.height ?? 1) / 2, 0));
+        // A blaze or ghast hovering out of sword reach, in sight: shoot it, as a player does (and as
+        // the blaze skill does). With the sword alone a bot by a fortress was hit from 18 health to
+        // 13 in each of nine fights with a blaze it could not get at, killed none, and got no rods
+        // in 30 turns with a bow and 64 arrows in its bag.
+        const l = isFlyer(target) && reach > 4.5 && reach < 30 && Date.now() - lastShot > 1200 ? launcher(skillCtx(c, 5000)) : undefined;
+        if (l && l.item !== 'egg' && canSee(bot, target)) {
+          lastShot = Date.now();
+          guardShield.lower();
+          if (stepping) {
+            bot.pathfinder.setGoal(null);
+            stepping = false;
+          }
+          try {
+            if (await shootMoving(skillCtx(c, 5000), target, new Vec3(0, (target.height ?? 1) / 2, 0))) {
+              shots++;
+              lastShotAny = true;
+              progress = Date.now();
+            }
+          } catch (err) {
+            if (c.signal.aborted) throw err;
+          }
+          continue;
+        }
         // Out of reach: step to the safe spot nearest under it, as a player would.
         if (reach > 3 && Date.now() - lastStep > 2500) {
           lastStep = Date.now();
@@ -1113,12 +1140,14 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
     guardShield.lower();
     bot.pvp.forceStop();
     if (stepping) bot.pathfinder.setGoal(null);
+    // The bow back in the bag, the sword in hand, for whatever comes up next.
+    if (lastShotAny && weapon && bot.heldItem?.name !== weapon.name) bot.equip(weapon, 'hand').catch(() => {});
   }
   const lost = Math.max(0, Math.round(startHealth - bot.health));
   const killed = [...targeted].filter((e) => !alive(e)).map((e) => e.name ?? 'mob');
   const summary = killed.length ? `killed ${summarize(killed)}` : 'nothing killed';
   return {
-    note: `Fought ${first.name === target.name ? `a ${first.name}` : 'hostile mobs'}${weapon ? ` with ${weapon.name}` : ' bare-handed'}: ${summary}${outcome ? `, ${outcome}` : ''} (lost ${lost} health, ${hp(bot)}).`,
+    note: `Fought ${first.name === target.name ? `a ${first.name}` : 'hostile mobs'}${weapon ? ` with ${weapon.name}` : ' bare-handed'}${shots ? ` and ${shots} arrow${shots === 1 ? '' : 's'}` : ''}: ${summary}${outcome ? `, ${outcome}` : ''} (lost ${lost} health, ${hp(bot)}).`,
     killed: killed.length,
     lost,
     targets: [...targeted],

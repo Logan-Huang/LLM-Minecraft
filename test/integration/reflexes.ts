@@ -1283,6 +1283,45 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'blaze-out-of-reach'(c) {
+    // A blaze hovering 6 up and 8 off a nether-brick floor, shooting at a bot with a sword, a bow and
+    // arrows while its action runs. With the sword alone one bot was hit down in each of nine fights
+    // with a blaze it could not get at and killed none; the fight should shoot it.
+    const y = P + 20;
+    const x = CX - 12;
+    const z = CZ + 12;
+    cmd(`fill ${x - 6} ${y} ${z - 6} ${x + 6} ${y} ${z + 6} nether_bricks`);
+    for (const item of ['iron_sword', 'shield', 'bow', 'arrow 32', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'arrow') === 32, 3000);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    const action = await c.host.startAction();
+    const t0 = Date.now();
+    cmd(`summon blaze ${x + 0.5} ${y + 7} ${z + 8.5}`);
+    const mobs = () => Object.values(c.bot.entities).filter((e) => e.name === 'blaze').length;
+    const seen = await waitFor(() => mobs() === 1, 5000);
+    let gone = 0;
+    let low = c.bot.health;
+    await waitFor(() => {
+      low = Math.min(low, c.bot.health);
+      if (!gone && mobs() === 0) gone = Date.now() - t0;
+      return Boolean(gone) || c.host.deaths.length > 0;
+    }, 45_000);
+    action.stop();
+    await waitFor(() => !c.reflexes.busy, 5000);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const arrowsLeft = countItem(c.bot, 'arrow');
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    cmd(`fill ${x - 7} ${y} ${z - 7} ${x + 7} ${y + 8} ${z + 7} air`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    return {
+      ok: seen && Boolean(gone) && arrowsLeft < 32 && c.host.deaths.length === 0 && c.bot.health > 0,
+      detail: `${notes.join(' / ')} | blaze ${gone ? `dead at ${(gone / 1000).toFixed(1)} s` : 'alive'}, ${32 - arrowsLeft} arrows used | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
   async 'piglin-pair'(c) {
     // Two piglins (no gold worn, so they go for the bot) at a bot in iron armour with sword and
     // shield at full health. One like it swung at least nine times at a pair, killed neither, and
