@@ -63,3 +63,17 @@ test('rankSources: a pond 25 blocks off beats cave water 18 blocks down, and bur
   assert.deepEqual(order, [pond.p, aquifer.p, cave.p, buried.p].map(String));
   assert.equal(rankSources(here, [pond, bank])[0], bank, 'the nearer pond, a block below the bank');
 });
+
+test('longestUnderwater: counts steps in a row with the head in water, not the ones at the surface', async () => {
+  const { longestUnderwater } = await import('../../src/skills/helpers.js');
+  // Water from x 3 to x 14 at head height (y 65); the path walks along y 64.
+  const blockAt = (p: Vec3) => ({ name: p.y === 65 && p.x >= 3 && p.x <= 14 ? 'water' : 'air', position: p });
+  const bot = { blockAt } as never;
+  const path = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => ({ x: from + i + 0.5, y: 64, z: 0.5 }));
+  assert.equal(longestUnderwater(bot, path(0, 20)), 12);
+  assert.equal(longestUnderwater(bot, path(0, 8)), 6);
+  assert.equal(longestUnderwater(bot, path(15, 20)), 0);
+  // Up for air half way (a step at y 66, head in the air at 67): two short swims.
+  const p = path(0, 20).map((n) => (n.x === 9.5 ? { ...n, y: 66 } : n));
+  assert.equal(longestUnderwater(bot, p), 6);
+});

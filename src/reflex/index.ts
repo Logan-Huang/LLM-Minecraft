@@ -47,6 +47,7 @@ import {
   ReflexAborted,
   shelterPlan,
   buriedIn,
+  canDuelCreeper,
   unbury,
   type PillarPlan,
   type ReflexCtx,
@@ -118,6 +119,9 @@ export class Reflexes {
   private breathSince?: number;
   /** Since when the bot has stood on magma or a campfire (see the hot-floor reflex). */
   private hotSince?: number;
+  /** The creeper being fought (the flee leaves it to the duel), and when duels are off after one failed. */
+  private duelling?: number;
+  private creeperDuelBan = 0;
   private enabled: boolean;
   /** Recent reflex runs, for tests and logs. */
   readonly history: Array<{ name: string; reason: string; note?: string; error?: string; ms: number }> = [];
@@ -498,6 +502,11 @@ export class Reflexes {
     const shielded = this.bot.inventory.items().some((i) => i.name === 'shield') || this.bot.inventory.slots[45]?.name === 'shield';
     const maxFoes = armed ? (shielded && s.health >= 14 ? 4 : 3) : 1;
     const cornered = s.now - this.corneredAt < 10_000 && nearest.dist <= 3;
+    // A lone creeper with the gear for it: fight it (and keep at it while the duel runs, hissing or not).
+    if (scary?.name === 'creeper' && s.now > this.creeperDuelBan) {
+      const ongoing = this.current?.reflex.name === 'fight' && this.duelling === scary.entity.id;
+      if (canDuelCreeper(this.bot, scary, engaged, s.health, ongoing)) return { action: 'fight', why: `creeper ${Math.round(scary.dist)} blocks away`, target: scary };
+    }
     if (scary && !(cornered && scary.kind !== 'explosive')) return { action: 'flee', why: `${scary.name} nearby`, target: scary };
     // A big neutral mob that turned on the bot: fists (or anything against an iron golem) lose.
     const brute = engaged.find((t) => OUTRUN.has(t.name) && (!armed || t.name === 'iron_golem'));
@@ -578,9 +587,10 @@ export class Reflexes {
         urgent: true,
         maxMs: 30_000,
         check: (s) => {
-          if (!s.headInWater || s.oxygen > 10) return undefined;
+          if (!s.headInWater || s.oxygen > 13) return undefined;
           if (s.oxygen <= 6) return `running out of air (${s.oxygen}/20)`;
-          // No air within reach (a flooded cave): start for it sooner, while there is breath to get far.
+          // No air within reach (a flooded cave): start for it sooner, while there is breath to get far:
+          // at about half the air bar, as a player turns back, with as much breath left as it took.
           if (Date.now() - airSeen.at > 1000) airSeen = { at: Date.now(), near: Boolean(findAirPocket(bot, 6, 4, true)) };
           return airSeen.near ? undefined : `running low on air (${s.oxygen}/20) with none close`;
         },
@@ -687,7 +697,12 @@ export class Reflexes {
         run: async (c, s) => {
           const ch = this.combatChoice(s) ?? this.combatChoice(this.sense());
           if (!ch) return undefined;
-          const r = await fight(c, ch.target, () => this.threatsNow());
+          if (ch.target.name === 'creeper') this.duelling = ch.target.entity.id;
+          const r = await fight(c, ch.target, () => this.threatsNow()).finally(() => {
+            this.duelling = undefined;
+          });
+          // A creeper duel that did not end in a kill: run from creepers for a while, as before.
+          if (ch.target.name === 'creeper' && !r.killed) this.creeperDuelBan = Date.now() + 60_000;
           if (!r.killed && r.lost === 0) {
             // Couldn't get at it (across water, up a cliff) and it isn't hurting us: stop chasing it.
             for (const e of r.targets) this.leaveAlone.set(e.id, Date.now() + 20_000);

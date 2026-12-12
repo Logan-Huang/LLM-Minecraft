@@ -3,7 +3,7 @@ import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { haltBot } from '../bot/halt.js';
-import { headUnderWater, readAir } from '../bot/water.js';
+import { headUnderWater, isWaterBlock, readAir } from '../bot/water.js';
 import { countItem, familyOf, normalizeName } from '../bot/inventory.js';
 import type { Bot } from 'mineflayer';
 import { SkillError, type SkillContext } from './types.js';
@@ -103,6 +103,24 @@ export function stopMotion(ctx: SkillContext): void {
 
 const STUCK_MS = 20_000;
 
+/** Steps under water in a row that a route may take: about 5 s of swimming, with breath to turn back. */
+export const MAX_UNDERWATER_STEPS = 10;
+
+/**
+ * The longest run of steps on a planned path with the head under water (the cell over each step's
+ * feet holds water). The pathfinder knows nothing of breath: it took a bot up a flooded shaft for a
+ * tree, with no air for longer than the breath lasted, and the bot drowned.
+ */
+export function longestUnderwater(bot: Pick<Bot, 'blockAt'>, path: Array<{ x: number; y: number; z: number }>): number {
+  let run = 0;
+  let longest = 0;
+  for (const n of path) {
+    if (isWaterBlock(bot.blockAt(new Vec3(Math.floor(n.x), Math.floor(n.y) + 1, Math.floor(n.z))))) longest = Math.max(longest, ++run);
+    else run = 0;
+  }
+  return longest;
+}
+
 export { headUnderWater } from '../bot/water.js';
 
 /** Hold jump until the bot's head is out of the water (or `ms` passes). */
@@ -156,7 +174,7 @@ export async function gotoGoal(
   ctx: SkillContext,
   goal: Goal,
   maxMs = Infinity,
-  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean } = {},
+  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean } = {},
 ): Promise<void> {
   checkAbort(ctx);
   const { bot } = ctx;
@@ -202,6 +220,15 @@ export async function gotoGoal(
   let reached = false;
   const onReached = () => (reached = true);
   bot.on('goal_reached', onReached);
+  // A planned route with a long swim under water: refuse it before the bot is in it.
+  const onPath = (r: { path?: Array<{ x: number; y: number; z: number }> }) => {
+    if (opts.forAir || opts.longSwim || halted) return;
+    const run = longestUnderwater(bot, r.path ?? []);
+    if (run > MAX_UNDERWATER_STEPS) {
+      halt(new SkillError(`The way there goes ${run} blocks under water with no air on the way, too far to swim. Go round, dig another way, or try somewhere else.`));
+    }
+  };
+  bot.on('path_update', onPath as never);
   try {
     const walk = abortableWithin(ctx, bot.pathfinder.goto(goal as never), budget, 'Walking there', () => stopMotion(ctx));
     await Promise.race([walk, watchStop]);
@@ -211,6 +238,7 @@ export async function gotoGoal(
   } finally {
     clearInterval(watch);
     bot.removeListener('goal_reached', onReached);
+    bot.removeListener('path_update', onPath as never);
   }
   checkAbort(ctx);
   if (!reached && !atGoal(bot, goal)) {

@@ -7,6 +7,7 @@
 // nearby read as 0 on dry land. trackAir keeps the bot's own air from its own entity data instead.
 import type { Bot } from 'mineflayer';
 import type { Block } from 'prismarine-block';
+import type { Vec3 } from 'vec3';
 
 const WATER_BLOCKS = new Set(['water', 'bubble_column', 'seagrass', 'tall_seagrass', 'kelp', 'kelp_plant']);
 
@@ -49,6 +50,23 @@ export function trackAir(bot: Bot): void {
     state.ticks = AIR_TICKS;
   });
   Object.defineProperty(bot, 'oxygenLevel', { configurable: true, enumerable: true, get: () => airFromTicks(state.ticks), set: () => {} });
+  // Where the bot last had its head out of water: the way back to air it knows is there.
+  const timer = setInterval(() => {
+    try {
+      if (bot.entity?.position && bot.health > 0 && !headUnderWater(bot)) breaths.set(bot, { pos: bot.entity.position.clone(), at: Date.now() });
+    } catch {
+      /* not in the world yet */
+    }
+  }, 250);
+  timer.unref?.();
+  bot.once('end', () => clearInterval(timer));
+}
+
+const breaths = new WeakMap<Bot, { pos: Vec3; at: number }>();
+
+/** Where and when the bot last had its head out of water (kept by trackAir). */
+export function lastBreath(bot: Bot): { pos: Vec3; at: number } | undefined {
+  return breaths.get(bot);
 }
 
 /** Air, 20 = full: the bot's own when trackAir runs, else mineflayer's reading capped at full. */

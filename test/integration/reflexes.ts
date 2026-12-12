@@ -322,6 +322,26 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'creeper-duel'(c) {
+    // In full iron with an iron sword: hit it as it comes, back off while it hisses, rather than run.
+    cmd(`give ${c.name} iron_sword`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await sleep(500);
+    cmd(`summon creeper ${CX + 8} ${P + 1} ${CZ}`);
+    const creeperGone = () => !Object.values(c.bot.entities).some((e) => e.name === 'creeper');
+    await waitFor(() => creeperGone() || c.host.deaths.length > 0, 40_000);
+    await sleep(1000);
+    const fights = c.reflexes.history.filter((h) => h.name === 'fight');
+    const fled = c.reflexes.history.filter((h) => h.name === 'flee').length;
+    const killed = fights.some((h) => h.note?.startsWith('Killed a creeper'));
+    return {
+      ok: killed && c.host.deaths.length === 0 && c.bot.health >= 10,
+      detail: `${fights.map((h) => h.note ?? h.error).join(' / ') || 'no fight'} | ${fled} flee runs | health ${c.bot.health}`,
+    };
+  },
+
   async 'low-health-flee'(c) {
     cmd(`damage ${c.name} 13 minecraft:generic`);
     await waitFor(() => c.bot.health <= 8, 3000);

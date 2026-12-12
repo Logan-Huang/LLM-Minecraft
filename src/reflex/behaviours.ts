@@ -12,6 +12,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import { breathAt, breathOver, outOfCloud } from '../bot/breath.js';
 import { bestFood, bestWeapon } from '../bot/gear.js';
 import { lowerShield } from '../bot/halt.js';
+import { lastBreath } from '../bot/water.js';
 import { log } from '../log/logger.js';
 import { placeAt } from '../skills/base.js';
 import { FALLS, gotoGoal } from '../skills/helpers.js';
@@ -472,10 +473,21 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
       // A water surface to come up at, close or further off (a flooded cave): open air beyond a rock
       // wall only looks close, so that is the last resort.
       const pocket = findAirPocket(bot, 8, 4, true);
-      const far = pocket ? undefined : findAirPocket(bot, 16, 12, true);
-      log.debug(`leave-water: water surface nearby ${pocket ?? 'none'}, further off ${far ?? 'none'}, at ${bot.entity.position.floored()}`);
+      // Else back the way it came, to where it last had air: that air is surely there, and a flooded
+      // shaft or passage ahead may go on further than the breath lasts (one bot swam up a flooded
+      // shaft for a tree 60 blocks off, found no air within 16 blocks, and drowned with 4 diamonds).
+      const breath = lastBreath(bot);
+      const back = !pocket && breath && Date.now() - breath.at < 60_000 && breath.pos.distanceTo(bot.entity.position) < 20 ? breath.pos : undefined;
+      const far = pocket || back ? undefined : findAirPocket(bot, 16, 12, true);
+      log.debug(`leave-water: water surface nearby ${pocket ?? 'none'}, last breath ${back ?? 'none'}, further off ${far ?? 'none'}, at ${bot.entity.position.floored()}`);
       if (pocket) surfaced = await scramble(c, pocket, () => !headInWater(bot), 6000);
-      else if (far) {
+      else if (back) {
+        await gotoGoal(skillCtx(c, 12_000), new goals.GoalNear(back.x, back.y, back.z, 1), 12_000, { stopIf: () => (headInWater(bot) ? undefined : 'in air'), forAir: true }).catch((err) =>
+          log.debug(`leave-water: back to the last breath at ${back}: ${(err as Error).message}`),
+        );
+        if (headInWater(bot)) await scramble(c, back.floored(), () => !headInWater(bot), 3000);
+        surfaced = !headInWater(bot);
+      } else if (far) {
         // The pathfinder goes along the bottom under water: walk to below the pocket, then swim up
         // (round the walls; pushing straight at it snags on them).
         await gotoGoal(skillCtx(c, 12_000), new goals.GoalNearXZ(far.x + 0.5, far.z + 0.5, 1), 12_000, { stopIf: () => (headInWater(bot) ? undefined : 'in air'), forAir: true }).catch((err) =>
@@ -510,7 +522,8 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
       // back down for the bank and drowned at the bottom of a 2-deep shore).
       if (surfaced && wet()) await breathe(c);
       if (bot.entity.position.distanceTo(spot.offset(0.5, 0, 0.5)) > 4) {
-        await gotoGoal(skillCtx(c, 20_000), new goals.GoalNear(spot.x, spot.y, spot.z, 2), 20_000).catch((err: unknown) => {
+        // (It has just breathed, and the bank is in sight: a swim along the bottom is fine here.)
+        await gotoGoal(skillCtx(c, 20_000), new goals.GoalNear(spot.x, spot.y, spot.z, 2), 20_000, { longSwim: true }).catch((err: unknown) => {
           if (c.signal.aborted) throw err;
         });
       }
@@ -653,10 +666,151 @@ export function findAirPocket(bot: Bot, radius: number, up = 4, surfaceOnly = fa
 
 // ---------------------------------------------------------------- mobs
 
+// ---------------------------------------------------------------- creepers
+
+/** A creeper's fuse (counting down to its blast: hissing, or lit with flint and steel) and charge. */
+export function creeperState(bot: Bot, e: Entity): { swelling: boolean; charged: boolean } {
+  const keys = (bot.registry?.entitiesByName?.creeper as { metadataKeys?: string[] } | undefined)?.metadataKeys;
+  const meta = (e.metadata ?? []) as unknown[];
+  const at = (k: string, fallback: number) => {
+    const i = keys?.indexOf(k) ?? -1;
+    return meta[i >= 0 ? i : fallback];
+  };
+  return { swelling: Number(at('swell_dir', 16)) === 1 || at('is_ignited', 18) === true, charged: at('is_powered', 17) === true };
+}
+
+/** Pieces of armour of iron or better that the bot wears. */
+export function goodArmour(bot: Bot): number {
+  let n = 0;
+  for (const slot of [5, 6, 7, 8]) if (/^(iron|diamond|netherite)_/.test(bot.inventory.slots[slot]?.name ?? '')) n++;
+  return n;
+}
+
+/**
+ * Take this creeper on, as a geared player does, rather than run? Only one creeper and nothing else
+ * after the bot; a sword, iron or better on three slots, health 16 or more; not a charged one, nor one
+ * already hissing close by; not by lava or a drop (the duel walks backwards). Running from each one
+ * cost a bot in full iron a minute of a cave in six runs back and forth.
+ */
+export function canDuelCreeper(bot: Bot, t: Threat, engaged: Threat[], health: number, ongoing = false): boolean {
+  if (t.name !== 'creeper' || engaged.some((o) => o.entity !== t.entity)) return false;
+  if (health < (ongoing ? 12 : 16) || goodArmour(bot) < 3) return false;
+  if (!bot.inventory.items().some((i) => /^(stone|iron|diamond|netherite)_sword$/.test(i.name))) return false;
+  const st = creeperState(bot, t.entity);
+  if (st.charged || (!ongoing && st.swelling && t.dist < 4)) return false;
+  return ongoing || !riskyFooting(bot);
+}
+
+/** Can the bot walk backwards from `threat` here: open feet and head cells behind, with a floor? */
+function clearBehind(bot: Bot, threat: Vec3): boolean {
+  const me = bot.entity.position;
+  const dx = me.x - threat.x;
+  const dz = me.z - threat.z;
+  const len = Math.hypot(dx, dz) || 1;
+  for (const step of [0.8, 1.6]) {
+    const p = new Vec3(me.x + (dx / len) * step, me.y, me.z + (dz / len) * step).floored();
+    if (!isPassable(bot.blockAt(p)) || !isPassable(bot.blockAt(p.offset(0, 1, 0)))) return false;
+    const floor = [1, 2].some((d) => isStandable(bot.blockAt(p.offset(0, -d, 0))));
+    if (!floor || isLava(bot.blockAt(p.offset(0, -1, 0)))) return false;
+  }
+  return true;
+}
+
+/**
+ * Fight a creeper as a player does: hit it as it walks into reach (the knock-back puts it out of its
+ * three-block trigger), and when it hisses anyway, walk backwards out of its blast (it stands still
+ * while it hisses, and gives up at seven blocks) and wait for it to come again. Four sword hits.
+ */
+export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note: string; killed: number; lost: number; targets: Entity[] }> {
+  const { bot } = c;
+  const weapon = bestWeapon(bot);
+  if (weapon && bot.heldItem?.name !== weapon.name) await guard(bot.equip(weapon, 'hand'), c.signal);
+  if (bot.pvp?.target) bot.pvp.forceStop();
+  bot.pathfinder?.setGoal(null);
+  const start = bot.health;
+  let died = false;
+  const onDead = (e: Entity) => {
+    if (e.id === creeper.id) died = true;
+  };
+  bot.on('entityDead', onDead);
+  const alive = () => !died && Boolean(bot.entities[creeper.id]) && (creeper as unknown as { isValid?: boolean }).isValid !== false;
+  let hits = 0;
+  let lastSwing = 0;
+  let outcome = 'time ran out';
+  let backing = false;
+  let moved = { at: Date.now(), pos: bot.entity.position.clone() };
+  let lastNear = Date.now();
+  const end = Date.now() + 15_000;
+  try {
+    while (Date.now() < end) {
+      await sleep(50, c.signal);
+      if (!alive()) {
+        outcome = died ? 'killed' : 'gone';
+        break;
+      }
+      if (bot.health < Math.min(12, start - 6)) {
+        outcome = 'hurt';
+        break;
+      }
+      const me = bot.entity.position;
+      const d = creeper.position.distanceTo(me);
+      if (d > 16) {
+        outcome = 'out of sight';
+        break;
+      }
+      const { swelling } = creeperState(bot, creeper);
+      await bot.lookAt(creeper.position.offset(0, 0.9, 0), true).catch(() => {});
+      let back = false;
+      if (swelling) back = d < 7.5;
+      else if (d <= 3.25) {
+        if (Date.now() - lastSwing >= 650) {
+          bot.attack(creeper);
+          lastSwing = Date.now();
+          hits++;
+        } else back = true;
+      }
+      if (d < 6) lastNear = Date.now();
+      // It never comes (penned in, or lost the bot): leave it.
+      if (Date.now() - lastNear > 6000) {
+        outcome = 'stood off';
+        break;
+      }
+      if (back && !clearBehind(bot, creeper.position)) {
+        outcome = 'cornered';
+        break;
+      }
+      if (back !== backing) {
+        bot.setControlState('back', back);
+        backing = back;
+        moved = { at: Date.now(), pos: me.clone() };
+      }
+      if (backing) {
+        if (me.distanceTo(moved.pos) > 0.3) moved = { at: Date.now(), pos: me.clone() };
+        else if (Date.now() - moved.at > 500) {
+          outcome = 'cornered';
+          break;
+        }
+      }
+    }
+  } finally {
+    bot.setControlState('back', false);
+    bot.off('entityDead', onDead);
+  }
+  const lost = Math.max(0, Math.round(start - bot.health));
+  const killed = outcome === 'killed' ? 1 : 0;
+  const how = killed
+    ? `Killed a creeper with ${hits} sword hits, knocking it back and stepping out of its blast`
+    : outcome === 'gone'
+      ? `A creeper went off ${lost ? `(lost ${lost} health)` : 'out of reach'} after ${hits} hits`
+      : `Stopped fighting a creeper (${outcome}) after ${hits} hits`;
+  return { note: `${how} (health ${Math.round(bot.health)}/20).`, killed, lost, targets: [creeper] };
+}
+
 /** Mobs that hit hard up close, fought shield up rather than by mineflayer-pvp's swing-and-chase. */
 const HARD_HITTERS = new Set(['wither_skeleton', 'piglin_brute', 'vindicator']);
 
 export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]): Promise<{ note: string; killed: number; lost: number; targets: Entity[] }> {
+  if (first.name === 'creeper') return duelCreeper(c, first.entity);
   const { bot } = c;
   const weapon = bestWeapon(bot);
   if (weapon && bot.heldItem?.name !== weapon.name) await guard(bot.equip(weapon, 'hand'), c.signal);
