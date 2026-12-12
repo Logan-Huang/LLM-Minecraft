@@ -29,6 +29,7 @@ import {
   digJunkHole,
   digOut,
   fightFromCover,
+  shutWindow,
   eat,
   escapeLava,
   FIREBALLERS,
@@ -143,6 +144,8 @@ export class Reflexes {
   private hideBurning = false;
   private readonly cooldown = new Map<string, number>();
   private readonly attackers = new Map<number, number>();
+  /** What each attacker was, kept after it dies (a blaze shot dead is no melee hit). */
+  private readonly attackerNames = new Map<number, string>();
   /** When raise-pillar last put a block on (hits before then are dealt with). */
   private pillarRaisedAt = 0;
   /** Whether crouchOnPillar holds sneak down. */
@@ -214,7 +217,11 @@ export class Reflexes {
     this.fall.setEnabled(this.enabled);
 
     bot.on('entityHurt', (e: Entity, source?: Entity) => {
-      if (e === bot.entity && source && source !== bot.entity) this.attackers.set(source.id, Date.now());
+      if (e === bot.entity && source && source !== bot.entity) {
+        this.attackers.set(source.id, Date.now());
+        if (source.name) this.attackerNames.set(source.id, source.name);
+        if (this.attackerNames.size > 200) this.attackerNames.delete(this.attackerNames.keys().next().value!);
+      }
     });
     // An archer that keeps missing is still shooting at the bot: count every arrow or fireball
     // aimed this way (one skeleton missed a bot at 4 health for half a minute, and with no hit taken
@@ -535,9 +542,11 @@ export class Reflexes {
     const now = Date.now();
     for (const [id, at] of this.attackers) {
       if (now - at > ms || at < after) continue;
-      const e = this.bot.entities[id];
-      if (e && which && !which(e.name ?? '')) continue;
-      if (!e || !['skeleton', 'stray', 'bogged', 'pillager', 'blaze', 'ghast', 'witch', 'drowned'].includes(e.name ?? '')) return true;
+      // One that has died since: what it was when it hit (a blaze shot dead from a window read as a
+      // melee hit, and the bot was let out of its walls to fight the rest).
+      const name = this.bot.entities[id]?.name ?? this.attackerNames.get(id);
+      if (name && which && !which(name)) continue;
+      if (!name || !['skeleton', 'stray', 'bogged', 'pillager', 'blaze', 'ghast', 'witch', 'drowned'].includes(name)) return true;
     }
     return false;
   }
@@ -1277,6 +1286,28 @@ export class Reflexes {
           // One try per pause unless it worked; the cooldown stops retries.
           if (!r.shelter) this.cooldown.set('dig-in', Date.now() + 10 * 60_000);
           return r.note;
+        },
+      },
+      {
+        // A window left open in the walls (the window fight cut short by another reflex): shut it
+        // before anything else, as blazes shoot in through it (see shutWindow).
+        name: 'shut-window',
+        priority: 66,
+        urgent: true,
+        maxMs: 5000,
+        check: () => {
+          const sh = this.shelter;
+          if (!sh?.window || sh.type !== 'box' || this.current?.reflex.name === 'cover-fight') return undefined;
+          const p = bot.entity.position;
+          if (Math.abs(p.x - (sh.origin.x + 0.5)) > 1 || Math.abs(p.z - (sh.origin.z + 0.5)) > 1 || p.y >= sh.cover.y) return undefined;
+          return bot.blockAt(sh.window)?.boundingBox === 'block' ? undefined : 'a window in the shelter walls is open';
+        },
+        run: async (c) => {
+          const sh = this.shelter;
+          if (!sh) return undefined;
+          const note = await shutWindow(c, sh);
+          if (sh.window) this.cooldown.set('shut-window', Date.now() + 3000);
+          return note;
         },
       },
       {

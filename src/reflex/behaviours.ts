@@ -1466,6 +1466,8 @@ export interface Shelter {
    * through the window before then doesn't mean anything has got in.
    */
   sealedAt?: number;
+  /** Box: the window open in its walls, if any (shut again by the shut-window reflex if left open). */
+  window?: Vec3;
 }
 
 /** Mobs that climb walls: a pillar is no escape from them. */
@@ -2141,7 +2143,10 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000): 
         if (err instanceof ReflexAborted) throw err;
       });
     }
-    if (bot.blockAt(w)?.boundingBox === 'block') s.sealedAt = Date.now();
+    if (bot.blockAt(w)?.boundingBox === 'block') {
+      s.sealedAt = Date.now();
+      if (s.window?.equals(w)) s.window = undefined;
+    }
   };
   const open = async (side: Vec3): Promise<boolean> => {
     const cell = feet.plus(side).offset(0, 1, 0);
@@ -2158,6 +2163,7 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000): 
     }
     if (bot.blockAt(cell)?.boundingBox === 'block') return false;
     win = cell;
+    s.window = cell;
     opened++;
     return true;
   };
@@ -2249,6 +2255,30 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000): 
     bot.removeListener('entityDead', onDead);
   }
   return `Fought blazes from ${where} through a window in them (${opened} opened, ${shots} shots): ${kills} killed; ${end} (${hp(bot)}).`;
+}
+
+/**
+ * Put back the wall block of a window left open in a box shelter (the window fight was cut short by
+ * another reflex): blazes go on shooting in through it. A bot whose window fight gave way to a fight
+ * stood in its walls with the window open, waiting for calm, and was shot alight through it from 14
+ * health to dead in 30 s.
+ */
+export async function shutWindow(c: ReflexCtx, s: Shelter): Promise<string> {
+  const { bot, mcData } = c;
+  const w = s.window;
+  if (!w) return 'No window open.';
+  if (bot.blockAt(w)?.boundingBox !== 'block') {
+    const item = coverItem(bot, mcData);
+    if (!item) {
+      s.window = undefined;
+      return `Nothing to shut the window at ${at(w)} with.`;
+    }
+    await placeAt(skillCtx(c, 3000), item, w);
+  }
+  if (bot.blockAt(w)?.boundingBox !== 'block') return `Could not shut the window at ${at(w)}.`;
+  s.window = undefined;
+  s.sealedAt = Date.now();
+  return `Shut the window in the walls at ${at(w)} (${hp(bot)}).`;
 }
 
 /** Dig the pillar back down from the top (getting the blocks back), or step off it if that's slow. */
