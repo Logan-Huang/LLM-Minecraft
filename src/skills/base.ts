@@ -996,6 +996,9 @@ export function pickFuel(ctx: SkillContext, need = 0, items: Item[] = ctx.bot.in
     if (fuelValue(i.name) <= 0) return false;
     if (i.name === 'lava_bucket') return countItem(ctx.bot, 'obsidian') >= 10;
     if (i.name.startsWith('wooden_')) return better(i.name);
+    // A spare table, never the one carried: recording 40, 40 blocks down with no wood, burnt its only
+    // table on one raw iron, then had nothing to craft the chestplate on and climbed up for logs.
+    if (i.name === 'crafting_table') return i.count > 1;
     return true;
   });
   const rank = (i: Item) =>

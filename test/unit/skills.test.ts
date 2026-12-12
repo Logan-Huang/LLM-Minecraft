@@ -148,6 +148,10 @@ test('fuel: the cheapest kind with enough in one stack for the batch', async () 
   assert.equal(pickFuel(ctxWith([['lava_bucket', 1], ['obsidian', 10], ['oak_log', 2]]), 8)?.name, 'lava_bucket');
   // Nothing covers it all: still the cheapest kind, topped up as it burns.
   assert.equal(pickFuel(ctxWith([['oak_planks', 2], ['oak_log', 1]]), 8)?.name, 'oak_planks');
+  // The only crafting table is kept (sticks burn first); a second one may go.
+  assert.equal(pickFuel(ctxWith([['crafting_table', 1], ['stick', 1]]), 1)?.name, 'stick');
+  assert.equal(pickFuel(ctxWith([['crafting_table', 1]]), 1), undefined);
+  assert.equal(pickFuel(ctxWith([['crafting_table', 2]]), 1)?.name, 'crafting_table');
 });
 
 test('fuel: logs cut into planks first, only as many as the batch needs', async () => {
