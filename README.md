@@ -695,7 +695,7 @@ Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/neth
 | `makeFlintAndSteel()` | Breaks gravel (placing its own and breaking it again) until flint drops, then crafts the flint and steel. Not where a body stands (the bot's own reaches into the next cell when it is off-centre); a spot where the server refuses the block anyway is left for a minute and another tried: recording 25, beside its new portal, failed three turns in a row on one such spot, a second each (the same in `makeArrows`). |
 | `buildNetherPortal()` | Builds the 4x5 frame two blocks ahead (trying the four directions for room), corners from any block, and lights it. |
 | `enterPortal()` | Steps into the portal and waits for the other side. |
-| `findFortress(direction)` | In the Nether: keeps to one direction, walking where it can and tunnelling where it can't, turning when lava blocks the way, until fortress bricks are in sight, then goes there. Low on blocks to bridge with (under 16), it first digs netherrack out of the walls and ceiling round about (never the floor it walks on), walking back to rock if there is none in reach. |
+| `findFortress(direction)` | In the Nether: keeps to one direction, walking where it can and tunnelling where it can't, turning when lava blocks the way, until fortress bricks are in sight, then goes there. It keeps a trail of where it has searched in the last 15 minutes, and where the way on (24 blocks ahead) runs within 12 blocks of it, or it has to turn, it turns into rock it has not searched rather than back along its own tunnel: recording 40's bot went to and fro along one line 190 blocks long for four turns (see the fortress-trail check). Low on blocks to bridge with (under 16), it first digs netherrack out of the walls and ceiling round about (never the floor it walks on), walking back to rock if there is none in reach. |
 | `killBlazes(n)` | Waits by a blaze spawner up to 40 s, the longest gap between spawns (walking on through the fortress to find one), and fights blazes until n more rods are in the inventory. Under 14 health it backs off until no blaze is within 28 blocks (they shoot from 20 and more, and in the Nether there is no water to put the fire out) and heals to 18 before going back in; it stops to report if health stays under 12. With a bow and arrows (or snowballs) in the inventory, a fight shoots a blaze or ghast that hovers in sight more than 4.5 blocks off, leading it as it moves, and takes the sword back for when it comes close. Under its spawner's fortress or far from it, it goes on up (through the rock if it has to) past blazes it can't see, stopping only for one in sight or within 6 blocks: a bot 11 blocks under a spawner stood there for blazes it could neither see nor reach. Where a blaze died further off (shot by it or by the reflexes), it walks over for the rod once no other blaze is in sight to shoot, unless the rod fell into lava: a bot shot five dead 18 to 25 blocks off, picked up only what lay within 8 blocks, and had no rods. |
 | `travelTo(x, y, z)` | Goes to a far place (a remembered portal, a base) in legs of up to 64 blocks, walking where it can and tunnelling where it can't; says how far is left when a call runs out of time. A place within 32 blocks across and 24 or more below it digs down to first, straight or by stairs, and then goes across: recording 40, 114 blocks over its portal and 7 across, took 2½ minutes to get back to it, two minutes of that on walks through the rock (one leg of 7 blocks, one of 3, then a 20 s plan that found no way). |
 | `restUp(health)` | Stands still and lets health come back, eating to keep food at 18 or more (health only regenerates then); stops if a hostile mob comes close. The hunting skills rest like this between fights instead of giving up. |
@@ -1095,6 +1095,20 @@ lowest health 0.2, no deaths. All 3 came in its second turn. It then shot 10 mor
 its walls in three window fights (6, 1 and 3 kills), but it never went out for their rods. Four of
 its turns found it walled in with 3 to 12 blazes about at full health, and it ended each one there.
 With a spawner making more, the crowd outside never thinned below the 4 that keep it in.
+
+The fortress-trail check runs `findFortress('west')` for 150 s at the end of its own tunnel, as
+recording 40's bot was, blocked at the end of a tunnel through the Nether's rock: it turned back
+along it and went to and fro along one line 190 blocks long for four turns. In the Nether at y 60, at
+the first of a few spots with no fortress bricks within 140 blocks, it builds netherrack 97 x 37 x 14,
+with lava shut in it in a wall across the way 50 blocks west of the bot and in a line along the north
+side of the tunnel's way, 2 blocks off it; the bot has a diamond pickaxe and 64 netherrack. The code
+before went back east along its own tunnel in 3 runs of 3, ending 125, 148 and 162 blocks east of
+the start and no more than 7 blocks off its line. Now it turned south into rock it had not searched
+in 3 runs of 3, ending 92, 182 and 181 blocks south (48 and 32 blocks west, and 14 east).
+
+```bash
+npm run test:fortress-trail
+```
 
 The shooting check builds obsidian pillars on a platform at x/z 5300, puts an end crystal on each and
 has the real `shootAt` (the aim used against crystals and the dragon) fire a bow at them: one at the

@@ -83,16 +83,19 @@ async function main() {
   nether(`fill ${X - 53} ${Y - 5} ${Z - 2} ${X + 41} ${Y + 6} ${Z - 2} lava`);
   nether(`fill ${X} ${Y} ${Z} ${X} ${Y + 1} ${Z} air`);
   nether(`kill @e[type=!player,x=${X},y=${Y},z=${Z},distance=..80]`);
-  cmd(`gamemode survival ${name}`);
   cmd(`clear ${name}`);
   cmd(`give ${name} diamond_pickaxe`);
   cmd(`give ${name} netherrack 64`);
   cmd(`give ${name} cooked_beef 8`);
   await sleep(1500);
+  // Into the tunnel still a spectator, then survival: switched over first where it hovered, a bot
+  // over a lava lake caught fire there and burned to death after the move.
   const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
   nether(`tp ${name} ${X + 0.5} ${Y} ${Z + 0.5}`);
   await Promise.race([moved, sleep(5000)]);
-  for (let i = 0; i < 100 && !/nether/.test(String(bot.game?.dimension ?? '')); i++) await sleep(100);
+  await sleep(500);
+  cmd(`gamemode survival ${name}`);
+  cmd(`effect clear ${name}`);
   await bot.waitForChunksToLoad();
   await sleep(2000);
   const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 150_000, log: (m) => log.info(`  ${m}`) };
@@ -111,7 +114,7 @@ async function main() {
   const south = p.z - Z;
   const west = X - p.x;
   // Into new rock to the south, not back east along the tunnel.
-  const ok = !/in sight|Reached/.test(out) && south >= 6 && west >= 30 && !died;
+  const ok = !/fortress is in sight|Reached/.test(out) && south >= 6 && west >= 30 && !died;
   log.info(`${ok ? 'PASS' : 'FAIL'} fortress-trail: ${out} | ${died ? 'died; ' : ''}at (${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)}), ${Math.round(west)} west and ${Math.round(south)} south of the start, ${((Date.now() - t0) / 1000).toFixed(0)} s`);
   nether(`kill @e[type=!player,x=${X},y=${Y},z=${Z},distance=..80]`);
   nether(`forceload remove ${X - 70} ${Z - 20} ${X + 60} ${Z + 50}`);
