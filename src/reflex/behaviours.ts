@@ -1566,12 +1566,15 @@ export async function raisePillar(c: ReflexCtx, sh: Shelter): Promise<{ note: st
   };
 }
 
-/** Mobs below the bot that it can hit from the top of a pillar. */
-export function inReachBelow(bot: Bot, threats: Threat[], reach: number): Threat[] {
+/**
+ * Mobs below the bot that it can hit from the top of a pillar; with `climbers`, also a spider that
+ * has climbed up the side to it.
+ */
+export function inReachBelow(bot: Bot, threats: Threat[], reach: number, climbers = false): Threat[] {
   // Crouching (as it does up there), the eyes are lower: 1.27 over the feet, not 1.62.
   const eye = bot.entity.position.offset(0, bot.getControlState?.('sneak') ? 1.27 : 1.62, 0);
   return threats
-    .filter((t) => t.kind !== 'explosive' && t.entity.position.y < bot.entity.position.y - 1)
+    .filter((t) => t.kind !== 'explosive' && (t.entity.position.y < bot.entity.position.y - 1 || (climbers && CLIMBERS.has(t.name))))
     .filter((t) => {
       const e = t.entity;
       const w = (e.width ?? 0.6) / 2;

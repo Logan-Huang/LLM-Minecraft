@@ -1151,6 +1151,45 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async horde(c) {
+    // Recording 27: a bot ran from five mobs at night, could not get away, and was caught by ten
+    // (eight zombies, a spider, a skeleton); it fought them from 14 health to dead in 7 s with 145
+    // cobblestone on it. Penned in here so that running fails as it did there: it should build up
+    // out of their reach once it has, and live through the night's worth of them up there.
+    for (const item of ['stone_sword', 'cobblestone 64', 'cooked_beef 4']) cmd(`give ${c.name} ${item}`);
+    cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+    cmd(`item replace entity ${c.name} weapon.offhand with shield`);
+    await waitFor(() => countItem(c.bot, 'cobblestone') === 64, 3000);
+    // A bedrock pen 11 blocks across inside, four high: nowhere to run to.
+    const R = 6;
+    for (const [x1, z1, x2, z2] of [[-R, -R, R, -R], [-R, R, R, R], [-R, -R, -R, R], [R, -R, R, R]]) {
+      cmd(`fill ${CX + x1!} ${P + 1} ${CZ + z1!} ${CX + x2!} ${P + 4} ${CZ + z2!} bedrock`);
+    }
+    let died = false;
+    const onDeath = () => {
+      died = true;
+    };
+    c.bot.on('death', onDeath);
+    const mobs = ['zombie', 'zombie', 'zombie', 'zombie', 'spider', 'zombie', 'zombie', 'zombie', 'zombie', 'skeleton'];
+    mobs.forEach((m, i) => {
+      const a = (i / mobs.length) * 2 * Math.PI;
+      cmd(`summon ${m} ${(CX + 0.5 + Math.cos(a) * 4.5).toFixed(1)} ${P + 1} ${(CZ + 0.5 + Math.sin(a) * 4.5).toFixed(1)}`);
+    });
+    const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar' || died, 30_000);
+    const hUp = c.bot.health;
+    const top = c.bot.entity.position.y;
+    await trace(c, 30_000);
+    const alive = !died && c.bot.health > 0;
+    const hEnd = c.bot.health;
+    c.bot.removeListener('death', onDeath);
+    cmd(`kill @e[type=!player,x=${CX},y=${P},z=${CZ},distance=..40]`);
+    const notes = c.reflexes.history.filter((h) => ['hide', 'flee', 'fight', 'hit-from-pillar', 'raise-pillar', 'eat'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    return {
+      ok: up && !died && top >= P + 3.9 && alive,
+      detail: `${notes.join(' / ')} | ${up && !died ? `up at y=${top.toFixed(1)} with health ${hUp}` : 'never got up'} | health after 30 s ${died ? 'dead' : hEnd}`,
+    };
+  },
+
   async 'wall-in-on-bridge'(c) {
     // Three blazes round a bot on a narrow bridge in the air (a fortress bridge over the lava sea):
     // no hole can be dug and running gives them more shots, so it walls itself in where it stands.

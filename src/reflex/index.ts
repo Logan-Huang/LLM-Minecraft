@@ -135,6 +135,8 @@ export class Reflexes {
   private readonly fall: FallGuard;
   private shelter?: Shelter;
   private corneredAt = 0;
+  /** When the hide check last saw a horde that running had failed to shake (see hidePlan). */
+  private hordeAt = 0;
   /** When the bot stepped into the dragon's breath (for the grace a fighting skill gets). */
   private breathSince?: number;
   /** Since when the bot has stood on magma or a campfire (see the hot-floor reflex). */
@@ -440,6 +442,19 @@ export class Reflexes {
   }
 
   /**
+   * On top of its own pillar, where nothing but a spider (if anything) has got at it. A spider that
+   * climbs up is hit from up there (hit-from-pillar) rather than fought or fled from: either one takes
+   * the bot down off the pillar into whatever the pillar was built against.
+   */
+  private holdingPillar(): boolean {
+    const sh = this.shelter;
+    if (sh?.type !== 'pillar') return false;
+    const p = this.bot.entity.position;
+    const over = Math.abs(p.x - (sh.cover.x + 0.5)) < 1 && Math.abs(p.z - (sh.cover.z + 0.5)) < 1;
+    return over && p.y >= sh.cover.y + 0.9 && !this.meleeHitWithin(3000, sh.since, (n) => REACH_UP.has(n) && !CLIMBERS.has(n));
+  }
+
+  /**
    * Up a pillar with mobs about, crouch, as a player does: a hit's knock-back slides a standing bot
    * most of a block, off a one-block pillar into the mobs, but not a crouching one over the edge.
    * Not while coming down or while the agent's code runs (crouching, it can't step off anything).
@@ -483,7 +498,7 @@ export class Reflexes {
    * Where to hide when cornered at low health: a covered hole if it can be dug before any melee
    * mob gets there (otherwise they drop in after the bot), else a pillar out of their reach.
    */
-  private hidePlan(): { type: 'hole' } | { type: 'box' } | { type: 'pillar'; plan: PillarPlan } | undefined {
+  private hidePlan(horde = Date.now() - this.hordeAt < 3000): { type: 'hole' } | { type: 'box' } | { type: 'pillar'; plan: PillarPlan } | undefined {
     const bot = this.bot;
     const feet = bot.entity.position.floored();
     const threats = this.threatsNow();
@@ -505,8 +520,9 @@ export class Reflexes {
       const safe = holeSafeDistance(bot, hole.cells);
       if (nearestWalker >= safe && nearest >= Math.min(safe, 6)) return { type: 'hole' };
       // Shot at as well: dig in all the same unless a walker is right on it. One that follows the
-      // bot in is a fight in a hole, which beats arrows on a pillar.
-      if (archers && nearestWalker >= 2.5) return { type: 'hole' };
+      // bot in is a fight in a hole, which beats arrows on a pillar. Not a horde, though: they would
+      // follow it in one after another.
+      if (archers && nearestWalker >= 2.5 && !horde) return { type: 'hole' };
     }
     // A wither skeleton close by: walls take seconds to put up, and it hits through the gaps meanwhile
     // (a bot at full health walling in from four blazes was killed by one before the roof was on).
@@ -523,11 +539,16 @@ export class Reflexes {
     const pinned = Boolean(this.lastFlee?.pinned && Date.now() - this.lastFlee.at < 20_000);
     if (!witherNear && fireballers > 0 && (fireballers < 4 || pinned) && nearest > 2 && nearestMelee > 8 && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
     // A pillar is for getting out of melee reach; against arrows alone it only makes a better target.
+    // Against a horde that it could not outrun, though, a spider that climbs up and an archer that
+    // shoots are two against the bot up there, where on the ground there are all of them: a bot ran
+    // from five mobs at night, was caught by ten (eight zombies, a spider, a skeleton), and fought
+    // them from 14 health to dead in 7 s with 145 cobblestone on it, the pillar turned down for the
+    // spider and the skeleton.
     const melee = threats.filter((t) => t.kind === 'melee' && t.dist < 10);
-    if (!melee.length || melee.some((t) => CLIMBERS.has(t.name))) return undefined;
+    if (!melee.length || (melee.some((t) => CLIMBERS.has(t.name)) && !horde)) return undefined;
     // Nor with blazes or ghasts about: up there it is in plain view of their fireballs (a bot built
     // one from a wither skeleton with blazes round a spawner and was fireballed from 13 health to 0).
-    if (archers || fireballers) return undefined;
+    if ((archers && !horde) || fireballers) return undefined;
     const pillar = pillarPlan(bot, this.mcData, feet, melee.map((t) => t.entity));
     return pillar.ok ? { type: 'pillar', plan: pillar.plan } : undefined;
   }
@@ -743,17 +764,28 @@ export class Reflexes {
           const skels = s.engaged.filter((t) => t.name === 'wither_skeleton' && t.dist <= 8).length;
           const witherPair = ((skels >= 2 && s.health - s.withering < 16) || (skels >= 1 && s.health - s.withering < 10)) && flyers.length < 2;
           if (this.shelter || !s.onGround || s.inWater || s.inLava) return undefined;
+          const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
+          // A horde of mobs on the ground (a load of five or more within 8 blocks): up out of their
+          // reach at any health, as a player with blocks on them does (see hidePlan), before they are
+          // on it. Building up only once running had failed came too late: with five zombies pressed
+          // into its cell the server refused the first block three times, and the bot died fighting.
+          // Mobs that shoot fireballs and wither skeletons have rules of their own; endermen, slimes and
+          // the like reach the top of a pillar anyway (spiders climb it too, but one is hit from up there).
+          const hordeMobs = s.engaged.filter((t) => t.dist <= 8 && (t.kind === 'melee' || t.kind === 'ranged') && !FIREBALLERS.has(t.name) && t.name !== 'wither_skeleton' && (!REACH_UP.has(t.name) || CLIMBERS.has(t.name)));
+          const hordeLoad = hordeMobs.reduce((n, t) => n + threatWeight(t), 0);
+          const hordeNear = Math.min(Infinity, ...hordeMobs.filter((t) => t.kind === 'melee').map((t) => t.dist));
+          const horde = hordeLoad >= 5 && (hordeNear >= 2.5 || Boolean(ranAndFailed));
+          if (horde) this.hordeAt = s.now;
           const enderOnly = s.engaged.length > 0 && s.engaged.every((t) => t.name === 'enderman');
           if (enderOnly && inNook(bot)) return undefined; // out of their reach already
           // An angry enderman at its side and health low: running is no use (it keeps up, and
           // teleports), so up out of its reach (three blocks over the highest ground round the pillar:
           // it reaches as high as it is tall) or into a covered hole at once, without running first.
           const enderClose = enderOnly && s.health <= 8 && s.engaged.some((t) => (t.dist <= 4 || enderUpon(s.health, t.dist)) && angry(bot, t.entity));
-          if (!burningDown && !enderClose && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
+          if (!burningDown && !enderClose && !horde && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
-          const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
-          if (!volley && !ranAndFailed && !witherPair && !burningDown && !enderClose && s.health > 4) return undefined;
-          const plan = this.hidePlan();
+          if (!volley && !ranAndFailed && !witherPair && !burningDown && !enderClose && !horde && s.health > 4) return undefined;
+          const plan = this.hidePlan(horde);
           if (!plan) return undefined;
           if (burningDown && !volley && !witherPair) {
             if (plan.type === 'pillar') return undefined;
@@ -769,6 +801,7 @@ export class Reflexes {
             return `${flyers.length} ${flyers[0]!.name}${flyers.length === 1 ? '' : 's'} shooting (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : 'walling in'} out of sight`;
           }
           if (volley) return undefined; // up a pillar is no cover from something that flies
+          if (horde && s.health > 6) return `${hordeMobs.length} mobs ${ranAndFailed ? 'on it and no outrunning them' : 'closing in'} (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
           return `cornered at low health (${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
         },
         run: async (c) => {
@@ -787,11 +820,11 @@ export class Reflexes {
         urgent: true,
         maxMs: 15_000,
         check: () => {
-          if (this.shelter?.type !== 'pillar' || !this.inShelter()) return undefined;
-          const t = inReachBelow(bot, this.threatsNow(), 2.9)[0];
-          return t ? `${t.name} below the pillar` : undefined;
+          if (!this.holdingPillar()) return undefined;
+          const t = inReachBelow(bot, this.threatsNow(), 2.9, true)[0];
+          return t ? `${t.name} ${t.entity.position.y < bot.entity.position.y - 1 ? 'below' : 'up'} the pillar` : undefined;
         },
-        run: async (c) => (await hitFromAbove(c, (reach) => (this.inShelter() ? inReachBelow(bot, this.threatsNow(), reach) : []))).note,
+        run: async (c) => (await hitFromAbove(c, (reach) => (this.holdingPillar() ? inReachBelow(bot, this.threatsNow(), reach, true) : []))).note,
       },
       {
         // Above eating: a mob that reaches the bot up there keeps hitting while it eats.
@@ -823,7 +856,7 @@ export class Reflexes {
         urgent: true,
         maxMs: 15_000,
         check: (s) => {
-          if (this.inShelter()) return undefined;
+          if (this.inShelter() || this.holdingPillar()) return undefined;
           if (s.pvpBusy && s.acting && s.health > 6) return undefined;
           const ch = this.combatChoice(s);
           if (ch?.action === 'flee' && ch.load !== undefined && this.current?.reflex.name !== 'flee') log.debug(`flee: load ${ch.load.toFixed(2)} from ${s.engaged.map((t) => `${t.name}:${threatWeight(t)}`).join(',')}`);
@@ -845,7 +878,7 @@ export class Reflexes {
         urgent: true,
         maxMs: 25_000,
         check: (s) => {
-          if (this.inShelter()) return undefined; // mobs on the roof can't get in; don't dig out to them
+          if (this.inShelter() || this.holdingPillar()) return undefined; // mobs on the roof can't get in; don't dig out to them
           if (s.pvpBusy && s.acting) return undefined; // the LLM's code is already fighting
           const ch = this.combatChoice(s);
           return ch?.action === 'fight' ? ch.why : undefined;

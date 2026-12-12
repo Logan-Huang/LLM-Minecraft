@@ -361,3 +361,14 @@ test('enderUpon: too close to dig in from, closer the lower the health', () => {
   assert.equal(enderUpon(6, 5.4), true);
   assert.equal(enderUpon(6, 6), false);
 });
+
+test('from the top of a pillar, a spider that climbed up to the bot is in reach as well as the mobs below', async () => {
+  const { inReachBelow } = await import('../../src/reflex/behaviours.js');
+  const bot = { entity: { position: new Vec3(0.5, 67, 0.5) }, getControlState: () => true } as unknown as Bot;
+  const threat = (name: string, at: Vec3, height: number) => ({ name, kind: 'melee', dist: at.distanceTo(new Vec3(0.5, 67, 0.5)), entity: { position: at, height, width: name === 'spider' ? 1.4 : 0.6 } });
+  const zombie = threat('zombie', new Vec3(1.8, 64, 0.5), 1.95);
+  const spider = threat('spider', new Vec3(1.9, 66.6, 0.5), 0.9);
+  const threats = [zombie, spider] as never;
+  assert.deepEqual(inReachBelow(bot, threats, 2.9).map((t) => t.name), ['zombie']);
+  assert.deepEqual(inReachBelow(bot, threats, 2.9, true).map((t) => t.name), ['zombie', 'spider']);
+});
