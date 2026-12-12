@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { Bot } from 'mineflayer';
 import { createRequire } from 'node:module';
 import { Vec3 } from 'vec3';
-import { FollowCamera, STEADY_CAMERA } from '../../src/viewer/index.js';
+import { FollowCamera, rockExit, STEADY_CAMERA } from '../../src/viewer/index.js';
 
 const require = createRequire(import.meta.url);
 const VERSION = '1.21.4';
@@ -125,11 +125,59 @@ test('leaves behind the bot pull the camera in front of them (real prismarine-wo
   assert.ok(eye.distanceTo(entity.position.offset(0, 1.2, 0)) > 2.5, 'not pressed against the bot either');
 });
 
-test('rock behind the bot does not: from inside rock the viewer shows a cutaway', async () => {
-  const { bot } = botIn(await realWorld(wall(3, 'stone')));
-  const { eye } = new FollowCamera(bot).step();
+/** Solid blocks filling x 0..16, y lo..hi, z 0..16, less the cells `open` says are air. */
+function solid(lo: number, hi: number, open: (x: number, y: number, z: number) => boolean): Array<[number, number, number, string]> {
+  const out: Array<[number, number, number, string]> = [];
+  for (let x = 0; x <= 16; x++) for (let y = lo; y <= hi; y++) for (let z = 0; z <= 16; z++) if (!open(x, y, z)) out.push([x, y, z, 'stone']);
+  return out;
+}
+
+/** Nothing between the bot and the camera that the viewer draws: no leaves, no rock face turned to it. */
+function seen(world: any, eye: Vec3): boolean {
   const target = new Vec3(8.5, 65.2, 8.5);
-  assert.ok(near(eye.distanceTo(target), Math.hypot(7, 3.5), 1e-6), `full distance, got ${eye.distanceTo(target).toFixed(2)}`);
+  const len = eye.distanceTo(target);
+  const dir = eye.minus(target).scaled(1 / len);
+  return rockExit((q) => world.getBlock(q), target, dir, len) >= len - 1e-6 && !world.raycast(target, dir, len, (b: any) => b.transparent && b.boundingBox === 'block');
+}
+
+test('deep in rock the camera stays at its full distance: from inside rock the viewer shows a cutaway', async () => {
+  const world = await realWorld(solid(56, 76, (x, y, z) => x === 8 && z === 8 && (y === 64 || y === 65)));
+  const { bot } = botIn(world);
+  const { eye } = new FollowCamera(bot).step();
+  assert.ok(near(eye.distanceTo(new Vec3(8.5, 65.2, 8.5)), Math.hypot(7, 3.5), 1e-6), `full distance, got ${eye.distanceTo(new Vec3(8.5, 65.2, 8.5)).toFixed(2)}`);
+  assert.ok(seen(world, eye));
+});
+
+test('a wall of rock behind the bot with air beyond: the camera does not come out the far side, where its face would hide the bot', async () => {
+  // Before, the camera stood in the air beyond, looking at the wall (recording 31, in a ravine).
+  const world = await realWorld(wall(3, 'stone'));
+  const { bot } = botIn(world);
+  const { eye } = new FollowCamera(bot).step();
+  assert.ok(seen(world, eye), `the bot in sight from ${eye}`);
+  assert.ok(eye.distanceTo(new Vec3(8.5, 65.2, 8.5)) > 3, 'not pressed against the bot');
+});
+
+test('in a tunnel just under the grass the camera stays under the ground, not up in the sky looking at grass', async () => {
+  // Ground up to y 66 (its top at 67), a tunnel two high along z at x 8, the bot in it.
+  const world = await realWorld(solid(58, 66, (x, y, z) => x === 8 && (y === 64 || y === 65)));
+  const { bot } = botIn(world);
+  const { eye } = new FollowCamera(bot).step();
+  assert.ok(eye.y < 67, `under the grass, got y ${eye.y.toFixed(2)}`);
+  assert.ok(seen(world, eye), `the bot in sight from ${eye}`);
+  assert.ok(eye.distanceTo(new Vec3(8.5, 65.2, 8.5)) > 2.5, 'not pressed against the bot');
+});
+
+test('rockExit: where a line comes out of rock, 0.3 short of it; the full length if it never does', () => {
+  const rockBelow = (p: Vec3) => ({ boundingBox: 'block', transparent: p.y >= 10 });
+  // From y 5.5 straight up: out of the rock at y 10.
+  assert.ok(near(rockExit(rockBelow, new Vec3(0.5, 5.5, 0.5), new Vec3(0, 1, 0), 20), 4.5 - 0.3));
+  // Never comes out within the length.
+  assert.equal(rockExit(rockBelow, new Vec3(0.5, 5.5, 0.5), new Vec3(0, 1, 0), 4), 4);
+  // Never in rock: from y 12 up, all see-through.
+  assert.equal(rockExit(rockBelow, new Vec3(0.5, 12, 0.5), new Vec3(0, 1, 0), 9), 9);
+  // On a slant, out through the top face where x = 3.5 + 4.5.
+  const dir = new Vec3(1, 1, 0).normalize();
+  assert.ok(near(rockExit(rockBelow, new Vec3(0.5, 5.5, 0.5), dir, 20), 4.5 * Math.SQRT2 - 0.3, 1e-9));
 });
 
 test('inside a tree crown, the camera looks through the bot\'s eyes, and backs out once there is room', async () => {
