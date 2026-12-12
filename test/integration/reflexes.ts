@@ -272,6 +272,47 @@ async function endermanOn(c: Ctx, dist: number, damage: number, expect: string):
   };
 }
 
+/**
+ * Up a hide pillar at 12 health with one skeleton shooting from 8 blocks, the zombies it was built
+ * against gone: health lost in 25 s, with the shield in the off hand or without. No food and an empty
+ * stomach (no healing), so the loss is what the arrows did.
+ */
+async function pillarArcher(c: Ctx, shield: boolean): Promise<Check> {
+  cmd(`give ${c.name} cobblestone 16`);
+  cmd(`give ${c.name} stone_sword`);
+  cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+  if (shield) cmd(`item replace entity ${c.name} weapon.offhand with shield`);
+  cmd(`effect give ${c.name} hunger 8 255 true`);
+  await waitFor(() => c.bot.food <= 14, 10_000);
+  cmd(`effect clear ${c.name} hunger`);
+  cmd(`damage ${c.name} 16 minecraft:generic`);
+  await waitFor(() => c.bot.health <= 4 && countItem(c.bot, 'cobblestone') === 16, 3000);
+  cmd(`summon zombie ${CX + 4} ${P + 1} ${CZ}`);
+  cmd(`summon zombie ${CX - 4} ${P + 1} ${CZ}`);
+  const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar' && !c.reflexes.busy, 20_000);
+  cmd(`kill @e[type=zombie,x=${CX},y=${P},z=${CZ},distance=..40]`);
+  cmd(`effect give ${c.name} instant_health 1 0 true`);
+  cmd(`effect give ${c.name} instant_health 1 0 true`);
+  await waitFor(() => c.bot.health >= 12, 3000);
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  const h0 = c.bot.health;
+  cmd(`summon skeleton ${CX + 0.5} ${P + 1} ${CZ + 8.5}`);
+  await trace(c, 25_000);
+  c.bot.removeListener('death', onDeath);
+  const lost = died ? h0 : h0 - c.bot.health;
+  const raised = c.reflexes.history.filter((h) => h.name === 'shield-on-pillar').length;
+  const stayed = c.reflexes.sheltered?.type === 'pillar';
+  cmd(`kill @e[type=!player,x=${CX},y=${P},z=${CZ},distance=..40]`);
+  return {
+    ok: up && !died && stayed && (!shield || raised > 0),
+    detail: `${up ? 'up' : 'never up'}; ${died ? 'died' : `lost ${lost.toFixed(1)} health in 25 s (${h0}→${c.bot.health.toFixed(1)})`}; shield ${shield ? `raised ${raised} times` : 'none'}; ${stayed ? 'still on the pillar' : 'off the pillar'}`,
+  };
+}
+
 /** Wait, logging the bot, its shelter and nearby mobs every half second (with DEBUG=1). */
 async function trace(c: Ctx, ms: number): Promise<void> {
   const end = Date.now() + ms;
@@ -1177,6 +1218,14 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'pillar-archer'(c) {
+    return pillarArcher(c, true);
+  },
+
+  async 'pillar-archer-no-shield'(c) {
+    return pillarArcher(c, false);
+  },
+
   async horde(c) {
     // Recording 27: a bot ran from five mobs at night, could not get away, and was caught by ten
     // (eight zombies, a spider, a skeleton); it fought them from 14 health to dead in 7 s with 145
@@ -1212,7 +1261,7 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     const notes = c.reflexes.history.filter((h) => ['hide', 'flee', 'fight', 'hit-from-pillar', 'raise-pillar', 'eat'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
     return {
       ok: up && !died && top >= P + 3.9 && alive,
-      detail: `${notes.join(' / ')} | ${up && !died ? `up at y=${top.toFixed(1)} with health ${hUp}` : 'never got up'} | health after 30 s ${died ? 'dead' : hEnd}`,
+      detail: `${notes.join(' / ')} | ${up && !died ? `up at y=${top.toFixed(1)} with health ${hUp}` : 'never got up'} | health after 30 s ${died ? 'dead' : hEnd} | shield raised ${c.reflexes.history.filter((h) => h.name === 'shield-on-pillar').length} times`,
     };
   },
 

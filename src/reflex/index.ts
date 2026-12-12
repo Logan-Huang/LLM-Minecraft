@@ -15,6 +15,7 @@ import type { ControlLock } from '../agent/control.js';
 import { breathAt, onPillar } from '../bot/breath.js';
 import { claimed } from '../bot/claims.js';
 import { bestFood } from '../bot/gear.js';
+import { ShieldGuard } from '../bot/combat.js';
 import { haltBot } from '../bot/halt.js';
 import { armourUpgrades, dropJunk, freeSlots, junk, wearBest } from '../bot/housekeeping.js';
 import type { DeathRecord } from '../goals/progress.js';
@@ -37,6 +38,7 @@ import {
   hitFromAbove,
   holeSafeDistance,
   inReachBelow,
+  sleep,
   leaveBreath,
   hotFloor,
   leaveFire,
@@ -454,6 +456,13 @@ export class Reflexes {
     return over && p.y >= sh.cover.y + 0.9 && !this.meleeHitWithin(3000, sh.since, (n) => REACH_UP.has(n) && !CLIMBERS.has(n));
   }
 
+  /** The nearest archer in sight that has shot at the bot in the last 4 s. */
+  private shootingArcher(now = Date.now()): Threat | undefined {
+    return this.threatsNow()
+      .filter((t) => ARCHERS.has(t.name) && t.visible && t.dist < 24 && (this.shooters.get(t.entity.id) ?? 0) > now - 4000)
+      .sort((a, b) => a.dist - b.dist)[0];
+  }
+
   /**
    * Up a pillar with mobs about, crouch, as a player does: a hit's knock-back slides a standing bot
    * most of a block, off a one-block pillar into the mobs, but not a crouching one over the edge.
@@ -811,6 +820,35 @@ export class Reflexes {
           this.shelter = r.shelter;
           if (!r.shelter) this.cooldown.set('hide', Date.now() + 30_000);
           return r.note;
+        },
+      },
+      {
+        // On its pillar with an archer shooting at it: the shield up and facing it, as a player holds
+        // it, between swings at the mobs below and bites of food (both come first). Up a pillar among
+        // ten mobs, one skeleton's arrows took a bot from 20 health to 12 in 30 s, zombies' jumps
+        // with them, its shield never raised.
+        name: 'shield-on-pillar',
+        priority: 44,
+        urgent: true,
+        maxMs: 20_000,
+        check: (s) => {
+          if (!this.holdingPillar() || bot.inventory.slots[45]?.name !== 'shield') return undefined;
+          const a = this.shootingArcher(s.now);
+          return a ? `${a.name} shooting at the pillar` : undefined;
+        },
+        run: async (c) => {
+          const guard = new ShieldGuard(bot);
+          try {
+            while (this.holdingPillar()) {
+              const a = this.shootingArcher();
+              if (!a) break;
+              guard.raise(a.entity);
+              await sleep(150, c.signal);
+            }
+          } finally {
+            guard.lower();
+          }
+          return undefined;
         },
       },
       {
