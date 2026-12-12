@@ -47,6 +47,35 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number)
   return moved.x * dx + moved.z * dz;
 }
 
+/** The way the bot looks for endermen (or a warped forest) in, by bot, kept across turns. */
+const searchHeading = new WeakMap<object, number>();
+const HEADINGS: Array<[number, number, string]> = [
+  [1, 0, 'east'],
+  [0, 1, 'south'],
+  [-1, 0, 'west'],
+  [0, -1, 'north'],
+];
+
+/**
+ * Travel `blocks` on along the search heading, turning to the next way round when that one gets
+ * nowhere (lava, a cliff, a wall the tunnel can't go through), up to all four. A bot that always
+ * went east, boxed in to the east, spent 25 turns of 0.1 s each "travelling on" without moving.
+ */
+async function searchOn(ctx: SkillContext, blocks: number, seen: () => boolean): Promise<number> {
+  const { bot } = ctx;
+  let h = searchHeading.get(bot) ?? Math.floor(Math.random() * 4);
+  let moved = 0;
+  for (let tries = 0; tries < 4 && timeLeft(ctx) > 12_000; tries++) {
+    const [dx, dz, name] = HEADINGS[h]!;
+    await walkUntil(ctx, seen, async (c) => (moved = await travel(c, dx, dz, blocks))).catch(() => {});
+    if (seen() || moved >= 4) break;
+    h = (h + 1) % 4;
+    ctx.log(`no way on ${name}: turning ${HEADINGS[h]![2]}`);
+  }
+  searchHeading.set(bot, h);
+  return moved;
+}
+
 /** Walks about a warped forest in a row with no enderman found, by bot (kept across turns). */
 const emptyWalks = new WeakMap<object, number>();
 
@@ -347,8 +376,6 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   let kills = 0;
   let note = '';
   const misses = new Map<number, number>();
-  // One way per call when looking about, rather than back and forth.
-  const dir = Math.random() < 0.5 ? 1 : -1;
   const range = () => (dimensionOf(bot) === 'the_nether' ? 40 : 30);
   const fresh = (e: Entity) => (misses.get(e.id) ?? 0) < 2;
   // One the bot can get at from here: angry (it comes), about level with the bot, or close and in
@@ -456,8 +483,7 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         }
         emptyWalks.delete(bot);
         ctx.log(forest ? 'no endermen in this warped forest for a while: travelling on' : 'no warped forest within 128 blocks: travelling on');
-        let moved = 0;
-        await walkUntil(ctx, seen, async (c) => (moved = await travel(c, 1, 0, 40))).catch(() => {});
+        const moved = await searchOn(ctx, 40, seen);
         if (seen()) continue;
         if (moved < 4) {
           note = '; no endermen or warped forest in sight here';
@@ -467,8 +493,7 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
       }
       // In the Overworld: look about (they spawn in the dark, so caves by day, everywhere at night).
       const day = dim === 'overworld' && bot.time.timeOfDay < 12500;
-      let moved = 0;
-      await walkUntil(ctx, seen, async (c) => (moved = await travel(c, dir, 0, 32))).catch(() => {});
+      const moved = await searchOn(ctx, 32, seen);
       if (seen()) continue;
       if (moved < 4) {
         note = day
