@@ -247,3 +247,16 @@ test('attack: a cow a fight could not get to is passed over for another, and sai
   penned.position = new Vec3(3, 64, 0);
   await assert.rejects(attack(ctx, 'cow', 5), (err: Error) => !/passed over/.test(err.message));
 });
+
+test('mineBlock memory: a block a walk never got to is left be for 5 minutes, unless the bot is next to it', async () => {
+  const { markUnreachable, leftBe } = await import('../../src/skills/base.js');
+  const { Vec3 } = await import('vec3');
+  const me = { position: new Vec3(0, 64, 0) };
+  const bot = { entity: me } as unknown as import('mineflayer').Bot;
+  const t0 = Date.now();
+  markUnreachable(bot, [new Vec3(10, 3, 0), new Vec3(11, 3, 0)], 300_000, t0);
+  assert.deepEqual([...leftBe(bot, t0 + 1000)].sort(), ['(10, 3, 0)', '(11, 3, 0)']);
+  assert.equal(leftBe(bot, t0 + 301_000).size, 0, 'tried again after 5 minutes');
+  me.position = new Vec3(10, 2, 2); // dug down beside them since
+  assert.equal(leftBe(bot, t0 + 1000).size, 0, 'within reach now: worth a try');
+});

@@ -330,6 +330,32 @@ export function farInSight(bot: Bot, ids: number[], near: number, range = 128): 
 /** Blocks the bot ran low on air going for, per bot: not worth another dive this session. */
 const diveFailed = new WeakMap<Bot, Set<string>>();
 
+/**
+ * Blocks a walk never got to (sealed in rock past what a 30 s route digs, up a cliff), per bot:
+ * position → until when to leave them be. Without it each call starts afresh: run 18 spent two
+ * turns running on the same two iron ores at y 3, 30 s each, and mined nothing.
+ */
+const unreachableBlocks = new WeakMap<object, Map<string, number>>();
+export function markUnreachable(bot: Bot, ps: Vec3[], ms = 300_000, now = Date.now()): void {
+  let m = unreachableBlocks.get(bot);
+  if (!m) unreachableBlocks.set(bot, (m = new Map()));
+  for (const [k, t] of m) if (t <= now) m.delete(k);
+  for (const p of ps) m.set(p.toString(), now + ms);
+}
+/** Positions to leave be now: marked unreachable, and not since come within reach. */
+export function leftBe(bot: Bot, now = Date.now()): Set<string> {
+  const out = new Set<string>();
+  const m = unreachableBlocks.get(bot);
+  if (!m) return out;
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  for (const [k, t] of m) {
+    if (t <= now) continue;
+    const [x, y, z] = k.replace(/[()]/g, '').split(',').map(Number) as [number, number, number];
+    if (eye.distanceTo(new Vec3(x + 0.5, y + 0.5, z + 0.5)) > 4.5) out.add(k);
+  }
+  return out;
+}
+
 export async function mineBlock(ctx: SkillContext, name: string, count = 1): Promise<string> {
   const { bot } = ctx;
   const want = Math.max(1, Math.floor(Number(count) || 1));
@@ -343,7 +369,9 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
   let broken = 0;
   let lostDrops = 0;
   const got = () => (dropIds.size ? held() - heldAtStart : broken);
-  const failed = new Set<string>();
+  // Not those a walk in an earlier call never got to, for a while (unless the bot is next to one now).
+  const failed = leftBe(bot);
+  const passed = failed.size;
   const deep = new Set<string>();
   const dugTowards = new Set<string>();
   let walkedFar = false;
@@ -383,7 +411,8 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
           continue;
         }
         const under = deep.size ? ` (${deep.size} more deep under water, too far down to dive for)` : '';
-        throw new SkillError(`No ${name} within 48 blocks${failed.size ? ' that the bot could reach' : ''}${under}${farNote}. Try explore() first.`);
+        const leftNote = passed ? ` (${passed} block(s) left be: a walk to them failed in the last 5 minutes)` : '';
+        throw new SkillError(`No ${name} within 48 blocks${failed.size ? ' that the bot could reach' : ''}${under}${leftNote}${farNote}. Try explore() first.`);
       }
       stoppedEarly = ` (no more ${name} nearby)`;
       break;
@@ -483,7 +512,9 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       // Could not get to it: nor to the rest of that tree or vein, most likely (run 15 spent 56 s on
       // two logs of one trunk up a cliff). Another one next.
       if (!outOfAir && /took longer than|no path|path was stopped|cannot reach|could not reach/i.test((err as Error).message)) {
-        for (const p of positions) if (p.distanceTo(block.position) <= 2.5) failed.add(p.toString());
+        const near = positions.filter((p) => p.distanceTo(block.position) <= 2.5);
+        for (const p of near) failed.add(p.toString());
+        markUnreachable(bot, [block.position, ...near]);
       }
       if (outOfAir) {
         await surface(ctx, Math.max(0, Math.min(10_000, timeLeft(ctx) - 2000)));
