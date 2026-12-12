@@ -197,3 +197,13 @@ test('scripted: nowhere to dig in lately, work on through the night', () => {
   assert.notEqual(code(p), 'return await waitOutNight();');
   assert.equal(code(`${prompt({ tick: 15000, inventory: 'dirt x3' })}\n# Recent actions (oldest first)\n${lines[1]}`), 'return await waitOutNight();');
 });
+
+test('scripted: no pickaxe and a plank short for one: cut a log, not the same craft again', () => {
+  const failure =
+    'SkillError: This recipe needs a crafting table and 3 planks, and there is no table nearby: 6 planks make the table (4) but leave too few for the recipe. Need 1 more planks: mine a log first.';
+  const p = prompt({ tick: 6000, y: 132, failure, inventory: 'oak_planks x6, stick x4, dirt x2' }).replace('[milestone:iron_pickaxe]', '[milestone:stone_pickaxe]');
+  assert.equal(code(p), "return await mineBlock('log', 3);");
+  // Without that failure, no pickaxe: remake it.
+  const fresh = prompt({ tick: 6000, y: 132, inventory: 'oak_planks x6, stick x4, dirt x2' }).replace('[milestone:iron_pickaxe]', '[milestone:stone_pickaxe]');
+  assert.notEqual(code(fresh), "return await mineBlock('log', 3);");
+});

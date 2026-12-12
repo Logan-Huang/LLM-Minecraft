@@ -1028,6 +1028,16 @@ async function ensureFurnace(ctx: SkillContext, prefer?: Vec3): Promise<Block> {
     }
     await placeBlock(ctx, 'furnace');
     furnace = nearestBlock(ctx, ['furnace'], 8);
+    // The block update can lag; and once the furnace stayed in the bag after "placing" it (the
+    // stage test's last turn failed so): look again, then put it down once more.
+    if (!furnace) {
+      await sleepCtx(ctx, 500);
+      furnace = nearestBlock(ctx, ['furnace'], 8);
+    }
+    if (!furnace && have(ctx, 'furnace') > 0) {
+      await placeBlock(ctx, 'furnace');
+      furnace = nearestBlock(ctx, ['furnace'], 8);
+    }
     if (!furnace) throw new SkillError('Placed a furnace but cannot find it');
     placedFurnaces.add(furnace.position.toString());
     furnaceDims.set(furnace.position.toString(), String(bot.game?.dimension ?? ''));

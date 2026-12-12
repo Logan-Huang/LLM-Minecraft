@@ -305,7 +305,13 @@ const demoRules: Script = (req) => {
   if (night && !restCutShort && !digInFailed && !/No spot to dig in|waitOutNight|no need to wait/i.test(lastFailure)) {
     return reply('Night on the surface with no bed and no armour: dig in and wait for morning instead of working in the dark.', 'wait out the night', `return await waitOutNight();`);
   }
-  if (/without the right tool|Craft one first/i.test(lastFailure) || (milestone === 'stone_pickaxe' && noPickaxe && !nothingNearby)) {
+  // Short of wood for it: the wood rule below first (a bot with 6 planks and no logs called this nine
+  // times, each "Need 1 more planks: mine a log first", wandering between).
+  const woodShort = /No fuel|No (?:\w+_)?log within|more (?:\w+_)?(?:planks|log)\b|no planks to make one|Could not mine any (?:\w+_)?log/i;
+  if (
+    !/more (?:\w+_)?(?:planks|log)\b|no planks to make one/i.test(lastFailure) &&
+    (/without the right tool|Craft one first/i.test(lastFailure) || (milestone === 'stone_pickaxe' && noPickaxe && !nothingNearby))
+  ) {
     return reply(
       'No pickaxe that can mine this (lost or worn out?), so make a stone one: a wooden one first if needed, to mine the cobblestone.',
       'remake pickaxe',
@@ -318,7 +324,6 @@ const demoRules: Script = (req) => {
   const posY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64);
   // Short of wood deep down: up first. Run 17, out of planks for sticks at y 35, set off for a log 28
   // blocks over its head and gave up after 30 s of the way up; at y 3 the same turn after a climb.
-  const woodShort = /No fuel|No (?:\w+_)?log within|more (?:\w+_)?(?:planks|log)\b|no planks to make one|Could not mine any (?:\w+_)?log/i;
   if (/\(overworld/.test(req.prompt) && posY < 45 && woodShort.test(lastFailure)) {
     return reply('Nothing to burn and no trees down here: climb back up to the surface for wood.', 'climb to the surface', `return await climbUp(64);`);
   }
