@@ -291,8 +291,8 @@ async function pillarArcher(c: Ctx, shield: boolean): Promise<Check> {
   cmd(`summon zombie ${CX - 4} ${P + 1} ${CZ}`);
   const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar' && !c.reflexes.busy, 20_000);
   cmd(`kill @e[type=zombie,x=${CX},y=${P},z=${CZ},distance=..40]`);
-  cmd(`effect give ${c.name} instant_health 1 0 true`);
-  cmd(`effect give ${c.name} instant_health 1 0 true`);
+  // One effect at level 2 (8 health): two at level 1 in a row came to 4, not 8.
+  cmd(`effect give ${c.name} instant_health 1 1 true`);
   await waitFor(() => c.bot.health >= 12, 3000);
   let died = false;
   const onDeath = () => {
