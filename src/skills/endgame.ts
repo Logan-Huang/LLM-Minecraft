@@ -91,6 +91,15 @@ export function forestSpot(ctx: SkillContext, me: Vec3): Vec3 | undefined {
 /** How far off the hunt stares an enderman down; the game's limit is 64, but aim counts for more further out. */
 const STARE_RANGE = 48;
 
+/**
+ * Up on the Nether's bedrock roof (y 128 and over), where an enderman's teleport can land it and it
+ * then stays: no way down for it, none up for the bot. A bot that went after ones up there climbed to
+ * just under the roof and tunnelled about beneath them for ten turns, fighting none.
+ */
+export function onNetherRoof(bot: Bot, e: { position: Vec3 }): boolean {
+  return dimensionOf(bot) === 'the_nether' && e.position.y >= 127.5;
+}
+
 /** An enderman that has turned on someone (the game's "creepy" flag: it shakes and screams). */
 export function angry(bot: Bot, e: Entity): boolean {
   const keys = (bot.registry?.entitiesByName?.enderman as { metadataKeys?: string[] } | undefined)?.metadataKeys;
@@ -436,9 +445,10 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   const stuck = new Map<number, number>();
   const leftAlone = new Set<number>();
   const fresh = (e: Entity) =>
-    leftAlone.has(e.id)
+    !onNetherRoof(bot, e) &&
+    (leftAlone.has(e.id)
       ? Date.now() - hurtAt < 3000 && e.position.distanceTo(bot.entity.position) < 8
-      : (misses.get(e.id) ?? 0) < 2 || ((angry(bot, e) || Date.now() - hurtAt < 3000) && e.position.distanceTo(bot.entity.position) < 8);
+      : (misses.get(e.id) ?? 0) < 2 || ((angry(bot, e) || Date.now() - hurtAt < 3000) && e.position.distanceTo(bot.entity.position) < 8));
   // One the bot can get at from here: angry (it comes), about level with the bot, or in clear view
   // (a stare brings it: an enderman looked in the eye turns on the player from as far as 64 blocks
   // and teleports over). Not one down among the fungi below a ledge, out of view: walk to those.

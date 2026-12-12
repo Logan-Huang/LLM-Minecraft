@@ -36,3 +36,13 @@ test('looking an enderman in the eye on purpose lands inside the stare cone', as
     assert.ok(staresAt(from, yaw, pitch, [eye]), JSON.stringify(eye));
   }
 });
+
+test('onNetherRoof: endermen stranded on the bedrock roof are not hunted', async () => {
+  const { onNetherRoof } = await import('../../src/skills/endgame.js');
+  const { Vec3 } = await import('vec3');
+  const nether = { game: { dimension: 'minecraft:the_nether' } } as unknown as import('mineflayer').Bot;
+  const overworld = { game: { dimension: 'minecraft:overworld' } } as unknown as import('mineflayer').Bot;
+  assert.ok(onNetherRoof(nether, { position: new Vec3(141.5, 128, -63.5) }), 'standing on the roof');
+  assert.ok(!onNetherRoof(nether, { position: new Vec3(141.5, 101, -63.5) }), 'down in the forest');
+  assert.ok(!onNetherRoof(overworld, { position: new Vec3(141.5, 128, -63.5) }), 'no roof in the Overworld');
+});
