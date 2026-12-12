@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Bot } from 'mineflayer';
-import { armourUpgrades, junk, lavaToToss, tossLanding, tossPitch } from '../../src/bot/housekeeping.js';
+import { armourUpgrades, dropJunk, junk, lavaToToss, nearPile, notePile, pileStepCost, tossLanding, tossPitch } from '../../src/bot/housekeeping.js';
 import { Vec3 } from 'vec3';
 import { saplingFor } from '../../src/skills/base.js';
 
@@ -79,4 +79,40 @@ test('lava to toss into: 1.5 to 4 blocks off, not above the feet, in sight', () 
   assert.deepEqual(lavaToToss(bot), new Vec3(0, 63, 3));
   lava.delete('0,63,3');
   assert.equal(lavaToToss(bot), undefined);
+});
+
+test('junk piles: kept off for 5 minutes, within the pickup reach only', () => {
+  const bot = {} as Bot;
+  const t0 = 1_000_000;
+  notePile(bot, new Vec3(10.5, 64, 10.5), t0);
+  assert.equal(nearPile(bot, { x: 10, y: 64, z: 10 }, t0 + 1000), true, 'on it');
+  assert.equal(nearPile(bot, { x: 12, y: 64, z: 10 }, t0 + 1000), true, 'two blocks off');
+  assert.equal(nearPile(bot, { x: 14, y: 64, z: 10 }, t0 + 1000), false, 'four blocks off');
+  assert.equal(nearPile(bot, { x: 10, y: 68, z: 10 }, t0 + 1000), false, 'four blocks up');
+  assert.equal(nearPile(bot, { x: 10, y: 64, z: 10 }, t0 + 5 * 60_000 + 1), false, 'despawned');
+  assert.equal(nearPile({} as Bot, { x: 10, y: 64, z: 10 }, t0), false, 'another bot');
+});
+
+test('dropJunk: on the ground, tossed behind the bot, and the pile noted for the pathfinder', async () => {
+  // Facing -z (yaw 0 in mineflayer): the bot turns round to toss, so the pile lands behind it, towards +z.
+  const entity = { position: new Vec3(0.5, 64, 0.5), yaw: 0 };
+  const items = [{ name: 'cobblestone', count: 64 * 4, type: 1 }];
+  const tossed: number[] = [];
+  const bot = {
+    entity,
+    inventory: { items: () => items, slots: new Array(46).fill(null), inventoryStart: 9, inventoryEnd: 45 },
+    look: async (yaw: number) => {
+      entity.yaw = yaw;
+    },
+    toss: async (_type: number, _meta: null, count: number) => {
+      tossed.push(count);
+    },
+  } as unknown as Bot;
+  const dropped = await dropJunk(bot);
+  assert.deepEqual(tossed, [128]);
+  assert.deepEqual(dropped, ['128 cobblestone']);
+  // Yaw PI looks towards +z: the pile is about 3 blocks that way, and the step cost is paid there only.
+  const cost = pileStepCost(bot);
+  assert.equal(cost({ position: new Vec3(0, 64, 3) }), 8);
+  assert.equal(cost({ position: new Vec3(0, 64, -3) }), 0);
 });

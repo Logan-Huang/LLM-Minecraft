@@ -4,7 +4,7 @@
 
 import type { Bot } from 'mineflayer';
 import type { Item } from 'prismarine-item';
-import type { Vec3 } from 'vec3';
+import { Vec3 } from 'vec3';
 import { ARMOR_SLOTS, ARMOR_TIERS } from './gear.js';
 
 const WORN_SLOT: Record<string, number> = { head: 5, torso: 6, legs: 7, feet: 8 };
@@ -156,16 +156,50 @@ export async function dropJunk(bot: Bot, want = 4): Promise<string[]> {
   if (!list.length) return dropped;
   const lava = lavaToToss(bot);
   // Into the lava; or away from where the bot is heading, so it doesn't walk straight back over the pile.
+  const pitch = 0.3;
   if (lava) {
     const me = bot.entity.position;
     const at = lava.offset(0.5, 0.9, 0.5);
     const yaw = Math.atan2(-(at.x - me.x), -(at.z - me.z));
     await bot.look(yaw, tossPitch(Math.hypot(at.x - me.x, at.z - me.z), me.y + 1.62 - at.y).pitch, true);
-  } else await bot.look(bot.entity.yaw + Math.PI, 0.3, true);
+  } else await bot.look(bot.entity.yaw + Math.PI, pitch, true);
   for (const j of list) {
     if (freeSlots(bot) >= want && dropped.length) break;
     await bot.toss(j.type, null, j.count);
     dropped.push(`${j.count} ${j.name}${lava ? ' into lava' : ''}`);
   }
+  if (!lava && dropped.length) {
+    // Where it lands (about 3 blocks behind), for the pathfinder to keep off until it despawns.
+    const me = bot.entity.position;
+    const yaw = bot.entity.yaw;
+    const d = tossLanding(pitch, 1.62);
+    notePile(bot, new Vec3(me.x - Math.sin(yaw) * d, me.y, me.z - Math.cos(yaw) * d));
+  }
   return dropped;
+}
+
+/**
+ * Piles of junk the bot dropped on the ground, kept until they despawn (5 minutes). Walking within
+ * a block or so of one picks it all up again: a bot that dropped 397 cobblestone ran back over it
+ * from a creeper and had all 397 back, its bag full again.
+ */
+const piles = new WeakMap<Bot, Array<{ at: Vec3; until: number }>>();
+const PILE_MS = 5 * 60_000;
+
+export function notePile(bot: Bot, at: Vec3, now = Date.now()): void {
+  const list = (piles.get(bot) ?? []).filter((p) => p.until > now);
+  list.push({ at, until: now + PILE_MS });
+  piles.set(bot, list.slice(-12));
+}
+
+/** A dropped pile within reach of a bot standing at `p` (the pickup reach plus a little), if any. */
+export function nearPile(bot: Bot, p: { x: number; y: number; z: number }, now = Date.now()): boolean {
+  const list = piles.get(bot);
+  if (!list?.length) return false;
+  return list.some((q) => q.until > now && Math.abs(q.at.y - p.y) <= 2.5 && Math.hypot(q.at.x - p.x - 0.5, q.at.z - p.z - 0.5) <= 2.5);
+}
+
+/** Pathfinder step cost: keep off the junk piles where there is another way (a cost, not a ban). */
+export function pileStepCost(bot: Bot): (block: { position?: Vec3 } | null) => number {
+  return (block) => (block?.position && nearPile(bot, block.position) ? 8 : 0);
 }
