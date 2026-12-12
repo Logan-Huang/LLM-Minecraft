@@ -1031,6 +1031,62 @@ function lavaSources(ctx: SkillContext, range = 40): Vec3[] {
     .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
 }
 
+/**
+ * Where to stand to fill a bucket from the lava source at `p`: somewhere dry within the bucket's reach
+ * with a clear line from the eye to the lava's surface (from inside a tunnel the bucket would hit the
+ * tunnel wall; in the middle of a lake there is no shore at all), nearest to the bot. Failing that, a
+ * spot to cut out of the rock beside it (`dig`), as a player cuts a ledge into a cave wall over a lava
+ * lake: a bot at y -54 saw 32 sources in a lake that ran up to the cave walls, with no dry floor
+ * beside any of them, and gave up.
+ */
+export function lavaStandFor(bot: Bot, p: Vec3): { stand: Vec3; dig: boolean } | undefined {
+  const me = bot.entity.position;
+  // Rock that can be cut away without letting lava or water in (not obsidian and the like).
+  const cuttable = (q: Vec3) => {
+    const b = bot.blockAt(q);
+    return passable(b) || (standable(b) && (b!.hardness ?? 0) >= 0 && (b!.hardness ?? 0) < 10 && digSafety(bot, q).ok);
+  };
+  const clear = (from: Vec3, to: Vec3, target: Vec3, cut: Vec3[]) => {
+    const steps = Math.ceil(from.distanceTo(to) / 0.2);
+    for (let i = 1; i < steps; i++) {
+      const at = from.plus(to.minus(from).scaled(i / steps)).floored();
+      if (at.equals(target)) return true;
+      if (cut.some((c) => c.equals(at))) continue;
+      const b = bot.blockAt(at);
+      if (!passable(b) && b?.name !== 'lava') return false;
+    }
+    return true;
+  };
+  for (const dig of [false, true]) {
+    let best: Vec3 | undefined;
+    let bestCost = Infinity;
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        // From the shore (one up) or a ledge over the lake (up to three up), within the bucket's reach.
+        for (const dy of [1, 2, 3]) {
+          if (!dx && !dz) continue;
+          const q = p.offset(dx, dy, dz);
+          const head = q.offset(0, 1, 0);
+          if (!standable(bot.blockAt(q.offset(0, -1, 0)))) continue;
+          const open = passable(bot.blockAt(q)) && passable(bot.blockAt(head));
+          if (!open && !(dig && cuttable(q) && cuttable(head))) continue;
+          const eye = q.offset(0.5, 1.62, 0.5);
+          const aim = p.offset(0.5, 0.9, 0.5);
+          if (eye.distanceTo(aim) > 4.2 || !clear(eye, aim, p, dig ? [q, head] : [])) continue;
+          const cuts = [q, head].filter((c) => !passable(bot.blockAt(c))).length;
+          const cost = q.distanceTo(me) + Math.hypot(dx, dz) + 3 * cuts;
+          if (cost < bestCost) {
+            bestCost = cost;
+            best = q;
+          }
+        }
+      }
+    }
+    if (best) return { stand: best, dig };
+  }
+  return undefined;
+}
+
 /** Lava sources a bucket could not be filled from, standing next to them: not worth another try. */
 const lavaFailed = new WeakMap<Bot, Set<string>>();
 
@@ -1040,48 +1096,10 @@ async function fetchLava(ctx: SkillContext): Promise<string> {
   const errors: string[] = [];
   let bad = lavaFailed.get(bot);
   if (!bad) lavaFailed.set(bot, (bad = new Set()));
-  // Somewhere dry within reach of the source with a clear line from the eye to the lava's surface
-  // (from inside a tunnel the bucket would hit the tunnel wall; in the middle of a lake there is no
-  // shore at all), nearest to the bot.
-  const open = (q: Vec3) => passable(bot.blockAt(q)) && passable(bot.blockAt(q.offset(0, 1, 0)));
-  const ok = (q: Vec3) => open(q) && standable(bot.blockAt(q.offset(0, -1, 0)));
-  const clear = (from: Vec3, to: Vec3, target: Vec3) => {
-    const steps = Math.ceil(from.distanceTo(to) / 0.2);
-    for (let i = 1; i < steps; i++) {
-      const at = from.plus(to.minus(from).scaled(i / steps)).floored();
-      if (at.equals(target)) return true;
-      const b = bot.blockAt(at);
-      if (!passable(b) && b?.name !== 'lava') return false;
-    }
-    return true;
-  };
-  const standFor = (p: Vec3): Vec3 | undefined => {
-    const me = bot.entity.position;
-    let best: Vec3 | undefined;
-    let bestCost = Infinity;
-    for (let dx = -3; dx <= 3; dx++) {
-      for (let dz = -3; dz <= 3; dz++) {
-        // From the shore (one up) or a ledge over the lake (up to three up), within the bucket's reach.
-        for (const dy of [1, 2, 3]) {
-          if (!dx && !dz) continue;
-          const q = p.offset(dx, dy, dz);
-          const eye = q.offset(0.5, 1.62, 0.5);
-          const aim = p.offset(0.5, 0.9, 0.5);
-          if (eye.distanceTo(aim) > 4.2 || !ok(q) || !clear(eye, aim, p)) continue;
-          const cost = q.distanceTo(me) + Math.hypot(dx, dz);
-          if (cost < bestCost) {
-            bestCost = cost;
-            best = q;
-          }
-        }
-      }
-    }
-    return best;
-  };
   // Not lava on a warden's ground (the deep dark), whatever the gear.
   const keepOff = zonesToAvoid(bot).filter((z) => z.always);
   const sources = lavaSources(ctx, 64).filter((q) => !bad!.has(q.toString()) && !keepOff.some((z) => z.pos.distanceTo(q) <= z.radius));
-  const reachable = sources.map((p) => ({ p, stand: standFor(p) })).filter((c) => c.stand);
+  const reachable = sources.map((p) => ({ p, stand: lavaStandFor(bot, p)?.stand })).filter((c) => c.stand);
   if (!reachable.length && sources.length) {
     throw new SkillError(`No lava to fill the bucket with (${sources.length} lava source${sources.length === 1 ? '' : 's'} in sight, none with a dry spot within reach)`);
   }

@@ -58,3 +58,37 @@ test('overWater: on the ice of a frozen lake, yes; on the grass beside it, no', 
   (bot.entity as { position: Vec3 }).position = new Vec3(4.5, 64, 0.5);
   assert.equal(overWater(bot), false);
 });
+
+/**
+ * A cave lake of lava: stone all round, lava filling the floor (y 10) wall to wall for x 0..6,
+ * z 0..6, air above it (y 11 to 13), and, with `shore`, a strip of open floor along x 7 to 9.
+ */
+function lavaLakeBot(shore: boolean) {
+  const blockAt = (p: Vec3) => {
+    const inLake = p.x >= 0 && p.x <= 6 && p.z >= 0 && p.z <= 6;
+    const onShore = shore && p.x >= 7 && p.x <= 9 && p.z >= 0 && p.z <= 6;
+    let name = 'stone';
+    if (inLake && p.y === 10) name = 'lava';
+    else if ((inLake || onShore) && p.y >= 11 && p.y <= 13) name = 'air';
+    return { name, position: p, boundingBox: name === 'stone' ? 'block' : 'empty', hardness: name === 'stone' ? 1.5 : 0 };
+  };
+  return { blockAt, entity: { position: new Vec3(20.5, 11, 3.5) } } as unknown as Bot;
+}
+
+test('lavaStandFor: from the shore where there is one; else a ledge cut into the cave wall', async () => {
+  const { lavaStandFor } = await import('../../src/skills/progression.js');
+  const edge = new Vec3(6, 10, 3);
+  const shore = lavaStandFor(lavaLakeBot(true), edge);
+  assert.ok(shore, 'a stand on the shore');
+  assert.equal(shore!.dig, false);
+  assert.equal(shore!.stand.y, 11);
+  assert.ok(shore!.stand.x >= 7, `on the shore: ${shore!.stand}`);
+  // The same lake running up to the walls: the bot saw 32 sources and no dry spot by any of them.
+  const wall = lavaStandFor(lavaLakeBot(false), edge);
+  assert.ok(wall, 'a ledge to cut');
+  assert.equal(wall!.dig, true);
+  assert.equal(wall!.stand.x, 7, `cut into the wall beside the lake: ${wall!.stand}`);
+  assert.equal(wall!.stand.y, 11, 'level with the air over the lava, standing on the rock');
+  // Out in the middle of the lake, out of the bucket's reach from any wall: none.
+  assert.equal(lavaStandFor(lavaLakeBot(false), new Vec3(3, 10, 3)), undefined);
+});

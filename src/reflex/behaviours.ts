@@ -3,7 +3,7 @@
 // the LLM sees on its next turn.
 
 import type { Bot } from 'mineflayer';
-import { isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
+import { cliffEdge, isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import type { IndexedData } from 'minecraft-data';
 import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
@@ -524,8 +524,16 @@ export async function leaveFire(c: ReflexCtx): Promise<string | undefined> {
           if ((dx || dz) && isStandable(bot.blockAt(p.offset(0, -1, 0))) && isPassable(bot.blockAt(p)) && isPassable(bot.blockAt(p.offset(0, 1, 0)))) spots.push(p);
         }
     spots.sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet));
-    const to = spots[0];
-    if (to) await gotoGoal(skillCtx(c, 3000), new goals.GoalBlock(to.x, to.y, to.z), 3000).catch(() => {});
+    // Not to the edge of a drop where there is anywhere else: the step carries on a little past where
+    // it stops. A bot on a fortress ledge stepped out of a blaze's fire to the brink and went over,
+    // 46 blocks down. At the brink, it sneaks (a player's way to stop short of an edge).
+    const to = spots.find((p) => !cliffEdge(bot, p, 3)) ?? spots[0];
+    if (to) {
+      const brink = cliffEdge(bot, to, 3) || cliffEdge(bot, feet, 3);
+      if (brink) bot.setControlState('sneak', true);
+      await gotoGoal(skillCtx(c, 3000), new goals.GoalBlock(to.x, to.y, to.z), 3000).catch(() => {});
+      if (brink) setTimeout(() => bot.setControlState('sneak', false), 500);
+    }
   }
   const out = !fireAround(bot).length;
   return `${out ? how : 'Tried to get out of the fire'} at ${at(fires[0].position)} (health ${start} → ${Math.round(bot.health)}/20).`;
@@ -566,7 +574,8 @@ export function coolSpot(bot: Bot, radius = 3): Vec3 | undefined {
         const p = feet.offset(dx, dy, dz);
         if (!isStandable(bot.blockAt(p.offset(0, -1, 0))) || !isPassable(bot.blockAt(p)) || !isPassable(bot.blockAt(p.offset(0, 1, 0)))) continue;
         if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([x, z]) => isLava(bot.blockAt(p.offset(x!, 0, z!))) || isLava(bot.blockAt(p.offset(x!, -1, z!))))) continue;
-        spots.push({ p, d: Math.hypot(dx, dz) + Math.abs(dy) * 0.6 });
+        // The brink of a drop only if there is nothing else (the basalt deltas are full of ledges).
+        spots.push({ p, d: Math.hypot(dx, dz) + Math.abs(dy) * 0.6 + (cliffEdge(bot, p, 3) ? 8 : 0) });
       }
   spots.sort((a, b) => a.d - b.d);
   return spots[0]?.p;
