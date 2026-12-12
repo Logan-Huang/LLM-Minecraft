@@ -1244,6 +1244,12 @@ export async function makeObsidian(ctx: SkillContext, n = 10): Promise<string> {
       notes.push(await fetchLava(ctx));
       // Still digging its way to the lava: that is progress, to go on with next time.
       if (countItem(bot, 'lava_bucket') < 1) break;
+      // A cast takes some 20 s (the obsidian alone is 9.4 s to mine): with the lava fetched late, keep
+      // it for the next call. Recording 40 began one with less left and ran over the 60 s limit.
+      if (timeLeft(ctx) < 20_000) {
+        notes.push('lava in the bucket for the next cast; stopped to stay within the time limit');
+        break;
+      }
     }
     // The mould: near where the lava was, dug out the first time.
     if (!mould || bot.entity.position.distanceTo(mould.stand) > 12) {

@@ -11,8 +11,9 @@
 //   to mine 2 logs. The pathfinder found no way, its goto took the empty plan for arrival, and
 //   collectBlock "dug" the logs from the pocket, out of reach: none broke, six turns running.
 // ore: the same pocket with a stone pickaxe, an iron ore shut in the stone 5 blocks east and 3
-//   south at the bot's feet, and a call to mine it. Recording 40's walk looked for a spot that saw
-//   such an ore now, found none in the rock, and spent 30 s digging two blocks a plan toward it.
+//   south at the bot's feet (--far: 10 and 8), and a call to mine it. Recording 40's walk looked
+//   for a spot that saw such an ore now, found none in the rock, and spent 30 s digging two blocks
+//   a plan toward it.
 // aquifer: the same pocket with a stone pickaxe and a bucket, a covered pocket of water in the stone
 //   two blocks east (x+3..4, feet and head high), and a call to fill the bucket. Recording 40's bot,
 //   in its mine by such a pocket, scooped through the rock at four sources: nothing happened.
@@ -39,6 +40,7 @@ const { values } = parseArgs({
   options: {
     'server-cmd': { type: 'string', default: 'server/cmd.txt' },
     mode: { type: 'string', default: 'tower' },
+    far: { type: 'boolean', default: false },
   },
 });
 const cmdFile = path.resolve(values['server-cmd']!);
@@ -54,6 +56,8 @@ const ore = values.mode === 'ore';
 const aquifer = values.mode === 'aquifer';
 // ore: rock on all sides as far as a search goes in 10 s (a lump 6 blocks round ran out of places to
 // look and the walk dug on toward the ore anyway, as in no real mine).
+// ore: where the ore is from the bot (--far: 10 east and 8 south, 13 blocks, as in recording 40).
+const [OX, OZ] = values.far ? [10, 8] : [5, 3];
 const C = 7600, FEET = 172, TOP = tower ? FEET + 7 : FEET + 4, R = ore ? 16 : 6, BOTTOM = ore ? FEET - 10 : FEET - 2;
 
 async function main() {
@@ -71,7 +75,7 @@ async function main() {
   if (logs) cmd(`fill ${C + 3} ${TOP + 1} ${C} ${C + 3} ${TOP + 3} ${C} oak_log`);
   if (ore) {
     cmd(`give ${name} stone_pickaxe 1`);
-    cmd(`setblock ${C + 5} ${FEET} ${C + 3} iron_ore`);
+    cmd(`setblock ${C + OX} ${FEET} ${C + OZ} iron_ore`);
   }
   if (aquifer) {
     cmd(`give ${name} stone_pickaxe 1`);
@@ -83,7 +87,7 @@ async function main() {
   await Promise.race([moved, sleep(5000)]);
   await bot.waitForChunksToLoad();
   await sleep(2000);
-  const budget = tower ? 45_000 : ore || aquifer ? 50_000 : 150_000;
+  const budget = tower ? 45_000 : ore || aquifer ? 55_000 : 150_000;
   const held = (n: string) => bot.inventory.items().filter((i) => i.name === n).reduce((k, i) => k + i.count, 0);
   const rawIron = () => bot.inventory.items().filter((i) => i.name === 'raw_iron').reduce((n, i) => n + i.count, 0);
   const logsHeld = () => bot.inventory.items().filter((i) => i.name.endsWith('_log')).reduce((n, i) => n + i.count, 0);
