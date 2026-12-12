@@ -236,7 +236,7 @@ async function witherPair(c: Ctx, dist: number, count = 2, damage = 9, hole = fa
 }
 
 /** An angry enderman `dist` blocks off a bot that has lost `damage` health; `expect` names the reflexes that may take it (a regex alternation). */
-async function endermanOn(c: Ctx, dist: number, damage: number, expect: string): Promise<Check> {
+async function endermanOn(c: Ctx, dist: number, damage: number, expect: string, shelterOk = false): Promise<Check> {
   for (const item of ['iron_sword', 'iron_shovel', 'netherrack 16']) cmd(`give ${c.name} ${item}`);
   cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
   cmd(`effect give ${c.name} hunger 10 255 true`);
@@ -263,13 +263,19 @@ async function endermanOn(c: Ctx, dist: number, damage: number, expect: string):
     return e ? `enderman ${e.position.distanceTo(c.bot.entity.position).toFixed(1)} off, angry=${angry(c.bot, e)}` : 'no enderman in view';
   };
   const atTook = seenAs();
-  const killed = await waitFor(() => died || !ender(), 60_000);
+  // Up out of its reach (a pillar five high, or a covered hole) is as good as the kill where allowed:
+  // the bot lives, and the enderman cannot get at it there.
+  const killed = await waitFor(() => died || !ender() || (shelterOk && Boolean(c.reflexes.sheltered)), 60_000);
+  const shelter = c.reflexes.sheltered?.type;
+  if (shelterOk && shelter && ender()) await waitFor(() => died, 8000);
+  const safeUp = shelterOk && !died && c.bot.health > 0 && (shelter === 'pillar' || shelter === 'hole');
+  if (safeUp) cmd(`kill @e[type=enderman,x=${CX},y=${P},z=${CZ},distance=..24]`);
   await waitFor(() => died || !c.reflexes.busy, 5000);
   c.bot.removeListener('death', onDeath);
   const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
   return {
-    ok: seen && took && killed && !died && !ender(),
-    detail: `${notes.join(' / ')} | health ${h0}→${died ? 'dead' : c.bot.health} | at ${c.bot.entity.position.floored()}${took ? '' : ` | no reflex took it on: ${atTook}; at the end ${seenAs()}`}`,
+    ok: seen && took && !died && ((killed && !ender()) || safeUp),
+    detail: `${notes.join(' / ')} | health ${h0}→${died ? 'dead' : c.bot.health}${shelter ? ` | sheltered in: ${shelter}` : ''} | at ${c.bot.entity.position.floored()}${took ? '' : ` | no reflex took it on: ${atTook}; at the end ${seenAs()}`}`,
   };
 }
 
@@ -1065,9 +1071,10 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
 
   async 'enderman-close'(c) {
     // The same one at the bot's side at 8 health: little time to dig a nook (one took 11 health in
-    // three seconds there). Into the nook if there is time while it comes; if not, up three blocks at
-    // once, over its reach (it reaches as high as it is tall). Not running, not a fight in the open.
-    return endermanOn(c, 1.5, 12, 'hide|enderman-nook');
+    // three seconds there, and the nook dug with it 4 blocks off ended at 0.35 health in 2 runs of 7).
+    // Up out of its reach at once (a pillar five high: it reaches the top of three with a jump), where
+    // it cannot get at the bot. Not running, not a fight in the open.
+    return endermanOn(c, 1.5, 12, 'hide|enderman-nook', true);
   },
   async 'enderman-wall'(c) {
     // A floor one block thick over a cave, so no pit can be dug (a pearl hunt fought two endermen in

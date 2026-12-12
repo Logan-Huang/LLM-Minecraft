@@ -97,13 +97,15 @@ export interface ReflexOptions {
 const HEALTH_FLEE = 8;
 /** Mobs that get up a pillar after the bot (or fly to it): a hit from one up there means the pillar is no shelter. */
 /**
- * An angry enderman too close to dig a nook from (2 or 3 s of digging): within 3.5 blocks, or within
- * 5.5 at 6 health or less, where it closes the gap in under a second and two hits kill. Knocked 4
- * blocks back by the hit that angered it, one took a bot at 6 health that had started on a nook to 1.6
- * and then dead within a second; building up, the same scenario was lived through 9 times in 10.
+ * An angry enderman too close to dig a nook from (2 or 3 s of digging): within 3.5 blocks, within 6
+ * at 8 health or less, within 8 at 6 or less, where it closes the gap in under a second and two hits
+ * kill. Knocked 4 blocks back by the hit that angered it, one took a bot at 6 health that had started
+ * on a nook to 1.6 and then dead within a second; building up, the same scenario was lived through 9
+ * times in 10. Another, 4 blocks off a bot at 8 health in an iron chestplate, took it to under 1 in the
+ * 2 s the nook took.
  */
 export function enderUpon(health: number, dist: number): boolean {
-  return dist <= 3.5 || (health <= 6 && dist <= 5.5);
+  return dist <= 3.5 || (health <= 8 && dist <= 6) || (health <= 6 && dist <= 8);
 }
 
 const REACH_UP = new Set([...CLIMBERS, 'phantom', 'vex', 'bee', 'enderman', 'slime', 'magma_cube', 'breeze', 'wither', 'ender_dragon']);

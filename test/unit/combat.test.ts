@@ -353,13 +353,17 @@ test('nookPlan: no pit at the top of a slope, where an enderman on the lower gro
 });
 
 test('enderUpon: too close to dig in from, closer the lower the health', () => {
-  // At 8 health, 4 blocks off is still time for the nook (the enderman-close scenario).
-  assert.equal(enderUpon(8, 4.2), false);
-  assert.equal(enderUpon(8, 3.4), true);
-  // At 6, the same 4 blocks is not: build up instead.
-  assert.equal(enderUpon(6, 4.2), true);
-  assert.equal(enderUpon(6, 5.4), true);
-  assert.equal(enderUpon(6, 6), false);
+  // At 8 health, 4 blocks off is no time for the nook (the enderman-close scenario: two hits while
+  // digging took a bot to 0.35); 7 blocks is.
+  assert.equal(enderUpon(8, 4.2), true);
+  assert.equal(enderUpon(8, 5.9), true);
+  assert.equal(enderUpon(8, 7), false);
+  // At 9, only within arm's reach.
+  assert.equal(enderUpon(9, 4.2), false);
+  assert.equal(enderUpon(9, 3.4), true);
+  // At 6, further still.
+  assert.equal(enderUpon(6, 7.5), true);
+  assert.equal(enderUpon(6, 8.5), false);
 });
 
 test('from the top of a pillar, a spider that climbed up to the bot is in reach as well as the mobs below', async () => {
