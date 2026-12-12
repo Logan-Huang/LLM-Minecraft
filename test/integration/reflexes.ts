@@ -769,6 +769,34 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return { ok: done && dry && c.bot.health >= 18, detail: `${h?.note ?? h?.error ?? 'nothing'} | in water: ${!dry}` };
   },
 
+  async 'open-sea'(c) {
+    // Deep water with no bank it can climb onto (walls three blocks over the water): it has to keep its
+    // head up while the way out finds nothing. One at sea came up for air, stood still 18 s while the
+    // pathfinder found no way to a bank, sank 8 blocks to the bottom and drowned.
+    const x0 = CX + 40;
+    const z0 = CZ + 40;
+    const y0 = P + 30;
+    cmd(`fill ${x0} ${y0} ${z0} ${x0 + 24} ${y0 + 13} ${z0 + 24} bedrock`);
+    cmd(`fill ${x0 + 1} ${y0 + 1} ${z0 + 1} ${x0 + 23} ${y0 + 10} ${z0 + 23} water`);
+    cmd(`fill ${x0 + 1} ${y0 + 11} ${z0 + 1} ${x0 + 23} ${y0 + 13} ${z0 + 23} air`);
+    await sleep(1000);
+    await tp(c, x0 + 12.5, y0 + 1, z0 + 12.5);
+    let minAir = 20;
+    let low = c.bot.health;
+    const watch = setInterval(() => {
+      minAir = Math.min(minAir, readAir(c.bot));
+      low = Math.min(low, c.bot.health);
+    }, 100);
+    await sleep(60_000);
+    clearInterval(watch);
+    await sleep(1500); // a death is only recorded a moment after it happens
+    const notes = c.reflexes.history.filter((h) => h.name === 'leave-water' || h.name === 'surface').map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const alive = c.host.deaths.length === 0 && c.bot.health > 0;
+    cmd(`fill ${x0} ${y0} ${z0} ${x0 + 24} ${y0 + 13} ${z0 + 24} air`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    return { ok: alive && low >= 10, detail: `${notes.slice(-3).join(' / ')} | lowest air ${minAir}, lowest health ${low.toFixed(1)}, ${alive ? 'alive' : 'dead'}` };
+  },
+
   async 'drowning-interrupts'(c) {
     // Take control first, then dive: otherwise the idle-in-water reflex gets there before the action.
     const action = await c.host.startAction();
