@@ -474,8 +474,13 @@ const demoRules: Script = (req, callIndex) => {
   // depth where the iron is; between steps that went well, and not again for a while once it fails.
   const legsFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[leggings and boots\] FAILED/.test(l));
   const gear = `${inventory} ${equipped}`;
+  // Not with the obsidian cast under way or the portal still to build on it: recording 41's bot, 60
+  // blocks down with 9 of 10 cast, went up to its furnace for the iron, was buried in gravel twice on
+  // the way (20 health to 12), and dug the 60 blocks down again for the last one.
+  const casting = (milestone === 'obsidian' && /\bobsidian x/.test(inventory)) || milestone === 'nether_portal';
   if (
     !lastFailure &&
+    !casting &&
     ['obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether'].includes(milestone) &&
     /\(overworld/.test(req.prompt) && /(?:iron|diamond|netherite)_chestplate/.test(equipped) &&
     !(/(?:iron|diamond|netherite)_leggings/.test(gear) && /(?:iron|diamond|netherite)_boots/.test(gear)) &&

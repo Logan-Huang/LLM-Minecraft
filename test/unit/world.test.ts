@@ -286,8 +286,8 @@ test('the scripted provider makes an iron sword before the Nether, between steps
 
 test('the scripted provider makes iron leggings and boots before the Nether, after the sword', () => {
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
-  const p = (inv: string, armor = 'iron_chestplate', extra = '') =>
-    `[milestone:nether_portal]\nPosition: x=10 y=-50 z=10 (overworld)\nEquipped: hand=diamond_pickaxe, offhand=shield, armor=${armor}\nInventory (5 kinds): ${inv}\n${extra}# Your learned skills\nNone yet.`;
+  const p = (inv: string, armor = 'iron_chestplate', extra = '', milestone = 'gold_helmet') =>
+    `[milestone:${milestone}]\nPosition: x=10 y=-50 z=10 (overworld)\nEquipped: hand=diamond_pickaxe, offhand=shield, armor=${armor}\nInventory (5 kinds): ${inv}\n${extra}# Your learned skills\nNone yet.`;
   // Recording 40 went into the Nether in a chestplate alone.
   const bare = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10, iron_sword x1')), 8));
   assert.equal(bare.subgoal, 'leggings and boots');
@@ -302,6 +302,14 @@ test('the scripted provider makes iron leggings and boots before the Nether, aft
   assert.notEqual(failed.subgoal, 'leggings and boots');
   const nether = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10, iron_sword x1').replace('(overworld)', '(the_nether)')), 8));
   assert.notEqual(nether.subgoal, 'leggings and boots');
+  // Before the obsidian cast starts, yes; not with it under way, nor with the portal still to build
+  // (recording 41 went up for the iron with 9 of 10 cast and dug 60 blocks down again).
+  const before = JSON.parse(demoScript(req(p('diamond_pickaxe x1, iron_sword x1', 'iron_chestplate', '', 'obsidian')), 8));
+  assert.equal(before.subgoal, 'leggings and boots');
+  const casting = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x9, iron_sword x1', 'iron_chestplate', '', 'obsidian')), 8));
+  assert.notEqual(casting.subgoal, 'leggings and boots');
+  const portal = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10, iron_sword x1', 'iron_chestplate', '', 'nether_portal')), 8));
+  assert.notEqual(portal.subgoal, 'leggings and boots');
 });
 
 test('the scripted provider makes an iron pickaxe, not another stone one, for ore that wants iron', () => {

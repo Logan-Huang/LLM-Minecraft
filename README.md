@@ -349,7 +349,12 @@ Recording 40 also went in wearing only the chestplate. Three hits from an enderm
 health to 3, and a ghast finished it. So from the obsidian step on, once the diamond pickaxe is made
 (deep down, where the iron is), it makes iron leggings and boots (`makeIronLegsBoots`, 11 ingots)
 on the same terms, after the sword. That is 13 armour points against 6. The head is left for the
-gold helmet. Neither rule has been through a recorded run yet; the unit tests check when they fire.
+gold helmet. In recording 41 (in with the leggings, no boots) the rule fired at a bad moment, among
+others: 60 blocks down with 9 of its 10
+obsidian cast, it went up to its furnace for the iron, was buried in gravel twice on the way (20
+health to 12), and dug the 60 blocks down again for the last block, about three minutes lost. Now
+the rule waits while a cast is under way (some obsidian made) and while the portal is still to
+build on it; the unit tests check when it fires.
 
 Ore that wants an iron pickaxe, with only a stone one carried, gets the iron one made, not one more
 stone one. Recording 40, back from its death with a stone pickaxe, went for gold for its helmet and
