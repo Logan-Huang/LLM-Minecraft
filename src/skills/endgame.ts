@@ -455,6 +455,53 @@ async function shoreUpRoof(ctx: SkillContext, nook: Nook): Promise<void> {
 }
 
 /**
+ * One cell further into the rock, and back into it. An enderman that took the roof block over the
+ * tunnel's first cell stands in that column beside the bot, in reach of it; a cell further in, it is
+ * two off, out of reach (the cell it would step into next is two high still, so it cannot follow),
+ * and in sword reach. One that got in so hit a bot from 11 health to 3 in the nook, and killed it
+ * as it left. Only where the new cell is shut in all round, roofed and floored. True once in it.
+ */
+async function deepenNook(ctx: SkillContext, nook: Nook): Promise<boolean> {
+  const { bot } = ctx;
+  const dir = nook.end.minus(nook.mid);
+  const next = nook.end.plus(dir);
+  const solid = (p: Vec3) => standable(bot.blockAt(p));
+  const why = (() => {
+    for (const p of [next.offset(0, 1, 0), next]) {
+      if (!solid(p)) return `${bot.blockAt(p)?.name ?? 'nothing'} at ${fmt(p)}`;
+      const safe = digSafety(bot, p);
+      if (!safe.ok) return safe.why ?? `unsafe to dig at ${fmt(p)}`;
+    }
+    if (!solid(next.offset(0, 2, 0))) return 'no roof';
+    if (!solid(next.offset(0, -1, 0))) return 'no floor';
+    for (const side of SIDES4) {
+      if (side.x === -dir.x && side.z === -dir.z) continue; // the way back into the tunnel
+      for (const dy of [0, 1]) if (!solid(next.plus(side).offset(0, dy, 0))) return `open at ${fmt(next.plus(side).offset(0, dy, 0))}`;
+    }
+    return undefined;
+  })();
+  if (why) {
+    log.debug(`pit: an enderman in the tunnel beside the bot, and no cell further in (${why})`);
+    return false;
+  }
+  try {
+    await digAt(ctx, next.offset(0, 1, 0));
+    await digAt(ctx, next);
+  } catch (err) {
+    checkAbort(ctx);
+    log.debug(`pit: could not dig further in at ${fmt(next)}: ${(err as Error).message}`);
+    return false;
+  }
+  await gotoGoal(ctx, new goals.GoalBlock(next.x, next.y, next.z), 2500).catch(() => {});
+  if (!bot.entity.position.floored().equals(next)) return false;
+  nooks.set(bot, { pit: nook.mid, mid: nook.end, end: next });
+  const weapon = bestWeapon(bot);
+  if (weapon && bot.heldItem?.name !== weapon.name) await bot.equip(weapon, 'hand').catch(() => {});
+  log.debug(`pit: an enderman in the tunnel beside the bot: one block further in, to ${fmt(next)}`);
+  return true;
+}
+
+/**
  * Roof cells over the bot's nook tunnel that are gone (an enderman took them) and can be filled now:
  * none of them with anything standing in it (the server refuses the block there).
  */
@@ -571,7 +618,8 @@ export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: num
   let lastDebug = 0;
   let floor = bot.health;
   const lost = () => Math.max(0, Math.round(startHealth - bot.health));
-  const nook = nooks.get(bot);
+  let nook = nooks.get(bot);
+  let deepened = 0;
   // An enderman can stand on the ground right over the tunnel, the nearest it gets to the bot by its
   // own reckoning, out of reach both ways, and stay there: one did for three turns. Then the bot
   // steps along to the tunnel's first block, beside the pit, to draw it down into the pit, and back
@@ -587,7 +635,8 @@ export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: num
     }
     const atMid = Boolean(nook && bot.entity.position.floored().equals(nook.mid));
     if (nook && atMid) {
-      const down = Object.values(bot.entities).some((e) => e.name === 'enderman' && e.position.y < nook.pit.y + 2 && flat(e, nook.pit) < 1.2);
+      const n = nook;
+      const down = Object.values(bot.entities).some((e) => e.name === 'enderman' && e.position.y < n.pit.y + 2 && flat(e, n.pit) < 1.2);
       if (down || Date.now() > baitUntil || bot.health < floor - 0.5) {
         await gotoGoal(ctx, new goals.GoalBlock(nook.end.x, nook.end.y, nook.end.z), 2500).catch(() => {});
         overSince = 0;
@@ -610,6 +659,15 @@ export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: num
         continue;
       }
     } else overSince = 0;
+    // One in the tunnel beside the bot (it took the roof over the first block and stepped into the
+    // column, three high then): one block further in, where it is two off and out of reach.
+    const beside = Object.values(bot.entities).some((e) => e.name === 'enderman' && e.position.y < bot.entity.position.y + 1 && e.position.distanceTo(bot.entity.position) < 1.5);
+    if (beside && nook && deepened < 2 && (await deepenNook(ctx, nook))) {
+      deepened++;
+      nook = nooks.get(bot);
+      floor = bot.health;
+      continue;
+    }
     // Hurt in the pit. An enderman can drop in beside the bot (the pit is open above, and only the bot
     // is in the way): then it is in sword reach all the time, so keep hitting unless health is low.
     // Hurt with none in the pit: something else reaches it (arrows): leave the fight.
