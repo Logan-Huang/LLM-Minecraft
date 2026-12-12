@@ -13,11 +13,11 @@ water_bucket	Water bucket
 diamond_pickaxe	Diamond pickaxe
 obsidian	Obsidian
 nether_portal	Nether portal
+bow_arrows	Bow and arrows
 enter_nether	Enter the Nether
 blaze_rods	Blaze rods
 ender_pearls	Ender pearls
 eyes_of_ender	Eyes of ender
-bow_arrows	Bow and arrows
 stronghold	Find the stronghold
 end_portal	Open the End portal
 enter_end	Enter the End

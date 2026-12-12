@@ -307,6 +307,31 @@ export const CURRICULUM: Milestone[] = [
     implies: ['diamond_pickaxe', 'obsidian'],
   },
   {
+    id: 'bow_arrows',
+    title: 'Bow and arrows',
+    goal:
+      'Make a bow (3 sticks + 3 string: spiders drop string, and roam at night; a cobweb cut with a sword drops it too) and at least 32 ' +
+      'arrows (flint from gravel + a stick + a feather from chickens make 4). Blazes hover out of sword reach over the fortress lava: ' +
+      'with a bow, a fight shoots them. Later the arrows shoot down the end crystals and the dragon, so have 32 again before going into the End ' +
+      '(there is no way back). 32 snowballs do as well.',
+    doneWhen: 'a bow and 32 or more arrows (or 32 snowballs)',
+    check: (c) => (c.count('bow') >= 1 && c.count('arrow') >= 32) || c.count('snowball') >= 32,
+    // No chickens or spiders about: into the Nether with the sword, and the bow when they turn up,
+    // or before the stronghold at the latest.
+    setAside: {
+      afterTurns: 6,
+      why: 'no chickens or spiders found',
+      resumeText: 'chickens are in sight, or the eyes of ender are made, back in the Overworld',
+      progress: (c) => (c.count('bow') ? 40 : 0) + c.count('arrow') + 4 * c.count('string') + c.count('flint') + c.count('feather') + c.count('snowball'),
+      resumeWhen: (c) => {
+        if (c.dimension !== 'overworld') return false;
+        if (c.count('ender_eye') >= 12) return true;
+        const me = c.bot.entity?.position;
+        return Boolean(me && Object.values(c.bot.entities ?? {}).some((e) => e.name === 'chicken' && e.position.distanceTo(me) < 24));
+      },
+    },
+  },
+  {
     id: 'enter_nether',
     title: 'Enter the Nether',
     goal:
@@ -342,16 +367,6 @@ export const CURRICULUM: Milestone[] = [
     doneWhen: 'inventory has 12 or more eyes of ender',
     check: (c) => c.count('ender_eye') >= 12,
     implies: ['blaze_rods', 'ender_pearls'],
-  },
-  {
-    id: 'bow_arrows',
-    title: 'Bow and arrows',
-    goal:
-      'Make a bow (3 sticks + 3 string: spiders drop string, and roam at night; a cobweb cut with a sword drops it too) and at least 32 ' +
-      'arrows (flint from gravel + a stick + a feather from chickens make 4), to shoot down the end crystals on the pillars and to shoot ' +
-      'the dragon as it flies. 32 snowballs break the crystals too. Do this in the Overworld before going into the End: there is no way back.',
-    doneWhen: 'a bow and 32 or more arrows (or 32 snowballs)',
-    check: (c) => (c.count('bow') >= 1 && c.count('arrow') >= 32) || c.count('snowball') >= 32,
   },
   {
     id: 'stronghold',

@@ -95,8 +95,8 @@ test('turn prompt has goal, observation, failure details and rethink', () => {
 test('the curriculum runs from wood to the dragon, every milestone with a check', () => {
   assert.deepEqual(CURRICULUM.map((m) => m.id), [
     'wood', 'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'stone_sword', 'furnace', 'food', 'torches', 'bed',
-    'iron_pickaxe', 'iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'enter_nether', 'blaze_rods', 'ender_pearls',
-    'eyes_of_ender', 'bow_arrows', 'stronghold', 'end_portal', 'enter_end', 'ender_dragon',
+    'iron_pickaxe', 'iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'bow_arrows', 'enter_nether', 'blaze_rods',
+    'ender_pearls', 'eyes_of_ender', 'stronghold', 'end_portal', 'enter_end', 'ender_dragon',
   ]);
   const ids = new Set<string>();
   for (const m of CURRICULUM) {
@@ -156,11 +156,11 @@ test('milestones complete in order; a later one implies earlier ones only where 
   // ...but an iron pickaxe found early does not skip food and torches.
   assert.deepEqual(run(5, ['furnace', 'iron_pickaxe']), ['furnace']);
   // Stumbling on a stronghold while still after blaze rods completes nothing.
-  assert.deepEqual(run(16, ['stronghold']), []);
+  assert.deepEqual(run(17, ['stronghold']), []);
   // Entering the End implies the eyes, the stronghold and the portal.
-  assert.deepEqual(run(16, ['enter_end']), ['blaze_rods*', 'ender_pearls*', 'eyes_of_ender*', 'bow_arrows*', 'stronghold*', 'end_portal*', 'enter_end']);
-  // An open End portal doesn't skip the bow and arrows (there is no way back from the End).
-  assert.deepEqual(run(19, ['end_portal']), []);
+  assert.deepEqual(run(17, ['enter_end']), ['blaze_rods*', 'ender_pearls*', 'eyes_of_ender*', 'stronghold*', 'end_portal*', 'enter_end']);
+  // A lit portal doesn't skip the bow and arrows (blazes hover out of sword reach).
+  assert.deepEqual(run(15, ['enter_nether']), []);
   // Building the portal out of the obsidian implies the obsidian (and the diamond pickaxe, for the bucket method).
   assert.deepEqual(run(12, ['nether_portal']), ['diamond_pickaxe*', 'obsidian*', 'nether_portal']);
   assert.deepEqual(run(23, ['ender_dragon']), ['ender_dragon']);

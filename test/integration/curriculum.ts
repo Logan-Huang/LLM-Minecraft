@@ -121,11 +121,14 @@ const steps: Step[] = [
       `fill ${PORTAL.x0} ${P + 1} ${PORTAL.z} ${PORTAL.x0 + 3} ${P + 5} ${PORTAL.z} obsidian`,
       `fill ${PORTAL.x0 + 1} ${P + 2} ${PORTAL.z} ${PORTAL.x0 + 2} ${P + 4} ${PORTAL.z} air`,
       'give N flint_and_steel',
+      // The bow and arrows come between the portal and the Nether (blazes): hand them over.
+      'give N bow',
+      'give N arrow 32',
     ],
     code: `return await useItemOn('flint_and_steel', {x: ${PORTAL.x0 + 1}, y: ${P + 1}, z: ${PORTAL.z}});`,
   },
   {
-    name: 'portal lit (implies obsidian) → step into it',
+    name: 'portal lit (implies obsidian; bow and arrows carried) → step into it',
     expect: 'enter_nether',
     check: (t) => (/above it nether_portal/.test(t.last) ? undefined : `useItemOn flint_and_steel: ${t.last}`),
     setup: [`tp N ${PORTAL.x0 + 1.5} ${P + 2} ${PORTAL.z + 0.5}`],
@@ -138,8 +141,7 @@ const steps: Step[] = [
       /- nether portal \(overworld\): \(600\d, 20\d, 600\d\)/.test(t.prompt) && /- nether portal \(the_nether\)/.test(t.prompt)
         ? undefined
         : `places: ${/# Places you know[\s\S]*?(?=\n\n#)/.exec(t.prompt)?.[0] ?? 'none'}`,
-    // The bow and arrows come next: hand them over too, so the eyes go straight on to the stronghold.
-    setup: ['give N blaze_rod 7', 'give N ender_pearl 12', 'give N bow', 'give N arrow 32'],
+    setup: ['give N blaze_rod 7', 'give N ender_pearl 12'],
     code: `await craftItem('blaze_powder', 12);\nreturn await craftItem('ender_eye', 12);`,
   },
   {

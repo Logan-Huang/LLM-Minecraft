@@ -266,11 +266,11 @@ turn. The model sees the current one, with hints on how to do it in 26.1, and th
 | 13 | `diamond_pickaxe` | a diamond or netherite pickaxe |
 | 14 | `obsidian` | 10 obsidian (or a lit nether portal within 16 blocks) |
 | 15 | `nether_portal` | a lit nether portal within 16 blocks |
-| 16 | `enter_nether` | in the Nether |
-| 17 | `blaze_rods` | 7 blaze rods (powder counts as half a rod) |
-| 18 | `ender_pearls` | 12 ender pearls (eyes count too) |
-| 19 | `eyes_of_ender` | 12 eyes of ender |
-| 20 | `bow_arrows` | a bow and 32 arrows (or 32 snowballs), for the End crystals |
+| 16 | `bow_arrows` | a bow and 32 arrows (or 32 snowballs): for the blazes, which hover out of sword reach, and later the End crystals |
+| 17 | `enter_nether` | in the Nether |
+| 18 | `blaze_rods` | 7 blaze rods (powder counts as half a rod) |
+| 19 | `ender_pearls` | 12 ender pearls (eyes count too) |
+| 20 | `eyes_of_ender` | 12 eyes of ender |
 | 21 | `stronghold` | an end portal frame within 48 blocks |
 | 22 | `end_portal` | an active End portal within 16 blocks |
 | 23 | `enter_end` | in the End |
@@ -283,7 +283,9 @@ a stronghold implies nothing about the eyes. Each completion is logged with the 
 of model calls it took.
 
 A milestone that can wait can be set aside when the world doesn't offer it yet, as a player leaves
-the bed for later when there are no sheep about. The bed is the one so far: after 3 turns or more,
+the bed for later when there are no sheep about. Two can: the bed, and the bow and arrows (after 6
+turns or more with no more string, flint, feathers or arrows: no chickens or spiders about; it comes
+back when chickens are in sight, or once the eyes of ender are made, before the stronghold). The bed: after 3 turns or more,
 the last 3 with no more wool of one colour, it is put off ("Setting "A bed" aside after 3 turns
 without progress (no sheep found): on to "Iron pickaxe"") and the model is told so. It comes back
 when sheep are within 24 blocks or 3 wool of one colour are carried, and counts as done whenever a bed
