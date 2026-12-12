@@ -16,6 +16,7 @@ import { dangerStepCost } from './danger.js';
 import { installToolEconomy } from './toolEconomy.js';
 import { trackAir } from './water.js';
 import { trackSightings } from './sightings.js';
+import { trackTrail } from './trail.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
 
@@ -194,6 +195,7 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   });
   trackAir(bot);
   trackSightings(bot);
+  trackTrail(bot);
   bot.loadPlugin(pathfinder);
   bot.loadPlugin(toolPkg.plugin);
   bot.loadPlugin(collectBlockPkg.plugin);

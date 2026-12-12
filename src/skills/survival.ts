@@ -1,8 +1,10 @@
 // Skills for carrying on after a setback, the way a player would: going back for the items dropped at death.
 
 import type { Bot } from 'mineflayer';
+import type { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { clearDeathSpot, deathSpot, ITEM_LIFETIME_MS } from '../bot/deathSpot.js';
+import { routeBack, trailBefore } from '../bot/trail.js';
 import { inventoryCounts } from '../bot/inventory.js';
 import { isHostile } from '../bot/observe.js';
 import { dimensionOf } from '../goals/curriculum.js';
@@ -12,6 +14,7 @@ import { SkillError, type SkillContext, type SkillDef } from './types.js';
 import { dangerAt, geared } from '../bot/danger.js';
 import { FOOD_ANIMALS, forgetSighting, nearestSighting } from '../bot/sightings.js';
 import { candidateSpots, shelterPlan } from '../reflex/behaviours.js';
+import { digDown } from './progression.js';
 
 const { goals } = pathfinderPkg;
 
@@ -38,6 +41,14 @@ function gained(before: Record<string, number>, after: Record<string, number>): 
  */
 /** Dropped items the bot has failed to get to, by entity id: how many times. */
 const dropMisses = new WeakMap<Bot, Map<number, number>>();
+
+const hasPickaxe = (bot: Bot) => bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'));
+
+/** Rock over a spot within 30 blocks (where that much is loaded): it lies underground, in a cave or a mine. */
+function roofOver(bot: Bot, p: Vec3): boolean {
+  for (let dy = 2; dy <= 30; dy++) if (bot.blockAt(p.offset(0, dy, 0).floored())?.boundingBox === 'block') return true;
+  return false;
+}
 
 export async function recoverItems(ctx: SkillContext): Promise<string> {
   const { bot } = ctx;
@@ -69,17 +80,61 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   }
   // Drowned: the drops float up, so make for the water's surface over the spot, not the bottom.
   const centre = spot.surface ?? spot.pos;
-  if (bot.entity.position.distanceTo(centre) > 4) {
+  // Deep under the surface, or far below or above the bot: back the way it came, down its own
+  // stairs and tunnels, in short walks the pathfinder plans at once.
+  const trail = trailBefore(bot, spot.at, spot.dimension);
+  const onTrail = trail.length >= 2 && trail.at(-1)!.distanceTo(spot.pos) <= 8;
+  let traced = '';
+  if (onTrail && bot.entity.position.distanceTo(centre) > 4 && (Math.abs(bot.entity.position.y - centre.y) >= 8 || roofOver(bot, centre))) {
+    const route = routeBack(trail, bot.entity.position);
+    let missed = 0;
+    let done = 0;
+    for (const w of route) {
+      if (timeLeft(ctx) < 8000 || bot.entity.position.distanceTo(centre) <= 4) break;
+      if (bot.entity.position.distanceTo(w) <= 2) continue;
+      try {
+        await gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1.5), 15_000);
+        done++;
+        missed = 0;
+      } catch {
+        checkAbort(ctx);
+        if (++missed >= 3) break;
+      }
+    }
+    traced = ` (retraced its steps: ${done} of ${route.length} waypoints)`;
+    const now = bot.entity.position.distanceTo(centre);
+    if (now > 12 && timeLeft(ctx) < 8000 && now < startDist - 8) {
+      return `Walked ${Math.round(startDist - now)} blocks back along its trail towards the death spot ${where}, ${Math.round(now)} to go: call recoverItems() again`;
+    }
+  }
+  // In legs, as a player goes back to a mine they died in: over the spot first, then down to it.
+  // One path from far off to deep underground is more than the pathfinder can plan in time (run 14:
+  // "took too long to decide path" 47 blocks from its iron gear at y 6, and the gear despawned).
+  let prev = Infinity;
+  for (let leg = 0; bot.entity.position.distanceTo(centre) > 4; leg++) {
+    const me = bot.entity.position;
+    const now = me.distanceTo(centre);
+    const flat = Math.hypot(centre.x - me.x, centre.z - me.z);
+    const above = me.y - centre.y;
+    if (leg >= 6 || now > prev - 2) {
+      if (now <= 12) break;
+      if (now < startDist - 8) return `Walked ${Math.round(startDist - now)} blocks towards the death spot ${where}, ${Math.round(now)} to go: call recoverItems() again`;
+      throw new SkillError(`Could not find a way to the death spot ${where} (${Math.round(now)} blocks away)`);
+    }
+    prev = now;
     try {
-      await gotoGoal(ctx, new goals.GoalNear(centre.x, centre.y, centre.z, 2));
+      if (flat <= 5 && above >= 6 && hasPickaxe(bot)) await digDown(ctx, Math.floor(centre.y));
+      else if (flat > 24 && Math.abs(above) >= 10) await gotoGoal(ctx, new goals.GoalNearXZ(centre.x, centre.z, 3));
+      else await gotoGoal(ctx, new goals.GoalNear(centre.x, centre.y, centre.z, 2));
     } catch (err) {
-      const now = bot.entity.position.distanceTo(centre);
-      if (now > 12) {
-        if (now < startDist - 8 && timeLeft(ctx) < 6000) {
-          return `Walked ${Math.round(startDist - now)} blocks towards the death spot ${where}, ${Math.round(now)} to go: call recoverItems() again`;
-        }
+      checkAbort(ctx);
+      const left = bot.entity.position.distanceTo(centre);
+      if (left <= 12) break;
+      if (timeLeft(ctx) < 8000) {
+        if (left < startDist - 8) return `Walked ${Math.round(startDist - left)} blocks towards the death spot ${where}, ${Math.round(left)} to go: call recoverItems() again`;
         throw err;
       }
+      // Try again from where it got to: a shorter path, or the next leg.
     }
   }
   // Items scatter a few blocks and drift in water; walk over each one. One the bot has twice failed
@@ -112,7 +167,7 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
     clearDeathSpot(bot);
     return `At the death spot ${where}: ${rest} item stack(s) lie there out of reach; left them`;
   }
-  return `At the death spot ${where}: picked up ${got}` + (rest ? `; ${rest} item stack(s) still there: call recoverItems() again` : '');
+  return `At the death spot ${where}${traced}: picked up ${got}` + (rest ? `; ${rest} item stack(s) still there: call recoverItems() again` : '');
 }
 
 /** Mobs that leave a player alone unless provoked: no reason to stop resting for one. */

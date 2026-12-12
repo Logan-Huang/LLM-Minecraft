@@ -524,7 +524,7 @@ Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/neth
 | `restUp(health)` | Stands still and lets health come back, eating to keep food at 18 or more (health only regenerates then); stops if a hostile mob comes close. The hunting skills rest like this between fights instead of giving up. |
 | `waitOutNight()` | At night on the surface with no bed and no armour: once the action ends the agent waits between turns, paused, while the dig-in reflex makes a covered hole three deep where it stands (or within 5 blocks), and the reflexes climb out at daybreak. Throws by day, in the Nether or the End, and where there is no spot to dig in close by. The agent gives up the wait after 40 s with no shelter up, when the bot leaves the shelter, or after 12 minutes. As a player does on the first nights, rather than hunt or chop in the dark. |
 | `goToSeen(kind)` | Walks back to where animals of that kind (or `'food'`, `'wool'`, `'feathers'`) were seen in the last 20 minutes, up to 400 blocks off, and says whether they are still there. |
-| `recoverItems()` | After a death: walks back to where it died and picks the dropped items up before they despawn (5 minutes), over several calls if it is far; says so when they burned in lava or lie out of reach. An item it has twice failed to get to (down a hole, bobbing in a flooded cave) is left, so the bot doesn't spend minutes on a few cobblestone. The death note in the next prompt suggests it. |
+| `recoverItems()` | After a death: walks back to where it died and picks the dropped items up before they despawn (5 minutes), over several calls if it is far; says so when they burned in lava or lie out of reach. An item it has twice failed to get to (down a hole, bobbing in a flooded cave) is left, so the bot doesn't spend minutes on a few cobblestone. To a spot underground, or far above or below it, it goes back the way it came: the bot keeps a trail (a point every 3 blocks it walks, the last 1200), and walks it in short legs from where joining it is cheapest, loops cut out, down its own stairs; one path from the surface to a mine 60 blocks down is more than the pathfinder can plan in time (run 14 lost its iron gear at y 6 that way). Failing that, over the spot first, then down. The death note in the next prompt suggests it. |
 
 A bow and arrows for the End (`src/skills/ranged.ts`):
 
@@ -750,6 +750,16 @@ the far end, shows them to the bot, moves it to the near end and calls `goToSeen
 
 ```bash
 npm run test:sightings
+```
+
+The recovery check builds a block of stone in the sky at x 5880 with stairs down to a room 29 blocks
+under the top, walks the bot down them with iron gear, kills it there and respawns it on a road 72
+blocks east, nearer the room in a straight line than the stairs are; `recoverItems()` has to go back
+down the stairs and pick everything up (first run: all of it, in 31 s, along 6 of the trail's 7
+waypoints).
+
+```bash
+npm run test:recover
 ```
 
 The blaze-sight check puts a blaze, held still, 10 blocks off behind a wall 5 wide and 5 high, and
