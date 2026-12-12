@@ -1270,30 +1270,32 @@ export class Reflexes {
         },
       },
       {
-        // Healed in a covered hole or box with blazes still about: fight them from inside, the roof
-        // open, rather than come out to all of them at once (see fightFromCover).
+        // Healed inside its walls with blazes still about: shoot them through a window in the walls,
+        // rather than come out to all of them at once (see fightFromCover).
         name: 'cover-fight',
         priority: 30,
         urgent: false,
         maxMs: 70_000,
         check: (s) => {
           const sh = this.shelter;
-          if (!sh || s.paused || sh.kind !== 'emergency' || sh.type === 'pillar' || !this.inShelter()) return undefined;
+          if (!sh || s.paused || sh.kind !== 'emergency' || sh.type !== 'box' || !this.inShelter()) return undefined;
+          // Through a window: something to shoot with.
+          if (!bot.inventory.items().some((i) => i.name === 'bow' || i.name === 'crossbow') || !bot.inventory.items().some((i) => i.name === 'arrow')) return undefined;
           if (s.health < 16 || s.onFire || s.inLava || s.now - sh.since < 3000) return undefined;
           const threats = this.threatsNow();
           const blazes = threats.filter((t) => t.name === 'blaze' && t.dist < 24).length;
           // Only blazes: anything on the ground drops in through an open roof.
           if (!blazes || threats.some((t) => t.name !== 'blaze' && t.kind !== 'avoid' && t.dist < 16)) return undefined;
-          return `healed (${Math.round(s.health)}/20) with ${blazes} blaze${blazes === 1 ? '' : 's'} about: fighting from the ${sh.type === 'hole' ? 'hole' : 'walls'} with the roof open`;
+          return `healed (${Math.round(s.health)}/20) with ${blazes} blaze${blazes === 1 ? '' : 's'} about: shooting from a window in the walls`;
         },
         run: async (c) => {
           const sh = this.shelter;
           if (!sh) return undefined;
           const note = await fightFromCover(c, sh);
-          // Back under the roof to heal: give it a few seconds before opening up again; lava over the
-          // roof: not from this shelter.
-          if (/roof back on/.test(note)) this.cooldown.set('cover-fight', Date.now() + 5000);
-          if (/roof .* shut: lava/.test(note)) this.cooldown.set('cover-fight', Date.now() + 120_000);
+          // Closed to heal: a few seconds before opening up again. None in view from it: let the
+          // walls come down as usual rather than open windows again at once.
+          if (/closed the window/.test(note)) this.cooldown.set('cover-fight', Date.now() + 5000);
+          if (/no blaze in view|No windows/.test(note)) this.cooldown.set('cover-fight', Date.now() + 120_000);
           return note;
         },
       },
