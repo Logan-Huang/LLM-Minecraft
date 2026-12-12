@@ -429,8 +429,16 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   const onHurt = (e: Entity) => {
     if (e === bot.entity) hurtAt = Date.now();
   };
+  // An angry one that stays put a few blocks off, out of reach of the pit (stuck on a ledge, or with
+  // no way down to the bot): it counts as close and angry, so it was picked again and again, and a
+  // bot waited by its pit for five turns. After two waits it is fought in the open, and if that fails
+  // too, left alone unless it hits the bot.
+  const stuck = new Map<number, number>();
+  const leftAlone = new Set<number>();
   const fresh = (e: Entity) =>
-    (misses.get(e.id) ?? 0) < 2 || ((angry(bot, e) || Date.now() - hurtAt < 3000) && e.position.distanceTo(bot.entity.position) < 8);
+    leftAlone.has(e.id)
+      ? Date.now() - hurtAt < 3000 && e.position.distanceTo(bot.entity.position) < 8
+      : (misses.get(e.id) ?? 0) < 2 || ((angry(bot, e) || Date.now() - hurtAt < 3000) && e.position.distanceTo(bot.entity.position) < 8);
   // One the bot can get at from here: angry (it comes), about level with the bot, or in clear view
   // (a stare brings it: an enderman looked in the eye turns on the player from as far as 64 blocks
   // and teleports over). Not one down among the fungi below a ledge, out of view: walk to those.
@@ -500,6 +508,18 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         const noPit = target.isValid && angry(bot, target) ? await digNook(ctx).catch((err) => (err as Error).message) : 'it never turned on the bot';
         if (!noPit) {
           r = await fightFromPit(ctx, target, Math.min(30_000, timeLeft(ctx) - 8000));
+          const close = target.isValid && angry(bot, target) && target.position.distanceTo(bot.entity.position) < 10;
+          if (/never came within reach|would not come down/.test(r) && close) {
+            const waits = (stuck.get(target.id) ?? 0) + 1;
+            stuck.set(target.id, waits);
+            if (waits >= 2) {
+              if (bot.health >= 14 && timeLeft(ctx) > 20_000) {
+                ctx.log(`the angry enderman stays put ${Math.round(target.position.distanceTo(bot.entity.position))} blocks off, out of reach of the pit: going to it`);
+                r = await fightEntity(ctx, target, Math.min(25, (timeLeft(ctx) - 6000) / 1000));
+              }
+              if (!/^Killed/.test(r)) leftAlone.add(target.id);
+            }
+          }
         } else {
           if (target.isValid && angry(bot, target)) ctx.log(`no pit here (${noPit}): fighting in the open`);
           r = await fightEntity(ctx, target, Math.min(25, (timeLeft(ctx) - 6000) / 1000));
