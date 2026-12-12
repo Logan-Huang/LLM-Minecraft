@@ -144,8 +144,12 @@ async function netherLeg(ctx: SkillContext, dirName: string, blocks: number, wan
   const d = COMPASS[dirName]!;
   const from = bot.entity.position.clone();
   const y = Math.floor(from.y);
-  const lo = wantY !== undefined ? wantY - 2 : 40;
-  const hi = wantY !== undefined ? wantY + 2 : 90;
+  // With no level to make for (looking for a fortress), keep near the level fortresses stand at,
+  // stepping down on the rock before any bridge. A bot that went looking at y 89 bridged the lava sea
+  // at that height, saw a fortress 26 blocks below its bridge, and could find no way down to it from
+  // there (a deep drop every way) for three turns.
+  const lo = wantY !== undefined ? wantY - 2 : 50;
+  const hi = wantY !== undefined ? wantY + 2 : 78;
   if (y < lo) {
     for (let i = 0; i < Math.min(8, lo - y) && timeLeft(ctx) > 8000; i++) if (!(await stepUp(ctx, d).catch(() => false))) break;
   } else if (y > hi) {
@@ -238,7 +242,7 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
 /**
  * findFortress(direction = 'ahead'): travel through the Nether in one direction (north, east, south,
  * west, or 'ahead' to keep the last one) until a fortress comes into sight, then make for it. It
- * tunnels through the netherrack between y 40 and 90 rather than walk in the open over the lava sea,
+ * tunnels through the netherrack between y 50 and 78 rather than walk in the open over the lava sea,
  * bridges gaps block by block, and turns when lava is in the way. Long trips take several calls; each
  * says how far it got.
  */
