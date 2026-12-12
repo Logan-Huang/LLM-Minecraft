@@ -984,9 +984,13 @@ export function goodArmour(bot: Bot): number {
  * already hissing close by; not by lava or a drop (the duel walks backwards). Running from each one
  * cost a bot in full iron a minute of a cave in six runs back and forth.
  */
-export function canDuelCreeper(bot: Bot, t: Threat, engaged: Threat[], health: number, ongoing = false): boolean {
+export function canDuelCreeper(bot: Bot, t: Threat, engaged: Threat[], health: number, ongoing = false, stalked = false): boolean {
   if (t.name !== 'creeper' || engaged.some((o) => o.entity !== t.entity)) return false;
-  if (health < (ongoing ? 12 : 16) || goodArmour(bot) < 3) return false;
+  // Without the armour only one that has followed the bot through three runs, and from full health:
+  // on Easy a blast a block off takes about 17.5, and the duel keeps it further off than that.
+  const armoured = goodArmour(bot) >= 3;
+  if (!armoured && !stalked) return false;
+  if (health < (ongoing ? 12 : armoured ? 16 : 18)) return false;
   if (!bot.inventory.items().some((i) => /^(stone|iron|diamond|netherite)_sword$/.test(i.name))) return false;
   const st = creeperState(bot, t.entity);
   if (st.charged || (!ongoing && st.swelling && t.dist < 4)) return false;

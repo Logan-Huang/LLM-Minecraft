@@ -53,3 +53,16 @@ test('canDuelCreeper: armed, in iron, healthy, and it is the only one after the 
   // Once the duel is on, its own backing off handles the hissing, down to 12 health.
   assert.equal(canDuelCreeper(geared, hissing, [hissing], 13, true), true);
 });
+
+test('canDuelCreeper: with no armour, only one that has followed the bot through three runs, at full health', () => {
+  const bare = botWith({}, ['stone_sword']);
+  const t = creeper();
+  assert.equal(canDuelCreeper(bare, t, [t], 20), false, 'not stalked');
+  assert.equal(canDuelCreeper(bare, t, [t], 20, false, true), true);
+  assert.equal(canDuelCreeper(bare, t, [t], 17, false, true), false, 'not at full health');
+  assert.equal(canDuelCreeper(bare, t, [t], 13, true, true), true, 'once the duel is on');
+  assert.equal(canDuelCreeper(botWith({}, ['wooden_sword']), t, [t], 20, false, true), false, 'wooden sword');
+  assert.equal(canDuelCreeper(bare, creeper({ 17: true }), [creeper({ 17: true })], 20, false, true), false, 'charged');
+  const hissing = creeper({ 16: 1 }, 2.5);
+  assert.equal(canDuelCreeper(bare, hissing, [hissing], 20, false, true), false, 'already hissing close by');
+});

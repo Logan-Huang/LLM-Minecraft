@@ -596,6 +596,32 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'creeper-stalker'(c) {
+    // No armour, a stone sword, full health: it runs at first, and fights the creeper once it has
+    // followed the bot through three runs (recording 41 ran from creepers 36 times in 4 minutes 22 s).
+    // The lava pit and the pool lidded over: the runs take the bot near them, where it rightly will
+    // not fight, and a creeper knocked into the lava is not one killed.
+    cmd(`fill ${LAVA.x - 1} ${P} ${LAVA.z - 1} ${LAVA.x + 1} ${P} ${LAVA.z + 1} dirt`);
+    cmd(`fill ${POOL.x - 3} ${P} ${POOL.z - 3} ${POOL.x + 3} ${P} ${POOL.z + 3} dirt`);
+    cmd(`give ${c.name} stone_sword`);
+    await sleep(500);
+    const before = new Set(Object.values(c.bot.entities).map((e) => e.id));
+    cmd(`summon creeper ${CX + 8} ${P + 1} ${CZ}`);
+    const creeperGone = () => !Object.values(c.bot.entities).some((e) => e.name === 'creeper' && !before.has(e.id));
+    const seen = await waitFor(() => !creeperGone(), 5000);
+    await waitFor(() => creeperGone() || c.host.deaths.length > 0, 120_000);
+    await sleep(1000);
+    cmd(`fill ${LAVA.x - 1} ${P} ${LAVA.z - 1} ${LAVA.x + 1} ${P} ${LAVA.z + 1} lava`);
+    cmd(`fill ${POOL.x - 3} ${P} ${POOL.z - 3} ${POOL.x + 3} ${P} ${POOL.z + 3} water`);
+    const fights = c.reflexes.history.filter((h) => h.name === 'fight');
+    const fled = c.reflexes.history.filter((h) => h.name === 'flee').length;
+    const killed = fights.some((h) => h.note?.startsWith('Killed a creeper'));
+    return {
+      ok: killed && c.host.deaths.length === 0 && c.bot.health >= 6,
+      detail: `${seen ? '' : 'creeper never seen | '}${fights.map((h) => `${h.reason}: ${h.note ?? h.error}`).join(' / ') || 'no fight'} | ${fled} flee runs | health ${c.bot.health}`,
+    };
+  },
+
   async 'low-health-flee'(c) {
     cmd(`damage ${c.name} 13 minecraft:generic`);
     await waitFor(() => c.bot.health <= 8, 3000);

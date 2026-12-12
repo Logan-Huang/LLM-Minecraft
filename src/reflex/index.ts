@@ -185,6 +185,8 @@ export class Reflexes {
   /** The creeper being fought (the flee leaves it to the duel), and when duels are off after one failed. */
   private duelling?: number;
   private creeperDuelBan = 0;
+  /** When the bot ran from each creeper, by entity id (see canDuelCreeper's `stalked`). */
+  private readonly creeperFlees = new Map<number, number[]>();
   private enabled: boolean;
   /** Recent reflex runs, for tests and logs. */
   readonly history: Array<{ name: string; reason: string; note?: string; error?: string; ms: number }> = [];
@@ -691,7 +693,13 @@ export class Reflexes {
     // A lone creeper with the gear for it: fight it (and keep at it while the duel runs, hissing or not).
     if (scary?.name === 'creeper' && s.now > this.creeperDuelBan) {
       const ongoing = this.current?.reflex.name === 'fight' && this.duelling === scary.entity.id;
-      if (canDuelCreeper(this.bot, scary, engaged, s.health, ongoing)) return { action: 'fight', why: `creeper ${Math.round(scary.dist)} blocks away`, target: scary };
+      // One that keeps coming back after the bot ran from it three times in three minutes is fought
+      // without the armour, at full health: recording 41's bot, in no armour with a stone sword, ran
+      // from creepers 36 times in 4 minutes 22 s one morning and got nothing done.
+      const stalked = (this.creeperFlees.get(scary.entity.id) ?? []).filter((t) => s.now - t < 180_000).length >= 3;
+      if (canDuelCreeper(this.bot, scary, engaged, s.health, ongoing, stalked)) {
+        return { action: 'fight', why: `creeper ${Math.round(scary.dist)} blocks away${stalked && !ongoing ? ', back after three runs from it' : ''}`, target: scary };
+      }
     }
     if (scary && !(cornered && scary.kind !== 'explosive')) return { action: 'flee', why: `${scary.name} nearby`, target: scary };
     // A big neutral mob that turned on the bot: fists (or anything against an iron golem) lose.
@@ -1069,6 +1077,12 @@ export class Reflexes {
           const r = await flee(c, () => this.threatsNow().filter((t) => t.engage || t.dist < 12 || (t.kind === 'ranged' && t.attackedUs)), reason);
           if (r.cornered) this.corneredAt = Date.now();
           this.lastFlee = { at: Date.now(), safe: r.safe, pinned: r.pinned };
+          for (const e of r.targets) {
+            if (e.name !== 'creeper') continue;
+            const runs = (this.creeperFlees.get(e.id) ?? []).filter((t) => Date.now() - t < 180_000);
+            this.creeperFlees.set(e.id, [...runs, Date.now()]);
+          }
+          if (this.creeperFlees.size > 32) for (const id of [...this.creeperFlees.keys()].slice(0, 16)) this.creeperFlees.delete(id);
           // Penned in where they can't reach either: let the agent get on with it instead of fleeing
           // on the spot again and again (they count again the moment they come close or hit).
           if (r.stuck) for (const e of r.targets) this.leaveAlone.set(e.id, Date.now() + 30_000);
