@@ -36,7 +36,17 @@ export function nearBurn(bot: Bot, p: { x: number; y: number; z: number }, now =
   return list.some((b) => b.until > now && Math.abs(b.at.y - p.y) <= 2 && Math.abs(b.at.x - p.x) <= 2 && Math.abs(b.at.z - p.z) <= 2);
 }
 
-/** Pathfinder step cost: well clear of lava it has touched lately (a cost, not a ban). */
-export function burnStepCost(bot: Bot): (block: { position?: Vec3 } | null) => number {
-  return (block) => (block?.position && nearBurn(bot, block.position) ? 60 : 0);
+const SWIM = new Set(['water', 'bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass']);
+
+/** A cell the bot swims in rather than stands in: it bobs out of the water and drifts off its line. */
+export function isSwim(block: { name?: string } | null | undefined): boolean {
+  return Boolean(block?.name && SWIM.has(block.name));
+}
+
+/**
+ * Pathfinder step cost: well clear of lava it has touched lately (a cost, not a ban, on land; a ban
+ * for a swim, where the bot cannot hold its line).
+ */
+export function burnStepCost(bot: Bot): (block: { position?: Vec3; name?: string } | null) => number {
+  return (block) => (block?.position && nearBurn(bot, block.position) ? (isSwim(block) ? 101 : 60) : 0);
 }

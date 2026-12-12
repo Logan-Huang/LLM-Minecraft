@@ -14,7 +14,7 @@ import { installGazeGuard } from './gaze.js';
 import { installDigWatchdog } from './digWatch.js';
 import { installDigGuard } from './digGuard.js';
 import { dangerStepCost } from './danger.js';
-import { burnStepCost } from './burns.js';
+import { burnStepCost, isSwim } from './burns.js';
 import { pileStepCost } from './housekeeping.js';
 import { installToolEconomy } from './toolEconomy.js';
 import { trackAir } from './water.js';
@@ -132,7 +132,10 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
       }
       return v;
     };
-    m.exclusionAreasStep.push((block) => (block?.position && besideLava(block.position) ? 40 : 0));
+    // Swimming, the bot bobs up out of the water and drifts a block or more off its line, so lava
+    // beside a swim is a burn every time: a bot swimming for a mountain went into a lava fall at the
+    // water's edge twice in a minute, a detour of four swims (12 each) costing more than the 40.
+    m.exclusionAreasStep.push((block) => (block?.position && besideLava(block.position) ? (isSwim(block) ? 101 : 40) : 0));
   }
   // Junk dropped on the ground is picked straight back up by walking over it.
   m.exclusionAreasStep.push(pileStepCost(bot) as (b: { position: Vec3 }) => number);
