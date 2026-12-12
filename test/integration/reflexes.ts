@@ -927,6 +927,27 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return { ok: done && dry && c.bot.health >= 18, detail: `${h?.note ?? h?.error ?? 'nothing'} | in water: ${!dry}` };
   },
 
+  async 'bank-lip'(c) {
+    // Recording 41's bank, built: water two deep, the bank one block over the water, rock two blocks
+    // over the bank (a pool in a cave). Counted out after one tick on the bank's lip, the reflex ran
+    // 60 times in 90 s here and the bot was still in the water; it must get out and stay out.
+    const [bx, by, bz] = [CX, P, CZ + 100];
+    cmd(`forceload add ${bx - 16} ${bz - 16} ${bx + 16} ${bz + 16}`);
+    cmd(`fill ${bx - 8} ${by - 2} ${bz - 8} ${bx + 8} ${by + 6} ${bz + 8} air`);
+    cmd(`fill ${bx - 6} ${by - 1} ${bz - 6} ${bx + 6} ${by + 1} ${bz + 6} stone`);
+    cmd(`fill ${bx - 3} ${by} ${bz - 3} ${bx + 3} ${by + 1} ${bz + 3} water`);
+    cmd(`fill ${bx - 6} ${by + 4} ${bz - 6} ${bx + 6} ${by + 4} ${bz + 6} stone`);
+    await sleep(1000);
+    await tp(c, bx + 0.5, by, bz - 3 + 0.5);
+    await sleep(60_000);
+    const runs = c.reflexes.history.filter((h) => h.name === 'leave-water');
+    const dry = !(c.bot.entity as unknown as { isInWater?: boolean }).isInWater && c.bot.entity.onGround;
+    return {
+      ok: runs.length >= 1 && runs.length <= 3 && dry && c.bot.entity.position.y >= by + 2,
+      detail: `${runs.length} leave-water runs in 60 s; at ${c.bot.entity.position.floored()} ${dry ? 'dry' : 'in the water'} | ${runs[0]?.note ?? runs[0]?.error ?? 'nothing'}`,
+    };
+  },
+
   async 'sea-cliff'(c) {
     return seaCliff(c, false);
   },

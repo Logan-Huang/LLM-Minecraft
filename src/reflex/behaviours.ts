@@ -95,7 +95,9 @@ const hp = (bot: Bot) => `health ${Math.round(bot.health)}/20`;
  * into the water (most likely sliding off as the reflex let go) and round again every second or two:
  * recording 41 did so 77 times in under three minutes by a pool at y 57, recording 40 about 20 times
  * in each of two half-minute bursts. A copy of recording 41's spot did not reproduce it (its bank
- * had become flowing water), so this rule is not yet shown to fix it.
+ * had become flowing water), but a pool built like it did (water two deep, the bank a block over
+ * the water, rock two blocks over the bank): counted out after one tick, 60 runs in 90 s and still
+ * in the water; with this rule, one run, out on the bank and dry for the 89 s after.
  */
 function steadyOn(bot: Bot, spot: Vec3): () => boolean {
   let since = 0;

@@ -415,7 +415,7 @@ food, air, fire, liquids and nearby mobs, and starts the most urgent reflex whos
 | hit from pillar | on a hide pillar with a mob below in reach, or a spider that has climbed up to it | hits it with full-strength swings; it can't hit back (a spider can, but the bot stays up rather than come down into the rest). Up there with mobs about, the bot crouches, as a player does, so a hit's knock-back can't slide it off the edge; and a hit from a mob that can't climb (one jumping at it) is no reason to come down: only a flyer and the like up there ends the shelter |
 | shield on pillar | on a hide pillar, a shield in the off hand, and an archer in sight that shot at it in the last 4 s | faces the archer with the shield raised, as a player holds it, until hitting a mob below, eating or raising the pillar comes first (they rank above it). Against one skeleton shooting at a bot on its pillar for 25 s (no food, no healing; the zombies it was built against gone), the bot lived 4 times in 4 with the shield, losing 4.9, 2.5 and 4.5 health from 8 and none from 12, and was shot dead 4 times in 4 without one (three from 8, one from 12). In the horde scenario it went up once or not at all in each of 4 runs, the mobs below keeping the bot swinging, and made no clear difference there (health 30 s after reaching the top: mean 15.6, against 15.3) |
 | raise pillar | on a hide pillar, under 14 health, just hit by a mob below that can't climb (a wither skeleton at the top of its jump), or by an enderman | puts one more block under itself, up to five in all. An enderman is 2.9 tall, so with a jump it reaches the top of a pillar three high, and it picks up netherrack and dirt up to 3 blocks over its feet: a bot on such a pillar was hit from 4 health to 2, dropped a block, and died. Five high is past both, so against an enderman the hide reflex now builds five at once where there is headroom: built to three, with the rest added only after a hit up there, a bot that got to the top at 2 health died of that hit in 2 of 4 runs of enderman-pressed; five at once, 6 of 6 lived |
-| leave water | head under water while no code is running | swims to dry land |
+| leave water | head under water while no code is running | swims to dry land. A landing counts only once the bot stands steady on the bank: recording 41 ran this reflex 80 times in under three minutes at one bank, each run counting a tick out of the water on the bank's lip as a landing, and the bot sliding back in. In a pool built like that spot (water two deep, the bank one block over the water, rock two blocks over the bank), the code before ran it 60 times in 90 s and was still in the water at the end; now once, onto the bank, and dry for the 89 s after |
 | snack | food 14 or less, or healing, and no code running | same as eat |
 | dig in / dig out | usage-limit pause, or a night waited out (`waitOutNight()`) / pause over, or morning | see Usage limits; covered hole three deep, roofed with dirt or cobblestone |
 | put on armour | better armour, or a shield, in the inventory and no code running | wears it (a shield goes in the off-hand) |
@@ -1201,6 +1201,14 @@ walls down for one. In 10 runs of `open` on its four versions the bot got 18 rod
 best two) and died 5 times, against 6 rods and no deaths in 4 runs on the code without it. With a
 rod lying outside it left off the window fight, and from inside its walls, seeing none of the mobs
 outside, it judged the way clear and came out to the crowd that killed it.
+
+A rule to stay in cover was tried and dropped too: healed to 18 or more, with three blazes within
+24 blocks (or a wither skeleton within 12 and another mob near it), the bot stayed walled in, for
+up to 5 minutes, rather than come out after 30 s. In 6 runs of `open` it got 8 rods, 7 of them in
+one run that ended in three turns before a crowd had gathered, and died once, coming out at the
+5-minute limit to 10 blazes and a wither skeleton. 35 of its 45 turns ended walled in, with 3 to 26
+blazes outside, and 4 of the runs reached the test's 15-minute limit before their tenth turn: a bot
+walled in within 16 blocks of the spawner keeps the spawner making blazes.
 
 The fortress-trail check runs `findFortress('west')` for 150 s at the end of its own tunnel, as
 recording 40's bot was, blocked at the end of a tunnel through the Nether's rock: it turned back
