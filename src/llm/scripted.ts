@@ -288,13 +288,16 @@ const demoRules: Script = (req) => {
   if (/No fuel/i.test(lastFailure)) {
     return reply('Nothing to burn in the furnace: mine coal if there is some close, else cut logs.', 'get fuel', `if (findBlocks('coal_ore', 32, 1).length) return await mineBlock('coal_ore', 3);\nreturn await mineBlock('log', 3);`);
   }
-  if (/Mine some logs|Need logs|more planks|no planks to make one/i.test(lastFailure)) {
+  if (/Mine some logs|Need logs|more (?:\w+_)?planks|no planks to make one/i.test(lastFailure)) {
     return reply('Out of wood; get more logs first.', 'collect logs', `return await mineBlock('log', 3);`);
   }
   // Past the iron pickaxe, keep a stone one for plain rock (see toolEconomy.ts): the iron one lasts
   // for the ore. Cheap with the cobblestone carried anyway.
   const cobble = Number(/cobblestone x(\d+)/.exec(inventory)?.[1] ?? 0) + Number(/cobbled_deepslate x(\d+)/.exec(inventory)?.[1] ?? 0);
-  const wood = /(?:_planks|_log|stick) x/.test(inventory);
+  // Enough for the two sticks: two sticks, two planks or a log. With one plank the craft failed every
+  // other turn for 10 minutes in run 13, between turns on the milestone.
+  const sum = (re: RegExp) => [...inventory.matchAll(re)].reduce((n, m) => n + Number(m[1]), 0);
+  const wood = sum(/\bstick x(\d+)/g) >= 2 || sum(/_planks x(\d+)/g) >= 2 || /_(?:log|stem|wood) x/.test(inventory);
   if (
     ['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal'].includes(milestone) &&
     /\(overworld/.test(req.prompt) && /iron_pickaxe x/.test(inventory) && !/stone_pickaxe x/.test(inventory) &&

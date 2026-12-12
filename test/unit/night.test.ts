@@ -106,3 +106,12 @@ test('scripted: no iron in reach on the surface digs down to iron level; deep do
   // No pickaxe to dig with.
   assert.notEqual(code(prompt({ tick: 6000, failure, inventory: 'stone_sword x1, dirt x12' })), 'return await digDown(16);');
 });
+
+test('scripted: no spare stone pickaxe with one plank and no sticks or logs', () => {
+  const p = (inventory: string) =>
+    prompt({ tick: 6000, y: 30, inventory }).replace('[milestone:iron_pickaxe]', '[milestone:nether_portal]');
+  const spare = 'return await craftStonePickaxe();';
+  assert.notEqual(code(p('iron_pickaxe x1, diamond_pickaxe x1, cobblestone x64, spruce_planks x1, obsidian x10')), spare);
+  assert.ok(code(p('iron_pickaxe x1, diamond_pickaxe x1, cobblestone x64, spruce_planks x2, obsidian x10')).includes('craftStonePickaxe'));
+  assert.ok(code(p('iron_pickaxe x1, diamond_pickaxe x1, cobblestone x64, oak_log x1, obsidian x10')).includes('craftStonePickaxe'));
+});
