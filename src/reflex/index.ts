@@ -11,6 +11,7 @@
 import type { Bot } from 'mineflayer';
 import type { IndexedData } from 'minecraft-data';
 import type { Entity } from 'prismarine-entity';
+import { Vec3 } from 'vec3';
 import type { ControlLock } from '../agent/control.js';
 import { breathAt, onPillar } from '../bot/breath.js';
 import { claimed } from '../bot/claims.js';
@@ -29,6 +30,7 @@ import {
   digJunkHole,
   digOut,
   fightFromCover,
+  sealCell,
   shutWindow,
   eat,
   escapeLava,
@@ -62,7 +64,7 @@ import { angry, digNook, fightFromPit, inNook, nookPlan, nookRoofGap, nookSpot, 
 import type { SkillContext } from '../skills/types.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
-import { aimedAt, clearFireFlag, heavyNeutralNear, OUTRUN, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
+import { aimedAt, clearFireFlag, heavyNeutralNear, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -487,6 +489,14 @@ export class Reflexes {
     // A box whose window (see fightFromCover) has been shut since: hits through it are behind it.
     const after = Math.max(sh.since, sh.sealedAt ?? 0);
     return over && inside && !this.meleeHitWithin(3000, after, sh.type === 'pillar' ? (n) => REACH_UP.has(n) : undefined);
+  }
+
+  /** The cells of a box shelter's walls and roof that do not seal (see seals), but its open window. */
+  private boxGaps(sh: Shelter): Vec3[] {
+    const f = sh.origin;
+    const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+    const cells = [...sides.flatMap((d) => [f.plus(d), f.plus(d).offset(0, 1, 0)]), sh.cover];
+    return cells.filter((q) => !(sh.window && q.equals(sh.window)) && !seals(this.bot.blockAt(q)));
   }
 
   /**
@@ -1308,6 +1318,35 @@ export class Reflexes {
           const note = await shutWindow(c, sh);
           if (sh.window) this.cooldown.set('shut-window', Date.now() + 3000);
           return note;
+        },
+      },
+      {
+        // A box whose walls let fire in: a cell that does not seal (a fortress fence the box was built
+        // against, a block a ghast blew out). In a shelter the bot neither runs nor fights, so it was
+        // left standing in the fire: one walled in beside a fence window burned to death inside, from
+        // 19 health, with no reflex stirring. The open window of a fight from cover is shut-window's.
+        name: 'mend-box',
+        priority: 65,
+        urgent: true,
+        maxMs: 10_000,
+        check: () => {
+          const sh = this.shelter;
+          if (sh?.type !== 'box' || this.current?.reflex.name === 'cover-fight') return undefined;
+          const p = bot.entity.position;
+          if (Math.abs(p.x - (sh.origin.x + 0.5)) > 1 || Math.abs(p.z - (sh.origin.z + 0.5)) > 1 || p.y >= sh.cover.y) return undefined;
+          const gap = this.boxGaps(sh)[0];
+          return gap ? `the shelter wall at ${gap.x}, ${gap.y}, ${gap.z} lets fire in (${bot.blockAt(gap)?.name ?? 'unloaded'})` : undefined;
+        },
+        run: async (c) => {
+          const sh = this.shelter;
+          if (!sh) return undefined;
+          const gaps = this.boxGaps(sh);
+          const names = [...new Set(gaps.map((g) => bot.blockAt(g)?.name ?? '?'))].join(', ');
+          let mended = 0;
+          for (const g of gaps) if (await sealCell(c, g)) mended++;
+          if (mended < gaps.length) this.cooldown.set('mend-box', Date.now() + 5000);
+          else sh.sealedAt = Date.now();
+          return `Mended the shelter walls at ${sh.origin.x}, ${sh.origin.y}, ${sh.origin.z}: ${mended} of ${gaps.length} cell(s) that let fire in (${names}) (health ${Math.round(bot.health)}/20).`;
         },
       },
       {

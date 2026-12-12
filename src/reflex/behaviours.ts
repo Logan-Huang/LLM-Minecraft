@@ -23,7 +23,7 @@ import type { JunkHole } from '../bot/housekeeping.js';
 import { FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { launcher, shootMoving } from '../skills/end.js';
-import { canSee, findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
+import { canSee, findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, seals, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
 
@@ -759,12 +759,40 @@ async function digStepsOut(c: ReflexCtx, toward: Vec3): Promise<boolean> {
     wall = wall.plus(dir);
   }
   if (!isSolidBlock(bot.blockAt(wall))) return false;
+  // The breath: recording 37 came up for air (16 of 20), could not climb onto a bank 3 blocks over
+  // its feet, and dug at it from the bottom of the water, where each block takes five times as long,
+  // until it drowned. So it treads water while it digs (head out, breathing), and if the air runs
+  // low all the same, it stops digging, comes up for it and goes on.
+  const lowAir = () => headInWater(bot) && (bot.oxygenLevel ?? 20) <= 9;
   const digIf = async (p: Vec3) => {
-    const b = bot.blockAt(p);
-    if (!b || b.boundingBox !== 'block') return;
-    if (lavaAround(bot, p)) throw new Error('lava behind the bank');
-    await guard(bot.tool.equipForBlock(b, {}), c.signal).catch(() => {});
-    await guard(bot.dig(b, true), c.signal);
+    for (let tries = 0; tries < 3; tries++) {
+      const b = bot.blockAt(p);
+      if (!b || b.boundingBox !== 'block') return;
+      if (lavaAround(bot, p)) throw new Error('lava behind the bank');
+      if (lowAir()) await breathe(c);
+      await guard(bot.tool.equipForBlock(b, {}), c.signal).catch(() => {});
+      const tread = wet();
+      if (tread) bot.setControlState('jump', true);
+      let short = '';
+      const limit = Date.now() + bot.digTime(b) * 1.5 + 3000;
+      const watch = setInterval(() => {
+        short = lowAir() ? 'air' : Date.now() > limit ? 'time' : '';
+        if (short) bot.stopDigging();
+      }, 100);
+      try {
+        await guard(bot.dig(b, true), c.signal);
+        return;
+      } catch (err) {
+        if (!short) throw err;
+        log.debug(`leave-water: digging ${b.name} at ${at(p)} stopped (${short === 'air' ? `air ${bot.oxygenLevel ?? 20}/20` : 'too slow'})`);
+        if (short === 'time') throw new Error(`digging ${b.name} took too long`);
+        await breathe(c);
+      } finally {
+        clearInterval(watch);
+        if (tread) bot.setControlState('jump', false);
+      }
+    }
+    throw new Error('kept running out of air digging into the bank');
   };
   const climbTo = async (to: Vec3, ms: number): Promise<boolean> => {
     const end = Date.now() + ms;
@@ -1966,10 +1994,10 @@ export function boxPlan(bot: Bot, mcData: IndexedData, feet: Vec3): { ok: true; 
   if (!isStandable(bot.blockAt(feet.offset(0, -1, 0)))) return { ok: false, why: 'not standing on a solid block' };
   const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
   const wanted = [...sides.map((d) => feet.plus(d)), ...sides.map((d) => feet.plus(d).offset(0, 1, 0)), feet.offset(0, 2, 0)];
-  const cells = wanted.filter((p) => bot.blockAt(p)?.boundingBox !== 'block');
+  const cells = wanted.filter((p) => !seals(bot.blockAt(p)));
   for (const p of cells) {
     const b = bot.blockAt(p);
-    if (!b || !(isPassable(b) || isLava(b) || b.name === 'fire')) return { ok: false, why: `cannot place at ${at(p)} (${b?.name ?? 'unloaded'})` };
+    if (!b || !(isPassable(b) || isLava(b) || b.name === 'fire' || thinToClear(bot, b))) return { ok: false, why: `cannot place at ${at(p)} (${b?.name ?? 'unloaded'})` };
   }
   const have = bot.inventory
     .items()
@@ -2011,6 +2039,38 @@ export function coverOrder(bot: Bot, feet: Vec3, cells: Vec3[]): Vec3[] {
   return [...wallsOf(first), ...roof, ...wallsOf(sides.filter((d) => !first.includes(d)))];
 }
 
+/**
+ * A block in a wall cell that leaves gaps (a fence, a pane, iron bars, a slab), quick to break and
+ * with no lava behind it: broken and replaced with a whole block, as a player walling in beside a
+ * fortress window would.
+ */
+function thinToClear(bot: Bot, b: { name: string; position: Vec3; boundingBox: string; hardness?: number | null; diggable?: boolean }): boolean {
+  return b.boundingBox === 'block' && !seals(b as never) && Boolean(b.diggable) && (b.hardness ?? 99) <= 5 && !lavaAround(bot, b.position);
+}
+
+/**
+ * Make one cell of a shelter's walls whole: break a block there that leaves gaps (see thinToClear),
+ * then put a cover block in. True once it seals.
+ */
+export async function sealCell(c: ReflexCtx, p: Vec3): Promise<boolean> {
+  const { bot, mcData } = c;
+  const b = bot.blockAt(p);
+  if (seals(b)) return true;
+  if (b && thinToClear(bot, b as never)) {
+    await guard(bot.tool.equipForBlock(b, {}), c.signal).catch(() => {});
+    await guard(bot.dig(b, true), c.signal).catch((err) => {
+      if (err instanceof ReflexAborted) throw err;
+    });
+  }
+  const item = coverItem(bot, mcData);
+  if (!item) return false;
+  if (!isPassable(bot.blockAt(p)) && bot.blockAt(p)?.name !== 'fire') return false;
+  await placeAt(skillCtx(c, 3000), item, p).catch((err) => {
+    if (err instanceof ReflexAborted) throw err;
+  });
+  return seals(bot.blockAt(p));
+}
+
 /** Wall the bot in where it stands (see boxPlan): the side facing the shooters first, then the roof, then the rest. */
 export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note: string; shelter?: Shelter }> {
   const { bot, mcData } = c;
@@ -2041,6 +2101,12 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
           for (const m of pressed) bot.attack(m);
           await waitUntil(c, () => pressedAll(bot, p).length === 0, 500);
         }
+        // A fence or the like in the cell: break it first (see thinToClear).
+        const thin = bot.blockAt(p);
+        if (thin && thinToClear(bot, thin as never)) {
+          await guard(bot.tool.equipForBlock(thin, {}), c.signal).catch(() => {});
+          await guard(bot.dig(thin, true), c.signal);
+        }
         await placeAt(skillCtx(c, 4000), item, p);
         placed.push(p);
         return true;
@@ -2054,7 +2120,7 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
   // Sides at feet height can lean on the floor; head height on what went in below.
   for (let pass = 0; pass < 2; pass++) {
     for (const p of pass ? [...missed.splice(0)] : coverOrder(bot, feet, plan.cells)) {
-      if (bot.blockAt(p)?.boundingBox === 'block') continue;
+      if (seals(bot.blockAt(p))) continue;
       // A wall off the edge of a bridge: first a block under it, against the bot's own floor.
       if (p.y === feet.y && !isSolidBlock(bot.blockAt(p.offset(0, -1, 0)))) await put(p.offset(0, -1, 0));
       if (p.equals(cover)) {
@@ -2066,12 +2132,12 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
       if (!(await put(p, pass ? 3 : 1))) missed.push(p);
     }
   }
-  const open = sides.flatMap((d) => [feet.plus(d), feet.plus(d).offset(0, 1, 0)]).filter((p) => bot.blockAt(p)?.boundingBox !== 'block').length;
+  const open = sides.flatMap((d) => [feet.plus(d), feet.plus(d).offset(0, 1, 0)]).filter((p) => !seals(bot.blockAt(p))).length;
   // Any gap lets fireballs in, and in a shelter the bot neither runs nor fights: all or nothing.
-  if (bot.blockAt(cover)?.boundingBox !== 'block' || open > 0) {
-    const gaps = sides.flatMap((d) => [feet.plus(d), feet.plus(d).offset(0, 1, 0)]).filter((p) => bot.blockAt(p)?.boundingBox !== 'block');
-    log.debug(`boxIn: gaps ${gaps.map((g) => `${at(g)}${pressedAll(bot, g).map((m) => ` ${m.name}`).join('')}`).join(' ')}; bot at ${bot.entity.position.x.toFixed(2)}, ${bot.entity.position.z.toFixed(2)}`);
-    return { note: `Tried to wall in at ${at(feet)} but ${open} side gap(s) and ${bot.blockAt(cover)?.boundingBox === 'block' ? 'a roof' : 'no roof'} (placed ${placed.length}).` };
+  if (!seals(bot.blockAt(cover)) || open > 0) {
+    const gaps = sides.flatMap((d) => [feet.plus(d), feet.plus(d).offset(0, 1, 0)]).filter((p) => !seals(bot.blockAt(p)));
+    log.debug(`boxIn: gaps ${gaps.map((g) => `${at(g)} ${bot.blockAt(g)?.name ?? '?'}${pressedAll(bot, g).map((m) => ` ${m.name}`).join('')}`).join(' ')}; bot at ${bot.entity.position.x.toFixed(2)}, ${bot.entity.position.z.toFixed(2)}`);
+    return { note: `Tried to wall in at ${at(feet)} but ${open} side gap(s) and ${seals(bot.blockAt(cover)) ? 'a roof' : 'no roof'} (placed ${placed.length}).` };
   }
   const shelter: Shelter = { type: 'box', origin: feet, cover, kind, since: Date.now(), placed };
   return {

@@ -1076,6 +1076,47 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'steep-pool-low-air'(c) {
+    // Recording 37 drowned in a pool like this: at the bottom of water 4 deep with half its air, banks
+    // too high to jump onto from the surface. It came up for air, could not climb out, and dug at the
+    // bank from the bottom (five times as slow under water) until the air ran out. Here the bot's air
+    // is run down under a lid with the reflexes off, then the lid comes off and they take over.
+    const x0 = CX + 26;
+    const y0 = P + 10;
+    const z0 = CZ + 20;
+    cmd(`fill ${x0 - 4} ${y0} ${z0 - 4} ${x0 + 4} ${y0 + 6} ${z0 + 4} stone`);
+    cmd(`fill ${x0 - 1} ${y0 + 1} ${z0 - 1} ${x0 + 1} ${y0 + 4} ${z0 + 1} water`);
+    cmd(`give ${c.name} iron_pickaxe`);
+    await sleep(700);
+    let minAir = 20;
+    let watch: ReturnType<typeof setInterval> | undefined;
+    c.reflexes.stop();
+    try {
+      await tp(c, x0 + 0.5, y0 + 1, z0 + 0.5);
+      await waitFor(() => readAir(c.bot) <= 9, 20_000);
+      const startAir = readAir(c.bot);
+      cmd(`fill ${x0 - 1} ${y0 + 5} ${z0 - 1} ${x0 + 1} ${y0 + 6} ${z0 + 1} air`);
+      await sleep(300);
+      watch = setInterval(() => (minAir = Math.min(minAir, readAir(c.bot))), 100);
+      c.reflexes.start();
+      const wet = () => Boolean((c.bot.entity as unknown as { isInWater?: boolean }).isInWater);
+      const out = await waitFor(() => !wet() && c.bot.entity.onGround && c.bot.entity.position.y >= y0 + 6.5, 90_000);
+      await waitFor(() => !c.reflexes.busy, 20_000);
+      await sleep(1500); // a death is only recorded a moment after it happens
+      const p = c.bot.entity.position.clone();
+      const notes = c.reflexes.history.filter((h) => h.name === 'surface' || h.name === 'leave-water').map((h) => `${h.name}: ${h.note ?? h.error}`);
+      return {
+        ok: out && c.host.deaths.length === 0,
+        detail: `air at the start ${startAir}, lowest ${minAir} | ${out ? 'out' : 'still in'} at ${p.floored()}, health ${c.bot.health} | ${notes.slice(-2).join(' / ') || 'no runs'}`,
+      };
+    } finally {
+      if (watch) clearInterval(watch);
+      c.reflexes.start();
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+      cmd(`fill ${x0 - 4} ${y0} ${z0 - 4} ${x0 + 4} ${y0 + 7} ${z0 + 4} air`);
+    }
+  },
+
   async 'drowning-waterlogged'(c) {
     // Lush caves: the block at the eyes is a waterlogged dripleaf stem, not water, and it must
     // still count as water for the surface reflex.
@@ -1734,6 +1775,56 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
       ok: walled && c.host.deaths.length === 0 && out && Math.abs(at.y - (y + 1)) < 0.5 && Math.floor(at.x) === x + 1,
       detail: `${notes.join(' / ')} | health ${c.bot.health} | netherrack ${left}`,
     };
+  },
+
+  async 'wall-in-by-fence'(c) {
+    // A fortress corridor's window: nether brick fences at the bot's side. The game's data calls a
+    // fence a block, and a box once counted them as its wall; fireballs flew in between the posts and
+    // the bot burned to death inside from 19 health. Walling in here, the fences have to come out and
+    // whole blocks go in, and no fireball may get in once the walls are up.
+    const y = P + 20;
+    const x = CX + 12;
+    const z = CZ - 12;
+    cmd(`fill ${x - 2} ${y} ${z - 5} ${x + 2} ${y} ${z + 5} nether_bricks`);
+    cmd(`setblock ${x + 1} ${y + 1} ${z} nether_brick_fence`);
+    cmd(`setblock ${x + 1} ${y + 2} ${z} nether_brick_fence`);
+    cmd(`setblock ${x - 1} ${y + 2} ${z} nether_brick_fence`);
+    cmd(`give ${c.name} iron_pickaxe`);
+    cmd(`give ${c.name} iron_sword`);
+    cmd(`give ${c.name} netherrack 32`);
+    cmd(`effect give ${c.name} resistance 60 2 true`); // keep the test about the walls, not luck
+    await sleep(700);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    for (const [dx, dz] of [[6, 1], [-6, -1], [5, 4]]) cmd(`summon blaze ${x + dx} ${y + 2} ${z + dz}`);
+    let hurtAfter = 0;
+    let walledAt = 0;
+    const onHurt = (e: { id: number }) => {
+      if (e === c.bot.entity && walledAt && Date.now() - walledAt > 9000) hurtAfter++;
+    };
+    c.bot.on('entityHurt', onHurt as never);
+    try {
+      const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box' && !c.reflexes.busy, 25_000);
+      walledAt = Date.now();
+      const { seals } = await import('../../src/reflex/senses.js');
+      const f = c.bot.entity.position.floored();
+      const cells = [[1, 0], [-1, 0], [0, 1], [0, -1]].flatMap(([dx, dz]) => [f.offset(dx!, 0, dz!), f.offset(dx!, 1, dz!)]).concat([f.offset(0, 2, 0)]);
+      // Past the fire it caught on the way in (5 to 8 s), then 10 s with the blazes still shooting.
+      await sleep(19_000);
+      const open = cells.filter((q) => !seals(c.bot.blockAt(q))).map((q) => `${q} ${c.bot.blockAt(q)?.name}`);
+      const notes = c.reflexes.history.filter((h) => ['hide', 'mend-box', 'flee', 'fight'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+      cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+      cmd(`effect give ${c.name} instant_health 1 2 true`);
+      await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 90_000);
+      return {
+        ok: walled && open.length === 0 && hurtAfter === 0 && c.host.deaths.length === 0,
+        detail: `${notes.slice(-3).join(' / ')} | open cells: ${open.join(', ') || 'none'} | hurt ${hurtAfter} time(s) from 9 s after walling in | health ${c.bot.health}`,
+      };
+    } finally {
+      c.bot.removeListener('entityHurt', onHurt as never);
+      cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+      cmd(`fill ${x - 3} ${y} ${z - 6} ${x + 3} ${y + 4} ${z + 6} air`);
+    }
   },
 
   async 'pause-shelter'(c) {

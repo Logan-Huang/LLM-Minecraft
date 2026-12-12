@@ -278,6 +278,20 @@ export function isStandable(b: Block | null | undefined): boolean {
   return !['magma_block', 'cactus', 'powder_snow', 'campfire', 'soul_campfire', 'sweet_berry_bush'].includes(b.name);
 }
 
+/**
+ * A block a fireball, an arrow or a mob cannot get through: a full cube, or near enough (soul sand's
+ * 7/8 height leaves no gap a fireball fits). A nether brick fence counts as a 'block' in the game's
+ * data, but fireballs fly between its posts: a bot walled in beside a fortress window of them,
+ * counting the fence as its wall, burned to death inside from 19 health with no reflex stirring.
+ * Slabs, stairs, panes, bars and walls are not walls either.
+ */
+export function seals(b: Block | null | undefined): boolean {
+  if (!b || b.boundingBox !== 'block') return false;
+  const shapes = (b as unknown as { shapes?: number[][] }).shapes;
+  if (!shapes?.length) return true;
+  return shapes.some(([x0, y0, z0, x1, y1, z1]) => x0! <= 0.01 && z0! <= 0.01 && x1! >= 0.99 && z1! >= 0.99 && y1! - y0! >= 0.8);
+}
+
 export function isPassable(b: Block | null | undefined): boolean {
   if (!b) return false;
   if (isLava(b) || b.name === 'fire' || b.name === 'soul_fire' || b.name === 'cobweb' || b.name === 'sweet_berry_bush') return false;

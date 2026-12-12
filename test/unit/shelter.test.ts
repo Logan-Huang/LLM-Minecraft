@@ -160,3 +160,39 @@ test('coverItem: dirt first, but not with an enderman about, which takes it out 
   Object.assign(only.bot, { entity: { position: new Vec3(0, 64, 0) }, entities: { 1: { name: 'enderman', position: new Vec3(3, 64, 0) } } });
   assert.equal(coverItem(only.bot, only.mcData), 'dirt');
 });
+
+test('seals: whole blocks wall a shelter in; a fence, a slab or bars leave gaps fireballs fly through', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const Block = require('prismarine-block')('1.21.4');
+  const { seals } = await import('../../src/reflex/senses.js');
+  const of = (name: string, props: Record<string, unknown> = {}) => Block.fromProperties(name, props, 0);
+  for (const name of ['stone', 'netherrack', 'nether_bricks', 'cobblestone', 'glass', 'soul_sand']) assert.ok(seals(of(name)), `${name} seals`);
+  assert.ok(!seals(of('nether_brick_fence')), 'a fence: the posts leave gaps');
+  assert.ok(!seals(of('nether_brick_fence', { north: true, south: true })), 'a fence joined across');
+  assert.ok(!seals(of('iron_bars')), 'iron bars');
+  assert.ok(!seals(of('nether_brick_slab', { type: 'bottom' })), 'a slab: half open');
+  assert.ok(!seals(of('air')));
+});
+
+test('boxPlan: a fence in a wall cell (a fortress window) is to be broken and walled over, not counted as a wall', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const Block = require('prismarine-block')('1.21.4');
+  const feet = new Vec3(0, 64, 0);
+  const fence = new Vec3(1, 65, 0);
+  const base = bridgeBot([{ name: 'netherrack', count: 12 }]);
+  const blockAt = (p: Vec3) => {
+    if (p.equals(fence)) {
+      const b = Block.fromProperties('nether_brick_fence', {}, 0);
+      b.position = p;
+      return b;
+    }
+    return (base.bot as unknown as { blockAt: (p: Vec3) => unknown }).blockAt(p);
+  };
+  const bot = { ...(base.bot as object), blockAt } as unknown as Bot;
+  const plan = boxPlan(bot, base.mcData, feet);
+  assert.ok(plan.ok, plan.ok ? '' : plan.why);
+  assert.equal(plan.cells.length, 9, 'all nine cells, the fence one among them');
+  assert.ok(plan.cells.some((p) => p.equals(fence)));
+});
