@@ -393,7 +393,9 @@ turn, cause, position, items lost), and the next prompt says what happened:
 Names accept families such as `"log"` or `"planks"`. `explore('random')` is not a coin toss: the bot
 keeps a trail of where it has been, and heads the way whose end point is furthest from it, keeping
 its heading unless that got stuck, so a hunt for animals covers new ground instead of walking back
-and forth over the same hills.
+and forth over the same hills. Out at sea (water every way) it heads for the least water within 128
+blocks and leaves the trail out: weighed against new ground, the shore the bot swam out from always
+lost, and one bot swam on out for 380 blocks.
 
 The skills try to fail usefully rather than hang. They stop a few seconds before the 60-second limit
 and say how far they got. `mineBlock` counts what actually reaches the inventory, prefers blocks
@@ -403,7 +405,11 @@ and gives up on a block when its air runs low on the way (the top of a wreck, op
 water): it surfaces and doesn't try that block again in the session. Ore 10 or more blocks below
 the bot it digs down to first, as a player would (straight down, or in a staircase where lava or a
 cave is under it), and then goes over to: one pathfinder route that digs 28 blocks down and across
-takes longer than the 30 s each block gets (run 14 failed on iron that way for four turns).
+takes longer than the 30 s each block gets (run 14 failed on iron that way for four turns). With
+none within 48 blocks, it looks as far as the world is loaded (128 blocks) for one out in the open,
+with only air, leaves or logs over it, as a player sees trees on the skyline, and walks over before
+giving up: a bot that started 32 blocks from a forest had looked only 48 blocks round and explored
+the other way, out to sea.
 `craftItem` finds or places a crafting table when the recipe needs one (a table it can't get within
 reach of, such as one left up a tree, is skipped and a new one placed), and makes missing planks and
 sticks from logs on the way. `smeltItem` places a furnace from the inventory when none is within 32 blocks,
@@ -522,7 +528,7 @@ Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/neth
 | `buildNetherPortal()` | Builds the 4x5 frame two blocks ahead (trying the four directions for room), corners from any block, and lights it. |
 | `enterPortal()` | Steps into the portal and waits for the other side. |
 | `findFortress(direction)` | In the Nether: keeps to one direction, walking where it can and tunnelling where it can't, turning when lava blocks the way, until fortress bricks are in sight, then goes there. Low on blocks to bridge with (under 16), it first digs netherrack out of the walls and ceiling round about (never the floor it walks on), walking back to rock if there is none in reach. |
-| `killBlazes(n)` | Waits by a blaze spawner up to 40 s, the longest gap between spawns (walking on through the fortress to find one), and fights blazes until n more rods are in the inventory. Under 14 health it backs off until no blaze is within 28 blocks (they shoot from 20 and more, and in the Nether there is no water to put the fire out) and heals to 18 before going back in; it stops to report if health stays under 12. With a bow and arrows (or snowballs) in the inventory, a fight shoots a blaze or ghast that hovers in sight more than 4.5 blocks off, leading it as it moves, and takes the sword back for when it comes close. |
+| `killBlazes(n)` | Waits by a blaze spawner up to 40 s, the longest gap between spawns (walking on through the fortress to find one), and fights blazes until n more rods are in the inventory. Under 14 health it backs off until no blaze is within 28 blocks (they shoot from 20 and more, and in the Nether there is no water to put the fire out) and heals to 18 before going back in; it stops to report if health stays under 12. With a bow and arrows (or snowballs) in the inventory, a fight shoots a blaze or ghast that hovers in sight more than 4.5 blocks off, leading it as it moves, and takes the sword back for when it comes close. Under its spawner's fortress or far from it, it goes on up (through the rock if it has to) past blazes it can't see, stopping only for one in sight or within 6 blocks: a bot 11 blocks under a spawner stood there for blazes it could neither see nor reach. |
 | `travelTo(x, y, z)` | Goes to a far place (a remembered portal, a base) in legs of up to 64 blocks, walking where it can and tunnelling where it can't; says how far is left when a call runs out of time. |
 | `restUp(health)` | Stands still and lets health come back, eating to keep food at 18 or more (health only regenerates then); stops if a hostile mob comes close. The hunting skills rest like this between fights instead of giving up. |
 | `waitOutNight()` | At night on the surface with no bed and no armour: once the action ends the agent waits between turns, paused, while the dig-in reflex makes a covered hole three deep where it stands (or within 5 blocks), and the reflexes climb out at daybreak. Throws by day, in the Nether or the End, and where there is no spot to dig in close by. The agent gives up the wait after 40 s with no shelter up, when the bot leaves the shelter, or after 12 minutes. As a player does on the first nights, rather than hunt or chop in the dark. |
