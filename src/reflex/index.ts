@@ -641,6 +641,11 @@ export class Reflexes {
       return { action: 'fight', why: `${nearest.name} got into the nook`, target: nearest };
     }
     if (cornered) return { action: 'fight', why: `cornered by ${nearest.name}`, target: nearest };
+    // An angry enderman at its side at low health is the hide's (up out of its reach; running is no
+    // use), and the hide waits for the ground. Knocked off its feet by the hit, a flee started in that
+    // moment, the hide took over a second later, and a second hit came in between (8 health to 0.35 in
+    // a test, where the runs with the hide first ended at 4).
+    if (!s.onGround && s.health <= 8 && engaged.every((t) => t.name === 'enderman') && engaged.some((t) => t.dist <= 4 && angry(this.bot, t.entity))) return undefined;
     // Alight in the Nether, with no water to put it out, the fire takes about a health a second
     // for several seconds more (and a blaze's next fireball lights it again): count it like withering.
     const burn = s.onFire && !s.inWater && /nether/.test(String(this.bot.game?.dimension ?? '')) ? 4 : 0;
