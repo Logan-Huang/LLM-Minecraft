@@ -230,3 +230,20 @@ test('a lava drop edge: open air down to lava, under the feet or beside them; no
   assert.equal(lavaDropEdge(world('lava') as never, new Vec3(-2, 54, 0)), false, 'two blocks back on the cap');
   assert.equal(lavaDropEdge(world('netherrack') as never, new Vec3(0, 54, 0)), false, 'a drop onto rock');
 });
+
+test('attack: a cow a fight could not get to is passed over for another, and said so when none is left', async () => {
+  const { attack, passOver, passedOver } = await import('../../src/skills/base.js');
+  const { Vec3 } = await import('vec3');
+  const me = { position: new Vec3(0, 64, 0) };
+  const penned = { id: 7, name: 'cow', position: new Vec3(10, 64, 0), isValid: true };
+  const bot = { entity: me, entities: { 1: me, 7: penned } } as unknown as import('mineflayer').Bot;
+  const ctx = { bot, mcData: {}, signal: new AbortController().signal, deadline: Date.now() + 60_000, log: () => {} } as never;
+  const t0 = Date.now();
+  passOver(bot, 7, 120_000, t0);
+  assert.ok(passedOver(bot, 7, t0 + 1000));
+  assert.ok(!passedOver(bot, 7, t0 + 121_000), 'tried again after 2 minutes');
+  await assert.rejects(attack(ctx, 'cow', 5), /that the bot can get to \(1 passed over/);
+  // Come close since: fought after all (fails further on, on this bare fake, which is fine).
+  penned.position = new Vec3(3, 64, 0);
+  await assert.rejects(attack(ctx, 'cow', 5), (err: Error) => !/passed over/.test(err.message));
+});

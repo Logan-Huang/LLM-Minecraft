@@ -1209,12 +1209,33 @@ export async function eat(ctx: SkillContext): Promise<string> {
   return `Ate ${food.name} (food now ${bot.food}/20)`;
 }
 
+/** Animals that never hit back (so no knock-back off a ledge) and never come to the bot. */
+const HARMLESS = new Set(['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom', 'horse', 'donkey', 'mule', 'cod', 'salmon', 'squid', 'glow_squid', 'turtle', 'armadillo']);
+
+/**
+ * Mobs a fight never got within reach of (a cow in a pen, across a ravine), by bot: id → until when
+ * to pass them over. A bot fought the same cow it could not get to for seven turns running.
+ */
+const outOfReach = new WeakMap<object, Map<number, number>>();
+export function passedOver(bot: Bot, id: number, now = Date.now()): boolean {
+  const until = outOfReach.get(bot)?.get(id);
+  return until !== undefined && until > now;
+}
+export function passOver(bot: Bot, id: number, ms = 120_000, now = Date.now()): void {
+  let m = outOfReach.get(bot);
+  if (!m) outOfReach.set(bot, (m = new Map()));
+  for (const [k, t] of m) if (t <= now) m.delete(k);
+  m.set(id, now + ms);
+}
+
 function findEntity(ctx: SkillContext, name: string, maxDistance = 32): Entity | undefined {
   const { bot, mcData } = ctx;
   const n = normalizeName(name);
   const me = bot.entity.position;
+  // Not one a fight just now could not get to (unless it has come close since).
   return Object.values(bot.entities)
     .filter((e) => e !== bot.entity && e.position.distanceTo(me) <= maxDistance)
+    .filter((e) => !passedOver(bot, e.id) || e.position.distanceTo(me) < 6)
     .filter((e) =>
       n === 'hostile' || n === 'monster'
         ? isHostile(e, mcData)
@@ -1225,7 +1246,13 @@ function findEntity(ctx: SkillContext, name: string, maxDistance = 32): Entity |
 
 export async function attack(ctx: SkillContext, entityName: string, maxSeconds = 30): Promise<string> {
   const target = findEntity(ctx, entityName);
-  if (!target) throw new SkillError(`No ${entityName} within 32 blocks`);
+  if (!target) {
+    const me = ctx.bot.entity.position;
+    const n = normalizeName(entityName);
+    const skipped = Object.values(ctx.bot.entities).filter((e) => e.name === n && e.position.distanceTo(me) <= 32 && passedOver(ctx.bot, e.id)).length;
+    if (skipped) throw new SkillError(`No ${entityName} within 32 blocks that the bot can get to (${skipped} passed over: a fight could not get within reach); look somewhere else`);
+    throw new SkillError(`No ${entityName} within 32 blocks`);
+  }
   return fightEntity(ctx, target, maxSeconds);
 }
 
@@ -1242,8 +1269,11 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   if (flyer && bot.inventory.slots[45]?.name !== 'shield') await equipBest(ctx, 'shield').catch(() => {});
   const startHealth = bot.health;
   // On a ledge or beside lava one knock-back ends it all (an enderman's hit threw a bot into the
-  // Nether's lava sea): step onto firm ground first, and hold it while the footing is bad.
-  if (riskyFooting(bot)) {
+  // Nether's lava sea): step onto firm ground first, and hold it while the footing is bad. Not for a
+  // cow: it never hits back, and never comes either (a bot on a ledge waited on one for 8 s, 7 times).
+  const harmless = HARMLESS.has(label);
+  const risky = () => !harmless && riskyFooting(bot);
+  if (risky()) {
     const spot = safeFooting(bot, 5);
     if (spot) await gotoGoal(ctx, new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch(() => {});
   }
@@ -1264,12 +1294,14 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   let lastShot = 0;
   let shots = 0;
   let seenAt = Date.now();
+  let nearest = Infinity;
   try {
     while (Date.now() < until) {
       checkAbort(ctx);
       if (!bot.entities[target.id] || !target.isValid) break;
       lastPos = target.position.clone();
-      if (flyer || unsafeToChase(bot, target) || riskyFooting(bot)) {
+      nearest = Math.min(nearest, bot.entity.position.distanceTo(target.position));
+      if (flyer || unsafeToChase(bot, target) || risky()) {
         // A blaze or ghast: don't chase it (over lava, off an edge). Step to the safe spot nearest
         // under it, face it with the shield up, and hit it when it comes close. The same on bad
         // footing: hold this ground and let the mob come.
@@ -1343,6 +1375,11 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   }
   const dead = !bot.entities[target.id] || !target.isValid;
   const shot = shots ? `, ${shots} shot${shots === 1 ? '' : 's'}` : '';
+  if (!dead && nearest > 4.5 && !shots) {
+    // Never got within reach of it: pass it over for a while, for another of its kind.
+    passOver(bot, target.id);
+    return `Could not get within reach of the ${label} (closest ${nearest === Infinity ? '?' : nearest.toFixed(1)} blocks): it is passed over for 2 minutes; another ${label}, or somewhere else (health ${Math.round(bot.health)}/20)`;
+  }
   if (!dead) return `Fought ${label} but it is still alive (health ${Math.round(bot.health)}/20, was ${Math.round(startHealth)}${shot})`;
   // Walk over the drops.
   await sleepCtx(ctx, 400);
