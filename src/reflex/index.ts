@@ -968,11 +968,14 @@ export class Reflexes {
       },
       {
         // Standing in a fire block burns far faster than being alight; eating there only loses food.
+        // Only while alight too: a fire block the server put out and the bot's world still shows (it
+        // had punched it) read as fire at full health, and stopped four turns running in 9 s, each
+        // one at once (an LLM call each). A real fire sets the bot alight within a tick.
         name: 'leave-fire',
         priority: 65,
         urgent: true,
         maxMs: 5000,
-        check: (s) => (s.inLava || s.inWater || !fireAround(bot).length ? undefined : 'standing in fire'),
+        check: (s) => (s.inLava || s.inWater || !s.onFire || !fireAround(bot).length ? undefined : 'standing in fire'),
         run: async (c) => {
           const note = await leaveFire(c);
           if (fireAround(bot).length) this.cooldown.set('leave-fire', Date.now() + 2000);
