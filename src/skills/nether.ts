@@ -467,6 +467,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       }
       // Blazes spawn within a few blocks of the spawner while a player is near, 10 to 40 s apart:
       // wait out the longest gap, as a player at a spawner does.
+      if (timeLeft(ctx) < 15_000) {
+        // Reached it with the turn all but used up: say so, not "no blaze came" after no wait at all
+        // (a bot that read that walked off to another spawner).
+        note = `; reached the spawner at ${fmt(spawner)} with no time left to wait there: killBlazes() again waits by it`;
+        break;
+      }
       ctx.log(`waiting by the spawner at ${fmt(spawner)}`);
       const waitUntil = Date.now() + Math.min(40_000, timeLeft(ctx) - 8000);
       while (Date.now() < waitUntil && !nearestBlaze(ctx, 24, fresh)) await sleepCtx(ctx, 400);

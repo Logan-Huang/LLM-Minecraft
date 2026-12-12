@@ -18,7 +18,8 @@
     "test:deep-ore": "tsx test/integration/deep-ore.ts",
     "test:blaze-sight": "tsx test/integration/blaze-sight.ts",
     "test:shooting": "tsx test/integration/shooting.ts",
-    "timelapse": "tsx scripts/timelapse.ts"
+    "timelapse": "tsx scripts/timelapse.ts",
+    "test:blaze-spawner": "tsx test/integration/blaze-spawner.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",

@@ -1,0 +1,175 @@
+// killBlazes at a blaze spawner against a real server, no LLM: how many rods a bot in iron gear with
+// a sword, a shield and a bow gets per turn, and what it costs in health.
+//
+//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room]
+//
+// Builds, in the Nether at x/z 7000 (y 70), a nether-brick floor 31 x 31 with a spawner of blazes on
+// a pedestal in the middle, as in a fortress, open to the sky (the Nether's) on every side. The bot
+// starts 10 blocks from the spawner in iron armour with an iron sword, a shield, a bow and 64 arrows,
+// and runs killBlazes(7) in turns of 55 s, the reflexes on (eat, flee, fight) as in a run, until it
+// has 7 rods or the turns run out.
+//
+// The `room` case roofs the floor over 6 blocks up, as the spawner rooms of some fortresses are.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { once } from 'node:events';
+import { ControlLock } from '../../src/agent/control.js';
+import { createAgentBot } from '../../src/bot/createBot.js';
+import { countItem } from '../../src/bot/inventory.js';
+import { loadConfig } from '../../src/config.js';
+import type { DeathRecord } from '../../src/goals/progress.js';
+import { log } from '../../src/log/logger.js';
+import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
+import { SkillRegistry } from '../../src/skills/registry.js';
+import type { SkillContext } from '../../src/skills/types.js';
+
+const { values } = parseArgs({
+  options: {
+    'server-cmd': { type: 'string', default: 'server/cmd.txt' },
+    turns: { type: 'string', default: '10' },
+    case: { type: 'string', default: 'open' },
+  },
+});
+const cmdFile = path.resolve(values['server-cmd']!);
+if (!fs.existsSync(cmdFile)) {
+  console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
+  process.exit(2);
+}
+const inNether = (c: string) => fs.appendFileSync(cmdFile, `execute in minecraft:the_nether run ${c}\n`);
+const cmd = (c: string) => fs.appendFileSync(cmdFile, `${c}\n`);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const C = 7000, F = 70, R = 15; // centre, floor top, half-width of the floor
+const TURNS = Math.max(1, Number(values.turns) || 10);
+const ROOM = values.case === 'room';
+
+function build(): void {
+  inNether(`forceload add ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
+  // Clear a box of air around it (lava sea and netherrack alike), in slices under the fill limit.
+  for (let y = F - 6; y <= F + 26; y += 4) inNether(`fill ${C - 24} ${y} ${C - 24} ${C + 24} ${Math.min(y + 3, F + 26)} ${C + 24} air`);
+  inNether(`fill ${C - R} ${F - 1} ${C - R} ${C + R} ${F} ${C + R} nether_bricks`);
+  // The spawner on a 3 x 3 pedestal a block up, as in a fortress.
+  inNether(`fill ${C - 1} ${F + 1} ${C - 1} ${C + 1} ${F + 1} ${C + 1} nether_bricks`);
+  inNether(`setblock ${C} ${F + 2} ${C} spawner{SpawnData:{entity:{id:"minecraft:blaze"}}}`);
+  if (ROOM) {
+    inNether(`fill ${C - R} ${F + 7} ${C - R} ${C + R} ${F + 7} ${C + R} nether_bricks`);
+  }
+  inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
+}
+
+class Host implements ReflexHost {
+  readonly control = new ControlLock();
+  acting = false;
+  notes: string[] = [];
+  interrupts: string[] = [];
+  deaths: DeathRecord[] = [];
+  abort?: AbortController;
+  isActing() {
+    return this.acting;
+  }
+  isPaused() {
+    return false;
+  }
+  interruptAction(reason: string) {
+    if (!this.acting) return;
+    this.interrupts.push(reason);
+    this.abort?.abort(new Error(reason));
+  }
+  note(text: string) {
+    this.notes.push(text);
+    log.info(`note → ${text}`);
+  }
+  turnNumber() {
+    return 0;
+  }
+  recordDeath(d: DeathRecord) {
+    this.deaths.push(d);
+  }
+}
+
+async function main() {
+  const config = loadConfig([], { ...process.env, MC_USERNAME: `Blaze${Math.random().toString(16).slice(2, 7)}` });
+  const { bot, mcData } = await createAgentBot(config);
+  const name = bot.username;
+  cmd(`gamemode survival ${name}`);
+  build();
+  await sleep(1500);
+  cmd(`clear ${name}`);
+  for (const item of [
+    'iron_sword', 'shield', 'bow', 'arrow 64', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots',
+    'cooked_beef 24', 'cobblestone 64', 'netherrack 64', 'iron_pickaxe',
+  ]) cmd(`give ${name} ${item}`);
+  const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  inNether(`tp ${name} ${C + 10.5} ${F + 1} ${C + 0.5}`);
+  await Promise.race([moved, sleep(8000)]);
+  await bot.waitForChunksToLoad();
+  cmd(`effect give ${name} instant_health 1 10`);
+  cmd(`effect give ${name} saturation 1 10`);
+  await sleep(2500);
+  for (const piece of ['iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'] as const) {
+    const it = bot.inventory.items().find((i) => i.name === piece);
+    if (it) await bot.equip(it, piece === 'iron_helmet' ? 'head' : piece === 'iron_chestplate' ? 'torso' : piece === 'iron_leggings' ? 'legs' : 'feet').catch(() => {});
+  }
+  const shield = bot.inventory.items().find((i) => i.name === 'shield');
+  if (shield) await bot.equip(shield, 'off-hand').catch(() => {});
+
+  const host = new Host();
+  const reflexes = new Reflexes(bot, mcData, host);
+  reflexes.start();
+  let deaths = 0;
+  bot.on('death', () => {
+    deaths++;
+  });
+  const kill = new SkillRegistry().get('killBlazes')!;
+  const t0 = Date.now();
+  let lowest = bot.health;
+  const healthWatch = setInterval(() => {
+    if (bot.health > 0) lowest = Math.min(lowest, bot.health);
+  }, 250);
+  const turns: string[] = [];
+  for (let turn = 1; turn <= TURNS; turn++) {
+    if (countItem(bot, 'blaze_rod') >= 7 || deaths) break;
+    const release = await host.control.acquire('action');
+    host.acting = true;
+    host.abort = new AbortController();
+    const ctx: SkillContext = {
+      bot,
+      mcData,
+      signal: host.abort.signal,
+      deadline: Date.now() + 55_000,
+      log: (...args: unknown[]) => log.info(`  ${args.map(String).join(' ')}`),
+    };
+    const before = countItem(bot, 'blaze_rod');
+    let result: string;
+    try {
+      result = String(await kill.run(ctx, 7 - before));
+    } catch (err) {
+      result = `threw: ${(err as Error).message}`;
+    } finally {
+      host.acting = false;
+      release();
+    }
+    const line = `turn ${turn} (${Math.round((Date.now() - t0) / 1000)} s): +${countItem(bot, 'blaze_rod') - before} rods (have ${countItem(bot, 'blaze_rod')}), health ${bot.health.toFixed(1)} | ${result.slice(0, 220)}`;
+    turns.push(line);
+    log.info(line);
+    // Let a reflex that took over finish, as the agent's next turn would wait for it.
+    await sleep(1500);
+  }
+  clearInterval(healthWatch);
+  reflexes.stop();
+  const rods = countItem(bot, 'blaze_rod');
+  const secs = Math.round((Date.now() - t0) / 1000);
+  const ok = rods >= 7 && deaths === 0;
+  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${ROOM ? 'room' : 'open'}: ${rods} rods in ${turns.length} turns (${secs} s), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}`);
+  for (const n of host.interrupts) log.info(`  interrupt: ${n}`);
+  inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
+  inNether(`forceload remove ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
+  bot.quit();
+  setTimeout(() => process.exit(ok ? 0 : 1), 300);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
