@@ -14,7 +14,9 @@ logs = sorted(os.listdir(os.path.join(run_dir, 'logs')))
 recs = [json.loads(l) for l in open(os.path.join(run_dir, 'logs', logs[-1])) if l.strip()]
 ts = lambda r: datetime.fromisoformat(r['ts'].replace('Z', '+00:00')).timestamp()
 start = ts(next(r for r in recs if r.get('kind') == 'run_start'))
-end = ts(next(r for r in recs if r.get('kind') == 'run_end'))
+# A run cut off from outside (the machine restarted) has no run_end: it ends at its last record.
+run_end = next((r for r in recs if r.get('kind') == 'run_end'), None)
+end = ts(run_end) if run_end else ts(recs[-1])
 
 TITLES = {}
 for line in open(os.path.join(HERE, 'titles.txt')):
@@ -32,6 +34,9 @@ milestones = [{'id': c['id'], 'title': TITLES.get(c['id'], c['id']), 'at': round
 dur = float(subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video]).decode().strip())
 tl = open(sys.argv[4]).read() if len(sys.argv) > 4 else ''
 m = re.search(r'starting at \((-?\d+), (-?\d+), (-?\d+)\)', tl)
+# No console log (lost with the machine): where the first turn stood.
+if not m and turns:
+    m = re.search(r'Position: x=(-?\d+)\S* y=(-?\d+)\S* z=(-?\d+)', turns[0].get('snapshot', ''))
 data = {
     'speed': SPEED, 'interval': INTERVAL, 'fps': FPS, 'titleSeconds': TITLE,
     'realSeconds': round(end - start, 1), 'videoSeconds': round(dur, 1),
@@ -44,14 +49,16 @@ data = {
 # What the run was set to reach, and how it ended.
 order = list(TITLES)
 until = os.environ.get('TL_UNTIL', 'water_bucket')
-run_end = next(r for r in recs if r.get('kind') == 'run_end')
+if run_end is None:
+    run_end = {'outcome': {'reason': os.environ.get('TL_ENDED', 'cut off'), 'turns': len(turns)}}
 done_ids = {c['id'] for c in prog['completed']}
 # Milestones can be set aside (a bed with no sheep about) and done later, or never: the run is as far
 # as the furthest one done, and was working on the first one not done after it.
 furthest = max((order.index(i) for i in done_ids if i in order), default=-1)
 data.update({
     'furthest': TITLES[order[furthest]] if furthest >= 0 else None,
-    'skipped': [TITLES[k] for k in order[:max(furthest, 0)] if k not in done_ids],
+    # Set aside on the way (runs that record it); otherwise anything before the furthest not done.
+    'skipped': [TITLES[k] for k in order[:max(furthest, 0)] if k not in done_ids and ('setAside' not in prog or k in prog['setAside'])],
     'until': TITLES[until], 'untilCount': order.index(until) + 1, 'curriculumCount': len(order),
     'ended': run_end['outcome']['reason'], 'maxTurns': run_end['outcome']['turns'],
     'stuckOn': next((TITLES[k] for k in order[furthest + 1:order.index(until) + 1] if k not in done_ids), None),

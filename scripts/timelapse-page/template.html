@@ -123,6 +123,7 @@ const skipped = (D.skipped ?? []).length ? ` It put ${D.skipped.map((t) => `“$
 const ending = skipped + (!D.stuckOn ? ''
   : D.ended === 'max-turns' ? ` It ran out of its ${D.maxTurns} turns while working on “${esc(D.stuckOn)}”.`
   : D.ended === 'stopped' ? ` It was stopped by hand after ${D.turns} turns, while working on “${esc(D.stuckOn)}”${D.note ? `: ${esc(D.note)}` : ''}.`
+  : D.ended === 'cut off' ? ` It was cut off after ${D.turns} turns, while working on “${esc(D.stuckOn)}”${D.note ? `: ${esc(D.note)}` : ''}.`
   : '');
 $('lede').innerHTML = `One run of the agent, from a new player with an empty inventory through ${reached}, played <b>×${D.speed}</b>: ${esc(clock(D.realSeconds))} of real time in ${Math.round(D.videoSeconds)} seconds. Each turn it looks around, plans, writes Mineflayer code, runs it and checks the result.${ending} The full curriculum has ${D.curriculumCount} milestones, ending with the Ender Dragon.`;
 $('vnote').textContent = `Minecraft ${D.mc} survival, Easy · started at ${D.start} · recorded ${D.date}`;
