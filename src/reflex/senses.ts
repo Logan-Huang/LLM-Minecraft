@@ -88,6 +88,21 @@ export function isLava(b: Block | null | undefined): boolean {
   return b?.name === 'lava';
 }
 
+/**
+ * Lava anywhere in the bot's body box (0.6 wide, 1.8 tall), as the server counts it. The block
+ * under the bot's centre can be water or air while the edge of its box is in lava beside it:
+ * the server burns it there all the same.
+ */
+export function touchingLava(bot: Bot, at?: Vec3): boolean {
+  const p = at ?? bot.entity.position;
+  const w = 0.3 - 0.001;
+  for (let x = Math.floor(p.x - w); x <= Math.floor(p.x + w); x++)
+    for (let z = Math.floor(p.z - w); z <= Math.floor(p.z + w); z++)
+      for (let y = Math.floor(p.y + 0.001); y <= Math.floor(p.y + 1.8 - 0.001); y++)
+        if (isLava(bot.blockAt(new Vec3(x, y, z)))) return true;
+  return false;
+}
+
 /** Entity flag 0x01 in metadata index 0 means "on fire". */
 export function isOnFire(bot: Bot): boolean {
   const meta = (bot.entity as unknown as { metadata?: Record<number, unknown> }).metadata;
@@ -221,7 +236,7 @@ export function senseAll(
     health: bot.health,
     food: bot.food,
     oxygen: readAir(bot),
-    inLava: Boolean(e.isInLava) || isLava(feet) || isLava(head),
+    inLava: Boolean(e.isInLava) || isLava(feet) || isLava(head) || touchingLava(bot),
     onFire: isOnFire(bot),
     inWater: Boolean(e.isInWater) || isWater(feet),
     headInWater: isWater(head),

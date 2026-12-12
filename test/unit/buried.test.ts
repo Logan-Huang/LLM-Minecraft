@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
-import { buriedIn, sideways } from '../../src/reflex/behaviours.js';
+import { buriedIn, moreAbove, sideways } from '../../src/reflex/behaviours.js';
 
 type Cell = { name: string; boundingBox: 'block' | 'empty'; shapes?: number[][]; diggable?: boolean };
 
@@ -53,4 +53,18 @@ test('sideways: out of a gravel column into the rock beside it, not under more g
   // Gravel over all four: no way out sideways.
   cells['-1,8,0'] = gravel;
   assert.equal(sideways(botAt(at, cells)), undefined);
+});
+
+test('moreAbove: gravel over the head, standing or already falling, means more to come', () => {
+  const at = new Vec3(0.5, 6, 0.5);
+  const gravel: Cell = { name: 'gravel', boundingBox: 'block' };
+  const head = { position: new Vec3(0, 7, 0) } as never;
+  const bot = (cells: Record<string, Cell>, entities: Array<{ name: string; position: Vec3 }> = []) =>
+    Object.assign(botAt(at, cells), { entities: Object.fromEntries(entities.map((e, i) => [i, e])) }) as Bot;
+  assert.equal(moreAbove(bot({ '0,8,0': gravel }), head), true, 'a block of it over the head cell');
+  assert.equal(moreAbove(bot({}), head), false, 'open air over the head');
+  // Once the first block is dug the rest of the column comes down as falling blocks.
+  assert.equal(moreAbove(bot({}, [{ name: 'falling_block', position: new Vec3(0.5, 11.3, 0.5) }]), head), true);
+  assert.equal(moreAbove(bot({}, [{ name: 'falling_block', position: new Vec3(3.5, 11.3, 0.5) }]), head), false, 'one off to the side');
+  assert.equal(moreAbove(bot({}, [{ name: 'zombie', position: new Vec3(0.5, 9, 0.5) }]), head), false);
 });

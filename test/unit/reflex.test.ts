@@ -176,3 +176,24 @@ test('threat weight: blazes and wither skeletons count double, small slimes and 
   assert.equal(threatWeight(m('slime', 1)), 0.1);
   assert.equal(threatWeight(m('magma_cube')), 0.1, 'no size sent: the default, a tiny one');
 });
+
+test('lava beside the bot counts once the edge of its body box is in it', async () => {
+  const { touchingLava } = await import('../../src/reflex/senses.js');
+  // Water under the bot's centre at x 58; lava in the next column west, at feet height.
+  const lava = new Set(['57,63,-61']);
+  const bot = {
+    entity: { position: new Vec3(58.3, 63, -60.7) },
+    blockAt: (p: Vec3) => ({ name: lava.has(`${p.x},${p.y},${p.z}`) ? 'lava' : p.y <= 62 ? 'water' : 'air' }),
+  } as unknown as Parameters<typeof touchingLava>[0];
+  // Centre at 58.3: the box reaches 58.001, so it stays out of the lava column.
+  assert.equal(touchingLava(bot), false);
+  // Centre at 58.29: the box reaches 57.991, into it (as the server counts it).
+  assert.equal(touchingLava(bot, new Vec3(58.29, 63, -60.7)), true);
+  // Lava over the head (y 64.8 is still in the box), not beside it.
+  lava.clear();
+  lava.add('58,64,-61');
+  assert.equal(touchingLava(bot), true);
+  lava.clear();
+  lava.add('58,65,-61');
+  assert.equal(touchingLava(bot), false);
+});

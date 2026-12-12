@@ -16,7 +16,7 @@ import { log } from '../log/logger.js';
 import { placeAt } from '../skills/base.js';
 import { FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
-import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, threatWeight, type Threat } from './senses.js';
+import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, threatWeight, touchingLava, type Threat } from './senses.js';
 import { markDanger } from '../bot/danger.js';
 
 const { goals } = pathfinderPkg;
@@ -103,7 +103,7 @@ export async function escapeLava(c: ReflexCtx): Promise<string> {
   const inLava = () => {
     const p = bot.entity.position;
     const e = bot.entity as unknown as { isInLava?: boolean };
-    return Boolean(e.isInLava) || isLava(bot.blockAt(p.floored())) || isLava(bot.blockAt(p.offset(0, 1, 0).floored()));
+    return Boolean(e.isInLava) || isLava(bot.blockAt(p.floored())) || isLava(bot.blockAt(p.offset(0, 1, 0).floored())) || touchingLava(bot);
   };
   let escaped = !inLava();
   if (!escaped) {
@@ -203,6 +203,18 @@ export function smothering(b: Block | null | undefined, point: Vec3): boolean {
   return shapes.some((sh) => x > sh[0]! && x < sh[3]! && y > sh[1]! && y < sh[4]! && z > sh[2]! && z < sh[5]!);
 }
 
+/** When unbury last dug or stepped out, per bot: a fresh load of the same column comes seconds later. */
+const lastUnbury = new WeakMap<Bot, number>();
+
+/** Sand or gravel over this block, standing or already falling (a falling_block entity over the bot). */
+export function moreAbove(bot: Bot, b: Block): boolean {
+  if (FALLS.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '')) return true;
+  const p = bot.entity.position;
+  return Object.values(bot.entities).some(
+    (e) => e.name === 'falling_block' && Math.abs(e.position.x - p.x) < 1 && Math.abs(e.position.z - p.z) < 1 && e.position.y > p.y && e.position.y - p.y < 24,
+  );
+}
+
 /** The block the bot's eyes, or its feet, are inside of, if any: it is suffocating. */
 export function buriedIn(bot: Bot): Block | undefined {
   const p = bot.entity?.position;
@@ -224,6 +236,7 @@ export async function unbury(c: ReflexCtx): Promise<string | undefined> {
   let dug = 0;
   let what = '';
   let stepped = '';
+  let triedSide = false;
   const end = Date.now() + 8000;
   while (Date.now() < end) {
     const b = buriedIn(bot);
@@ -231,8 +244,12 @@ export async function unbury(c: ReflexCtx): Promise<string | undefined> {
     // More sand or gravel over this one: each block dug lets the next one down (run 15 dug 12 off
     // its head in 30 s and still died under the column). Out sideways instead, as a player does,
     // into a cell with nothing that falls over it, digging through stone to get there if need be.
-    if (!stepped && FALLS.test(b.name) && FALLS.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '')) {
+    // The column above is blocks only until the first one is dug: then it comes down as falling
+    // blocks, so a second load of it, or any falling block over the head, means more to come.
+    if (!triedSide && FALLS.test(b.name) && (dug > 0 || Date.now() - (lastUnbury.get(bot) ?? 0) < 6000 || moreAbove(bot, b))) {
+      triedSide = true;
       const side = sideways(bot);
+      log.debug(`unbury: column of ${b.name} over the bot; way out sideways: ${side ?? 'none'}`);
       if (side) {
         for (const cell of [side.offset(0, 1, 0), side]) {
           const sb = bot.blockAt(cell);
@@ -245,8 +262,23 @@ export async function unbury(c: ReflexCtx): Promise<string | undefined> {
             });
           }
         }
-        await gotoGoal(skillCtx(c, 2500), new goals.GoalBlock(side.x, side.y, side.z), 2500).catch(() => {});
-        if (bot.entity.position.floored().equals(side)) {
+        // Straight in with raw controls: both cells are clear now and the floor holds, and the
+        // pathfinder plans badly from inside a block.
+        // Into the middle of the cell: the server counts the bot as in a wall while its eyes'
+        // box (0.48 wide) still reaches into the column.
+        const off = () => Math.hypot(bot.entity.position.x - side.x - 0.5, bot.entity.position.z - side.z - 0.5);
+        const end2 = Date.now() + 2000;
+        try {
+          while (off() > 0.2 && Date.now() < end2) {
+            await guard(bot.lookAt(side.offset(0.5, 1.6, 0.5), true), c.signal);
+            bot.setControlState('forward', true);
+            await sleep(off() > 0.6 ? 100 : 50, c.signal);
+          }
+        } finally {
+          bot.clearControlStates();
+        }
+        log.debug(`unbury: stepped toward ${side}: at ${bot.entity.position}`);
+        if (bot.entity.position.floored().equals(side) && off() < 0.3) {
           stepped = ` and stepped out of the column to ${side.x}, ${side.y}, ${side.z}`;
           continue;
         }
@@ -266,6 +298,7 @@ export async function unbury(c: ReflexCtx): Promise<string | undefined> {
       await sleep(150, c.signal);
     }
   }
+  if (dug || stepped) lastUnbury.set(bot, Date.now());
   if (!dug && !stepped) return undefined;
   return `Dug ${dug} ${what}${dug === 1 ? '' : ' blocks'} off its head${stepped}: it was buried and suffocating (${hp(bot)}).`;
 }
