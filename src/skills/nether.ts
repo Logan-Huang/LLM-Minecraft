@@ -177,7 +177,10 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
       // fortress found no way anywhere and spent its last four turns 0.1 s each.
       if (fillerCount(ctx) < 16) await restockFiller(ctx, 32);
       const y0 = me.y;
-      await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 3), Math.min(30_000, timeLeft(ctx) - 4000)).catch(() => {});
+      // Not long: the pathfinder thinks with the bot standing still, maybe on a roof one block thick over
+      // a cavern. A bot 22 blocks over a fortress floor stood 20 s on one while it thought; something
+      // blew the block from under it and it fell 27 blocks. The staircase below goes on from there.
+      await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 3), Math.min(14_000, timeLeft(ctx) - 4000)).catch(() => {});
       if (bot.entity.position.distanceTo(target) <= 6) return true;
       // No way found: a staircase toward its level (each leg steps up to 8 blocks up or down), sideways
       // in turn, then try again from there.

@@ -6,8 +6,11 @@
  * A bot on top of a pillar it had just built over the Nether's lava sea walked off its west side,
  * 64 blocks up, and died in the lava.
  */
+import { createRequire } from 'node:module';
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
+
+const require = createRequire(import.meta.url);
 
 type BlockLike = { name: string; boundingBox: string } | null;
 
@@ -79,4 +82,70 @@ export function guardEdges(bot: Bot): void {
   bot.on('death', () => {
     held = false;
   });
+}
+
+/** One tick of a simulated jump, as prismarine-physics steps it. */
+type Sim = { pos: Vec3; onGround: boolean; isInWater: boolean };
+
+/**
+ * Whether a tick of a jump is in the air over a deep drop (see deepDropAt), measured from the foot
+ * level it took off from: on the way up a step the step's own block stands at that level, so that is
+ * no drop; a crevice crossed on the way is.
+ */
+export function airborneOverDrop(blockAt: (p: Vec3) => BlockLike, s: Sim, startY: number, maxDrop: number): boolean {
+  return !s.onGround && !s.isInWater && deepDropAt(blockAt, s.pos, Math.min(s.pos.y, startY), maxDrop);
+}
+
+/** The pathfinder's jump tests, on its physics helper. */
+type JumpPhysics = {
+  bot: Bot;
+  getReached(path: Vec3[]): (s: Sim) => boolean;
+  getController(next: Vec3, jump: boolean, sprint: boolean, jumpAfter?: number): (s: Sim, tick: number) => void;
+  simulateUntil(goal: (s: Sim) => boolean, controller: (s: Sim, tick: number) => void, ticks: number): Sim;
+};
+
+let jumpsGuarded = false;
+
+/**
+ * No jump over a deep drop: the pathfinder sprint-jumps (or walk-jumps) wherever its simulation says
+ * the jump gets to the next point of the path, and takes a point as reached while still in the air.
+ * When the point after it needs a block broken or placed, it stops the bot dead where it is, in the
+ * air, and puts it back over the middle of that block. A bot crossing the basalt deltas jumped along
+ * the edge of a crevice, stopped in mid-air over it and fell 27 blocks. Here a jump whose flight passes
+ * over a drop deeper than the pathfinder may take is no jump: it walks, crouched at the edge (see
+ * guardEdges), or finds another way. Steps up and the short gaps it may jump stay as they were.
+ */
+export function guardJumps(): void {
+  if (jumpsGuarded) return;
+  jumpsGuarded = true;
+  const Physics = require('mineflayer-pathfinder/lib/physics.js') as { prototype: Record<string, unknown> };
+  for (const [name, sprint] of [
+    ['canSprintJump', true],
+    ['canWalkJump', false],
+  ] as const) {
+    Physics.prototype[name] = function (this: JumpPhysics, path: Vec3[], jumpAfter = 0): boolean {
+      const reached = this.getReached(path);
+      const bot = this.bot;
+      const startY = bot.entity.position.y;
+      const m = bot.pathfinder?.movements as unknown as { maxDropDown?: number } | undefined;
+      const maxDrop = Math.max(3, m?.maxDropDown ?? 3);
+      const blockAt = (p: Vec3) => bot.blockAt(p, false) as BlockLike;
+      const seen = new Map<string, boolean>();
+      let over = false;
+      const state = this.simulateUntil(
+        (s) => {
+          if (!over) {
+            const k = `${Math.floor(s.pos.x)},${Math.floor(Math.min(s.pos.y, startY) + 0.01)},${Math.floor(s.pos.z)},${s.onGround || s.isInWater}`;
+            let v = seen.get(k);
+            if (v === undefined) seen.set(k, (v = airborneOverDrop(blockAt, s, startY, maxDrop)));
+            over = v;
+          }
+          return reached(s);
+        },
+        this.getController(path[0]!, true, sprint, jumpAfter),
+        20,
+      );
+      return reached(state) && !over;
+    };
+  }
 }

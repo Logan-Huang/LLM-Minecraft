@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
-import { deepDropAt, edgeAhead } from '../../src/bot/edge.js';
+import { createRequire } from 'node:module';
+import { airborneOverDrop, deepDropAt, edgeAhead, guardJumps } from '../../src/bot/edge.js';
 
 /** A world from a function of the block position to a name ('air' and the like are empty). */
 function world(name: (p: Vec3) => string) {
@@ -51,4 +52,54 @@ test('deepDropAt: an End portal over the stronghold lava pool is a way in, not a
   const room = world((p) => (p.y === 40 && p.x >= 10 ? 'end_portal' : p.y < 40 && p.x >= 10 ? 'lava' : p.y === 40 ? 'stone_bricks' : 'air'));
   // Stepping from the frame (y 41 feet) onto the portal blocks at y 40.
   assert.equal(deepDropAt(room, { x: 10.5, z: 0.5 }, 41, 3), false);
+});
+
+// A floor at y 72 (feet at 73) with a crevice at x 12 going down to y 45, and a step up at x 20.
+const deltas = world((p) => (p.y <= 45 ? 'basalt' : p.y === 72 && p.x !== 12 ? 'basalt' : p.y === 73 && p.x === 20 ? 'basalt' : 'air'));
+
+test('airborneOverDrop: in the air over the crevice is; on the ground, over the floor or going up the step is not', () => {
+  const at = (x: number, y: number, onGround = false) => ({ pos: new Vec3(x, y, 0.5), onGround, isInWater: false });
+  assert.equal(airborneOverDrop(deltas, at(12.5, 73.9), 73, 3), true);
+  assert.equal(airborneOverDrop(deltas, at(11.5, 73.9), 73, 3), false);
+  // Rising up the step at x 20: the block at the take-off foot level is the step itself.
+  assert.equal(airborneOverDrop(deltas, at(20.5, 74.2), 73, 3), false);
+  // With the pathfinder allowed a drop of 30, the crevice is no drop.
+  assert.equal(airborneOverDrop(deltas, at(12.5, 73.9), 73, 30), false);
+});
+
+test('guardJumps: the pathfinder will not sprint-jump over a crevice, but still jumps up a step', () => {
+  guardJumps();
+  const Physics = createRequire(import.meta.url)('mineflayer-pathfinder/lib/physics.js') as { prototype: object };
+  /** The pathfinder's physics helper, with the simulation replaced by a fixed flight. */
+  const helper = (from: Vec3, flight: Array<[number, number, boolean]>) => {
+    const h = Object.create(Physics.prototype) as Record<string, unknown>;
+    h.bot = { entity: { position: from }, pathfinder: { movements: { maxDropDown: 3 } }, blockAt: (p: Vec3) => deltas(p) };
+    h.getController = () => () => {};
+    h.simulateUntil = (goal: (s: unknown) => boolean) => {
+      let s: unknown;
+      for (const [x, y, onGround] of flight) {
+        s = { pos: new Vec3(x, y, 0.5), onGround, isInWater: false };
+        if (goal(s)) return s;
+      }
+      return s;
+    };
+    return h as { canSprintJump: (path: Vec3[]) => boolean; canWalkJump: (path: Vec3[]) => boolean };
+  };
+  // Over the crevice at x 12 to the floor at x 13: reached, but in the air over 27 blocks of nothing.
+  const across = helper(new Vec3(10.5, 73, 0.5), [
+    [11.2, 73.4, false],
+    [11.9, 73.9, false],
+    [12.6, 74.1, false],
+    [13.3, 73.8, false],
+  ]);
+  assert.equal(across.canSprintJump([new Vec3(13.5, 73, 0.5)]), false);
+  assert.equal(across.canWalkJump([new Vec3(13.5, 73, 0.5)]), false);
+  // Up the step at x 20 onto y 74.
+  const up = helper(new Vec3(19.5, 73, 0.5), [
+    [19.6, 73.4, false],
+    [19.7, 74.1, false],
+    [20.3, 74.3, false],
+    [20.5, 74.0, true],
+  ]);
+  assert.equal(up.canSprintJump([new Vec3(20.5, 74, 0.5)]), true);
 });
