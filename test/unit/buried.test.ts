@@ -68,3 +68,10 @@ test('moreAbove: gravel over the head, standing or already falling, means more t
   assert.equal(moreAbove(bot({}, [{ name: 'falling_block', position: new Vec3(3.5, 11.3, 0.5) }]), head), false, 'one off to the side');
   assert.equal(moreAbove(bot({}, [{ name: 'zombie', position: new Vec3(0.5, 9, 0.5) }]), head), false);
 });
+
+test('buriedIn: a bot asleep in bed lies with its eyes by the wall; that is no burial', () => {
+  const inBed = new Vec3(0.5, 6.5625, 0.5);
+  const cells: Record<string, Cell> = { '0,8,0': { name: 'diorite', boundingBox: 'block' } };
+  assert.equal(buriedIn(botAt(inBed, cells))?.name, 'diorite', 'awake, its eyes would be in the rock');
+  assert.equal(buriedIn(Object.assign(botAt(inBed, cells), { isSleeping: true }) as Bot), undefined);
+});

@@ -286,7 +286,15 @@ export function bedSpots(bot: Bot, radius = 4): Array<{ foot: Vec3; stand: Vec3 
  */
 async function sleepInBed(ctx: SkillContext): Promise<string> {
   const { bot, mcData } = ctx;
-  if (bot.isSleeping) return 'already asleep';
+  if (bot.isSleeping) {
+    // Put to bed by an earlier action that was stopped: lie on until morning, as before.
+    const woke = new Promise<void>((r) => bot.once('wake', () => r()));
+    await abortableWithin(ctx, woke, Math.max(1000, Math.min(15_000, timeLeft(ctx) - 3000)), 'waiting for morning').catch((err) => {
+      checkAbort(ctx);
+      if (bot.isSleeping) throw err;
+    });
+    return `was in bed already and slept on; it is ${bot.time.isDay ? 'day' : 'still night'} now. A bed set down for the night is still there: dig it to carry it on.`;
+  }
   const bedIds = Object.values(mcData.blocksByName)
     .filter((b) => b.name.endsWith('_bed'))
     .map((b) => b.id);

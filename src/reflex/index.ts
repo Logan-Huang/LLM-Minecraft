@@ -258,6 +258,9 @@ export class Reflexes {
     if (!bot.entity || bot.health <= 0) return;
     this.deaths.sample();
     if (!this.enabled) return;
+    // In bed the bot lies in the bed's cell with its eyes by the wall beside it: no reflex makes
+    // sense there (one dug out the wall, sure it was buried), and a hit wakes it anyway.
+    if (bot.isSleeping) return;
     // Out of the shelter (knocked off the pillar, the agent walked off, a death): forget it.
     const sh = this.shelter;
     if (sh && !this.chain) {

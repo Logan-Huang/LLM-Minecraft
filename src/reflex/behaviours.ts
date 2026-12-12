@@ -218,7 +218,7 @@ export function moreAbove(bot: Bot, b: Block): boolean {
 /** The block the bot's eyes, or its feet, are inside of, if any: it is suffocating. */
 export function buriedIn(bot: Bot): Block | undefined {
   const p = bot.entity?.position;
-  if (!p) return undefined;
+  if (!p || bot.isSleeping) return undefined;
   for (const point of [p.offset(0, 1.62, 0), p.offset(0, 0.2, 0)]) {
     const b = bot.blockAt(point.floored());
     if (smothering(b, point)) return b!;
