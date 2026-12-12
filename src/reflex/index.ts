@@ -43,6 +43,7 @@ import {
   leaveWater,
   pillarPlan,
   pillarUp,
+  raisePillar,
   putOutFire,
   ReflexAborted,
   shelterPlan,
@@ -90,6 +91,8 @@ export interface ReflexOptions {
 }
 
 const HEALTH_FLEE = 8;
+/** Mobs that get up a pillar after the bot (or fly to it): a hit from one up there means the pillar is no shelter. */
+const REACH_UP = new Set([...CLIMBERS, 'phantom', 'vex', 'bee', 'enderman', 'slime', 'magma_cube', 'breeze', 'wither', 'ender_dragon']);
 const TICK_MS = 250;
 /** How long a skill that handles the dragon's breath itself gets to step out before the reflex does. */
 export const BREATH_GRACE_MS = 1200;
@@ -104,6 +107,10 @@ export class Reflexes {
   private hpSamples: Array<{ at: number; health: number }> = [];
   private readonly cooldown = new Map<string, number>();
   private readonly attackers = new Map<number, number>();
+  /** When raise-pillar last put a block on (hits before then are dealt with). */
+  private pillarRaisedAt = 0;
+  /** Whether crouchOnPillar holds sneak down. */
+  private crouching = false;
   /** Mobs whose arrows or fireballs were aimed at the bot, hit or miss (when the last one was shot). */
   private readonly shooters = new Map<number, number>();
   private readonly leaveAlone = new Map<number, number>();
@@ -277,6 +284,7 @@ export class Reflexes {
       if (out || p.distanceTo(sh.cover) > 6) this.shelter = undefined;
     }
     const s = this.sense();
+    this.crouchOnPillar(s);
     const best = this.pick(s);
     if (this.current && Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) {
       log.debug(`tick: running ${this.current.reflex.name}; best=${best?.reflex.name ?? '-'} engaged=${s.engaged.map((t) => `${t.name}@${t.dist.toFixed(1)}${threatWeight(t) === 1 ? '' : `x${threatWeight(t)}`}`).join(',')} health=${s.health}`);
@@ -394,15 +402,47 @@ export class Reflexes {
     // Something got in (or climbed up) and is hitting: fight it after all. Only hits since the
     // shelter was up: a wither skeleton's hit while the pillar went up under it counted, and the bot
     // ran off its finished pillar from the pair at 6 health and died.
-    return over && inside && !this.meleeHitWithin(3000, sh.since);
+    // On a pillar, a mob that can't climb only reaches the bot at the top of a jump: running down
+    // into it (two wither skeletons, at 8 health) is far worse than staying up, where the bot hits
+    // back and the raise-pillar reflex puts a block more under it. A spider climbing up is another matter.
+    return over && inside && !this.meleeHitWithin(3000, sh.since, sh.type === 'pillar' ? (n) => REACH_UP.has(n) : undefined);
   }
 
-  /** Hit by something that isn't shooting from afar (a spider climbing the pillar, say), since `after`. */
-  private meleeHitWithin(ms: number, after = 0): boolean {
+  /**
+   * Up a pillar with mobs about, crouch, as a player does: a hit's knock-back slides a standing bot
+   * most of a block, off a one-block pillar into the mobs, but not a crouching one over the edge.
+   * Not while coming down or while the agent's code runs (crouching, it can't step off anything).
+   */
+  private crouchOnPillar(s: Sense): void {
+    const bot = this.bot;
+    const want =
+      this.onPillar() &&
+      !s.acting &&
+      (!this.current || this.current.reflex.name === 'hit-from-pillar' || this.current.reflex.name === 'raise-pillar' || this.current.reflex.name === 'eat') &&
+      this.threatsNow().some((t) => t.dist < 10 && t.kind !== 'ranged');
+    if (want && !bot.getControlState('sneak')) bot.setControlState('sneak', true);
+    else if (!want && this.crouching && bot.getControlState('sneak')) bot.setControlState('sneak', false);
+    this.crouching = want;
+  }
+
+  /** On top of its pillar (whatever is hitting it). */
+  private onPillar(): boolean {
+    const sh = this.shelter;
+    if (sh?.type !== 'pillar') return false;
+    const p = this.bot.entity.position;
+    return Math.abs(p.x - (sh.cover.x + 0.5)) < 1 && Math.abs(p.z - (sh.cover.z + 0.5)) < 1 && p.y >= sh.cover.y + 0.9;
+  }
+
+  /**
+   * Hit by something that isn't shooting from afar (a spider climbing the pillar, say), since
+   * `after`; only by mobs `which` accepts, if given.
+   */
+  private meleeHitWithin(ms: number, after = 0, which?: (name: string) => boolean): boolean {
     const now = Date.now();
     for (const [id, at] of this.attackers) {
       if (now - at > ms || at < after) continue;
       const e = this.bot.entities[id];
+      if (e && which && !which(e.name ?? '')) continue;
       if (!e || !['skeleton', 'stray', 'bogged', 'pillager', 'blaze', 'ghast', 'witch', 'drowned'].includes(e.name ?? '')) return true;
     }
     return false;
@@ -662,6 +702,27 @@ export class Reflexes {
           return t ? `${t.name} below the pillar` : undefined;
         },
         run: async (c) => (await hitFromAbove(c, (reach) => (this.inShelter() ? inReachBelow(bot, this.threatsNow(), reach) : []))).note,
+      },
+      {
+        // Above eating: a mob that reaches the bot up there keeps hitting while it eats.
+        name: 'raise-pillar',
+        priority: 55,
+        urgent: true,
+        maxMs: 6000,
+        check: (s) => {
+          const sh = this.shelter;
+          if (sh?.type !== 'pillar' || !this.onPillar() || sh.cover.y - sh.origin.y >= 4 || s.health >= 14) return undefined;
+          if (!this.meleeHitWithin(3000, Math.max(sh.since, this.pillarRaisedAt), (n) => !REACH_UP.has(n))) return undefined;
+          return `hit up the pillar at ${Math.round(s.health)}/20 by a mob jumping at it`;
+        },
+        run: async (c) => {
+          const sh = this.shelter!;
+          const r = await raisePillar(c, sh);
+          this.pillarRaisedAt = Date.now();
+          if (r.cover && this.shelter === sh) sh.cover = r.cover;
+          else this.cooldown.set('raise-pillar', Date.now() + 20_000);
+          return r.note;
+        },
       },
       {
         name: 'flee',

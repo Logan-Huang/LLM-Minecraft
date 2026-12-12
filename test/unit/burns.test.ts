@@ -27,3 +27,13 @@ test('burns: the lava it touched keeps the next walk well clear, for 10 minutes'
   // Another bot remembers nothing.
   assert.ok(!nearBurn(botAt(new Vec3(57.6, 63.2, -59.7), []), { x: 57, y: 63, z: -60 }, t0));
 });
+
+test('lavaTop: how high the pool the bot floats in comes, so a lip a block above it is dug at once', async () => {
+  const { lavaTop } = await import('../../src/reflex/behaviours.js');
+  // Two blocks of lava (y 198 and 199) under a ring of netherrack at 200.
+  const pool = ['5008,198,4986', '5008,199,4986'];
+  assert.equal(lavaTop(botAt(new Vec3(5008.5, 199.4, 4986.5), pool)), 200, 'floating in the top block');
+  assert.equal(lavaTop(botAt(new Vec3(5008.5, 198.1, 4986.5), pool)), 200, 'sunk to the bottom');
+  assert.equal(lavaTop(botAt(new Vec3(5008.5, 197.6, 4986.5), pool)), 200, 'feet below, head in it');
+  assert.equal(lavaTop(botAt(new Vec3(5010.5, 199.4, 4986.5), pool)), undefined, 'beside it, not in it');
+});

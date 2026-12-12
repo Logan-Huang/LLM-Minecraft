@@ -114,11 +114,29 @@ export async function escapeLava(c: ReflexCtx): Promise<string> {
     if (!spots.length) spots = findSafeSpots(bot, 5, { avoidLava: false }, 4);
     const out = () => !inLava() && bot.entity.onGround;
     const end = Date.now() + 9000;
+    // Floating in lava a full block below the way out, no push gets the bot over the lip (it bobbed
+    // there for 4 s and burned, and lava takes 8 health a second): dig the lip out first, at once.
+    const lipTooHigh = (s: Vec3) => {
+      const top = lavaTop(bot);
+      return top !== undefined && s.y - top >= 0.9;
+    };
+    const lipInReach = (s: Vec3) => bot.entity.position.offset(0, 1.62, 0).distanceTo(s.offset(0.5, -0.5, 0.5)) <= 4.3;
+    let predug = 0;
     // Head for the nearest way out; if a 2 s push gets no closer (a lip too high, a snag on a
     // corner), try the next one rather than burn there.
     // At the edge already, it may just need another hop: give it a second push there first.
     for (let i = 0, stalls = 0; i < spots.length && !escaped && Date.now() < end; ) {
       const spot = spots[i]!;
+      if (predug < 2 && lipTooHigh(spot)) {
+        if (!lipInReach(spot)) escaped = await scramble(c, spot, () => out() || lipInReach(spot), Math.min(2000, end - Date.now())) && out();
+        if (!escaped && lipInReach(spot) && (await digLip(c, spot))) {
+          spots[i] = spot.offset(0, -1, 0);
+          predug++;
+          continue;
+        }
+        predug = 2;
+        if (escaped) break;
+      }
       const flat = (p: Vec3) => Math.hypot(p.x - spot.x - 0.5, p.z - spot.z - 0.5);
       const before = flat(bot.entity.position);
       escaped = await scramble(c, spot, out, Math.min(2000, end - Date.now()));
@@ -148,6 +166,15 @@ export async function escapeLava(c: ReflexCtx): Promise<string> {
   return escaped
     ? `Escaped lava near ${at(start)}${extra} (${hp(bot)}).`
     : `Tried to get out of lava near ${at(start)} but could not (${hp(bot)}).`;
+}
+
+/** The y just above the lava the bot floats in (the first cell up its column that isn't lava), if it is in a pool. */
+export function lavaTop(bot: Bot): number | undefined {
+  const p = bot.entity.position.floored();
+  let y = isLava(bot.blockAt(p)) ? p.y : isLava(bot.blockAt(p.offset(0, 1, 0))) ? p.y + 1 : undefined;
+  if (y === undefined) return undefined;
+  while (y < p.y + 4 && isLava(bot.blockAt(new Vec3(p.x, y + 1, p.z)))) y++;
+  return y + 1;
 }
 
 /**
@@ -1464,9 +1491,33 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
   };
 }
 
+/**
+ * Put one more block under the bot on top of its pillar (a mob below reached it at the top of a
+ * jump): the same block as the pillar's top if it has one. Returns the new top, if it went up.
+ */
+export async function raisePillar(c: ReflexCtx, sh: Shelter): Promise<{ note: string; cover?: Vec3 }> {
+  const { bot, mcData } = c;
+  const feet = bot.entity.position.floored();
+  if (!isPassable(bot.blockAt(feet.offset(0, 2, 0)))) return { note: 'No headroom to build the pillar higher.' };
+  const top = bot.blockAt(sh.cover)?.name;
+  const blocks = bot.inventory.items().filter((i) => {
+    const b = mcData.blocksByName[i.name];
+    return b && b.boundingBox === 'block' && !NOT_COVER.test(i.name);
+  });
+  const item = blocks.find((i) => i.name === top) ?? blocks.sort((a, b) => rank(a.name) - rank(b.name))[0];
+  if (!item) return { note: 'No blocks left to build the pillar higher.' };
+  const r = await pillarUp(c, { item: item.name, height: 1, topY: feet.y + 1 }, sh.kind);
+  if (!r.shelter) return { note: r.note };
+  return {
+    note: `A mob below reached the bot up its pillar at ${at(sh.origin)}: built the pillar a block higher, to ${r.shelter.cover.y - sh.origin.y + 1} blocks (${hp(bot)}).`,
+    cover: r.shelter.cover,
+  };
+}
+
 /** Mobs below the bot that it can hit from the top of a pillar. */
 export function inReachBelow(bot: Bot, threats: Threat[], reach: number): Threat[] {
-  const eye = bot.entity.position.offset(0, 1.62, 0);
+  // Crouching (as it does up there), the eyes are lower: 1.27 over the feet, not 1.62.
+  const eye = bot.entity.position.offset(0, bot.getControlState?.('sneak') ? 1.27 : 1.62, 0);
   return threats
     .filter((t) => t.kind !== 'explosive' && t.entity.position.y < bot.entity.position.y - 1)
     .filter((t) => {
