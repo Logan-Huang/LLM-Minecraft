@@ -210,8 +210,8 @@ export interface DropOptions {
    * With no lava, no hole and no room to throw: drop it on the floor along the most open way all the
    * same, the pile noted for the pathfinder to keep off. For a bag with no free slot at all, where
    * the next ore or obsidian mined would be left lying: in recording 28 the bot, deep in a tunnel by
-   * a lava lake, found no spot for a hole, kept its junk, and mined two turns of obsidian that it
-   * could not pick up.
+   * a lava lake, found no spot for a hole, kept its junk, and left the five obsidian it cast and
+   * mined over the next two turns on the ground.
    */
   pile?: boolean;
 }

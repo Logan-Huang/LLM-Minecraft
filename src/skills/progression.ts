@@ -76,8 +76,9 @@ export function digSafety(bot: Bot, p: Vec3): { ok: boolean; why?: string } {
 
 /**
  * A free slot for what is about to be mined, if the bag has none: junk into lava, into a hole, or on
- * the floor (the auto-drop reflex waits for a free moment; the obsidian two turns of mining could not
- * pick up in recording 28 needed the slot before the dig). Returns what went.
+ * the floor (the auto-drop reflex waits for a free moment, and may have found nowhere to put it: in
+ * recording 28 five obsidian, cast and mined over two turns, were left on the ground for want of a
+ * slot). Returns what went.
  */
 export async function makeRoom(ctx: SkillContext, item?: string): Promise<string[]> {
   const { bot } = ctx;
