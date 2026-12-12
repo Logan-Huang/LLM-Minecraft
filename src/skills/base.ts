@@ -477,9 +477,12 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
     const before = got();
     // A full bag: room first, or the ore stays on the ground (and collectBlock, with nowhere to put
     // it, gives up with "There are no defined chest locations!": recording 28, 5 times in one turn).
+    // An empty slot, even with room on a stack of what drops: collectBlock gives up whenever none is
+    // empty. Recording 41's bot, with 2 raw iron in a stack and no empty slot, failed so at four iron
+    // ores in 13 s and lost the turn.
     if (freeSlots(bot) === 0) {
       const { makeRoom } = await import('./progression.js');
-      await makeRoom(ctx, ctx.mcData.items[[...dropIds][0] ?? -1]?.name);
+      await makeRoom(ctx);
     }
     // At the block, under water: one whose only open sides are under water (the top of a shipwreck)
     // would keep the bot down, digging and gathering, until the drowning reflex hauls it up.
