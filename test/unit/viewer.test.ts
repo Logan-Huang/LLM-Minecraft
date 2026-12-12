@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { Bot } from 'mineflayer';
 import { createRequire } from 'node:module';
 import { Vec3 } from 'vec3';
-import { FollowCamera } from '../../src/viewer/index.js';
+import { FollowCamera, STEADY_CAMERA } from '../../src/viewer/index.js';
 
 const require = createRequire(import.meta.url);
 const VERSION = '1.21.4';
@@ -146,6 +146,44 @@ test('inside a tree crown, the camera looks through the bot\'s eyes, and backs o
   r = cam.step();
   assert.equal(cam.inside, false);
   assert.ok(r.eye.distanceTo(entity.position) > 2, 'behind the bot again');
+});
+
+test('steady camera (timelapse): circling a tree trunk barely turns it from one frame (a second) to the next', () => {
+  // Round a trunk at 1.5 blocks, once every 4 s, as when the bot chops a tree from each side; the
+  // camera stepped at 20 Hz and looked at once a second, as the timelapse does.
+  const turns = (steady: boolean) => {
+    const { bot, entity } = fakeBot(0);
+    const cam = new FollowCamera(bot, steady ? STEADY_CAMERA : {});
+    let last = cam.step(0.05).yaw;
+    let worst = 0;
+    for (let i = 1; i <= 20 * 20; i++) {
+      const t = i * 0.05;
+      entity.position = new Vec3(0.5 + 1.5 * Math.sin((t * Math.PI) / 2), 64, 0.5 + 1.5 * Math.cos((t * Math.PI) / 2));
+      const { yaw } = cam.step(0.05);
+      if (i % 20 === 0) {
+        worst = Math.max(worst, Math.abs(Math.atan2(Math.sin(yaw - last), Math.cos(yaw - last))));
+        last = yaw;
+      }
+    }
+    return worst;
+  };
+  const plain = turns(false);
+  const steady = turns(true);
+  assert.ok(steady < 0.3, `steady: at most 0.3 rad between frames, got ${steady.toFixed(2)}`);
+  assert.ok(steady < plain / 2, `steadier than the live camera (${plain.toFixed(2)} rad), got ${steady.toFixed(2)}`);
+});
+
+test('steady camera: after a turn onto a long straight walk it still comes round behind the bot', () => {
+  const { bot, entity } = fakeBot(0);
+  const cam = new FollowCamera(bot, STEADY_CAMERA);
+  // Walking east (+x) at 4 blocks a second for 20 s: behind the bot is west of it.
+  for (let i = 1; i <= 400; i++) {
+    entity.position = new Vec3(0.5 + i * 0.2, 64, 0.5);
+    cam.step(0.05);
+  }
+  const { eye } = cam.step(0.05);
+  assert.ok(eye.x < entity.position.x - 4, `camera west of the bot, got ${eye.x.toFixed(1)} vs ${entity.position.x.toFixed(1)}`);
+  assert.ok(Math.abs(eye.z - entity.position.z) < 2, `nearly straight behind, z off by ${(eye.z - entity.position.z).toFixed(1)}`);
 });
 
 test("the viewer's scripts are served with the world's full height (y -64 to 320), not 0 to 256", async () => {

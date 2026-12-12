@@ -158,6 +158,8 @@ export interface ViewerOptions {
    * follow: a chase camera that stays behind the bot (see FollowCamera); the mouse does nothing.
    */
   camera?: ViewerCamera;
+  /** With the follow camera: the steadier settings for a timelapse (STEADY_CAMERA). */
+  steady?: boolean;
 }
 
 export interface FollowCameraOptions {
@@ -177,6 +179,11 @@ export interface FollowCameraOptions {
   maxTurnRate: number;
   /** A move this long in one step (teleport, respawn) cuts to the new place instead of gliding. */
   cutDistance: number;
+  /** Seconds the direction of travel is averaged over before the camera swings round behind it. */
+  travelLag: number;
+  /** The last smoothing of the view direction, and of the eyes when looking through the bot's. */
+  viewLag: number;
+  insideLag: number;
 }
 
 const CAMERA_DEFAULTS: FollowCameraOptions = {
@@ -190,6 +197,27 @@ const CAMERA_DEFAULTS: FollowCameraOptions = {
   turnLag: 1.2,
   maxTurnRate: 0.9,
   cutDistance: 12,
+  travelLag: 0.5,
+  viewLag: 0.12,
+  insideLag: 0.15,
+};
+
+/**
+ * For a timelapse, where each frame is a second or more of play: the defaults turn the camera up to
+ * 50 degrees between two frames, and a bot walking round a tree trunk or along a zigzag swung it to
+ * and fro from frame to frame (recording 29's biggest jumps, 20 to 60 pixels each way). Steady: it
+ * follows where the bot has been going over the last 3 seconds, turns at most 17 degrees a second,
+ * and glides after the bot more slowly; the bot stays in the picture, a little off its middle.
+ */
+export const STEADY_CAMERA: Partial<FollowCameraOptions> = {
+  targetLag: 1.2,
+  heightLag: 1.4,
+  eyeLag: 1.3,
+  turnLag: 5,
+  maxTurnRate: 0.3,
+  travelLag: 3,
+  viewLag: 0.4,
+  insideLag: 0.6,
 };
 
 /**
@@ -279,8 +307,8 @@ export class FollowCamera {
       this.turnRate = 0;
       this.target.snap(p.offset(0, 1.2, 0));
     } else {
-      // Velocity, smoothed over about half a second: pathfinding zigzags and hops don't swing the camera.
-      const a = 1 - Math.exp(-dt / 0.5);
+      // Velocity, smoothed (half a second; 3 s steady): pathfinding zigzags and hops don't swing the camera.
+      const a = 1 - Math.exp(-dt / this.o.travelLag);
       const inst = p.minus(this.lastPos).scaled(1 / dt);
       this.vel = this.vel.plus(inst.minus(this.vel).scaled(a));
       this.target.step(p.offset(0, 1.2, 0), this.o.targetLag, this.o.heightLag, dt);
@@ -313,7 +341,7 @@ export class FollowCamera {
     if (this.inside) {
       // Through the bot's eyes, a little steadier than its own head (it looks hard up or down to dig).
       const head = p.offset(0, 1.62, 0);
-      eye = cut ? (this.eye.snap(head), head) : this.eye.step(head, 0.15, 0.15, dt);
+      eye = cut ? (this.eye.snap(head), head) : this.eye.step(head, this.o.insideLag, this.o.insideLag, dt);
       this.dist = best.free;
       yaw = e.yaw;
       pitch = Math.max(-0.6, Math.min(0.35, e.pitch));
@@ -332,7 +360,7 @@ export class FollowCamera {
       this.yaw = yaw;
       this.pitch = pitch;
     } else {
-      const k = 1 - Math.exp(-dt / 0.12);
+      const k = 1 - Math.exp(-dt / this.o.viewLag);
       this.yaw = wrapAngle(this.yaw + wrapAngle(yaw - this.yaw) * k);
       this.pitch += (pitch - this.pitch) * k;
     }
@@ -452,7 +480,7 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
       // the first camera event; send the former first so it does not touch the dropped controls.
       const p = bot.entity.position;
       socket.emit('position', { pos: { x: p.x, y: Math.max(p.y, 1), z: p.z } });
-      const cam = new FollowCamera(bot);
+      const cam = new FollowCamera(bot, opts.steady ? STEADY_CAMERA : {});
       let last = Date.now();
       camTimer = setInterval(() => {
         if (!bot.entity) return;

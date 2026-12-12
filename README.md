@@ -116,6 +116,13 @@ as a cutaway (rock is see-through from inside); without it the camera stays wher
 and you move it with the mouse. The chase camera moves on critically damped springs (the
 SmoothDamp of game engines): it eases in and out of every turn, takes the bot's hops and steps
 without bobbing, and only cuts when the bot jumps a long way at once (a respawn, a portal).
+`--steady-camera` (the timelapse sets it) is for video where a frame is a second or more of play:
+the live settings turned the camera up to 50 degrees between two such frames, and a bot circling a
+tree trunk or zigzagging swung it to and fro from frame to frame. Steady, it follows where the bot has
+gone over the last 3 seconds, turns at most 17 degrees a second and glides after it more slowly. In
+a test of a bot circling a trunk, sampled once a second, the view turned at most 6.9 degrees between
+frames, against 19.1 live; after a sharp turn the bot is at most 24.5 degrees off the middle of the
+picture.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell
@@ -134,6 +141,7 @@ Other flags:
 | `--goal "<text>"` | Work on a custom goal instead of the curriculum. If it names an amount of an item, such as `"collect 10 cobblestone"`, completion is checked in code; otherwise the run ends at `--max-turns`. |
 | `--max-turns <n>` | Stop after n turns (default 200). |
 | `--follow` | With `--viewer`: the chase camera. |
+| `--steady-camera` | With `--follow`: the steadier chase camera for timelapses (see above). |
 | `--fresh` | Ignore saved progress and start the curriculum over. |
 | `--no-reflexes` | Turn the reflex layer off (deaths are still recorded). For comparison runs. |
 | `--from <milestone>` | Start at a later milestone, counting the earlier ones as done (to try a late milestone with items you gave the bot). |

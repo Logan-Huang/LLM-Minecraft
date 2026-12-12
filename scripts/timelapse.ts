@@ -405,7 +405,7 @@ async function main(): Promise<void> {
   const env: NodeJS.ProcessEnv = { ...process.env, DATA_DIR: dataDir, MC_USERNAME: name, VIEWER_PORT: values['viewer-port'] };
   if (values['skills-dir']) env.SKILLS_DIR = path.resolve(values['skills-dir']);
   else if (scripted) env.SKILLS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-agent-timelapse-skills-'));
-  const argv = ['--provider', values.provider!, '--viewer', '--follow', '--fresh', '--max-turns', values['max-turns']!, '--until', values.until!];
+  const argv = ['--provider', values.provider!, '--viewer', '--follow', '--steady-camera', '--fresh', '--max-turns', values['max-turns']!, '--until', values.until!];
   if (values.from) argv.push('--from', values.from);
   const config = loadConfig(argv, env);
 

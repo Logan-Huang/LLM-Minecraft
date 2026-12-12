@@ -56,7 +56,7 @@ export async function runAgent(config: Config, opts: RunAgentOptions = {}): Prom
   try {
     await opts.onSpawn?.(bot);
     if (config.viewer) {
-      viewer = await startViewer(bot, { port: config.viewerPort, camera: config.viewerCamera });
+      viewer = await startViewer(bot, { port: config.viewerPort, camera: config.viewerCamera, steady: config.viewerSteady });
       log.info(`Viewer running at ${viewer.url}`);
     }
 

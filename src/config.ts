@@ -23,6 +23,8 @@ export interface Config {
   viewerPort: number;
   /** --follow: the viewer's camera follows the bot instead of the mouse-driven orbit camera. */
   viewerCamera: 'orbit' | 'follow';
+  /** --steady-camera: with --follow, the steadier chase camera made for timelapses. */
+  viewerSteady: boolean;
   dataDir: string;
   skillsDir: string;
   /** --fresh: ignore saved progress and start over. */
@@ -48,6 +50,7 @@ Options:
                        late milestone with items given by hand).
   --viewer             Start prismarine-viewer at http://localhost:VIEWER_PORT (default 3007).
   --follow             With --viewer: a chase camera that follows the bot (no mouse control).
+  --steady-camera      With --follow: turn and glide more slowly (for timelapses, a frame a second).
   --provider <name>    claude-agent-sdk (default) or scripted (offline smoke test, no LLM).
   --fresh              Ignore saved progress and start over.
   --no-reflexes        Turn off the reflex layer (fight/flee, eat, lava, water, falls,
@@ -76,6 +79,7 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env): Con
       from: { type: 'string' },
       viewer: { type: 'boolean', default: false },
       follow: { type: 'boolean', default: false },
+      'steady-camera': { type: 'boolean', default: false },
       provider: { type: 'string' },
       fresh: { type: 'boolean', default: false },
       'no-reflexes': { type: 'boolean', default: false },
@@ -121,6 +125,7 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env): Con
     viewer: Boolean(values.viewer),
     viewerPort: num(env.VIEWER_PORT, 3007, 'VIEWER_PORT'),
     viewerCamera: values.follow ? 'follow' : 'orbit',
+    viewerSteady: Boolean(values['steady-camera']),
     dataDir,
     skillsDir: path.resolve(env.SKILLS_DIR || './skills'),
     fresh: Boolean(values.fresh),
