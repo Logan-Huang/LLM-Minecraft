@@ -17,7 +17,7 @@ import { fightEntity, placeAt, segmentNear } from './base.js';
 import { coverItem, ENDER_HOLDABLE } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { restUp } from './survival.js';
-import { approach } from './nether.js';
+import { approach, fetchDrops } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
 import { centre, digAt, digDown, digSafety, digTowards, fmt, pickUpNearby, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
@@ -97,6 +97,8 @@ const forestsOutOfReach = new WeakMap<object, Array<{ p: Vec3; at: number }>>();
  * the same small forest again: it went back and forth over one patch for 15 turns with no kill.
  */
 const forestsEmptied = new WeakMap<object, Array<{ p: Vec3; at: number }>>();
+/** Where endermen died with no time left in the call to pick the pearl up: the next call goes there first. */
+const pearlSpots = new WeakMap<object, Array<{ p: Vec3; at: number }>>();
 
 /** A spot of warped nylium 8 to 32 blocks off with room to stand, picked at random: somewhere new in the forest. */
 export function forestSpot(ctx: SkillContext, me: Vec3): Vec3 | undefined {
@@ -789,6 +791,14 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   let note = '';
   const memory = memoryOf(bot);
   const misses = memory.misses;
+  // Kills at the end of the last call, whose pearls were left lying (an item lasts 5 minutes).
+  const left = (pearlSpots.get(bot) ?? []).filter((d) => Date.now() - d.at < 240_000 && d.p.distanceTo(bot.entity.position) < 48);
+  pearlSpots.delete(bot);
+  for (const d of left) {
+    if (timeLeft(ctx) < 15_000) break;
+    const n = await fetchDrops(ctx, d.p, ['ender_pearl'], 3).catch(() => 0);
+    log.debug(`huntEndermen: back to a kill at ${fmt(d.p)} from the call before: +${n} pearls`);
+  }
   const range = () => (dimensionOf(bot) === 'the_nether' ? 40 : 30);
   const outOfReach = (forestsOutOfReach.get(bot) ?? []).filter((f) => Date.now() - f.at < 10 * 60_000);
   forestsOutOfReach.set(bot, outOfReach);
@@ -935,8 +945,13 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
             .map((e) => `${(e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name ?? '?'} ${e.position.distanceTo(me).toFixed(1)} off (dy ${(e.position.y - me.y).toFixed(1)})`);
           log.debug(`huntEndermen: kill at ${fmt(me)}; items within 16: ${items.join(', ') || 'none'}`);
         }
+        const deathAt = target.position.clone();
         await pickUpNearby(ctx, 8, ['ender_pearl']);
-        if (/^Killed/.test(r)) log.debug(`huntEndermen: pearls ${pearlsBefore} → ${countItem(bot, 'ender_pearl')} after the pick-up`);
+        if (/^Killed/.test(r)) {
+          log.debug(`huntEndermen: pearls ${pearlsBefore} → ${countItem(bot, 'ender_pearl')} after the pick-up`);
+          // No time left to walk over to it: the next call does.
+          if (countItem(bot, 'ender_pearl') === pearlsBefore && timeLeft(ctx) < 6000) pearlSpots.set(bot, [...(pearlSpots.get(bot) ?? []), { p: deathAt, at: Date.now() }]);
+        }
         continue;
       }
       // Some in range but none to get at from here (down below a ledge, say): go down to the nearest.
