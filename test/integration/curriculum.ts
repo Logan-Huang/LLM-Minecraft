@@ -103,14 +103,13 @@ const steps: Step[] = [
     setup: ['give N iron_chestplate', 'give N shield'],
   },
   {
-    name: 'a chestplate carried is not worn',
-    expect: 'iron_armor',
-    code: `await equipBest('armor');\nawait equipBest('shield');\nreturn bot.inventory.slots[6]?.name + ' / ' + bot.inventory.slots[45]?.name;`,
-  },
-  {
-    name: 'armour worn → fillBucket from a water source',
+    // The bot puts on armour it carries by itself (housekeeping), as a player does.
+    name: 'chestplate and shield put on without being asked → fillBucket from a water source',
     expect: 'water_bucket',
-    check: (t) => (/iron_chestplate \/ shield/.test(t.last) ? undefined : `equipBest result: ${t.last}`),
+    check: (t) => {
+      const worn = `${t.bot.inventory.slots[6]?.name} / ${t.bot.inventory.slots[45]?.name}`;
+      return worn === 'iron_chestplate / shield' ? undefined : `wearing ${worn}`;
+    },
     setup: [`setblock ${CX + 3} ${P} ${CZ + 3} water`, 'give N bucket'],
     code: `return await fillBucket('water');`,
   },
@@ -199,7 +198,8 @@ const steps: Step[] = [
     expect: 'ender_dragon',
     setup: ['kill @e[type=minecraft:ender_dragon]'],
     settleMs: 2000,
-    code: `await sleep(6000);\nreturn 'waited';`,
+    // The exit portal opens at the end of the dragon's death, about 10 s after the kill.
+    code: `for (let i = 0; i < 40 && !findBlocks('end_portal', 160, 30).some((p) => Math.abs(p.x) <= 5 && Math.abs(p.z) <= 5); i++) await sleep(500);\nreturn 'waited';`,
   },
 ];
 

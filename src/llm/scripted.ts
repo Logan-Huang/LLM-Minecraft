@@ -467,6 +467,12 @@ const demoRules: Script = (req, callIndex) => {
   }
   // Asked to rethink and no rule above fits: a plain model would at least try somewhere else.
   if (/^# Rethink required/m.test(req.prompt) && !nothingNearby) {
+    // Down a mine, somewhere new is along a tunnel, not up at the surface (explore climbed one bot 58
+    // blocks out of the mine its gold and its furnace were in).
+    if (/\(overworld/.test(req.prompt) && posY < 45) {
+      const way = ['north', 'east', 'south', 'west'][callIndex % 4];
+      return reply(`The same plan keeps failing here; tunnel on ${way} a little, then try again.`, 'tunnel on', `return await tunnel('${way}', 12);`);
+    }
     return reply('The same plan keeps failing here; move somewhere new, then try again.', 'move on', `return await explore('random', 32);`);
   }
   // Nothing of the kind in range, again and again: down a mine, go up; on the surface, go and look.

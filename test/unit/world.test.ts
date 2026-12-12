@@ -207,6 +207,14 @@ test('the scripted provider gets wood before remaking a worn iron pickaxe, and n
   const r = JSON.parse(demoScript(req(base + 'LAST ACTION FAILED: SkillError: something odd\n' + rethink + skills), 6));
   assert.notEqual(r.subgoal, 'iron pickaxe');
   assert.match(r.code, /explore\('random'/);
+  // Down a mine, somewhere new is along a tunnel (explore climbed a bot 58 blocks out of its gold mine).
+  const gold =
+    '[milestone:gold_helmet]\nPosition: x=10 y=-55 z=10 (overworld)\nInventory (5 kinds): diamond_pickaxe x1, cobbled_deepslate x40, gold_ingot x3\n' +
+    'LAST ACTION FAILED: Error: gold ingots so far: 3 of 5 (raw gold 2, 2 more in the furnace)\n' +
+    '# Rethink required\nYour last 3 attempts at "gold helmet" failed:\n1. x\n# Your learned skills (all 1)\n- makeGoldHelmet() — ...';
+  const deep = JSON.parse(demoScript(req(gold), 6));
+  assert.equal(deep.subgoal, 'tunnel on');
+  assert.match(deep.code, /tunnel\('(north|east|south|west)', 12\)/);
 });
 
 test('the scripted provider goes somewhere else after five actions that each failed at once', () => {
