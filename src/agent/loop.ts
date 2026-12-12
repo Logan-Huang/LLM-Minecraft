@@ -5,7 +5,7 @@ import type { IndexedData } from 'minecraft-data';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Config } from '../config.js';
-import { formatDelta, inventoryCounts, inventoryDelta } from '../bot/inventory.js';
+import { formatDelta, gainedWorth, inventoryCounts, inventoryDelta } from '../bot/inventory.js';
 import { haltBot } from '../bot/halt.js';
 import { ControlLock } from './control.js';
 import { buildSnapshot } from '../bot/observe.js';
@@ -538,7 +538,7 @@ export class Agent {
     st.recentResults = [...st.recentResults, summary].slice(-RECENT_KEPT);
     st.subgoal = subgoal;
     const moved = startPos && bot.entity ? startPos.distanceTo(bot.entity.position) : 0;
-    this.reflect(summary, moved);
+    this.reflect(summary, moved, gainedWorth(delta).length > 0);
     library.flush();
 
     turnLog.turn({
@@ -590,9 +590,13 @@ export class Agent {
 
   /**
    * Track consecutive failures of the same subgoal; after three, ask for a rethink. An action that
-   * "works" but gains nothing, goes nowhere and says the same thing each time is stuck too.
+   * "works" but gains nothing, goes nowhere and says the same thing each time is stuck too. A failure
+   * that still gained something worth having (raw gold mined, ingots out of the furnace) is a plan
+   * getting there a turn at a time, not one going round: the gold helmet's mine-and-smelt failed on
+   * "ingots so far" three turns running, gaining each time, and the rethink sent the bot up out of the
+   * mine and away from its furnace.
    */
-  private reflect(a: ActionSummary, moved = 0): void {
+  private reflect(a: ActionSummary, moved = 0, gained = false): void {
     if (a.interrupted) return; // a reflex or a death stopped it: says nothing about the approach
     if (a.ok) {
       const idle = a.inventoryDelta === 'no change' && moved < 2;
@@ -611,6 +615,10 @@ export class Agent {
       return;
     }
     this.idleStreak = { said: '', count: 0 };
+    if (gained) {
+      this.failStreak = { subgoal: '', errors: [] };
+      return;
+    }
     const key = a.subgoal.trim().toLowerCase();
     if (this.failStreak.subgoal !== key) this.failStreak = { subgoal: key, errors: [] };
     this.failStreak.errors.push(a.error ?? 'unknown error');

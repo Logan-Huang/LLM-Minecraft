@@ -77,6 +77,20 @@ export function inventoryDelta(before: Record<string, number>, after: Record<str
   return delta;
 }
 
+/**
+ * What a dig or a fight picks up on the way whatever the plan: stone and earth cut through, saplings
+ * and seeds, mob drops. Gaining only these says nothing about a plan getting anywhere.
+ */
+const BY_THE_WAY =
+  /^(cobblestone|cobbled_deepslate|deepslate|stone|dirt|coarse_dirt|rooted_dirt|mud|gravel|sand|red_sand|sandstone|clay_ball|netherrack|andesite|diorite|granite|tuff|calcite|blackstone|basalt|smooth_basalt|soul_sand|soul_soil|moss_block|moss_carpet|azalea|flowering_azalea|.*_sapling|wheat_seeds|stick|flint|rotten_flesh|bone|arrow|spider_eye|string|gunpowder|glow_berries|pointed_dripstone|dripstone_block|amethyst_shard)$/;
+
+/** Items gained in a delta that aren't picked up on the way (BY_THE_WAY): raw ore, ingots, food, gear. */
+export function gainedWorth(delta: Record<string, number>): string[] {
+  return Object.entries(delta)
+    .filter(([name, n]) => n > 0 && !BY_THE_WAY.test(name))
+    .map(([name]) => name);
+}
+
 export function formatDelta(delta: Record<string, number>): string {
   const parts = Object.entries(delta)
     .sort((a, b) => b[1] - a[1])

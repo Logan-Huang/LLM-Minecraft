@@ -90,9 +90,15 @@ const steps: Step[] = [
     expect: 'stone_sword',
     setup: ['give N stone_sword', 'give N furnace', 'give N cooked_beef 3'],
   },
-  { name: 'sword, furnace and food complete in a row', expect: 'torches', setup: ['give N torch 8', 'give N iron_pickaxe'] },
   {
-    name: 'torches and iron pickaxe',
+    name: 'sword, furnace and food complete in a row',
+    expect: 'torches',
+    // The bed comes between the torches and the iron pickaxe: hand one over (its set-aside, with no
+    // sheep about, is in the unit tests).
+    setup: ['give N torch 8', 'give N white_bed', 'give N iron_pickaxe'],
+  },
+  {
+    name: 'torches, bed and iron pickaxe',
     expect: 'iron_armor',
     setup: ['give N iron_chestplate', 'give N shield'],
   },
