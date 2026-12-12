@@ -774,8 +774,13 @@ export async function breakGravelOnce(ctx: SkillContext): Promise<boolean> {
     markRefused(bot, spot);
     return false;
   }
+  // The drop lands in the next cell, inside the pickup reach of a bot that stays where it is: wait
+  // for it (block drops can be picked up after half a second), and walk over only if it does not come.
+  // Walking over every one made a cycle 2 s; 8 flint at one in ten takes about 80 of them.
+  const held = () => countItem(bot, 'flint') + countItem(bot, 'gravel');
+  const before = held();
   await digAt(ctx, spot);
-  await pickUpNearby(ctx, 3, ['flint', 'gravel']);
+  if (!(await waitFor(ctx, () => held() > before, 1000))) await pickUpNearby(ctx, 3, ['flint', 'gravel']);
   return true;
 }
 
