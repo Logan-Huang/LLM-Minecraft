@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import type { IndexedData } from 'minecraft-data';
-import { boxPlan, coverOrder } from '../../src/reflex/behaviours.js';
+import { boxPlan, coverOrder, pillarPlan } from '../../src/reflex/behaviours.js';
 
 /** A 3-wide nether-brick bridge along z at y 63 with nothing under it; `solid` adds blocks. */
 function bridgeBot(carried: Array<{ name: string; count: number }>, solid: Vec3[] = []) {
@@ -81,4 +81,29 @@ test('coverOrder: the side facing the blaze first, then the roof, then the other
   (bot as unknown as { entities: object }).entities = {};
   const calm = coverOrder(bot, feet, plan.cells);
   assert.ok(calm.at(-1)!.equals(new Vec3(0, 66, 0)));
+});
+
+test('pillarPlan: high enough to stand over the heads of the mobs, counting from where they stand', () => {
+  const feet = new Vec3(0, 64, 0);
+  const { bot, mcData } = bridgeBot([{ name: 'netherrack', count: 10 }]);
+  const zombie = { position: new Vec3(1.5, 64, 0.5), height: 1.95 };
+  const wither = (y: number) => ({ position: new Vec3(1.5, y, 0.5), height: 2.4 });
+  const h = (mobs: Array<{ position: Vec3; height: number }>) => {
+    const r = pillarPlan(bot, mcData, feet, mobs);
+    return r.ok ? r.plan.height : r.why;
+  };
+  assert.equal(h([]), 3);
+  assert.equal(h([zombie]), 3);
+  assert.equal(h([wither(64)]), 3);
+  // In a hole one deep with wither skeletons round the rim: one more.
+  assert.equal(h([wither(64), wither(65)]), 4);
+  const plan = pillarPlan(bot, mcData, feet, [wither(65)]);
+  assert.ok(plan.ok && plan.plan.topY === 68);
+  // Three blocks will not do over a wither skeleton a block up; two do over a zombie on its level.
+  const three = bridgeBot([{ name: 'netherrack', count: 3 }]);
+  const r = pillarPlan(three.bot, three.mcData, feet, [wither(65)]);
+  assert.ok(!r.ok && /fewer than 4 blocks/.test(r.why));
+  const two = bridgeBot([{ name: 'netherrack', count: 2 }]);
+  const z = pillarPlan(two.bot, two.mcData, feet, [zombie]);
+  assert.ok(z.ok && z.plan.height === 2);
 });

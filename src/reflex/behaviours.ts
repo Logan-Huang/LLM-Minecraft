@@ -866,10 +866,23 @@ export function holeSafeDistance(bot: Bot, cells: Vec3[]): number {
 export interface PillarPlan {
   item: string;
   height: number;
+  /** The feet level to build up to: a bot that drops a block (into a hole) before it starts builds one more. */
+  topY?: number;
 }
 
-/** Can the bot jump-place blocks straight up from here? Needs 2+ blocks and open air above. */
-export function pillarPlan(bot: Bot, mcData: IndexedData, feet: Vec3): { ok: true; plan: PillarPlan } | { ok: false; why: string } {
+/**
+ * Can the bot jump-place blocks straight up from here, high enough to stand over the heads of
+ * `mobs` (the melee ones after it)? Three blocks clear a zombie with room for its jumps, and just
+ * clear a wither skeleton (2.4 tall) on the same level; mobs standing higher take more. A bot that
+ * fell into a hole 1 deep built three up from its floor, two over the wither skeletons round the
+ * rim, and they kept hitting it on top.
+ */
+export function pillarPlan(
+  bot: Bot,
+  mcData: IndexedData,
+  feet: Vec3,
+  mobs: Array<{ position: Vec3; height?: number }> = [],
+): { ok: true; plan: PillarPlan } | { ok: false; why: string } {
   if (!isStandable(bot.blockAt(feet.offset(0, -1, 0)))) return { ok: false, why: 'not standing on a solid block' };
   const here = bot.blockAt(feet);
   if (!here || isWater(here) || isLava(here)) return { ok: false, why: 'standing in liquid' };
@@ -878,15 +891,19 @@ export function pillarPlan(bot: Bot, mcData: IndexedData, feet: Vec3): { ok: tru
     const b = mcData.blocksByName[i.name];
     if (b && b.boundingBox === 'block' && !NOT_COVER.test(i.name)) counts.set(i.name, (counts.get(i.name) ?? 0) + i.count);
   }
+  // Blocks up until the bot's feet are over the highest mob's head.
+  const need = Math.max(2, ...mobs.map((m) => Math.ceil(m.position.y + (m.height ?? 1.95) - feet.y - 1e-6)));
+  if (need > 5) return { ok: false, why: `the mobs stand too high over the bot for a pillar (${need} blocks)` };
+  const want = Math.max(3, need);
   const ranked = [...counts].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]);
-  const pick = ranked.find(([, n]) => n >= 3) ?? ranked.find(([, n]) => n >= 2);
-  if (!pick) return { ok: false, why: 'fewer than 2 blocks to build with' };
-  const height = Math.min(3, pick[1]);
+  const pick = ranked.find(([, n]) => n >= want) ?? ranked.find(([, n]) => n >= need);
+  if (!pick) return { ok: false, why: need > 2 ? `fewer than ${need} blocks to build over the mobs with` : 'fewer than 2 blocks to build with' };
+  const height = Math.min(want, pick[1]);
   for (let dy = 2; dy <= height + 1; dy++) {
     const b = bot.blockAt(feet.offset(0, dy, 0));
     if (!isPassable(b) || isWater(b) || isLava(b)) return { ok: false, why: 'no headroom to build up' };
   }
-  return { ok: true, plan: { item: pick[0], height } };
+  return { ok: true, plan: { item: pick[0], height, topY: feet.y + height } };
 }
 
 function rank(name: string): number {
@@ -914,9 +931,11 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
   const { bot, mcData } = c;
   const origin = bot.entity.position.floored();
   const id = mcData.itemsByName[plan.item]?.id;
+  const carried = bot.inventory.items().filter((it) => it.type === id).reduce((n, it) => n + it.count, 0);
+  const height = Math.min(Math.max(plan.height, (plan.topY ?? 0) - origin.y), 5, Math.max(plan.height, carried));
   let placed = 0;
   try {
-    for (let i = 0; i < plan.height; i++) {
+    for (let i = 0; i < height; i++) {
       const cell = origin.offset(0, i, 0);
       const below = bot.blockAt(cell.offset(0, -1, 0));
       if (!isStandable(below)) throw new Error(`nothing solid under ${at(cell)}`);

@@ -195,14 +195,20 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
       pre = `Could not climb out first (${(err as Error).message}). `;
     }
   }
+  let seaNote = '';
   if (dir === 'random' || !DIRECTIONS[dir]) {
     const dim = dimOf(bot);
     // Not towards a place where mobs swarmed or killed the bot, until it is geared.
     const zones = geared(bot) ? [] : dangerZones(bot);
     const me = bot.entity.position;
+    // Out at sea, water every way for `dist` blocks: look as far as the world is loaded for land, as
+    // a player scans the horizon (a bot that respawned in the ocean picked a new way every 32 blocks).
+    const atSea = Object.values(DIRECTIONS).every(([ddx, ddz]) => surfaceWater(bot, me, ddx, ddz, dist) >= 0.9);
+    const reach = atSea ? 128 : dist;
     dir = freshDirection(travel.trail.filter((p) => p.dim === dim), me, dist, travel.last, travel.lastStuck, Math.random, (ddx, ddz) =>
-      surfaceWater(bot, me, ddx, ddz, dist) + (zones.some((z) => segmentNear(me, ddx, ddz, dist, z.pos, z.radius)) ? 1 : 0),
+      surfaceWater(bot, me, ddx, ddz, reach) + (zones.some((z) => segmentNear(me, ddx, ddz, dist, z.pos, z.radius)) ? 1 : 0),
     );
+    if (atSea && /random/.test(normalizeName(direction))) seaNote = ` (at sea: headed for the least water within ${reach} blocks)`;
   }
   const [dx, dz] = DIRECTIONS[dir]!;
   const start = bot.entity.position.clone();
@@ -245,7 +251,7 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
     .sort((a, b) => a[1].dist - b[1].dist)
     .slice(0, 10)
     .map(([n, v]) => `${n} ${Math.round(v.dist)}m`);
-  return `${pre}Explored ${dir}: moved ${moved} blocks to (${Math.floor(end.x)}, ${Math.floor(end.y)}, ${Math.floor(end.z)})${note}. Notable nearby: ${notable.join(', ') || 'nothing'}`;
+  return `${pre}Explored ${dir}${seaNote}: moved ${moved} blocks to (${Math.floor(end.x)}, ${Math.floor(end.y)}, ${Math.floor(end.z)})${note}. Notable nearby: ${notable.join(', ') || 'nothing'}`;
 }
 
 // ---------------------------------------------------------------- gathering

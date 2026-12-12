@@ -172,7 +172,7 @@ async function reset(c: Ctx): Promise<void> {
   c.reflexes.history.length = 0;
 }
 
-async function witherPair(c: Ctx, dist: number, count = 2, damage = 9): Promise<{ ok: boolean; detail: string }> {
+async function witherPair(c: Ctx, dist: number, count = 2, damage = 9, hole = false): Promise<{ ok: boolean; detail: string }> {
   // Two wither skeletons on a bot at 11 health, with an iron sword, a shield and iron armour (a
   // fortress): fighting the pair took one bot from 11 health to dead in ten seconds. A player
   // builds up three blocks, out of their reach, and hits them from there.
@@ -189,6 +189,11 @@ async function witherPair(c: Ctx, dist: number, count = 2, damage = 9): Promise<
     cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
   }
   await sleep(500);
+  if (hole) {
+    // In a hole one deep, the skeletons on the ground round it.
+    cmd(`setblock ${CX} ${P} ${CZ} air`);
+    await tp(c, CX + 0.5, P, CZ + 0.5);
+  }
   const h0 = c.bot.health;
   cmd(`summon wither_skeleton ${CX + dist} ${P + 1} ${CZ}`);
   if (count > 1) cmd(`summon wither_skeleton ${CX - dist} ${P + 1} ${CZ}`);
@@ -197,11 +202,14 @@ async function witherPair(c: Ctx, dist: number, count = 2, damage = 9): Promise<
   const seen = await waitFor(() => skels() >= count, 5000);
   const up = damage ? await waitFor(() => c.reflexes.sheltered?.type === 'pillar', 15_000) : true;
   const hUp = c.bot.health;
+  const yUp = c.bot.entity.position.y;
   const killed = await waitFor(() => skels() === 0 || c.host.deaths.length > 0, 60_000);
   const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+  // On top, the feet over the skeletons' heads (2.4 tall, standing at P + 1).
+  const high = !hole || yUp >= P + 1 + 2.4;
   return {
-    ok: seen && up && killed && skels() === 0 && c.host.deaths.length === 0,
-    detail: `${notes.join(' / ')} | health ${h0}→${hUp} on the pillar→${c.bot.health}, food ${c.bot.food}`,
+    ok: seen && up && killed && skels() === 0 && c.host.deaths.length === 0 && high,
+    detail: `${notes.join(' / ')} | health ${h0}→${hUp} on the pillar (feet at ${yUp.toFixed(1)})→${c.bot.health}, food ${c.bot.food}`,
   };
 }
 
@@ -644,6 +652,12 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // The same with them 2 blocks off, so they hit it while the pillar goes up: a hit taken then
     // made the reflexes think something had climbed up, and the bot ran off its pillar and died.
     return witherPair(c, 2);
+  },
+
+  async 'wither-pair-in-hole'(c) {
+    // The pair 2 blocks off a bot standing in a hole one deep: a pillar three up from the hole's
+    // floor left its feet two over the skeletons, inside their reach, and one like it died on top.
+    return witherPair(c, 2, 2, 9, true);
   },
 
   async 'wither-by-spawner'(c) {

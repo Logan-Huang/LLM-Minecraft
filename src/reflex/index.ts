@@ -442,7 +442,7 @@ export class Reflexes {
     const melee = threats.filter((t) => t.kind === 'melee' && t.dist < 10);
     if (!melee.length || melee.some((t) => CLIMBERS.has(t.name))) return undefined;
     if (archers) return undefined;
-    const pillar = pillarPlan(bot, this.mcData, feet);
+    const pillar = pillarPlan(bot, this.mcData, feet, melee.map((t) => t.entity));
     return pillar.ok ? { type: 'pillar', plan: pillar.plan } : undefined;
   }
 
