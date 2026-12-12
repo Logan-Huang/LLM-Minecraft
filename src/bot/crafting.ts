@@ -78,6 +78,45 @@ function layout(recipe: CraftRecipe, size: number): Map<number, { id: number; me
   return out;
 }
 
+/**
+ * Whether a recipe for `result` takes any planks where its data names one kind: a shield, a crafting
+ * table, sticks, a chest, wooden tools and a bed take any mix of planks in the game; a door, a boat,
+ * a sign or stairs take the planks of their own wood. (minecraft-data lists one recipe per kind of
+ * planks, so 4 oak and 2 birch planks looked like no shield: recording 34 failed on "2 more
+ * oak_planks (need 6, have 4)" twice.)
+ */
+export function anyPlanks(result: string, planks: string): boolean {
+  if (!planks.endsWith('_planks')) return false;
+  const wood = planks.slice(0, -'_planks'.length);
+  return !result.startsWith(`${wood}_`);
+}
+
+/**
+ * How many of a recipe's planks may be any kind, and whether the inventory then has all it takes
+ * `times` over: the other ingredients counted as they are, the planks pooled across kinds.
+ */
+export function enoughWithAnyPlanks(
+  recipe: { result: { id: number }; delta: Array<{ id: number; count: number }> },
+  times: number,
+  nameOf: (id: number) => string,
+  held: Array<{ name: string; count: number }>,
+): boolean {
+  const result = nameOf(recipe.result.id);
+  const count = (pred: (n: string) => boolean) => held.reduce((n, i) => (pred(i.name) ? n + i.count : n), 0);
+  let planks = 0;
+  let pooled = false;
+  for (const d of recipe.delta) {
+    if (d.count >= 0) continue;
+    const name = nameOf(d.id);
+    const need = -d.count * times;
+    if (anyPlanks(result, name)) {
+      planks += need;
+      pooled = true;
+    } else if (count((n) => n === name) < need) return false;
+  }
+  return pooled && count((n) => n.endsWith('_planks')) >= planks;
+}
+
 function findSource(window: Window, id: number, metadata: number | null | undefined, exceptSlot?: number) {
   for (let s = window.inventoryStart; s < window.inventoryEnd; s++) {
     const it = window.slots[s];
@@ -136,6 +175,8 @@ export async function craftRecipe(
   times: number,
   table: Block | null,
   signal?: AbortSignal,
+  /** Planks of any kind where the recipe names one (see anyPlanks). */
+  mixPlanks = false,
 ): Promise<number> {
   if (recipe.requiresTable && !table) throw new Error('This recipe needs a crafting table');
   const window = table ? await openTable(bot, table) : bot.inventory;
@@ -158,7 +199,13 @@ export async function craftRecipe(
         let placed = 0;
         while (placed < batch) {
           signal?.throwIfAborted();
-          const src = findSource(window, ing.id, ing.metadata);
+          let src = findSource(window, ing.id, ing.metadata);
+          const ingName = bot.registry.items[ing.id]?.name ?? '';
+          if (!src && mixPlanks && anyPlanks(bot.registry.items[resultId]?.name ?? '', ingName)) {
+            for (const other of Object.values(bot.registry.itemsByName)) {
+              if (other.name.endsWith('_planks') && (src = findSource(window, other.id, null))) break;
+            }
+          }
           if (!src) throw new Error(`Ran out of ${bot.registry.items[ing.id]?.name ?? ing.id} while crafting`);
           const srcSlot = src.slot;
           await confirmedClick(bot, window, srcSlot, LEFT, MODE_CLICK); // pick up the stack

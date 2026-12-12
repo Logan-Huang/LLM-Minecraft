@@ -11,7 +11,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import { countItem, normalizeName } from '../bot/inventory.js';
 import { freeSlots } from '../bot/housekeeping.js';
 import { log } from '../log/logger.js';
-import { craftRecipe, type CraftRecipe } from '../bot/crafting.js';
+import { craftRecipe, enoughWithAnyPlanks, type CraftRecipe } from '../bot/crafting.js';
 import { ARMOR_SLOTS, ARMOR_TIERS, bestFood as bestFoodFor, bestOf, TIERS } from '../bot/gear.js';
 import { isHostile, isNotableBlock, scanBlocks } from '../bot/observe.js';
 import {
@@ -817,22 +817,30 @@ export async function craftItem(ctx: SkillContext, name: string, count = 1): Pro
   if (!ready.length && (await craftIntermediates(ctx, all, want, itemName))) {
     ready = bot.recipesFor(item.id, null, want, true) as unknown as RecipeLike[];
   }
-  if (!ready.length) {
+  // Planks of more than one kind where any will do (a shield from 4 oak and 2 birch).
+  const nameOf = (id: number) => mcData.items[id]?.name ?? '';
+  const held = () => bot.inventory.items().map((i) => ({ name: i.name, count: i.count }));
+  const mixed = ready.length ? undefined : all.find((r) => enoughWithAnyPlanks(r, Math.ceil(want / r.result.count), nameOf, held()));
+  if (!ready.length && !mixed) {
     throw new SkillError(`Missing ingredients for ${want} ${itemName}: ${describeMissing(ctx, all, want) || 'unknown'}`);
   }
   // A table only when every recipe there are ingredients for needs one.
-  const needsTable = ready.every((r) => r.requiresTable);
+  const needsTable = mixed ? mixed.requiresTable : ready.every((r) => r.requiresTable);
 
   // Planks the recipe takes, kept back from a table made on the way.
   const planksIn = (r: RecipeLike) => r.delta.reduce((n, d) => (d.count < 0 && /_planks$/.test(mcData.items[d.id]?.name ?? '') ? n - d.count : n), 0);
-  const table = needsTable ? await ensureCraftingTable(ctx, planksIn(ready[0]!) * times) : null;
-  const recipe = (bot.recipesFor(item.id, null, want, table ?? null) as unknown as RecipeLike[])[0];
+  const table = needsTable ? await ensureCraftingTable(ctx, planksIn(mixed ?? ready[0]!) * times) : null;
+  const recipe = mixed
+    ? enoughWithAnyPlanks(mixed, times, nameOf, held())
+      ? mixed
+      : undefined
+    : (bot.recipesFor(item.id, null, want, table ?? null) as unknown as RecipeLike[])[0];
   if (!recipe) {
     // Ingredients can change on the way to the table (used as scaffolding, dropped on death, ...).
     throw new SkillError(`Ingredients for ${itemName} changed on the way to the crafting table: ${describeMissing(ctx, all, want) || 'unknown'}`);
   }
   checkAbort(ctx);
-  const made = await abortable(ctx, craftRecipe(bot, recipe as unknown as CraftRecipe, times, table, ctx.signal));
+  const made = await abortable(ctx, craftRecipe(bot, recipe as unknown as CraftRecipe, times, table, ctx.signal, Boolean(mixed)));
   if (made <= 0) throw new SkillError(`Crafting ${itemName} produced nothing (the server rejected the layout)`);
   if (table) await takeTableAlong(ctx, table);
   return `Crafted ${made} ${itemName} (now have ${countItem(bot, itemName)})`;

@@ -51,6 +51,9 @@ const CASES: Array<{
   { name: 'mixed wood, no log of the short kind', give: [['oak_planks', 2], ['dark_oak_log', 1], ['stick', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1 } },
   // Two oak planks and an oak log: top up the oak planks.
   { name: 'mixed wood, log of the short kind', give: [['oak_planks', 2], ['oak_log', 1], ['birch_log', 1], ['stick', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1, birch_log: 1 } },
+  // Planks of two kinds where any will do, no logs (recording 34: "2 more oak_planks (need 6, have 4)").
+  { name: 'shield from oak and birch planks', give: [['oak_planks', 4], ['birch_planks', 2], ['iron_ingot', 1]], craft: ['shield', 1], expect: { shield: 1 } },
+  { name: 'table from oak and spruce planks', give: [['oak_planks', 2], ['spruce_planks', 2]], craft: ['crafting_table', 1], noTable: true, expect: { crafting_table: 1 } },
   // Logs only: planks and sticks on the way.
   { name: 'logs only', give: [['spruce_log', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1 } },
   // No table near and wood for the bed or the table, not both (run 14 made the table from the log the
