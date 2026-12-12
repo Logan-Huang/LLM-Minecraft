@@ -1,8 +1,8 @@
 // Mob spawners in the Overworld: a dungeon's zombie or skeleton cage, a mineshaft's cave spider one, a
 // stronghold's silverfish one. A player who comes on one breaks it (a pickaxe does it in a second or
 // two), or, when it can't be got at, mines somewhere else. Recording 37 mined iron and hunted beside a
-// cave spider spawner at y -6 for two and a half minutes: four fights, eleven cave spiders killed, and
-// the fifth swarm (seven of them) killed it, with its new iron pickaxe and chestplate on it.
+// cave spider spawner at y -6 for two and a half minutes: ten cave spiders killed in four fights, then
+// a swarm of seven killed it, with its new iron pickaxe and chestplate on it.
 //
 // (Not in the Nether: a blaze spawner is where the rods come from, and the blaze stage works by it.)
 
