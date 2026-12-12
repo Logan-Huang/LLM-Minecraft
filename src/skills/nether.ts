@@ -648,6 +648,32 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       .sort((a, b) => a.position.distanceTo(here) - b.position.distanceTo(here))[0];
   }
 
+  /**
+   * Rods lying close by on firm ground, grabbed before falling back from a crowd, while healthy and
+   * not alight, and only as long as nothing hurts on the way: a player at a spawner in the open does
+   * not leave them. A bot there shot 11 blazes dead from its walls, came out to 9 more and walked off,
+   * turn after turn, with the rods lying 8 to 14 blocks away: no rods after 7 turns.
+   */
+  async function grabRodsNear(radius: number): Promise<void> {
+    if (bot.health < 16 || isOnFire(bot) || shelterOf(bot)) return;
+    const from = bot.health;
+    const hurt = () => bot.health < Math.max(12, from - 3) || isOnFire(bot);
+    for (let i = 0; i < 3 && !hurt() && timeLeft(ctx) > 15_000; i++) {
+      const here = bot.entity.position;
+      const rod = Object.values(bot.entities)
+        .filter((e) => {
+          if (e.name !== 'item' || dashed.has(e.id) || e.position.distanceTo(here) > radius) return false;
+          const item = (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
+          return item?.name === 'blaze_rod' && overGroundAt(ctx, e.position.offset(0, 0.5, 0));
+        })
+        .sort((a, b) => a.position.distanceTo(here) - b.position.distanceTo(here))[0];
+      if (!rod) return;
+      dashed.add(rod.id);
+      ctx.log(`a blaze rod lies ${Math.round(rod.position.distanceTo(here))} blocks off: grabbing it before falling back`);
+      await walkUntil(ctx, hurt, (c) => fetchDrops(c, rod.position.clone(), ['blaze_rod'], 1.5)).catch(() => {});
+    }
+  }
+
   async function blazeLoop(): Promise<string> {
     const retreatedAt = () => lastRetreat.get(bot) ?? 0;
     let restocked = 0;
@@ -702,6 +728,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // those that drift off no longer count against its cap, so hiding near it only grows the crowd
       // (a bot hid by one for four minutes; 4 blazes became 16, and they killed it). Leave it: they
       // despawn once the bot is 32 blocks or more off. Another spawner, or this one in a few minutes.
+      if (crowd >= 4) await grabRodsNear(12);
       if (crowd >= 7) {
         const home = pickSpawner(32);
         if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });

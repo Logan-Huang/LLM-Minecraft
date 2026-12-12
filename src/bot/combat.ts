@@ -276,14 +276,25 @@ export function clearShot(bot: Bot, eye: Vec3, aim: Vec3): boolean {
 }
 
 /**
+ * In sight for a shot from `eye`: the ray to its upper body (where the senses look) or to its middle
+ * (where the arrow is aimed) is clear. The fight and the spot to fight from both go by this: when
+ * they went by different heights and eyes, a spot "in sight" was the one the bot stood on, it saw
+ * nothing from there, and stood 25 s by a blaze 3.4 blocks off without a shot or a step.
+ */
+export function shotInSight(bot: Bot, eye: Vec3, target: { position: Vec3; height?: number }): boolean {
+  const h = target.height ?? 1.8;
+  return clearShot(bot, eye, target.position.offset(0, h * 0.8, 0)) || clearShot(bot, eye, target.position.offset(0, h * 0.5, 0));
+}
+
+/**
  * A spot within `radius` of the bot, on firm ground away from lava and edges, from which the target
- * is in plain sight: the nearest to the bot, or undefined. A blaze over the lava behind a fortress
- * wall can't be shot from where the bot stands, and it won't come round (one bot stood 20 s at a
- * time facing a wall, shield up, with a bow and 64 arrows).
+ * is in plain sight: the nearest to the bot, or undefined (its own block judged from its eye, which is
+ * rarely in the middle). A blaze over the lava behind a fortress wall can't be shot from where the
+ * bot stands, and it won't come round (one bot stood 20 s at a time facing a wall, shield up, with a
+ * bow and 64 arrows).
  */
 export function vantage(bot: Bot, target: { position: Vec3; height?: number }, radius = 6): Vec3 | undefined {
   const base = bot.entity.position.floored();
-  const aim = target.position.offset(0, (target.height ?? 1.8) * 0.6, 0);
   let best: Vec3 | undefined;
   let bestD = Infinity;
   for (let dx = -radius; dx <= radius; dx++) {
@@ -296,7 +307,8 @@ export function vantage(bot: Bot, target: { position: Vec3; height?: number }, r
         const floor = bot.blockAt(p.offset(0, -1, 0));
         if (floor?.boundingBox !== 'block' || floor.name === 'magma_block') continue;
         if (riskyAt(bot, p)) continue;
-        if (!clearShot(bot, p.offset(0.5, 1.62, 0.5), aim)) continue;
+        const eye = p.equals(base) ? bot.entity.position.offset(0, 1.62, 0) : p.offset(0.5, 1.62, 0.5);
+        if (!shotInSight(bot, eye, target)) continue;
         best = p;
         bestD = d;
       }

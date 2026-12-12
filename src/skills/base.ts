@@ -16,14 +16,31 @@ import { ARMOR_SLOTS, ARMOR_TIERS, bestFood as bestFoodFor, bestOf, TIERS } from
 import { isHostile, isNotableBlock, scanBlocks } from '../bot/observe.js';
 import { abortable, abortableWithin, blockedByEntity, blockIds, checkAbort, findGround, findPlacementSpots, goNear, gotoGoal, have, isPlaceableAt, isSolid, nearestBlock, resolveBlockNames, resolveItemName, sleepCtx, stopMotion, surface, timeLeft, toVec3, watchDeath, watchPlans } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
-import { cliffEdge, isFlyer, lavaNear, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
+import { cliffEdge, isFlyer, lavaNear, PvpWatch, riskyFooting, safeFooting, ShieldGuard, shotInSight, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
 import { dangerAt, geared, zonesToAvoid } from '../bot/danger.js';
-import { canSee } from '../reflex/senses.js';
 import { launcher, shootMoving } from './end.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
+
+/**
+ * A spot to mine a block from: where a face of it is in sight and reach, as GoalLookAtBlock, or beside
+ * it at the feet or the head, or right under it, where the tunnel the walk digs bares that face.
+ * GoalLookAtBlock looks along the world as it is: an ore shut in rock is in sight from no cell that is
+ * still rock, so each search ran its 10 s out and the bot dug two blocks a plan toward it (recording
+ * 40: 30 s on one iron ore 13 blocks off through stone, then gave it up).
+ */
+export class GoalMineAt extends goals.GoalLookAtBlock {
+  override isEnd(node: Parameters<InstanceType<typeof goals.GoalLookAtBlock>['isEnd']>[0]): boolean {
+    const dx = this.pos.x - node.x;
+    const dy = this.pos.y - node.y;
+    const dz = this.pos.z - node.z;
+    if ((dy === 0 || dy === 1) && Math.abs(dx) + Math.abs(dz) === 1) return true;
+    if (dy === 2 && dx === 0 && dz === 0) return true;
+    return super.isEnd(node);
+  }
+}
 
 // ---------------------------------------------------------------- movement
 
@@ -497,7 +514,7 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       // dropped); and a log within reach behind rock breaks (the server checks distance, not sight),
       // its drop out of reach on the surface. gotoGoal tells no way from a way, and digs rock by hand
       // or builds up when that is all there is.
-      const look = new goals.GoalLookAtBlock(block.position, bot.world as never);
+      const look = new GoalMineAt(block.position, bot.world as never);
       if (!look.isEnd(bot.entity.position.floored() as never)) await gotoGoal(ctx, look, budget);
       if (outOfAir) throw new SkillError('out of air');
       await collect(Math.max(3000, Math.min(20_000, timeLeft(ctx) - 3000)));
@@ -1439,7 +1456,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
         // with a bow, or snowballs (eggs do nothing to either). In sight only: arrows lost in a wall.
         // Anything past sword reach (3): from 3 to 4.5 off neither the bow nor the sword was used.
         const l = flyer && reach > 3 && reach < 30 && Date.now() - lastShot > 1200 ? launcher(ctx) : undefined;
-        const inSight = canSee(bot, target);
+        const inSight = shotInSight(bot, bot.entity.position.offset(0, 1.62, 0), target);
         if (inSight) seenAt = Date.now();
         if (l && l.item !== 'egg' && inSight) {
           lastShot = Date.now();

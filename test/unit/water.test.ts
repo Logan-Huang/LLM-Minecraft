@@ -4,7 +4,7 @@ import type { Bot } from 'mineflayer';
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
 import { isWaterBlock, readAir, trackAir } from '../../src/bot/water.js';
-import { rankSources } from '../../src/skills/advanced.js';
+import { rankSources, scoopAim } from '../../src/skills/advanced.js';
 import { Vec3 } from 'vec3';
 
 const require = createRequire(import.meta.url);
@@ -134,4 +134,31 @@ test("swimRoute: out from under a lake's rock roof, round the ledge, to the open
   // Sealed in: no way.
   const sealed = { entity: { position: new Vec3(1.5, 1, 0.5) }, blockAt: (p: Vec3) => ({ name: p.y >= 3 ? 'stone' : 'water', type: 0, boundingBox: p.y >= 3 ? 'block' : 'empty', position: p, getProperties: () => ({}) }) } as never;
   assert.equal(swimRoute(sealed, 6), undefined);
+});
+
+test('scoopAim: a bucket aims only along a clear line, so not into a covered pocket through rock', () => {
+  // Stone everywhere, a pocket of water at x 3..4, y 64..65, z 0; the bot's eye in a tunnel at x 0.
+  const water = new Set(['3,64,0', '4,64,0', '3,65,0', '4,65,0']);
+  const dug = new Set(['0,64,0', '0,65,0']);
+  const world = (extra: string[] = []) => (q: Vec3) => {
+    const k = `${q.x},${q.y},${q.z}`;
+    return { name: water.has(k) ? 'water' : dug.has(k) || extra.includes(k) ? 'air' : 'stone' };
+  };
+  const eye = new Vec3(0.5, 65.62, 0.5);
+  const src = new Vec3(3, 64, 0);
+  assert.equal(scoopAim(world(), eye, src), undefined, 'two blocks of stone between');
+  // The tunnel dug on to the pocket's wall: it opens on the bot's side, in reach.
+  const open = world(['1,64,0', '1,65,0', '2,64,0', '2,65,0']);
+  const aim = scoopAim(open, eye, src);
+  assert.ok(aim, 'seen down the tunnel');
+  assert.ok(aim!.x > 3 && aim!.x < 3.2, `aims at the near face (${aim})`);
+  // Out of reach down a long tunnel.
+  assert.equal(scoopAim(open, new Vec3(-2.5, 65.62, 0.5), src), undefined);
+});
+
+test('rankSources: a source with air beside it before one inside a covered pocket', () => {
+  const here = new Vec3(0.5, 40, 0.5);
+  const inside = { p: new Vec3(2, 40, 0), open: false, side: false };
+  const wall = { p: new Vec3(6, 40, 0), open: false, side: true };
+  assert.deepEqual(rankSources(here, [inside, wall]), [wall, inside]);
 });

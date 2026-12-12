@@ -376,3 +376,21 @@ test('from the top of a pillar, a spider that climbed up to the bot is in reach 
   assert.deepEqual(inReachBelow(bot, threats, 2.9).map((t) => t.name), ['zombie']);
   assert.deepEqual(inReachBelow(bot, threats, 2.9, true).map((t) => t.name), ['zombie', 'spider']);
 });
+
+test('the spot to shoot from is not the one the bot stands on when its own eye sees nothing from there', async () => {
+  const { vantage, shotInSight } = await import('../../src/bot/combat.js');
+  // Flat stone floor at y 63, air above; the blaze 3 blocks east, a block up. A ray from the bot's own
+  // eye (it stands off the middle of its block) is blocked; from the middle of any block it is clear.
+  const own = new Vec3(5.1, 65.62, 5.9);
+  const bot = {
+    entity: { position: new Vec3(5.1, 64, 5.9) },
+    blockAt: (p: Vec3) => (p.y < 64 ? { name: 'stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' }),
+    world: { raycast: (from: Vec3) => (from.equals(own) ? { name: 'nether_bricks' } : null) },
+  } as unknown as Bot;
+  const blaze = { position: new Vec3(8.5, 65, 5.5), height: 1.8 };
+  assert.equal(shotInSight(bot, own, blaze), false);
+  const spot = vantage(bot, blaze, 6);
+  assert.ok(spot, 'a spot to step to');
+  assert.ok(!spot!.equals(new Vec3(5, 64, 5)), `not the block it stands on (${spot})`);
+  assert.equal(spot!.distanceTo(new Vec3(5, 64, 5)), 1, 'the next block over');
+});

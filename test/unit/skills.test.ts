@@ -226,3 +226,22 @@ test('the bot does not dig out the block under its feet over a long drop', async
   const lava = world({ '10,33,10': solid, '10,31,10': { name: 'lava', boundingBox: 'empty' } });
   assert.equal(dropIfDug(lava, new Vec3(10.5, 34, 10.5), new Vec3(10, 33, 10)), 99);
 });
+
+test('mining goal: a tunnel beside an ore shut in rock is the end, not only a spot that sees it now', async () => {
+  const { GoalMineAt } = await import('../../src/skills/base.js');
+  const { Vec3 } = await import('vec3');
+  const ore = new Vec3(10, 64, 10);
+  // All rock: no ray from any cell reaches the ore yet.
+  const rock = new GoalMineAt(ore, { raycast: () => null } as never);
+  const at = (x: number, y: number, z: number) => rock.isEnd(new Vec3(x, y, z) as never);
+  assert.equal(at(9, 64, 10), true, 'beside it at the feet');
+  assert.equal(at(10, 64, 11), true, 'beside it at the feet, the other way');
+  assert.equal(at(9, 63, 10), true, 'beside it at the head');
+  assert.equal(at(10, 62, 10), true, 'under it');
+  assert.equal(at(8, 64, 10), false, 'two blocks off');
+  assert.equal(at(9, 64, 11), false, 'corner to corner');
+  assert.equal(at(9, 65, 10), false, 'beside it, a block up');
+  // In sight from further off, as GoalLookAtBlock.
+  const seen = new GoalMineAt(ore, { raycast: () => ({ position: ore }) } as never);
+  assert.equal(seen.isEnd(new Vec3(7, 64, 10) as never), true);
+});

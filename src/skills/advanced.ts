@@ -55,25 +55,85 @@ export async function useItemOn(ctx: SkillContext, itemName: string, a: unknown,
   return `used ${name} on ${block.name} at ${fmt(pos)}: block is now ${now}, above it ${above}${extra}; ${name} ${before} → ${after}`;
 }
 
+/** What a bucket's aim goes through: the server's ray for an empty bucket stops at any block's outline. */
+const SEE_THROUGH = new Set(['air', 'cave_air', 'void_air', 'light', 'water', 'lava', 'bubble_column']);
+const FACES = [new Vec3(0, 1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1), new Vec3(0, -1, 0)];
+
+/** Nothing but air and liquid on the line from `from` to `to` (inside `target`, which ends it). */
+export function lineClear(blockAt: (p: Vec3) => { name: string } | null, from: Vec3, to: Vec3, target: Vec3): boolean {
+  const steps = Math.max(1, Math.ceil(from.distanceTo(to) / 0.05));
+  const step = to.minus(from).scaled(1 / steps);
+  let cur = from.clone();
+  let last = '';
+  for (let i = 0; i <= steps; i++, cur = cur.plus(step)) {
+    const cell = cur.floored();
+    if (cell.equals(target)) return true;
+    const key = cell.toString();
+    if (key === last) continue;
+    last = key;
+    if (!SEE_THROUGH.has(blockAt(cell)?.name ?? '')) return false;
+  }
+  return true;
+}
+
+/**
+ * A point inside the liquid at `p` that the eye sees along a clear line, within the bucket's reach:
+ * near a face of it that opens on air or liquid, nearest the eye first. None, if rock is in the way.
+ */
+export function scoopAim(blockAt: (p: Vec3) => { name: string } | null, eye: Vec3, p: Vec3, reach = 4.3): Vec3 | undefined {
+  const c = p.offset(0.5, 0.5, 0.5);
+  return FACES.filter((f) => SEE_THROUGH.has(blockAt(p.plus(f))?.name ?? ''))
+    .map((f) => c.plus(f.scaled(0.4)))
+    .sort((a, b) => a.distanceTo(eye) - b.distanceTo(eye))
+    .find((a) => a.distanceTo(eye) <= reach && lineClear(blockAt, eye, a, p));
+}
+
+/**
+ * Somewhere to fill a bucket from the source at `p`: in reach of it along a clear line, or beside it in
+ * a tunnel the walk digs (feet or head), which opens it. Standing within 2 blocks was not enough: a
+ * recording's bot, in its mine by a covered aquifer, scooped at four sources through rock ("nothing
+ * happened" each time) and walked up to them for 15 s each.
+ */
+class GoalScoop extends goals.GoalNear {
+  constructor(
+    private readonly bot: Bot,
+    private readonly p: Vec3,
+  ) {
+    super(p.x, p.y, p.z, 4);
+  }
+  override isEnd(node: Parameters<InstanceType<typeof goals.GoalNear>['isEnd']>[0]): boolean {
+    const dx = this.p.x - node.x;
+    const dy = this.p.y - node.y;
+    const dz = this.p.z - node.z;
+    if ((dy === 0 || dy === 1) && Math.abs(dx) + Math.abs(dz) === 1) return true;
+    if (dx * dx + dz * dz > 25 || Math.abs(dy) > 5) return false;
+    return Boolean(scoopAim((q) => this.bot.blockAt(q), new Vec3(node.x + 0.5, node.y + 1.62, node.z + 0.5), this.p));
+  }
+}
+
 /** fillBucket(liquid = 'water'): fill an empty bucket from the nearest source block. */
-async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<string> {
+export async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<string> {
   const { bot, mcData } = ctx;
   const kind = String(liquid).toLowerCase().includes('lava') ? 'lava' : 'water';
   const full = `${kind}_bucket`;
   if (!bot.inventory.items().some((i) => i.name === 'bucket')) throw new SkillError('No empty bucket (3 iron ingots in a V shape make one)');
   const id = mcData.blocksByName[kind]!.id;
   const here = bot.entity.position;
+  const blockAt = (q: Vec3) => bot.blockAt(q);
+  const airSide = (p: Vec3) => FACES.some((f) => /^(cave_|void_)?air$/.test(bot.blockAt(p.plus(f))?.name ?? ''));
   const found = bot
     .findBlocks({ matching: (blk: Block) => blk.type === id && Number(blk.getProperties().level ?? blk.metadata) === 0, maxDistance: 48, count: 400 })
-    .map((p) => ({ p, open: isOpenAbove(bot, p) }));
+    .map((p) => ({ p, open: isOpenAbove(bot, p), side: airSide(p) }));
   // Water it could not get to before (up a cliff, behind a wall) is left out.
   const sources = rankSources(here, found.filter((s) => !isUnreachable(bot, s.p))).slice(0, 4);
   if (!found.length) throw new SkillError(`No ${kind} source block within 48 blocks`);
   if (!sources.length) throw new SkillError(`The ${kind} within 48 blocks could not be reached; explore to find more`);
-  const inReach = (p: Vec3) => bot.entity.position.offset(0, 1.62, 0).distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4.3;
+  const eye = () => bot.entity.position.offset(0, 1.62, 0);
   const scoop = async (p: Vec3): Promise<boolean> => {
+    const aim = scoopAim(blockAt, eye(), p);
+    if (!aim) return false;
     await equipNamed(ctx, 'bucket');
-    await abortable(ctx, bot.lookAt(p.offset(0.5, 0.7, 0.5), true));
+    await abortable(ctx, bot.lookAt(aim, true));
     bot.activateItem();
     for (let i = 0; i < 10 && !bot.inventory.items().some((it) => it.name === full); i++) await sleepCtx(ctx, 100);
     bot.deactivateItem();
@@ -83,13 +143,18 @@ async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<string> 
   for (const { p } of sources) {
     if (timeLeft(ctx) < 6000) break;
     try {
-      // In arm's reach already: scoop from here, as a player would, before walking anywhere.
-      if (inReach(p) && (await scoop(p))) return `filled a bucket with ${kind} at ${fmt(p)}`;
+      // In sight and reach already: scoop from here, as a player would, before walking anywhere.
+      if (scoopAim(blockAt, eye(), p) && (await scoop(p))) return `filled a bucket with ${kind} at ${fmt(p)}`;
       try {
-        await gotoGoal(ctx, new goals.GoalNear(p.x, p.y, p.z, 2), 15_000);
+        await gotoGoal(ctx, new GoalScoop(bot, p), 15_000);
       } catch (err) {
         checkAbort(ctx);
-        if (!inReach(p)) throw err;
+        if (!scoopAim(blockAt, eye(), p)) throw err;
+      }
+      if (!scoopAim(blockAt, eye(), p)) {
+        markUnreachable(bot, p);
+        errors.push(`${fmt(p)}: rock between it and the bot at ${fmt(bot.entity.position.floored())}`);
+        continue;
       }
       if (await scoop(p)) return `filled a bucket with ${kind} at ${fmt(p)}`;
       markUnreachable(bot, p);
@@ -114,9 +179,10 @@ async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<string> 
  * it (run 14 went down to y 2 after an aquifer and never filled the bucket). So a block of height
  * to go down counts as 2.5 blocks of walking and one to climb as 1.5, past the first block either
  * way (a pond's surface is a block below the bank). Ones with air over them come first: the
- * bucket can't reach one under a block.
+ * bucket can't reach one under a block. Then ones with air beside them (`side`): the inside of a
+ * covered pocket is seen from nowhere until a wall of it is dug open.
  */
-export function rankSources<T extends { p: Vec3; open: boolean }>(here: Vec3, sources: T[]): T[] {
+export function rankSources<T extends { p: Vec3; open: boolean; side?: boolean }>(here: Vec3, sources: T[]): T[] {
   const cost = (s: T) => {
     const flat = Math.hypot(s.p.x - here.x, s.p.z - here.z);
     const down = Math.max(0, Math.floor(here.y) - s.p.y - 1);
@@ -125,7 +191,7 @@ export function rankSources<T extends { p: Vec3; open: boolean }>(here: Vec3, so
   };
   return sources
     .map((s) => ({ s, c: cost(s) }))
-    .sort((a, b) => Number(b.s.open) - Number(a.s.open) || a.c - b.c)
+    .sort((a, b) => Number(b.s.open) - Number(a.s.open) || Number(b.s.side ?? false) - Number(a.s.side ?? false) || a.c - b.c)
     .map((x) => x.s);
 }
 
