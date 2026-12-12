@@ -472,7 +472,7 @@ nothing. (The test harnesses start a player at a random spot, so they make that 
 point, and the timelapse also the world spawn, as in a new world; before that a death respawned
 the bot thousands of blocks from everything it had.) Some milestones say what
 must still hold once they are done (a stone or better pickaxe, a sword or axe, food worth 8 hunger
-points), and when one of those no longer holds in the Overworld, the agent works on that milestone
+points, an iron or better chestplate and a shield), and when one of those no longer holds in the Overworld, the agent works on that milestone
 again, worded as "(again)", before going on with the current one, as a player makes a pickaxe and
 a sword and finds food before anything else. The scripted plans start the pickaxe from wood when
 there is none, and a plan for the Nether with no portal on this side (none saved, as when a test

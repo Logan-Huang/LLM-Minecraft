@@ -193,8 +193,15 @@ test('the turn prompt says what comes next and shows places and notes', () => {
 test('after losing everything in the Overworld, the basics come back before the current milestone', () => {
   const at = CURRICULUM.findIndex((m) => m.id === 'ender_pearls');
   const holds = (c: CheckContext) => (m: Milestone) => m.keep!(c);
-  const geared = ctx({ diamond_pickaxe: 1, iron_sword: 1, cooked_beef: 4 });
+  const geared = ctx({ diamond_pickaxe: 1, iron_sword: 1, cooked_beef: 4, shield: 1 }, [], { worn: { chest: 'iron_chestplate' } });
   assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(geared)), undefined);
+  // Armour and shield lost (run 14 went on without them after its death): made again too, and a
+  // chestplate picked up but not yet worn counts.
+  const bare = ctx({ diamond_pickaxe: 1, iron_sword: 1, cooked_beef: 4 });
+  assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(bare))!.id, 'iron_armor');
+  assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(ctx({ diamond_pickaxe: 1, iron_sword: 1, cooked_beef: 4, iron_chestplate: 1 })))!.id, 'iron_armor');
+  assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(ctx({ diamond_pickaxe: 1, iron_sword: 1, cooked_beef: 4, iron_chestplate: 1, shield: 1 }))), undefined);
+  assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(ctx({ diamond_pickaxe: 1, iron_sword: 1, cooked_beef: 4, shield: 1 }, [], { worn: { chest: 'leather_chestplate' } })))!.id, 'iron_armor');
   const empty = ctx({});
   const again = regearTarget(CURRICULUM, at, 'overworld', holds(empty))!;
   assert.equal(again.id, 'stone_pickaxe');
@@ -204,7 +211,7 @@ test('after losing everything in the Overworld, the basics come back before the 
   assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(ctx({ stone_pickaxe: 1 })))!.id, 'stone_sword');
   assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(ctx({ stone_pickaxe: 1, stone_axe: 1 })))!.id, 'food');
   // A worn-out iron pickaxe is made again while the diamonds are still to come, not later.
-  const noIron = holds(ctx({ stone_pickaxe: 1, iron_sword: 1, cooked_beef: 4 }));
+  const noIron = holds(ctx({ stone_pickaxe: 1, iron_sword: 1, cooked_beef: 4, shield: 1 }, [], { worn: { chest: 'iron_chestplate' } }));
   const diamonds = CURRICULUM.findIndex((m) => m.id === 'diamond_pickaxe');
   assert.equal(regearTarget(CURRICULUM, diamonds, 'overworld', noIron)!.id, 'iron_pickaxe');
   assert.equal(regearTarget(CURRICULUM, at, 'overworld', noIron), undefined);

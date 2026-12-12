@@ -264,6 +264,9 @@ export const CURRICULUM: Milestone[] = [
       '(equipBest("armor")) and hold the shield in your off-hand (equipBest("shield")).',
     doneWhen: 'an iron or better chestplate is worn and a shield is carried',
     check: (c) => wearsAtLeast(c, 'chest', 'iron') && c.has('shield'),
+    // Lost in a death (run 14 went on bare for 30 minutes after one) or the shield broken: make
+    // them again. A chestplate carried but not yet put on still counts.
+    keep: (c) => (wearsAtLeast(c, 'chest', 'iron') || ['iron', 'diamond', 'netherite'].some((t) => c.has(`${t}_chestplate`))) && c.has('shield'),
   },
   {
     id: 'water_bucket',
