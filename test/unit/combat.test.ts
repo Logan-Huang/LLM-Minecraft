@@ -273,3 +273,48 @@ test('towardsGrass: the way the grass leans, or random where it is all round or 
   assert.equal(towardsGrass(bot([...patch(30, -3), ...patch(-35, -3)]), [1]), 'random', 'all round');
   assert.equal(towardsGrass(bot(patch(30, 0).slice(0, 10)), [1]), 'random', 'scarce');
 });
+
+test('nookSpot: on a thin floor over a cave, the nearest solid ground with room for a nook', async () => {
+  const { nookPlan, nookSpot } = await import('../../src/skills/endgame.js');
+  // Netherrack up to y 63; a cave from y 58 to 62 under x < 3, so the floor there is one block thick.
+  const blockAt = (p: Vec3) => {
+    const cave = p.x < 3 && p.y >= 58 && p.y <= 62;
+    return p.y <= 63 && !cave ? { name: 'netherrack', boundingBox: 'block', position: p } : { name: 'air', boundingBox: 'empty', position: p };
+  };
+  const bot = { entity: { position: new Vec3(0.5, 64, 0.5) }, blockAt } as unknown as Bot;
+  assert.equal(nookPlan(bot, new Vec3(0, 64, 0)).ok, false);
+  const spot = nookSpot(bot, 6);
+  assert.ok(spot, 'a spot was found');
+  assert.equal(spot.y, 64);
+  assert.ok(spot.x >= 3, `on solid ground (x ${spot.x})`);
+  assert.ok(nookPlan(bot, spot).ok);
+  // Nothing within 2 blocks: none.
+  assert.equal(nookSpot(bot, 2), undefined);
+});
+
+test('spotBeside: not the cell the bot itself reaches into when off-centre, nor one marked refused', async () => {
+  const { spotBeside, occupied, markRefused } = await import('../../src/skills/progression.js');
+  const blockAt = (p: Vec3) => (p.y < 64 ? { name: 'stone', boundingBox: 'block', position: p } : { name: 'air', boundingBox: 'empty', position: p });
+  // At x 0.75 the bot's box (0.6 wide) runs to x 1.05: into the cell east of it.
+  const self = { position: new Vec3(0.75, 64, 0.5), width: 0.6, height: 1.8 };
+  const bot = { entity: self, entities: { 1: self }, blockAt } as unknown as Bot;
+  assert.equal(occupied(bot, new Vec3(1, 64, 0)), true);
+  assert.equal(occupied(bot, new Vec3(-1, 64, 0)), false);
+  const first = spotBeside(bot);
+  assert.ok(first);
+  assert.ok(!first.equals(new Vec3(1, 64, 0)), `not the occupied cell (got ${first})`);
+  markRefused(bot, first);
+  const second = spotBeside(bot);
+  assert.ok(second && !second.equals(first) && !second.equals(new Vec3(1, 64, 0)));
+});
+
+test('safeDrop: as far as leaves the bot at 14 health or more, 8 blocks at most, none under 5', async () => {
+  const { safeDrop } = await import('../../src/skills/endgame.js');
+  const at = (health: number) => safeDrop({ health } as unknown as Bot);
+  assert.equal(at(20), 8);
+  assert.equal(at(19), 8);
+  assert.equal(at(17), 6);
+  assert.equal(at(16), 5);
+  assert.equal(at(15), 0);
+  assert.equal(at(8), 0);
+});

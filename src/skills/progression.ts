@@ -452,7 +452,15 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
       dirName = COMPASS_ORDER[(COMPASS_ORDER.indexOf(dirName) + 1) % 4]!;
       continue;
     }
-    await gotoGoal(ctx, new goals.GoalBlock(floor.x, floor.y + 1, floor.z), 5000).catch(() => {});
+    await gotoGoal(ctx, new goals.GoalBlock(floor.x, floor.y + 1, floor.z), 5000).catch((err: Error) => {
+      checkAbort(ctx);
+      log.debug(`climbUp: the step onto ${fmt(floor)} from ${fmt(feet)} did not take: ${err.message}`);
+    });
+    // The pathfinder would not take it: take it as a player does, with a jump.
+    if (bot.entity.position.y <= feet.y + 0.5 && standable(bot.blockAt(floor)) && cells.every((c) => passable(bot.blockAt(c)))) {
+      const up = await hopOnto(ctx, floor);
+      log.debug(`climbUp: hopped onto ${fmt(floor)} by hand: ${up ? 'up' : 'still down'}`);
+    }
     if (bot.entity.position.y > feet.y + 0.5) {
       steps++;
       turns = 0;
@@ -467,6 +475,37 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
   }
   const end = bot.entity.position.floored();
   return `Climbed from y ${start.y} to y ${end.y} at ${fmt(end)} (${steps} steps)${note}`;
+}
+
+/**
+ * One step up onto the block `floor` (next to the bot's feet, one higher), as a player takes it: face
+ * it, jump, and walk on until standing on it. Not through the pathfinder: run 19, after a death, stood
+ * 13 minutes in a hole one block deep with every pathfinder walk "no progress", and one jump took it
+ * out. True when the bot ends up higher than it started.
+ */
+export async function hopOnto(ctx: SkillContext, floor: Vec3): Promise<boolean> {
+  const { bot } = ctx;
+  const y0 = bot.entity.position.y;
+  bot.pathfinder.setGoal(null);
+  bot.clearControlStates();
+  await bot.lookAt(floor.offset(0.5, 1 + 1.62, 0.5), true);
+  bot.setControlState('forward', true);
+  bot.setControlState('jump', true);
+  const t0 = Date.now();
+  try {
+    while (Date.now() - t0 < 1500) {
+      await sleepCtx(ctx, 50);
+      const p = bot.entity.position;
+      const on = Math.floor(p.x) === floor.x && Math.floor(p.z) === floor.z && p.y >= floor.y + 0.99;
+      if (on && bot.entity.onGround) break;
+      // Over the edge already: stop jumping, so as to land on it rather than hop on past.
+      if (p.y >= floor.y + 1.1) bot.setControlState('jump', false);
+    }
+  } finally {
+    bot.setControlState('jump', false);
+    bot.setControlState('forward', false);
+  }
+  return bot.entity.position.y > y0 + 0.5;
 }
 
 /**
@@ -623,14 +662,62 @@ export async function getDiamonds(ctx: SkillContext, n = 3): Promise<string> {
 
 // --- flint and steel ------------------------------------------------------------------------------
 
-/** Find a free spot next to the bot (air with solid ground under it, not where it stands). */
+/** Cells where the server refused a block, by bot, until when: they are left for a minute. */
+const refusedSpots = new WeakMap<object, Map<string, number>>();
+function refused(bot: Bot, p: Vec3): boolean {
+  const t = refusedSpots.get(bot)?.get(p.toString());
+  return t !== undefined && t > Date.now();
+}
+export function markRefused(bot: Bot, p: Vec3, ms = 60_000): void {
+  const m = refusedSpots.get(bot) ?? new Map<string, number>();
+  refusedSpots.set(bot, m);
+  m.set(p.toString(), Date.now() + ms);
+}
+
+/**
+ * Does a body stand in the cell (the bot's own reaches into the next one when it is off-centre: it is
+ * 0.6 wide), or a mob? The server refuses a block there.
+ */
+export function occupied(bot: Bot, p: Vec3): boolean {
+  const near = Object.values(bot.entities).filter((e) => e !== bot.entity && e.position.distanceTo(p) < 4 && !['object', 'orb', 'projectile', 'other'].includes(String(e.type)));
+  return [bot.entity, ...near].some((e) => {
+    const w = (e.width ?? 0.6) / 2;
+    const h = e.height ?? 1.8;
+    return e.position.x + w > p.x && e.position.x - w < p.x + 1 && e.position.z + w > p.z && e.position.z - w < p.z + 1 && e.position.y + h > p.y && e.position.y < p.y + 1;
+  });
+}
+
+/** Find a free spot next to the bot (air with solid ground under it, not where it stands or a body reaches). */
 export function spotBeside(bot: Bot): Vec3 | undefined {
   const feet = bot.entity.position.floored();
   for (const d of SIDES) {
     const p = feet.plus(d);
+    if (refused(bot, p) || occupied(bot, p)) continue;
     if (AIRS.has(nameAt(bot, p)) && AIRS.has(nameAt(bot, p.offset(0, 1, 0))) && standable(bot.blockAt(p.offset(0, -1, 0)))) return p;
   }
   return undefined;
+}
+
+/**
+ * Place a gravel block beside the bot and break it again, for flint (a miss gives the gravel back).
+ * False if the server refused the block: that spot is left for a minute and the next call tries
+ * another. A bot beside its new portal failed four turns in a row, a second each, on one such spot.
+ */
+export async function breakGravelOnce(ctx: SkillContext): Promise<boolean> {
+  const { bot } = ctx;
+  const spot = await spotBesideOrMove(ctx);
+  if (!spot) throw new SkillError('No free spot next to the bot, or dry ground within 12 blocks, to place gravel on; explore to dry land');
+  try {
+    await placeAt(ctx, 'gravel', spot);
+  } catch (err) {
+    checkAbort(ctx);
+    log.debug(`gravel at ${fmt(spot)} refused: ${(err as Error).message}`);
+    markRefused(bot, spot);
+    return false;
+  }
+  await digAt(ctx, spot);
+  await pickUpNearby(ctx, 3, ['flint', 'gravel']);
+  return true;
 }
 
 /**
@@ -642,7 +729,7 @@ export async function spotBesideOrMove(ctx: SkillContext): Promise<Vec3 | undefi
   const here = spotBeside(bot);
   if (here && !(bot.entity as unknown as { isInWater?: boolean }).isInWater) return here;
   const feet = bot.entity.position.floored();
-  const free = (p: Vec3) => AIRS.has(nameAt(bot, p)) && AIRS.has(nameAt(bot, p.offset(0, 1, 0))) && standable(bot.blockAt(p.offset(0, -1, 0)));
+  const free = (p: Vec3) => !refused(bot, p) && AIRS.has(nameAt(bot, p)) && AIRS.has(nameAt(bot, p.offset(0, 1, 0))) && standable(bot.blockAt(p.offset(0, -1, 0)));
   let best: Vec3 | undefined;
   for (let dx = -12; dx <= 12; dx++)
     for (let dz = -12; dz <= 12; dz++)
@@ -684,6 +771,7 @@ export async function makeFlintAndSteel(ctx: SkillContext): Promise<string> {
   if (countItem(bot, 'flint_and_steel') > 0) return 'Already have a flint and steel';
   if (countItem(bot, 'iron_ingot') < 1) throw new SkillError('A flint and steel needs 1 iron ingot (have none)');
   let broken = 0;
+  let refusals = 0;
   while (countItem(bot, 'flint') < 1) {
     checkAbort(ctx);
     if (timeLeft(ctx) < 8000) return `No flint yet after breaking ${broken} gravel; call again to go on`;
@@ -695,12 +783,10 @@ export async function makeFlintAndSteel(ctx: SkillContext): Promise<string> {
       broken += 4;
       continue;
     }
-    const spot = await spotBesideOrMove(ctx);
-    if (!spot) throw new SkillError('No free spot next to the bot, or dry ground within 12 blocks, to place gravel on; explore to dry land');
-    await placeAt(ctx, 'gravel', spot);
-    await digAt(ctx, spot);
-    broken++;
-    await pickUpNearby(ctx, 3, ['flint', 'gravel']);
+    if (await breakGravelOnce(ctx)) {
+      broken++;
+      refusals = 0;
+    } else if (++refusals >= 4) throw new SkillError('The server refused gravel at 4 spots next to the bot in a row; move somewhere more open');
   }
   await craftFromInventory(ctx, 'flint_and_steel');
   return `Crafted a flint and steel (broke ${broken} gravel for the flint)`;

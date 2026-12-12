@@ -17,7 +17,7 @@ import { fightEntity } from './base.js';
 import { restUp } from './survival.js';
 import { approach } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
-import { centre, digAt, digDown, digSafety, fmt, pickUpNearby, standable, tunnel } from './progression.js';
+import { centre, digAt, digDown, digSafety, digTowards, fmt, pickUpNearby, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -36,11 +36,13 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number)
   const t = from.offset(dx * blocks, 0, dz * blocks);
   try {
     await gotoGoal(ctx, new goals.GoalXZ(Math.round(t.x), Math.round(t.z)), Math.min(35_000, timeLeft(ctx) - 8000));
-  } catch {
+  } catch (err) {
     checkAbort(ctx);
+    log.debug(`travel ${dx},${dz} from ${fmt(from)}: walk failed at ${fmt(bot.entity.position)}: ${(err as Error).message}`);
     if (timeLeft(ctx) > 10_000) {
       const dir = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north';
-      await tunnel(ctx, dir, 12).catch(() => '');
+      const r = await tunnel(ctx, dir, 12).catch((e: Error) => e.message);
+      log.debug(`travel: tunnel ${dir} 12: ${r}`);
     }
   }
   const moved = bot.entity.position.minus(from);
@@ -74,6 +76,32 @@ async function searchOn(ctx: SkillContext, blocks: number, seen: () => boolean):
   }
   searchHeading.set(bot, h);
   return moved;
+}
+
+/**
+ * How far the bot may drop on purpose: as far as leaves it at 14 health or more (a fall of n blocks
+ * costs n - 3), 8 blocks at most; under 5, none worth it.
+ */
+export function safeDrop(bot: Bot): number {
+  const d = Math.min(8, Math.floor(bot.health) - 11);
+  return d >= 5 ? d : 0;
+}
+
+/**
+ * Run `fn` with the pathfinder allowed to drop safeDrop() blocks instead of 3, as
+ * a player jumps down a few blocks to the forest floor below a ledge rather than look for stairs.
+ */
+async function withDrops<T>(bot: Bot, fn: () => Promise<T>): Promise<T> {
+  const m = bot.pathfinder.movements as unknown as { maxDropDown: number } | undefined;
+  const d = safeDrop(bot);
+  if (!m || d <= m.maxDropDown) return fn();
+  const old = m.maxDropDown;
+  m.maxDropDown = d;
+  try {
+    return await fn();
+  } finally {
+    m.maxDropDown = old;
+  }
 }
 
 /** Walks about a warped forest in a row with no enderman found, by bot (kept across turns). */
@@ -191,10 +219,24 @@ const FLUID_NAMES = new Set(['lava', 'water', 'bubble_column']);
 const nooks = new WeakMap<Bot, Nook>();
 const SIDES4 = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
 
-/** Is the bot at the end of the nook it dug? */
+/**
+ * Is the bot at the end of the nook it dug, over its floor? Not just passing through the cell: a bot
+ * hopped up and down at the end of a nook whose floor was gone, "in" it at the top of each hop, and
+ * twice left the fight at once ("out of the nook before the enderman was dead").
+ */
 export function inNook(bot: Bot): boolean {
   const n = nooks.get(bot);
-  return Boolean(n && bot.entity.position.floored().equals(n.end));
+  return Boolean(n && bot.entity.position.floored().equals(n.end) && standable(bot.blockAt(n.end.offset(0, -1, 0))));
+}
+
+/** Is the nook still as it was dug: the pit and the tunnel open two high, floored, and roofed? */
+export function nookIntact(bot: Bot, n: Nook): boolean {
+  const open = (p: Vec3) => {
+    const b = bot.blockAt(p);
+    return Boolean(b && b.boundingBox === 'empty' && !FLUID_NAMES.has(b.name));
+  };
+  const solid = (p: Vec3) => standable(bot.blockAt(p));
+  return [n.pit, n.mid, n.end].every((p) => open(p) && open(p.offset(0, 1, 0)) && solid(p.offset(0, -1, 0))) && solid(n.mid.offset(0, 2, 0)) && solid(n.end.offset(0, 2, 0));
 }
 
 /**
@@ -274,14 +316,25 @@ export function nookPlan(bot: Bot, feet: Vec3): { ok: true; nook: Nook; dig: Vec
 /** Get into a nook: back into the one it dug if it is in it still, else dig one here. Returns why not, or undefined once in. */
 export async function digNook(ctx: SkillContext): Promise<string | undefined> {
   const { bot } = ctx;
-  if (inNook(bot)) return undefined;
   const old = nooks.get(bot);
-  if (old && bot.entity.position.distanceTo(old.end.offset(0.5, 0, 0.5)) < 3.5 && bot.entity.position.y < old.pit.y + 1.5) {
+  // One dug into since (the pathfinder, a nook below it) is no nook: dig another.
+  if (old && !nookIntact(bot, old)) nooks.delete(bot);
+  else if (inNook(bot)) return undefined;
+  if (old && nooks.has(bot) && bot.entity.position.distanceTo(old.end.offset(0.5, 0, 0.5)) < 3.5 && bot.entity.position.y < old.pit.y + 1.5) {
     await gotoGoal(ctx, new goals.GoalBlock(old.end.x, old.end.y, old.end.z), 4000).catch(() => {});
     if (inNook(bot)) return undefined;
   }
-  const plan = nookPlan(bot, bot.entity.position.floored());
-  if (!plan.ok) return plan.why;
+  let plan = nookPlan(bot, bot.entity.position.floored());
+  if (!plan.ok) {
+    // No room where it stands (a thin floor over a cave, a ledge): a few steps off there may be.
+    const here = plan.why;
+    const spot = nookSpot(bot, 6);
+    if (!spot) return here;
+    log.debug(`digNook: no room here (${here}); stepping to ${fmt(spot)}`);
+    await gotoGoal(ctx, new goals.GoalBlock(spot.x, spot.y, spot.z), 5000).catch(() => {});
+    plan = nookPlan(bot, bot.entity.position.floored());
+    if (!plan.ok) return `${here}; and at ${fmt(bot.entity.position)}, on the way to room for one at ${fmt(spot)}: ${plan.why}`;
+  }
   const { pit, mid, end } = plan.nook;
   for (const c of plan.dig.slice(0, 3)) {
     await centre(ctx);
@@ -297,6 +350,29 @@ export async function digNook(ctx: SkillContext): Promise<string | undefined> {
   }
   nooks.set(bot, plan.nook);
   return inNook(bot) ? undefined : `dug the nook but did not get to its end (at ${fmt(bot.entity.position)})`;
+}
+
+/**
+ * The nearest spot within `radius` blocks (2 down to 1 up) with room to stand and to dig a nook from.
+ * Where the bot stands there often is none in the Nether (a thin floor over a cave, a ledge): one bot
+ * found none in 19 of 21 tries and fought in the open, where endermen it could not reach stayed out
+ * of reach. A player steps a few blocks to solid ground first.
+ */
+export function nookSpot(bot: Bot, radius = 6): Vec3 | undefined {
+  const base = bot.entity.position.floored();
+  const spots: Vec3[] = [];
+  for (let dx = -radius; dx <= radius; dx++) {
+    for (let dz = -radius; dz <= radius; dz++) {
+      if (dx * dx + dz * dz > radius * radius) continue;
+      for (let dy = -2; dy <= 1; dy++) if (dx || dz || dy) spots.push(base.offset(dx, dy, dz));
+    }
+  }
+  spots.sort((a, b) => a.distanceTo(base) - b.distanceTo(base));
+  const room = (p: Vec3) => {
+    const b = bot.blockAt(p);
+    return b?.boundingBox === 'empty' && !FLUID_NAMES.has(b.name);
+  };
+  return spots.find((p) => room(p) && room(p.offset(0, 1, 0)) && nookPlan(bot, p).ok);
 }
 
 /**
@@ -511,6 +587,14 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
           // It turns a moment after the hit.
           const turnBy = Date.now() + 1000;
           while (Date.now() < turnBy && target.isValid && !angry(bot, target)) await sleepCtx(ctx, 100);
+          // Never got up to it (it wandered or teleported off): chasing a calm one is a long walk
+          // after a mob that moves on (a bot chased one for 25 s and got no closer than 12 blocks).
+          const off = target.position.distanceTo(bot.entity.position);
+          if (target.isValid && !angry(bot, target) && off > 4) {
+            misses.set(target.id, (misses.get(target.id) ?? 0) + 2);
+            ctx.log(`enderman ${d} blocks off: could not get up to it (still calm, ${Math.round(off)} blocks off): leaving it`);
+            continue;
+          }
         }
         // Angry and on its way: into a pit two deep, where it can't hit back. Where no pit can be dug
         // (lava near, a ledge, open ground under the bot), the fight in the open as before.
@@ -556,8 +640,34 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         const p = below.position.clone();
         ctx.log(`walking over to an enderman ${Math.round(p.distanceTo(from))} blocks off (${Math.round(p.y - from.y)} up)`);
         await walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(p.x, p.y, p.z, 3), Math.min(20_000, timeLeft(ctx) - 8000))).catch(() => {});
+        const nowhere = () => bot.entity.position.distanceTo(p) > from.distanceTo(p) - 2;
+        // Below a ledge with deep drops all round, where no stairs can start: a player jumps down a
+        // few blocks to the forest floor (a 6-block fall costs 3 health). With health to spare the
+        // walk may drop as far as leaves the bot at 14 or more, 8 blocks at most. One bot stood on
+        // such a ledge over endermen 5 to 7 blocks down through four fights and a failed stair. Not
+        // with an angry one about: a bot that fell 9 blocks among angry ones went from 13 health to
+        // dead in 6 s in the open (they teleport, so running is no use).
+        const angryNear = Object.values(bot.entities).some((e) => e.name === 'enderman' && angry(bot, e) && e.position.distanceTo(bot.entity.position) < 20);
+        if (nowhere() && p.y < from.y - 3 && !angryNear && safeDrop(bot) >= 5 && timeLeft(ctx) > 15_000) {
+          ctx.log(`no way down to it: dropping down to it (up to ${safeDrop(bot)} blocks)`);
+          await withDrops(bot, () =>
+            walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(p.x, p.y, p.z, 3), Math.min(15_000, timeLeft(ctx) - 8000))).catch(() => {}),
+          );
+        }
+        // Down in a forest below, with no way down the pathfinder can find: dig stairs down towards
+        // it, as a player would, until one is in reach or hits the bot. A bot on a ledge 8 to 11
+        // blocks over a forest set off for one 20 times in three turns and got 3 blocks each time.
+        // Not with an angry one about either (the same death: the stairs ended in that fall).
+        if (nowhere() && p.y < from.y - 3 && p.distanceTo(from) < 24 && !angryNear && timeLeft(ctx) > 20_000) {
+          ctx.log(`no way down to it: digging stairs down towards it`);
+          await walkUntil(
+            ctx,
+            () => seen() || Date.now() - hurtAt < 1000,
+            (c) => digTowards(c, p.floored(), Math.min(25_000, timeLeft(ctx) - 8000)),
+          ).catch((err) => log.debug(`stairs down to an enderman: ${(err as Error).message}`));
+        }
         // Got nowhere towards it: leave that one.
-        if (bot.entity.position.distanceTo(p) > from.distanceTo(p) - 2) misses.set(below.id, (misses.get(below.id) ?? 0) + 1);
+        if (nowhere()) misses.set(below.id, (misses.get(below.id) ?? 0) + 1);
         continue;
       }
       const dim = dimensionOf(bot);

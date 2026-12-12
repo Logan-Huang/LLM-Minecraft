@@ -34,9 +34,10 @@ import {
   stopMotion,
   timeLeft,
   toVec3,
+  watchPlans,
 } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
-import { isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
+import { cliffEdge, isFlyer, lavaNear, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
 import { dangerAt, geared, zonesToAvoid } from '../bot/danger.js';
 import { canSee } from '../reflex/senses.js';
@@ -487,10 +488,18 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         clearInterval(airWatch);
         break;
       }
-      await abortableWithin(ctx, bot.collectBlock.collect(block, { ignoreNoPath: false }), budget, `Reaching ${block.name} at ${block.position}`, () => {
-        bot.collectBlock.cancelTask().catch(() => {});
-        stopMotion(ctx);
-      });
+      const plans = watchPlans(bot);
+      try {
+        await abortableWithin(ctx, bot.collectBlock.collect(block, { ignoreNoPath: false }), budget, `Reaching ${block.name} at ${block.position}`, () => {
+          bot.collectBlock.cancelTask().catch(() => {});
+          stopMotion(ctx);
+        });
+      } catch (err) {
+        if (err instanceof SkillError && /took longer than/.test(err.message)) throw new SkillError(`${err.message} (${plans.describe()})`);
+        throw err;
+      } finally {
+        plans.stop();
+      }
       if (outOfAir) throw new SkillError('out of air');
       broken++;
       last = block.position.clone();
@@ -1350,6 +1359,27 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   let shots = 0;
   let seenAt = Date.now();
   let nearest = Infinity;
+  let held = 0;
+  let chased = 0;
+  let swings = 0;
+  const t0 = Date.now();
+  // Stepping towards a spot to fight from: a new goal starts the pathfinder's search over, so the
+  // same spot is left to it while it works out or walks the way there. A bot on a ledge with a spot
+  // by the enderman below never moved: the goal was set afresh every 2.5 s.
+  let stepGoal: Vec3 | undefined;
+  let pathStatus = '';
+  const onPath = (r: { status: string }) => {
+    if (stepping) pathStatus = r.status;
+  };
+  bot.on('path_update', onPath);
+  const stepTo = (spot: Vec3) => {
+    const busy = bot.pathfinder.isMoving() || (pathStatus !== 'noPath' && pathStatus !== 'timeout');
+    if (stepping && stepGoal?.equals(spot) && busy) return;
+    bot.pathfinder.setGoal(new goals.GoalBlock(spot.x, spot.y, spot.z));
+    stepGoal = spot;
+    stepping = true;
+    pathStatus = 'searching';
+  };
   try {
     while (Date.now() < until) {
       checkAbort(ctx);
@@ -1357,6 +1387,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
       lastPos = target.position.clone();
       nearest = Math.min(nearest, bot.entity.position.distanceTo(target.position));
       if (flyer || unsafeToChase(bot, target) || risky()) {
+        held++;
         // A blaze or ghast: don't chase it (over lava, off an edge). Step to the safe spot nearest
         // under it, face it with the shield up, and hit it when it comes close. The same on bad
         // footing: hold this ground and let the mob come.
@@ -1373,6 +1404,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
           if (stepping) {
             bot.pathfinder.setGoal(null);
             stepping = false;
+            stepGoal = undefined;
           }
           try {
             if (await shootMoving(ctx, target, new Vec3(0, (target.height ?? 1) / 2, 0))) shots++;
@@ -1385,24 +1417,27 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
         if (reach <= 3 || reach < closest - 0.5) {
           closest = Math.min(closest, reach);
           closedInAt = Date.now();
-        } else if (!flyer && Date.now() - closedInAt > 8000 && bot.health >= startHealth) break;
+        } else if (!flyer && Date.now() - closedInAt > 8000 && bot.health >= startHealth) {
+          const me = bot.entity.position;
+          log.debug(
+            `fightEntity: ${label} never came: bot ${me.floored()} target ${target.position.floored()} (dy ${(target.position.y - me.y).toFixed(1)}), ` +
+              `risky=${risky()} lava=${lavaNear(bot, me.floored())} edge=${cliffEdge(bot, me.floored(), 3)} edge6=${cliffEdge(bot, me.floored(), 6)} standNear=${standNear(bot, target) ?? 'none'} ` +
+              `stepping to ${stepGoal ?? '-'}: path ${pathStatus || '-'}`,
+          );
+          break;
+        }
         // Out of sight with something to shoot it with: step to where it is in sight, as a player
         // steps round a wall. Out of sight for 8 s with nowhere to see it from: leave it.
         const shooter = flyer && !inSight && reach > 4.5 && reach < 30 && (launcher(ctx)?.item ?? 'egg') !== 'egg';
         if (shooter && Date.now() - lastStep > 2500) {
           lastStep = Date.now();
           const spot = vantage(bot, target, 6);
-          if (spot && spot.distanceTo(bot.entity.position.floored()) >= 1) {
-            bot.pathfinder.setGoal(new goals.GoalBlock(spot.x, spot.y, spot.z));
-            stepping = true;
-          } else if (!spot && Date.now() - seenAt > 8000) break;
+          if (spot && spot.distanceTo(bot.entity.position.floored()) >= 1) stepTo(spot);
+          else if (!spot && Date.now() - seenAt > 8000) break;
         } else if (!shooter && reach > 3 && Date.now() - lastStep > 2500) {
           lastStep = Date.now();
           const spot = standNear(bot, target);
-          if (spot && spot.distanceTo(bot.entity.position.floored()) >= 1) {
-            bot.pathfinder.setGoal(new goals.GoalBlock(spot.x, spot.y, spot.z));
-            stepping = true;
-          }
+          if (spot && spot.distanceTo(bot.entity.position.floored()) >= 1) stepTo(spot);
         }
         // A full-strength hit once the weapon has recharged (a sword takes about 0.6 s).
         if (reach <= 3 && Date.now() - lastSwing > 650) {
@@ -1410,10 +1445,12 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
           await bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
           bot.attack(target);
           lastSwing = Date.now();
+          swings++;
           watch.swung();
         } else if (stepping && bot.pathfinder.isMoving()) shield.lower();
         else shield.raise(target);
       } else {
+        chased++;
         if (!bot.pvp.target) void bot.pvp.attack(target).catch(() => {});
         // Whatever mineflayer-pvp is up to: in reach with no swing for 1.5 s, hit it by hand.
         if (await watch.check(target)) log.debug(`fightEntity: no swing at ${label} in reach (${watch.state()}); hit it by hand`);
@@ -1421,6 +1458,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
       await sleepCtx(ctx, 250);
     }
   } finally {
+    bot.off('path_update', onPath);
     watch.dispose();
     stopCrits();
     bot.pvp.forceStop();
@@ -1429,6 +1467,11 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
     if (stepping) bot.pathfinder.setGoal(null);
   }
   const dead = !bot.entities[target.id] || !target.isValid;
+  if (!dead)
+    log.debug(
+      `fightEntity: ${label} still alive after ${((Date.now() - t0) / 1000).toFixed(1)} s: ticks held ${held}, chased ${chased}; own swings ${swings}, closest ${nearest.toFixed(1)}, ` +
+        `now ${bot.entity.position.distanceTo(target.position).toFixed(1)} off (dy ${(target.position.y - bot.entity.position.y).toFixed(1)}), health ${Math.round(bot.health)}`,
+    );
   const shot = shots ? `, ${shots} shot${shots === 1 ? '' : 's'}` : '';
   if (!dead && nearest > 4.5 && !shots) {
     // Never got within reach of it: pass it over for a while, for another of its kind.

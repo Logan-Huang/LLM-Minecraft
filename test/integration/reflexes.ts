@@ -221,6 +221,38 @@ async function witherPair(c: Ctx, dist: number, count = 2, damage = 9, hole = fa
   };
 }
 
+/** An angry enderman `dist` blocks off a bot that has lost `damage` health; `expect` names the reflexes that may take it (a regex alternation). */
+async function endermanOn(c: Ctx, dist: number, damage: number, expect: string): Promise<Check> {
+  for (const item of ['iron_sword', 'iron_shovel', 'netherrack 16']) cmd(`give ${c.name} ${item}`);
+  cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+  cmd(`effect give ${c.name} hunger 10 255 true`);
+  await waitFor(() => c.bot.food <= 17, 10_000);
+  cmd(`effect clear ${c.name} hunger`);
+  cmd(`damage ${c.name} ${damage} minecraft:generic`);
+  await waitFor(() => c.bot.health <= 20 - damage && countItem(c.bot, 'iron_shovel') === 1, 3000);
+  const h0 = c.bot.health;
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  const ender = () => Object.values(c.bot.entities).find((e) => e.name === 'enderman');
+  cmd(`summon enderman ${CX + 0.5 + dist} ${P + 1} ${CZ + 0.5}`);
+  const seen = await waitFor(() => Boolean(ender()), 5000);
+  // Turned on the bot, as by a hit from it.
+  cmd(`damage @e[type=enderman,x=${CX},y=${P},z=${CZ},distance=..16,limit=1] 1 minecraft:player_attack by ${c.name}`);
+  const want = new RegExp(`^(${expect})$`);
+  const took = await waitFor(() => died || c.reflexes.history.some((h) => want.test(h.name)) || want.test(c.reflexes.busyWith ?? ''), 10_000);
+  const killed = await waitFor(() => died || !ender(), 60_000);
+  await waitFor(() => died || !c.reflexes.busy, 5000);
+  c.bot.removeListener('death', onDeath);
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+  return {
+    ok: seen && took && killed && !died && !ender(),
+    detail: `${notes.join(' / ')} | health ${h0}→${died ? 'dead' : c.bot.health} | at ${c.bot.entity.position.floored()}`,
+  };
+}
+
 /** Wait, logging the bot, its shelter and nearby mobs every half second (with DEBUG=1). */
 async function trace(c: Ctx, ms: number): Promise<void> {
   const end = Date.now() + ms;
@@ -847,6 +879,21 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // One wither skeleton on a bot at 8 health: a hit or two from dead, and no outrunning it. Up a
     // pillar out of its reach, and hit it from there (a bot that fought, then ran, died in a fortress).
     return witherPair(c, 4, 1, 12);
+  },
+
+  async 'enderman-low'(c) {
+    // An enderman turns on a bot at 11 health in the open, 10 blocks off (sword, chestplate,
+    // shovel): running is no use and a pillar little (it teleports up beside one). Into a nook two
+    // high while it comes, out of its reach, and kill it from there. A bot that ran, pillared and
+    // ran again died so in a warped forest.
+    return endermanOn(c, 10, 9, 'enderman-nook');
+  },
+
+  async 'enderman-close'(c) {
+    // The same one at the bot's side at 8 health: little time to dig a nook (one took 11 health in
+    // three seconds there). Into the nook if there is time while it comes; if not, up three blocks at
+    // once, over its reach (it reaches as high as it is tall). Not running, not a fight in the open.
+    return endermanOn(c, 1.5, 12, 'hide|enderman-nook');
   },
 
   async 'wither-pair-fight'(c) {

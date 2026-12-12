@@ -8,7 +8,7 @@ import type { Entity } from 'prismarine-entity';
 import { countItem } from '../bot/inventory.js';
 import { craftItem, equipBest, explore, fightEntity, mineBlock, placeAt } from './base.js';
 import { abortableWithin, checkAbort, gotoGoal, nearestBlock, timeLeft } from './helpers.js';
-import { digAt, pickUpNearby, spotBesideOrMove } from './progression.js';
+import { breakGravelOnce, pickUpNearby } from './progression.js';
 import { goToSeen } from './survival.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -61,6 +61,7 @@ async function huntOne(ctx: SkillContext, target: Entity, drops: string[]): Prom
 export async function flintFromGravel(ctx: SkillContext, want: number): Promise<string> {
   const { bot } = ctx;
   let broken = 0;
+  let refusals = 0;
   while (countItem(bot, 'flint') < want) {
     checkAbort(ctx);
     if (timeLeft(ctx) < 10_000) break;
@@ -71,12 +72,10 @@ export async function flintFromGravel(ctx: SkillContext, want: number): Promise<
       });
       continue;
     }
-    const spot = await spotBesideOrMove(ctx);
-    if (!spot) throw new SkillError('No free spot next to the bot, or dry ground within 12 blocks, to place gravel on; explore to dry land');
-    await placeAt(ctx, 'gravel', spot);
-    await digAt(ctx, spot);
-    broken++;
-    await pickUpNearby(ctx, 3, ['flint', 'gravel']);
+    if (await breakGravelOnce(ctx)) {
+      broken++;
+      refusals = 0;
+    } else if (++refusals >= 4) throw new SkillError('The server refused gravel at 4 spots next to the bot in a row; move somewhere more open');
   }
   return `flint ${countItem(bot, 'flint')}/${want} (broke ${broken} gravel)`;
 }

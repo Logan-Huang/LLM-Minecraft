@@ -339,6 +339,14 @@ const demoRules: Script = (req) => {
   if (/\(overworld/.test(req.prompt) && posY < 45 && woodShort.test(lastFailure)) {
     return reply('Nothing to burn and no trees down here: climb back up to the surface for wood.', 'climb to the surface', `return await climbUp(64);`);
   }
+  // The bow's makings are up top (chickens on the grass, spiders at night, gravel by the rivers). Run
+  // 19 built its portal by the lava 60 blocks down and started on them there, in the dark among the
+  // mobs that spawn in it: two minutes of running from zombies, skeletons and creepers, then a
+  // creeper killed it, with the diamond pickaxe and the iron armour.
+  const climbFailed = recentActions.trim().split('\n').slice(-3).some((l) => /\[climb to the surface\] FAILED/.test(l));
+  if (milestone === 'bow_arrows' && /\(overworld/.test(req.prompt) && posY < 45 && !climbFailed) {
+    return reply('The bow and arrows need the surface (chickens on the grass, spiders at night): climb back up out of the dark caves first.', 'climb to the surface', `return await climbUp(64);`);
+  }
   if (/No fuel/i.test(lastFailure)) {
     return reply('Nothing to burn in the furnace: mine coal if there is some close, else cut logs.', 'get fuel', `if (findBlocks('coal_ore', 32, 1).length) return await mineBlock('coal_ore', 3);\nreturn await mineBlock('log', 3);`);
   }

@@ -45,6 +45,11 @@ export function riskyFooting(bot: Bot): boolean {
 
 /** riskyFooting for a spot the bot could stand at (its feet block). */
 export function riskyAt(bot: Bot, feet: Vec3): boolean {
+  return lavaNear(bot, feet) || cliffEdge(bot, feet, 3);
+}
+
+/** Lava within 3 blocks of a feet block, from 2 below to 1 above. */
+export function lavaNear(bot: Bot, feet: Vec3): boolean {
   for (let dx = -3; dx <= 3; dx++) {
     for (let dz = -3; dz <= 3; dz++) {
       for (let dy = -2; dy <= 1; dy++) {
@@ -52,7 +57,7 @@ export function riskyAt(bot: Bot, feet: Vec3): boolean {
       }
     }
   }
-  return cliffEdge(bot, feet, 3);
+  return false;
 }
 
 /**

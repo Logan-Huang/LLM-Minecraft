@@ -3,6 +3,8 @@ import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { haltBot } from '../bot/halt.js';
+import { slowDigsBarred, withSlowDigs } from '../bot/slowDigs.js';
+import { log } from '../log/logger.js';
 import { headUnderWater, isWaterBlock, readAir } from '../bot/water.js';
 import { countItem, familyOf, normalizeName } from '../bot/inventory.js';
 import type { Bot } from 'mineflayer';
@@ -181,11 +183,12 @@ export async function gotoGoal(
   ctx: SkillContext,
   goal: Goal,
   maxMs = Infinity,
-  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean } = {},
+  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean; slowDigs?: boolean } = {},
 ): Promise<void> {
   checkAbort(ctx);
   const { bot } = ctx;
   const started = Date.now();
+  const barred0 = slowDigsBarred(bot);
   const budget = Math.min(maxMs, timeLeft(ctx) - 3000);
   if (budget <= 0) throw new SkillError('No time left in this action to walk anywhere; continue next turn.');
   let drowning = false;
@@ -227,6 +230,7 @@ export async function gotoGoal(
   let reached = false;
   const onReached = () => (reached = true);
   bot.on('goal_reached', onReached);
+  const plans = watchPlans(bot);
   // A planned route with a long swim under water: refuse it before the bot is in it.
   const onPath = (r: { path?: Array<{ x: number; y: number; z: number }> }) => {
     if (opts.forAir || opts.longSwim || halted) return;
@@ -241,8 +245,10 @@ export async function gotoGoal(
     await Promise.race([walk, watchStop]);
   } catch (err) {
     if (drowning) await surface(ctx, Math.max(0, Math.min(10_000, timeLeft(ctx) - 1000)));
+    if (err instanceof SkillError && /^(Stuck|Walking there took)/.test(err.message)) throw new SkillError(`${err.message} (${plans.describe()})`);
     throw err;
   } finally {
+    plans.stop();
     clearInterval(watch);
     bot.removeListener('goal_reached', onReached);
     bot.removeListener('path_update', onPath as never);
@@ -254,8 +260,39 @@ export async function gotoGoal(
       const left = maxMs === Infinity ? Infinity : maxMs - (Date.now() - started);
       if (left > 1000) return gotoGoal(ctx, goal, left, { ...opts, firedOut: true });
     }
+    // No way without digging through rock it has no tool for: the slow way, by hand, is still a way.
+    const left = maxMs === Infinity ? Math.min(timeLeft(ctx) - 3000, 60_000) : maxMs - (Date.now() - started);
+    if (!opts.slowDigs && slowDigsBarred(bot) > barred0 && left > 8000) {
+      log.debug(`gotoGoal: no way from ${bot.entity.position.floored()} without digging rock by hand: trying with that`);
+      return withSlowDigs(bot, () => gotoGoal(ctx, goal, left, { ...opts, slowDigs: true }));
+    }
     throw new SkillError(`Found no way there from ${bot.entity.position.floored()} (boxed in, or the spot is cut off). Try somewhere else or dig out first.`);
   }
+}
+
+/**
+ * What the pathfinder made of a walk, for the message when the bot stood still: run 19, after a
+ * death, stood 13 minutes with every walk "no progress" or "took longer than 30s", and nothing said
+ * whether there was no way, a way that would not take, or a search that never ended.
+ */
+export function watchPlans(bot: Bot): { describe: () => string; stop: () => void } {
+  let n = 0;
+  let status = '';
+  let moves = 0;
+  const onPath = (r: { status?: string; path?: unknown[] }) => {
+    n++;
+    status = r.status ?? '?';
+    moves = r.path?.length ?? 0;
+  };
+  bot.on('path_update', onPath as never);
+  return {
+    describe: () => {
+      const pf = bot.pathfinder;
+      const doing = pf.isMining() ? `digging ${bot.targetDigBlock?.name ?? '(nothing being dug)'}` : pf.isBuilding() ? 'placing a block' : pf.isMoving() ? 'on its way' : 'standing';
+      return `pathfinder: ${n ? `${n} plan${n === 1 ? '' : 's'}, the last ${status} with ${moves} moves` : 'no plan yet'}; ${doing}`;
+    },
+    stop: () => bot.removeListener('path_update', onPath as never),
+  };
 }
 
 function atGoal(bot: Bot, goal: Goal): boolean {

@@ -6,6 +6,7 @@ import pvpPkg from 'mineflayer-pvp';
 import toolPkg from 'mineflayer-tool';
 import type { Config } from '../config.js';
 import { Vec3 } from 'vec3';
+import type { Block } from 'prismarine-block';
 import { cloudCost } from './breath.js';
 import { cliffEdge, lavaDropEdge } from './combat.js';
 import { installFastBlockSearch } from './fastSearch.js';
@@ -17,6 +18,7 @@ import { burnStepCost } from './burns.js';
 import { pileStepCost } from './housekeeping.js';
 import { installToolEconomy } from './toolEconomy.js';
 import { trackAir } from './water.js';
+import { slowDigCost } from './slowDigs.js';
 import { trackSightings } from './sightings.js';
 import { trackTrail } from './trail.js';
 
@@ -98,6 +100,8 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
     const id = mcData.blocksByName[name]?.id;
     if (id !== undefined) m.blocksCantBreak.add(id);
   }
+  // Rock too slow to dig with what the bot carries is no way through (see slowDigs.ts).
+  (m as unknown as { exclusionAreasBreak: Array<(b: Block) => number> }).exclusionAreasBreak.push(slowDigCost(bot));
   // Keep a block's width from lava where there is any other way: a knock-back, a fireball or a
   // flow out of a dug block next to it is death, with everything carried. Bridges over lava count.
   const lava = mcData.blocksByName.lava?.id;

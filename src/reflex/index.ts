@@ -54,6 +54,8 @@ import {
   type ReflexCtx,
   type Shelter,
 } from './behaviours.js';
+import { angry, digNook, fightFromPit, inNook, nookPlan, nookSpot } from '../skills/endgame.js';
+import type { SkillContext } from '../skills/types.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
 import { aimedAt, clearFireFlag, heavyNeutralNear, OUTRUN, senseAll, senseThreats, SHOTS, threatWeight, type Sense, type Threat } from './senses.js';
@@ -212,6 +214,11 @@ export class Reflexes {
   /** True while a reflex is running (or waiting for the action it interrupted to stop). */
   get busy(): boolean {
     return this.chain || this.current !== undefined;
+  }
+
+  /** The reflex running now, if any. */
+  get busyWith(): string | undefined {
+    return this.current?.reflex.name;
   }
 
   get sheltered(): Shelter | undefined {
@@ -554,6 +561,9 @@ export class Reflexes {
     // A big neutral mob that turned on the bot: fists (or anything against an iron golem) lose.
     const brute = engaged.find((t) => OUTRUN.has(t.name) && (!armed || t.name === 'iron_golem'));
     if (brute && !cornered) return { action: 'flee', why: `${brute.name} attacking`, target: brute };
+    // In a nook two high from endermen, out of their reach: stay in it (out in the open is where they
+    // kill; one fled out of its nook at 2 health and died).
+    if (engaged.every((t) => t.name === 'enderman') && inNook(this.bot)) return undefined;
     if (cornered) return { action: 'fight', why: `cornered by ${nearest.name}`, target: nearest };
     // Alight in the Nether, with no water to put it out, the fire takes about a health a second
     // for several seconds more (and a blaze's next fireball lights it again): count it like withering.
@@ -640,6 +650,47 @@ export class Reflexes {
         run: (c) => leaveWater(c, 'Was running out of air'),
       },
       {
+        // Angry endermen: running is no use (they teleport after the bot), nor is a pillar (they
+        // teleport up beside it). A player gets into a space two high, where an enderman cannot
+        // follow, and fights it from there: the nook the pearl hunt digs (8 kills from one, no health
+        // lost). A bot caught by one in the open went from 15 health to 6, ran, pillared at 4, was
+        // hit up there, ran off the pillar at 2 and died.
+        name: 'enderman-nook',
+        priority: 76,
+        urgent: true,
+        maxMs: 30_000,
+        check: (s) => {
+          if (!s.onGround || s.inWater || s.inLava || s.health > 14) return undefined;
+          // While it is still on its way: digging in takes 2 or 3 s, and one at the bot's side takes
+          // 11 health in three (that is the hide reflex's: up out of its reach at once).
+          const others = s.engaged.filter((t) => t.name !== 'enderman');
+          if (others.length) return undefined;
+          const coming = Object.values(bot.entities).filter((e) => e.name === 'enderman' && angry(bot, e) && e.position.distanceTo(bot.entity.position) <= 16);
+          const nearest = Math.min(...coming.map((e) => e.position.distanceTo(bot.entity.position)));
+          if (!coming.length || nearest <= 3.5 || (this.cooldown.get('enderman-nook') ?? 0) > s.now) return undefined;
+          // Already in one: the pearl hunt fights from it (and the flee and the fight leave it be).
+          // The hunt digs its own as it turns one on the bot: leave that to it while health holds.
+          if (inNook(bot) || (s.acting && claimed(bot, 'mob:enderman') && s.health > 10)) return undefined;
+          if (!nookPlan(bot, bot.entity.position.floored()).ok && !nookSpot(bot, 4)) return undefined;
+          return `angry enderman ${Math.round(nearest)} blocks off at health ${Math.round(s.health)}/20: into a space two high, where it cannot follow`;
+        },
+        run: async (c) => {
+          const sc: SkillContext = { bot, mcData, signal: c.signal, deadline: Date.now() + 28_000, log: (...a: unknown[]) => log.debug(`enderman-nook: ${a.map(String).join(' ')}`) };
+          const hp0 = Math.round(bot.health);
+          const why = await digNook(sc).catch((err: Error) => err.message);
+          if (why) {
+            this.cooldown.set('enderman-nook', Date.now() + 20_000);
+            return `Could not get into a space two high from an angry enderman (${why}) (health ${Math.round(bot.health)}/20).`;
+          }
+          const me = bot.entity.position;
+          const target = Object.values(bot.entities)
+            .filter((e) => e.name === 'enderman' && angry(bot, e))
+            .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
+          const r = target ? await fightFromPit(sc, target, 22_000) : 'no angry enderman left about';
+          return `Dug into a nook two high from an angry enderman at health ${hp0}/20: ${r}.`;
+        },
+      },
+      {
         name: 'hide',
         priority: 75,
         urgent: true,
@@ -665,10 +716,16 @@ export class Reflexes {
           const skels = s.engaged.filter((t) => t.name === 'wither_skeleton' && t.dist <= 8).length;
           const witherPair = ((skels >= 2 && s.health - s.withering < 16) || (skels >= 1 && s.health - s.withering < 10)) && flyers.length < 2;
           if (this.shelter || !s.onGround || s.inWater || s.inLava) return undefined;
-          if (!burningDown && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
+          const enderOnly = s.engaged.length > 0 && s.engaged.every((t) => t.name === 'enderman');
+          if (enderOnly && inNook(bot)) return undefined; // out of their reach already
+          // An angry enderman at its side and health low: running is no use (it keeps up, and
+          // teleports), so up out of its reach (three blocks: it reaches as high as it is tall) or
+          // into a covered hole at once, without trying to run first.
+          const enderClose = enderOnly && s.health <= 8 && s.engaged.some((t) => t.dist <= 4 && angry(bot, t.entity));
+          if (!burningDown && !enderClose && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
           const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
-          if (!volley && !ranAndFailed && !witherPair && !burningDown && s.health > 4) return undefined;
+          if (!volley && !ranAndFailed && !witherPair && !burningDown && !enderClose && s.health > 4) return undefined;
           const plan = this.hidePlan();
           if (!plan) return undefined;
           if (burningDown && !volley && !witherPair) {

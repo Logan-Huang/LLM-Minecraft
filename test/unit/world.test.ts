@@ -227,3 +227,18 @@ test('the scripted provider goes somewhere else after five actions that each fai
   const slow = [...lines.slice(0, 4), lines[4]!.replace('FAILED in 0.4s', 'FAILED in 31.0s')];
   assert.notEqual(JSON.parse(demoScript(req(p(25, slow)), 7)).subgoal, 'tunnel on');
 });
+
+test('the scripted provider climbs to the surface before the bow stage when deep down, unless the climb just failed', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (y: number, recent = '') =>
+    `[milestone:bow_arrows]\nPosition: x=69747.5 y=${y} z=-110233.5 (overworld, dripstone_caves)\nTime: day (6000/24000)\nInventory (5 kinds): iron_sword x1, cobblestone x40, gravel x10, arrow x12\n` +
+    `# Recent actions (oldest first)\n${recent}\n\n# Your learned skills\nNone yet.`;
+  const deep = JSON.parse(demoScript(req(p(-54)), 3));
+  assert.equal(deep.subgoal, 'climb to the surface');
+  assert.match(deep.code, /climbUp\(64\)/);
+  // Up top: on with the bow.
+  assert.notEqual(JSON.parse(demoScript(req(p(70)), 3)).subgoal, 'climb to the surface');
+  // The climb just failed: not straight back into it.
+  const failed = 'Turn 80 [climb to the surface] FAILED in 30.2s → SkillError: No safe way up | inventory: no change';
+  assert.notEqual(JSON.parse(demoScript(req(p(-54, failed)), 3)).subgoal, 'climb to the surface');
+});
