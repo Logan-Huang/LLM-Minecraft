@@ -307,6 +307,23 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   const unreachable = new Set<string>();
   // Worth a try: not yet missed twice, or close enough now to hit.
   const fresh = (e: Entity) => (misses.get(e.id) ?? 0) < 2 || e.position.distanceTo(bot.entity.position) < 5;
+  // One worth stopping a walk for: in sight, or close enough to come at the bot. A bot 11 blocks under
+  // its spawner stopped for blazes it could not see, stood there unable to shoot or reach them, and
+  // spent its turns so (6 rods in 40 turns) instead of going on up to the spawner.
+  const inView = (e: Entity) => fresh(e) && (e.position.distanceTo(bot.entity.position) < 6 || canSee(bot, e));
+  const farSpawners = spawnerMisses.get(bot) ?? new Map<string, { n: number; at: number }>();
+  spawnerMisses.set(bot, farSpawners);
+  /** The nearest spawner not given up on. */
+  const pickSpawner = (range: number): Vec3 | undefined => {
+    const me = bot.entity.position;
+    return bot
+      .findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: range, count: 8 })
+      .filter((p) => {
+        const miss = farSpawners.get(p.toString());
+        return !miss || miss.n < 2 || Date.now() - miss.at > SPAWNER_MISS_MS;
+      })
+      .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+  };
   // Fighting blazes is this skill's job: the fight and flee reflexes leave lone blazes to it (they
   // still step in at low health, for a creeper or a wither skeleton, or to dig in from a volley),
   // instead of stopping it each time one comes close, after which the next turn starts it over.
@@ -329,7 +346,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // Blocks for walling in (10 to 13 a time) and bridging: from the rock, while no blaze is about.
       if (fillerCount(ctx) < 16 && Date.now() - restocked > 60_000 && !nearestBlaze(ctx, 24)) {
         restocked = Date.now();
-        await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, fresh)), (c) => restockFiller(c, 40)).catch(() => {});
+        await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), (c) => restockFiller(c, 40)).catch(() => {});
       }
       // A crowd (two spawners, or blazes left to gather): a player falls back out of their range and
       // takes on the ones that follow one at a time, instead of standing in four volleys at once.
@@ -363,7 +380,13 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       const l = launcher(ctx);
       const shooter = Boolean(l && l.item !== 'egg');
       // In sight first, with a bow: one behind a wall means walking round to see it first.
-      const blaze = (shooter ? nearestBlaze(ctx, 32, (e) => fresh(e) && canSee(bot, e)) : undefined) ?? nearestBlaze(ctx, 24, fresh);
+      // Away from the spawner's level (under its fortress, or far off), only one in view: go on up to
+      // the spawner for the rest, where they can be seen and shot or reached.
+      const home = pickSpawner(48);
+      const here = bot.entity.position;
+      const offLevel = home !== undefined && (Math.abs(home.y + 1 - here.y) > 4 || home.distanceTo(here) > 16);
+      const blaze =
+        (shooter ? nearestBlaze(ctx, 32, (e) => fresh(e) && canSee(bot, e)) : undefined) ?? nearestBlaze(ctx, 24, offLevel ? inView : fresh);
       if (blaze) {
         const d = Math.round(blaze.position.distanceTo(bot.entity.position));
         const r = await fightEntity(ctx, blaze, Math.min(20, (timeLeft(ctx) - 6000) / 1000));
@@ -381,15 +404,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         continue;
       }
       const me = bot.entity.position;
-      let farSpawners = spawnerMisses.get(bot);
-      if (!farSpawners) spawnerMisses.set(bot, (farSpawners = new Map()));
-      const spawner = bot
-        .findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: 128, count: 8 })
-        .filter((p) => {
-          const miss = farSpawners!.get(p.toString());
-          return !miss || miss.n < 2 || Date.now() - miss.at > SPAWNER_MISS_MS;
-        })
-        .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+      const spawner = pickSpawner(128);
       if (!spawner) {
         // Walk on through the fortress: to its far end, where the corridors go on.
         // Corridor floors (bricks with room to stand) near its own level, not a wall across the lava.
@@ -428,7 +443,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           const dy = Math.round(other.y + 1 - me.y);
           ctx.log(`no corridor at this level: to the fortress floor at ${fmt(other)}, ${Math.abs(dy)} blocks ${dy > 0 ? 'up' : 'down'}`);
           let reached = false;
-          await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, fresh)), async (c) => {
+          await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), async (c) => {
             reached = await approach(c, other);
           }).catch(() => {});
           if (!reached && !nearestBlaze(ctx, 20, fresh) && ++levelMisses >= 2) {
@@ -441,16 +456,20 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         const to = far[0]!;
         walked.push({ p: to.clone(), at: Date.now() });
         ctx.log(`no spawner in sight: on through the fortress to ${fmt(to)}`);
-        await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, fresh)), (c) => gotoGoal(c, new goals.GoalNear(to.x, to.y + 1, to.z, 3), Math.min(30_000, timeLeft(ctx) - 8000))).catch(() => {});
+        await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), (c) => gotoGoal(c, new goals.GoalNear(to.x, to.y + 1, to.z, 3), Math.min(30_000, timeLeft(ctx) - 8000))).catch(() => {});
         continue;
       }
       if (spawner.distanceTo(me) > 7) {
         ctx.log(`to the spawner at ${fmt(spawner)}, ${Math.round(spawner.distanceTo(me))} blocks off`);
         // Through the rock if it is far, the last blocks on foot; stay a few blocks off the cage.
-        if (spawner.distanceTo(me) > 16) await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, fresh)), (c) => approach(c, spawner)).catch(() => {});
-        if (nearestBlaze(ctx, 20, fresh)) continue;
-        await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, fresh)), (c) => gotoGoal(c, new goals.GoalNear(spawner.x, spawner.y, spawner.z, 5), Math.min(20_000, timeLeft(ctx) - 8000))).catch(() => {});
-        if (nearestBlaze(ctx, 20, fresh)) continue;
+        // Through the rock if it is far or well above or below (the pathfinder alone found no way up 11
+        // blocks to one), the last blocks on foot.
+        if (spawner.distanceTo(me) > 16 || Math.abs(spawner.y + 1 - me.y) > 4) {
+          await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), (c) => approach(c, spawner)).catch(() => {});
+        }
+        if (nearestBlaze(ctx, 20, inView)) continue;
+        await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), (c) => gotoGoal(c, new goals.GoalNear(spawner.x, spawner.y, spawner.z, 5), Math.min(20_000, timeLeft(ctx) - 8000))).catch(() => {});
+        if (nearestBlaze(ctx, 20, inView)) continue;
         // Blazes only spawn with a player within 16 blocks of the spawner.
         const left = bot.entity.position.distanceTo(spawner);
         if (left > 12) {
