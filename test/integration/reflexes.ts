@@ -1915,6 +1915,49 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'wall-in-hungry'(c) {
+    // A stage bot walled in by a blaze spawner sat 4½ minutes at 7 health with food 17, too low to
+    // heal: a blaze by the wall counted as a fight, so it never ate. Fed, it healed in 10 s. A player
+    // in a bunker eats. Walled in by three blazes, then hurt to 8 and made hungry: it must eat there.
+    const y = P + 20;
+    const x = CX - 12;
+    const z = CZ + 12;
+    cmd(`fill ${x - 1} ${y} ${z - 5} ${x + 1} ${y} ${z + 5} nether_bricks`);
+    cmd(`give ${c.name} iron_sword`);
+    cmd(`give ${c.name} netherrack 32`);
+    cmd(`give ${c.name} cooked_beef 8`);
+    cmd(`effect give ${c.name} resistance 90 2 true`); // keep the test about eating, not luck
+    await sleep(700);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    for (const [dx, dz] of [[5, 2], [-5, -2], [2, 6]]) cmd(`summon blaze ${x + dx} ${y + 3} ${z + dz}`);
+    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box' && !c.reflexes.busy, 25_000);
+    const n0 = c.reflexes.history.length;
+    cmd(`effect give ${c.name} hunger 8 255 true`);
+    await waitFor(() => c.bot.food <= 14, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    cmd(`effect clear ${c.name} resistance`);
+    await sleep(300);
+    cmd(`damage ${c.name} ${Math.max(0, c.bot.health - 8)}`);
+    cmd(`effect give ${c.name} resistance 60 2 true`);
+    await sleep(500);
+    const h0 = c.bot.health;
+    const f0 = c.bot.food;
+    const ate = await waitFor(() => c.reflexes.history.slice(n0).some((h) => (h.name === 'eat' || h.name === 'snack') && !h.error), 20_000);
+    const stillIn = Boolean(c.reflexes.sheltered);
+    const blazes = Object.values(c.bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(c.bot.entity.position) < 24).length;
+    await sleep(10_000);
+    const h1 = c.bot.health;
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    cmd(`effect give ${c.name} instant_health 1 2 true`);
+    await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 90_000);
+    const notes = c.reflexes.history.slice(n0).filter((h) => ['eat', 'snack', 'hide', 'cover-fight'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    cmd(`fill ${x - 3} ${y} ${z - 6} ${x + 3} ${y + 3} ${z + 6} air`);
+    return {
+      ok: walled && ate && stillIn && blazes > 0 && c.host.deaths.length === 0,
+      detail: `${notes.slice(-4).join(' / ')} | health ${h0.toFixed(1)} food ${f0} → health ${h1.toFixed(1)} 10 s after, food ${c.bot.food} | ${stillIn ? 'still walled in' : 'out'} with ${blazes} blaze(s) about`,
+    };
+  },
+
   async 'wall-in-by-fence'(c) {
     // A fortress corridor's window: nether brick fences at the bot's side. The game's data calls a
     // fence a block, and a box once counted them as its wall; fireballs flew in between the posts and

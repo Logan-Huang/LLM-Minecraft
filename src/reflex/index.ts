@@ -1227,8 +1227,10 @@ export class Reflexes {
         urgent: true,
         maxMs: 8000,
         check: (s) => {
-          // Up on a pillar, out of reach of what is below, there is time to eat.
-          if ((s.engaged.length && this.shelter?.type !== 'pillar') || s.food >= 20 || burningUnderfoot()) return undefined;
+          // Up on a pillar, out of reach of what is below, or walled in, there is time to eat. A bot
+          // walled in by a blaze spawner at 7 health and food 17 (too low to heal) sat there 4½
+          // minutes without eating, a blaze by the wall counted as a fight; fed, it healed in 10 s.
+          if ((s.engaged.length && this.shelter?.type !== 'pillar' && !this.inShelter()) || s.food >= 20 || burningUnderfoot()) return undefined;
           // Under water with the air going: out first (a bot ate at 10 health, its air nearly gone in a
           // flooded pocket, and drowned straight after).
           if (s.headInWater && s.oxygen < 15) return undefined;
@@ -1249,7 +1251,7 @@ export class Reflexes {
         urgent: false,
         maxMs: 8000,
         check: (s) => {
-          if (s.engaged.length || s.food >= 20 || !hasFood(false) || burningUnderfoot()) return undefined;
+          if ((s.engaged.length && !this.inShelter()) || s.food >= 20 || !hasFood(false) || burningUnderfoot()) return undefined;
           if (s.food <= 14) return `hungry (food ${s.food}/20)`;
           if (s.health < 18 && s.food < 18) return `healing up (health ${Math.round(s.health)}/20)`;
           return undefined;

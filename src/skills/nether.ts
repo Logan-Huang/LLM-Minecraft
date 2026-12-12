@@ -678,7 +678,26 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       }
       // A crowd (two spawners, or blazes left to gather): a player falls back out of their range and
       // takes on the ones that follow one at a time, instead of standing in four volleys at once.
-      const crowd = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 20).length;
+      const crowdNow = () => Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 20).length;
+      // Walled in by the reflexes with a crowd outside: stay in, eating, while they fight from the
+      // walls, until they take them down (at full health) or the crowd thins. Backing off from in
+      // there dug through the walls, the mend-box reflex sealed them again and broke the turn off,
+      // five turns running in a stage run.
+      if (shelterOf(bot)?.type === 'box' && crowdNow() >= 4) {
+        const t0 = Date.now();
+        const n0 = crowdNow();
+        while (shelterOf(bot) && crowdNow() >= 4 && timeLeft(ctx) > 12_000) {
+          if (bot.food < 18) await eat(ctx).catch(() => {});
+          await sleepCtx(ctx, 1000);
+        }
+        ctx.log(`waited ${Math.round((Date.now() - t0) / 1000)} s in the reflexes' walls with ${n0} blazes about (${crowdNow()} now, health ${Math.round(bot.health)}/20)`);
+        if (shelterOf(bot)) {
+          note = `; walled in by the reflexes with ${crowdNow()} blazes about (health ${Math.round(bot.health)}/20): they fight from the walls; call again to go on`;
+          break;
+        }
+        continue;
+      }
+      const crowd = crowdNow();
       // Far too many: a spawner keeps making blazes while a player is within 16 blocks of it, and
       // those that drift off no longer count against its cap, so hiding near it only grows the crowd
       // (a bot hid by one for four minutes; 4 blazes became 16, and they killed it). Leave it: they
