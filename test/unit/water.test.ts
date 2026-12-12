@@ -77,3 +77,19 @@ test('longestUnderwater: counts steps in a row with the head in water, not the o
   const p = path(0, 20).map((n) => (n.x === 9.5 ? { ...n, y: 66 } : n));
   assert.equal(longestUnderwater(bot, p), 6);
 });
+
+test('roofedOver: rock over the water above the head, before any air', async () => {
+  const { roofedOver } = await import('../../src/reflex/behaviours.js');
+  // The bot's eyes at y 65.6 (cell 65); water from y 64 up to `top`, then `cap` over it.
+  const botIn = (top: number, cap: string) =>
+    ({
+      entity: { position: new Vec3(0.5, 64, 0.5) },
+      blockAt: (p: Vec3) => {
+        const name = p.y <= top ? 'water' : p.y === top + 1 ? cap : 'air';
+        return { name, type: 0, boundingBox: name === 'stone' ? 'block' : 'empty', position: p, getProperties: () => ({}) };
+      },
+    }) as never;
+  assert.equal(roofedOver(botIn(67, 'stone')), true, 'a cave roof 3 up');
+  assert.equal(roofedOver(botIn(67, 'air')), false, 'open water, surface 3 up');
+  assert.equal(roofedOver(botIn(80, 'stone')), false, 'deep water: no roof in sight');
+});

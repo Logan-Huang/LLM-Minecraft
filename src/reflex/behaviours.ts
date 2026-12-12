@@ -457,15 +457,28 @@ export async function leaveHotFloor(c: ReflexCtx): Promise<string | undefined> {
 
 // ---------------------------------------------------------------- water
 
+/** A solid block over the water in the bot's column, before any air, within 8 blocks of its head. */
+export function roofedOver(bot: Bot): boolean {
+  const head = bot.entity.position.offset(0, 1.62, 0).floored();
+  for (let dy = 1; dy <= 8; dy++) {
+    const b = bot.blockAt(head.offset(0, dy, 0));
+    if (!b) return false;
+    if (isWater(b)) continue;
+    return !isPassable(b);
+  }
+  return false;
+}
+
 /** Swim up for air, then out of the water to the nearest dry ground. */
 export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
   const { bot } = c;
   const start = bot.entity.position.clone();
-  // 1. Air first.
+  // 1. Air first: straight up, unless rock or ice roofs the water over the bot (then 4 s of jumping
+  // at the roof only spends the breath the way back needs).
   bot.setControlState('jump', true);
   let surfaced = false;
   try {
-    const end = Date.now() + 4000;
+    const end = Date.now() + (roofedOver(bot) ? 0 : 4000);
     while (Date.now() < end && headInWater(bot)) await sleep(100, c.signal);
     surfaced = !headInWater(bot);
     if (!surfaced) {
@@ -476,13 +489,16 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
       // Else back the way it came, to where it last had air: that air is surely there, and a flooded
       // shaft or passage ahead may go on further than the breath lasts (one bot swam up a flooded
       // shaft for a tree 60 blocks off, found no air within 16 blocks, and drowned with 4 diamonds).
+      // Only one it could have swum from in the time since (not from before a teleport or a portal).
       const breath = lastBreath(bot);
-      const back = !pocket && breath && Date.now() - breath.at < 60_000 && breath.pos.distanceTo(bot.entity.position) < 20 ? breath.pos : undefined;
+      const since = breath ? (Date.now() - breath.at) / 1000 : Infinity;
+      const gone = breath ? breath.pos.distanceTo(bot.entity.position) : Infinity;
+      const back = !pocket && breath && since < 60 && gone < 32 && gone <= 3 + since * 6 ? breath.pos : undefined;
       const far = pocket || back ? undefined : findAirPocket(bot, 16, 12, true);
       log.debug(`leave-water: water surface nearby ${pocket ?? 'none'}, last breath ${back ?? 'none'}, further off ${far ?? 'none'}, at ${bot.entity.position.floored()}`);
       if (pocket) surfaced = await scramble(c, pocket, () => !headInWater(bot), 6000);
       else if (back) {
-        await gotoGoal(skillCtx(c, 12_000), new goals.GoalNear(back.x, back.y, back.z, 1), 12_000, { stopIf: () => (headInWater(bot) ? undefined : 'in air'), forAir: true }).catch((err) =>
+        await gotoGoal(skillCtx(c, 15_000), new goals.GoalNear(back.x, back.y, back.z, 1), 15_000, { stopIf: () => (headInWater(bot) ? undefined : 'in air'), forAir: true }).catch((err) =>
           log.debug(`leave-water: back to the last breath at ${back}: ${(err as Error).message}`),
         );
         if (headInWater(bot)) await scramble(c, back.floored(), () => !headInWater(bot), 3000);
