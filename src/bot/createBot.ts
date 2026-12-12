@@ -13,6 +13,7 @@ import { installFastBlockSearch } from './fastSearch.js';
 import { installGazeGuard } from './gaze.js';
 import { installDigWatchdog } from './digWatch.js';
 import { installDigGuard } from './digGuard.js';
+import { installSweepGuard } from './sweep.js';
 import { dangerStepCost } from './danger.js';
 import { burnStepCost, isSwim } from './burns.js';
 import { pileStepCost } from './housekeeping.js';
@@ -252,6 +253,8 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   // bot.dig too comes with a plugin mineflayer loads after the version is known.
   bot.once('spawn', () => installDigGuard(bot));
   bot.once('spawn', () => installToolEconomy(bot));
+  // bot.attack too: a sword's sweep must not catch a zombified piglin beside the target.
+  bot.once('spawn', () => installSweepGuard(bot));
   installDigWatchdog(bot);
   // After the pathfinder's own tick handler, so the crouch applies to the step it has just set up.
   guardEdges(bot);
