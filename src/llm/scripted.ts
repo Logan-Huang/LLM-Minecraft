@@ -265,7 +265,7 @@ const demoRules: Script = (req, callIndex) => {
   // short by a zombie each time, and each next turn went back to cooking with no furnace.
   const lastFailure = /LAST ACTION FAILED: ([^\n]*)/.exec(req.prompt)?.[1] ?? failureBeforeInterruption(req.prompt);
   // A plain model would move somewhere else when nothing is in range or mining keeps failing.
-  const nothingNearby = /No .+ (?:within|found)|gave up|took longer|timed out/i.test(lastFailure);
+  const nothingNearby = /No .+ (?:within|found)|gave up|took longer|timed out|could not be reached|explore to find more/i.test(lastFailure);
   const S = SCRIPT_SKILLS;
 
   // A warden: no gear a player makes beats it, and its boom reaches through rock. Up out of the deep

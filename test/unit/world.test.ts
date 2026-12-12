@@ -133,6 +133,14 @@ test('the scripted provider sends a helper skill along with the skill that needs
   assert.deepEqual(later.skills.map((s: { name: string }) => s.name), ['makeWaterBucket']);
 });
 
+test('the scripted provider explores when the water in range could not be reached, rather than try it again', () => {
+  // Recording 34 spent 8 turns a second apart on makeWaterBucket() failing at once with this.
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const failed = 'LAST ACTION FAILED: SkillError: The water within 48 blocks could not be reached; explore to find more';
+  const r = JSON.parse(demoScript(req(`[milestone:water_bucket]\n${failed}\n# Your learned skills (all 2)\n- getIronIngots(n) — ...\n- makeWaterBucket() — ...`), 4));
+  assert.match(r.code, /explore\(/);
+});
+
 test('the scripted provider fetches logs when a recipe needs a crafting table and there are no planks', () => {
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
   const failed = 'LAST ACTION FAILED: SkillError: This recipe needs a crafting table; there is none nearby or in inventory, and there are no planks to make one (craft one from 4 planks).';
