@@ -671,7 +671,17 @@ const demoRules: Script = (req, callIndex) => {
         ].join('\n'),
       );
     case 'enter_nether':
-      return reply('Step into the portal.', 'enter the nether', `return await enterPortal();`);
+      return reply(
+        'Step into the portal.',
+        'enter the nether',
+        [
+          `if (findBlocks('nether_portal', 24, 1).length) return await enterPortal();`,
+          `// Away from it (up for the bow, or back from a death): walk back to the portal this side.`,
+          `const p = recall('nether portal (overworld)');`,
+          `if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+          `return await enterPortal();`,
+        ].join('\n'),
+      );
     default:
       return reply('Scripted provider has no plan for this goal; look around.', 'idle', `return 'scripted provider: no plan for ${milestone}';`);
   }

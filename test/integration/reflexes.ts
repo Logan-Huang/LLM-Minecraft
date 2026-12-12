@@ -1283,6 +1283,46 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'piglin-pair'(c) {
+    // Two piglins (no gold worn, so they go for the bot) at a bot in iron armour with sword and
+    // shield at full health. One like it swung at least nine times at a pair, killed neither, and
+    // went from 16 health to 7 in five seconds. Both should die, and the bot live.
+    const x = CX - 14;
+    const z = CZ - 14;
+    cmd(`fill ${x - 8} ${P} ${z - 8} ${x + 8} ${P} ${z + 8} stone`);
+    for (const item of ['iron_sword', 'shield', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'shield') === 1, 3000);
+    await tp(c, x + 0.5, P + 1, z + 0.5);
+    const mobs = () => Object.values(c.bot.entities).filter((e) => e.name === 'piglin');
+    let hurt = 0;
+    const onHurt = (e: { name?: string }) => {
+      if (e.name === 'piglin') hurt++;
+    };
+    c.bot.on('entityHurt', onHurt as never);
+    const t0 = Date.now();
+    for (const dx of [4, -4]) cmd(`summon piglin ${x + 0.5 + dx} ${P + 1} ${z + 0.5} {IsImmuneToZombification:1b}`);
+    const seen = await waitFor(() => mobs().length === 2, 5000);
+    let low = c.bot.health;
+    const done = await waitFor(() => {
+      low = Math.min(low, c.bot.health);
+      return mobs().length === 0 || c.host.deaths.length > 0;
+    }, 40_000);
+    c.bot.removeListener('entityHurt', onHurt as never);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const left = mobs().length;
+    cmd(`kill @e[type=piglin,x=${x},y=${P},z=${z},distance=..40]`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 8} ${P} ${z - 8} ${x + 8} ${P} ${z + 8} air`);
+    return {
+      ok: seen && done && left === 0 && c.host.deaths.length === 0 && c.bot.health > 0,
+      detail: `${notes.join(' / ')} | ${2 - left} of 2 killed in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${hurt} piglin hurts seen | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
   async 'pillar-raise'(c) {
     // On its 3-block hide pillar at 12 health, bare-handed, with a wither skeleton penned on a step
     // a block up beside it: its head comes over the pillar's top, and it hits the bot there. The bot

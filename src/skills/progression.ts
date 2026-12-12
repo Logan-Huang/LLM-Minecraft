@@ -949,7 +949,9 @@ async function useLookingAt(ctx: SkillContext, itemName: string, point: Vec3): P
   if (!item) throw new SkillError(`No ${itemName} in inventory`);
   if (bot.heldItem?.name !== itemName) await abortable(ctx, bot.equip(item, 'hand'));
   await abortable(ctx, bot.lookAt(point, true));
-  await sleepCtx(ctx, 60);
+  // The use goes along the look the server last had: wait for this one to be sent.
+  const { lookSent } = await import('../bot/aim.js');
+  await abortable(ctx, lookSent(bot as never));
   bot.activateItem();
   await sleepCtx(ctx, 120);
   bot.deactivateItem();
@@ -1109,6 +1111,12 @@ async function fetchLava(ctx: SkillContext): Promise<string> {
         await gotoGoal(ctx, new goals.GoalBlock(stand.x, stand.y, stand.z), Math.max(15_000, Math.min(30_000, timeLeft(ctx) - 25_000)));
         await useLookingAt(ctx, 'bucket', p.offset(0.5, 0.9, 0.5));
         if (await waitFor(ctx, () => countItem(bot, 'lava_bucket') > 0, 800)) return `filled a bucket with lava at ${fmt(p)}`;
+        // Aimed just over the surface (a source is 0.89 high), the line can pass over it, or reach its
+        // surface only past the bucket's reach: once more, into the middle of the block. In recording
+        // 32 three sources in a row left the bucket empty, next to the one just taken.
+        await useLookingAt(ctx, 'bucket', p.offset(0.5, 0.5, 0.5));
+        if (await waitFor(ctx, () => countItem(bot, 'lava_bucket') > 0, 800)) return `filled a bucket with lava at ${fmt(p)}`;
+        log.debug(`fetchLava: bucket empty at ${fmt(p)} (${nameAt(bot, p)} level ${bot.blockAt(p)?.getProperties().level}) from ${fmt(bot.entity.position)}`);
         errors.push(`${fmt(p)}: the bucket stayed empty`);
         bad.add(p.toString());
       } catch (err) {

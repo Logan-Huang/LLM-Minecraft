@@ -61,6 +61,9 @@ export interface Milestone {
     resumeText: string;
     progress(c: CheckContext): number;
     resumeWhen(c: CheckContext): boolean;
+    /** Put off at once, without the turns, when this holds as the milestone comes up (`putOffWhy` says why). */
+    putOffWhen?(c: CheckContext): boolean;
+    putOffWhy?: string;
   };
 }
 
@@ -332,6 +335,16 @@ export const CURRICULUM: Milestone[] = [
         const me = c.bot.entity?.position;
         return Boolean(me && Object.values(c.bot.entities ?? {}).some((e) => e.name === 'chicken' && e.position.distanceTo(me) < 24));
       },
+      // The portal just built deep in a mine, where the obsidian was: through it now, as a player
+      // goes, and the bow later. In recording 32 the bot climbed 100 blocks from its portal at y -53
+      // looking for chickens, and then could not find the portal again.
+      putOffWhen: (c) => {
+        const me = c.bot.entity?.position;
+        if (!me || c.dimension !== 'overworld' || me.y >= 40 || !c.blockNearby('nether_portal', 16)) return false;
+        if (c.count('bow') && c.count('arrow') >= 8) return false;
+        return !Object.values(c.bot.entities ?? {}).some((e) => e.name === 'chicken' && e.position.distanceTo(me) < 24);
+      },
+      putOffWhy: 'the portal is right here, deep underground, and no chickens about',
     },
   },
   {

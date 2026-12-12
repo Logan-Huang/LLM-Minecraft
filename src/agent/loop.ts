@@ -245,6 +245,18 @@ export class Agent {
     } catch {
       /* counts as none */
     }
+    if (pick.id !== this.resumed && pick.setAside.putOffWhen) {
+      let off = false;
+      try {
+        off = pick.setAside.putOffWhen(cc);
+      } catch {
+        /* not now */
+      }
+      if (off) {
+        this.putAside(pick, this.stall?.id === pick.id ? this.stall.turns : 0, pick.setAside.putOffWhy);
+        return this.updateMilestones();
+      }
+    }
     const { track, stalled } = trackStall(this.stall, pick.id, progress, pick.setAside.afterTurns);
     this.stall = track;
     if (!stalled) return pick;
@@ -289,7 +301,7 @@ export class Agent {
   }
 
   /** Put a stalled milestone off: the next one is taken up, and this one again later (Milestone.setAside). */
-  private putAside(m: Milestone, turns: number): void {
+  private putAside(m: Milestone, turns: number, putOff?: string): void {
     const st = this.state;
     const next = this.resumed === m.id ? undefined : this.d.curriculum[st.milestoneIndex + 1];
     if (this.resumed === m.id) this.resumed = undefined;
@@ -301,9 +313,10 @@ export class Agent {
     this.asideAt.set(m.id, { turn: st.turn + 12, progress: this.stall?.best ?? 0 });
     this.stall = undefined;
     const then = next ? `on to "${next.title}"` : 'back to the milestone before it';
-    log.goal(`Setting "${m.title}" aside after ${turns} turns without progress (${m.setAside!.why}): ${then}; back to it when ${m.setAside!.resumeText}`);
-    this.d.turnLog.event('set_aside', { milestone: m.id, turns, why: m.setAside!.why });
-    this.note(`Set "${m.title}" aside for now (${m.setAside!.why} in ${turns} turns): ${then}. It comes back when ${m.setAside!.resumeText}.`);
+    const why = putOff ?? m.setAside!.why;
+    log.goal(`Setting "${m.title}" aside ${putOff ? 'for now' : `after ${turns} turns without progress`} (${why}): ${then}; back to it when ${m.setAside!.resumeText}`);
+    this.d.turnLog.event('set_aside', { milestone: m.id, turns, why });
+    this.note(`Set "${m.title}" aside for now (${putOff ?? `${why} in ${turns} turns`}): ${then}. It comes back when ${m.setAside!.resumeText}.`);
     this.clearSubgoal();
     this.d.progress.save();
   }
