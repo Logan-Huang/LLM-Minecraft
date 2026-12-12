@@ -208,3 +208,22 @@ test('the scripted provider gets wood before remaking a worn iron pickaxe, and n
   assert.notEqual(r.subgoal, 'iron pickaxe');
   assert.match(r.code, /explore\('random'/);
 });
+
+test('the scripted provider goes somewhere else after five actions that each failed at once', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const turn = (n: number, sub: string, err: string) => `Turn ${n} [${sub}] FAILED in 0.${n % 10}s → ${err} | inventory: no change`;
+  const lines = [60, 61, 62, 63, 64].map((n) =>
+    n % 2
+      ? turn(n, 'spare stone pickaxe', 'SkillError: This recipe needs a crafting table; there is none nearby or in inventory, and there are no planks to make one (craft one from 4 planks).')
+      : turn(n, 'climb to the surface', 'SkillError: No safe way up from (-90060, 25, -60109) (gravel over (-90060, 27, -60109) every way). Tunnel a few blocks on and try again.'),
+  );
+  const p = (y: number, list: string[]) =>
+    `[milestone:obsidian]\nPosition: x=-90060.5 y=${y} z=-60108.5 (overworld, plains)\n# Recent actions (oldest first)\n${list.join('\n')}\n\n# Your learned skills\nNone yet.`;
+  const down = JSON.parse(demoScript(req(p(25, lines)), 7));
+  assert.match(down.code, /tunnel\('west', 10\)/);
+  assert.equal(down.subgoal, 'tunnel on');
+  assert.match(JSON.parse(demoScript(req(p(70, lines)), 4)).code, /explore\('north', 32\)/, 'up top: walk on');
+  // One of the five took a while (it did something): no breaking out.
+  const slow = [...lines.slice(0, 4), lines[4]!.replace('FAILED in 0.4s', 'FAILED in 31.0s')];
+  assert.notEqual(JSON.parse(demoScript(req(p(25, slow)), 7)).subgoal, 'tunnel on');
+});

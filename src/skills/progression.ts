@@ -385,9 +385,20 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
   let dirName = heading.get(bot) ?? facing(bot);
   let turns = 0;
   let steps = 0;
+  let sidesteps = 0;
   let lastTorch = start.y;
   let note = '';
-  const sky = (p: Vec3) => ((bot.blockAt(p) as unknown as { skyLight?: number } | null)?.skyLight ?? 0) >= 14;
+  // Sky light says so, and nothing solid overhead: the light the bot was sent can be stale (rock
+  // filled in after the chunk was lit), and a climb that stopped there stopped in the rock.
+  const sky = (p: Vec3) => {
+    if (((bot.blockAt(p) as unknown as { skyLight?: number } | null)?.skyLight ?? 0) < 14) return false;
+    for (let dy = 1; dy <= 48; dy++) {
+      const b = bot.blockAt(p.offset(0, dy, 0));
+      if (!b) return true;
+      if (b.boundingBox === 'block' && !/_leaves$|glass/.test(b.name)) return false;
+    }
+    return true;
+  };
   while (bot.entity.position.y < ty - 0.5) {
     checkAbort(ctx);
     if (timeLeft(ctx) < 6000) {
@@ -399,12 +410,24 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
       note = ' (open sky overhead)';
       break;
     }
+    // Sand or gravel over the bot's own head: every step up digs out the block under it. Tunnel a
+    // couple of blocks aside, as a player does, and climb from there. Run 18 threw "no safe way up"
+    // here every way, every turn, 200 turns running.
+    if (FALLS.test(nameAt(bot, feet.offset(0, 3, 0))) && !passable(bot.blockAt(feet.offset(0, 2, 0)))) {
+      if (sidesteps >= 4) throw new SkillError(`No safe way up from ${fmt(feet)}: ${nameAt(bot, feet.offset(0, 3, 0))} overhead and ${sidesteps} tunnels aside did not get out from under it. Tunnel further on (8 blocks or more) and try again.`);
+      sidesteps++;
+      const r = await tunnel(ctx, dirName, 3);
+      log.debug(`climbUp: ${nameAt(bot, feet.offset(0, 3, 0))} over the bot at ${fmt(feet)}: ${r}`);
+      // Same way on while the tunnel goes (a gravel bed can be wide); another way where it won't.
+      if (bot.entity.position.floored().equals(feet)) dirName = COMPASS_ORDER[(COMPASS_ORDER.indexOf(dirName) + 1) % 4]!;
+      continue;
+    }
     const d = COMPASS[dirName]!;
     const floor = feet.plus(d);
     const cells = [feet.offset(0, 2, 0), floor.offset(0, 1, 0), floor.offset(0, 2, 0)];
     // Sand or gravel resting on the top of the step: it comes down into it, and onto the bot (run
     // 15 climbed into a gravel bed that buried it four times and killed it). Another way.
-    const falls = [feet.offset(0, 3, 0), floor.offset(0, 3, 0)].find((p) => FALLS.test(nameAt(bot, p)));
+    const falls = [floor.offset(0, 3, 0)].find((p) => FALLS.test(nameAt(bot, p)));
     const unsafe =
       (falls ? { ok: false, why: `${nameAt(bot, falls)} over ${fmt(falls.offset(0, -1, 0))}` } : undefined) ??
       cells.map((c) => (passable(bot.blockAt(c)) ? { ok: true, why: '' } : digSafety(bot, c))).find((r) => !r.ok);

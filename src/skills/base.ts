@@ -704,7 +704,10 @@ async function ensureCraftingTable(ctx: SkillContext, reservePlanks = 0): Promis
   if (!skip) unreachableTables.set(bot, (skip = new Set()));
   const ids = blockIds(ctx, ['crafting_table']);
   const known = bot.findBlocks({ matching: ids, maxDistance: 32, count: 8 }).find((p) => !skip.has(p.toString()));
-  if (known) {
+  // One in the bag: put it down here rather than walk back to one left a way off (run 18 got stuck
+  // climbing back up a mine to its old table, 20 blocks up, and the craft failed).
+  const carried = have(ctx, 'crafting_table') > 0 && known && !withinReach(bot, known) && known.distanceTo(bot.entity.position) > 8;
+  if (known && !carried) {
     try {
       await goNear(ctx, known, 2);
     } catch (err) {
@@ -741,11 +744,13 @@ async function ensureCraftingTable(ctx: SkillContext, reservePlanks = 0): Promis
 const placedTables = new Set<string>();
 
 /**
- * Short of wood (no logs, under 8 planks), take the crafting table it put down along, as players
- * carry theirs: otherwise the next craft far from trees has no table and nothing to make one from.
+ * Short of wood (under 12 planks' worth, logs counted as 4), take the crafting table it put down
+ * along, as players carry theirs: otherwise the next craft far from trees has no table and nothing to
+ * make one from. Run 18 left its table with one log on it, went down a mine, made sticks from the log
+ * and had 2 planks for the table its next pickaxe needed.
  */
 async function takeTableAlong(ctx: SkillContext, table: Block): Promise<void> {
-  if (have(ctx, 'log') > 0 || have(ctx, 'planks') >= 8) return;
+  if (have(ctx, 'log') * 4 + have(ctx, 'planks') >= 12) return;
   await pickUpPlaced(ctx, table, 'crafting_table', placedTables);
 }
 

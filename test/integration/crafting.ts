@@ -42,6 +42,10 @@ const CASES: Array<{
   limitMs?: number;
   /** Then a second call, smeltItem(input, 'auto', 0), that goes back and collects what is left cooking. */
   collectAfter?: boolean;
+  /** The platform's table moved 14 blocks off, at the end of a stone walkway. */
+  farTable?: boolean;
+  /** The bot should end within this many blocks of where it started. */
+  stayWithin?: number;
 }> = [
   // Two oak planks and a dark oak log: no third oak plank, so make a full set of dark oak planks.
   { name: 'mixed wood, no log of the short kind', give: [['oak_planks', 2], ['dark_oak_log', 1], ['stick', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1 } },
@@ -61,6 +65,11 @@ const CASES: Array<{
   },
   // No table near and wood for both: the table first, from planks left over after the bed's three.
   { name: 'bed, no table near, wood for both', give: [['white_wool', 3], ['oak_log', 2]], craft: ['white_bed', 1], noTable: true, expect: { white_bed: 1 } },
+  // Wood for the table and not much more (run 18 left its table with one log, made sticks from the
+  // log down a mine and could not make the table its pickaxe needed): take the table along.
+  { name: 'little wood left: take the table along', give: [['oak_log', 2], ['stick', 2], ['cobblestone', 3]], craft: ['stone_pickaxe', 1], noTable: true, expect: { stone_pickaxe: 1, crafting_table: 1, oak_log: 1 } },
+  // A table in the bag and the only one put down 14 blocks off: put this one down, don't walk there.
+  { name: 'table in the bag, old one far off', give: [['crafting_table', 1], ['stick', 2], ['cobblestone', 3]], craft: ['stone_pickaxe', 1], farTable: true, stayWithin: 4, expect: { stone_pickaxe: 1, crafting_table: 1 } },
   // A furnace put down to smelt is picked up again once it is empty, to carry on.
   {
     name: 'smelt and take the furnace along',
@@ -99,7 +108,16 @@ async function main() {
   let failed = 0;
   for (const c of CASES) {
     cmd(`clear ${name}`);
-    if (c.noTable) cmd(`setblock ${X + 2} ${Y + 1} ${Z} air`);
+    if (c.noTable || c.farTable) cmd(`setblock ${X + 2} ${Y + 1} ${Z} air`);
+    if (c.farTable) {
+      cmd(`fill ${X + 5} ${Y} ${Z} ${X + 14} ${Y} ${Z} stone`);
+      cmd(`setblock ${X + 14} ${Y + 1} ${Z} crafting_table`);
+    }
+    if (c.stayWithin) {
+      cmd(`tp ${name} ${X + 0.5} ${Y + 1} ${Z + 0.5}`);
+      await sleep(500);
+    }
+    const start = bot.entity.position.clone();
     await sleep(500);
     for (const [item, n] of c.give) cmd(`give ${name} ${item} ${n}`);
     await sleep(1000);
@@ -117,13 +135,19 @@ async function main() {
       result = `threw: ${(err as Error).message}`;
     }
     const threw = result.startsWith('threw: ');
-    const ok = Object.entries(c.expect).every(([item, n]) => countItem(bot, item) >= n) && (c.throws ? threw && c.throws.test(result) : !threw);
+    const moved = bot.entity.position.distanceTo(start);
+    if (c.stayWithin && moved > c.stayWithin) result += ` | moved ${moved.toFixed(1)} blocks`;
+    const ok =
+      Object.entries(c.expect).every(([item, n]) => countItem(bot, item) >= n) &&
+      (c.throws ? threw && c.throws.test(result) : !threw) &&
+      (!c.stayWithin || moved <= c.stayWithin);
     if (!ok) failed++;
     const inv = bot.inventory.items().map((i) => `${i.count} ${i.name}`).join(', ');
     log.info(`${ok ? 'PASS' : 'FAIL'} ${c.name}: ${result} | inventory: ${inv}`);
-    if (c.noTable) {
+    if (c.noTable || c.farTable) {
       // Take away a table the craft put down, and put the platform's back.
       cmd(`fill ${X - 4} ${Y + 1} ${Z - 4} ${X + 4} ${Y + 4} ${Z + 4} air`);
+      if (c.farTable) cmd(`fill ${X + 5} ${Y} ${Z} ${X + 14} ${Y + 1} ${Z} air`);
       cmd(`setblock ${X + 2} ${Y + 1} ${Z} crafting_table`);
       await sleep(500);
     }

@@ -216,6 +216,18 @@ const BUILD_PORTAL = [
 ].join('\n');
 
 export const demoScript: Script = (req, callIndex) => {
+  // Five actions running (all the prompt shows) that each failed at once: the rules are going round
+  // between plans that can't start here (run 18: a pickaxe with no table, and a climb under gravel,
+  // in turn, 200 times in 3 minutes). A player would go somewhere else first: on along a tunnel
+  // underground, a walk up top. Another way each time.
+  const recent = /# Recent actions[^\n]*\n([\s\S]*?)(?:\n\n# |\nLAST ACTION|\nIts log|$)/.exec(req.prompt)?.[1] ?? '';
+  const last5 = recent.trim().split('\n').filter((l) => /^Turn \d+ \[/.test(l)).slice(-5);
+  if (last5.length === 5 && last5.every((l) => /\] FAILED in [0-2]\.\ds/.test(l))) {
+    const y = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64);
+    const way = ['north', 'east', 'south', 'west'][callIndex % 4];
+    if (/\(overworld/.test(req.prompt) && y < 45) return reply(`Every plan fails at once down here: tunnel on ${way} and try again from there.`, 'tunnel on', `return await tunnel('${way}', 10);`);
+    return reply('Every plan fails at once here: move somewhere new, then try again.', 'move on', `return await explore('${way}', 32);`);
+  }
   const out = demoRules(req, callIndex);
   // Asked to rethink a subgoal, a rule that answers with that subgoal again only repeats what just
   // failed (a worn iron pickaxe remade with no planks for sticks failed 750 times in 10 minutes,
