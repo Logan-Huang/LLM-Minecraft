@@ -490,8 +490,10 @@ export async function plugRoof(ctx: SkillContext, nook = nooks.get(ctx.bot)): Pr
   if (!nook) return undefined;
   const done: string[] = [];
   for (const roof of roofGaps(bot, nook)) {
-    const item =
-      coverItem(bot, mcData) ?? bot.inventory.items().find((i) => mcData.blocksByName[i.name]?.boundingBox === 'block' && !/sand$|gravel|concrete_powder/.test(i.name))?.name;
+    // One it cannot take first, whether or not one is near now (it comes back: the dirt put back
+    // with the enderman off out of sight would only be taken again).
+    const full = bot.inventory.items().filter((i) => mcData.blocksByName[i.name]?.boundingBox === 'block' && !/sand$|gravel|concrete_powder|_(log|planks)$/.test(i.name));
+    const item = full.find((i) => !ENDER_HOLDABLE.test(i.name))?.name ?? coverItem(bot, mcData) ?? full[0]?.name;
     if (!item) break;
     try {
       await placeAt(ctx, item, roof);

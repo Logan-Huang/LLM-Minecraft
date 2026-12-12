@@ -1121,6 +1121,7 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   },
 
   async 'enderman-roof-taken'(c) {
+    const ENDER_TAKES = /^(dirt|grass_block|coarse_dirt|sand|gravel)$/;
     // The enderman-wall hillside. Once the bot is fighting from its nook with the enderman close, the
     // roof over the tunnel's first block goes, as when an enderman takes it (one did, stepped into
     // the column it opened, three high then, and hit the bot at the end from 11 health to 7, then
@@ -1146,7 +1147,13 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     await take;
     const now = c.bot.blockAt(roof)?.name ?? '?';
     const mends = c.reflexes.history.filter((h) => h.name === 'mend-nook').length;
-    return { ok: r.ok && taken && now !== 'air', detail: `${r.detail} | roof taken: ${taken}, now ${now}; mend-nook runs: ${mends}` };
+    // Killed, or still in the nook with the roof back (it teleported off and stayed away).
+    const alive = c.host.deaths.length === 0 && c.bot.health > 0;
+    const inIt = c.bot.entity.position.floored().equals(new Vec3(CX - 2, P + 1, CZ));
+    return {
+      ok: taken && now !== 'air' && !ENDER_TAKES.test(now) && alive && (r.ok || inIt),
+      detail: `${r.detail} | roof taken: ${taken}, now ${now}; mend-nook runs: ${mends}${inIt ? ' | in the nook' : ''}`,
+    };
   },
 
   async 'enderman-cap'(c) {
