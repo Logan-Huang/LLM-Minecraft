@@ -138,3 +138,14 @@ test('scripted: looking for lava keeps one tunnelling heading, and leaves sculk;
   assert.match(c, /sculk/);
   assert.doesNotThrow(() => new AsyncFunction('bot', 'digDown', 'tunnel', 'explore', c));
 });
+
+test('scripted: night with no bed, while the work is underground, goes down a mine instead of waiting', () => {
+  const inv = 'stone_sword x1, stone_pickaxe x1, cobblestone x30, spruce_log x3';
+  assert.equal(code(prompt({ tick: 15000, inventory: inv })), 'return await digDown(16);');
+  // No wood for sticks: wait, as before.
+  assert.equal(code(prompt({ tick: 15000, inventory: 'stone_sword x1, stone_pickaxe x1, cobblestone x30' })), 'return await waitOutNight();');
+  // Surface work (food): wait.
+  assert.equal(code(prompt({ tick: 15000, inventory: inv }).replace('[milestone:iron_pickaxe]', '[milestone:food]')), 'return await waitOutNight();');
+  // The way down failed: wait instead of trying the same again.
+  assert.equal(code(prompt({ tick: 15000, inventory: inv, failure: 'SkillError: No safe way down from (1, 64, 2)' })), 'return await waitOutNight();');
+});

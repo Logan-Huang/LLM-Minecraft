@@ -273,10 +273,18 @@ const demoRules: Script = (req) => {
   const goodWeapon = /(?:stone|copper|iron|diamond|netherite)_(?:sword|axe)\b/.test(`${inventory} ${equipped}`);
   const surfaceY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64) >= 55;
   const restCutShort = /Waited out the night[^\n]*(could not dig in|came out of the shelter)/.test(since) || recentActions.trim().split('\n').slice(-4).filter((l) => /Stopping for the night/.test(l)).length >= 2;
+  const night = tick >= 13000 && tick <= 22800 && /\(overworld/.test(req.prompt) && !bedHere && surfaceY && !(armour >= 2 && goodWeapon);
+  // The work is underground anyway (iron, diamonds), with a pickaxe and wood for sticks: spend the
+  // night down a mine, as a player does on the first nights, rather than 8 minutes in a hole on the
+  // surface (run 17). A shaft dug straight down is as safe as the hole, and it is dark below by day too.
   if (
-    tick >= 13000 && tick <= 22800 && /\(overworld/.test(req.prompt) && !bedHere && surfaceY && !(armour >= 2 && goodWeapon) &&
-    !restCutShort && !/No spot to dig in|waitOutNight|no need to wait/i.test(lastFailure)
+    night && ['iron_pickaxe', 'iron_armor', 'diamond_pickaxe'].includes(milestone) &&
+    /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) && /_(?:log|planks) x|\bstick x/.test(inventory) &&
+    !/digDown|No safe way down|Dug down/i.test(`${lastFailure} ${lastAction}`)
   ) {
+    return reply('Night, and the work is underground anyway: go down a mine to iron level and work there through the night.', 'mine through the night', `return await digDown(16);`);
+  }
+  if (night && !restCutShort && !/No spot to dig in|waitOutNight|no need to wait/i.test(lastFailure)) {
     return reply('Night on the surface with no bed and no armour: dig in and wait for morning instead of working in the dark.', 'wait out the night', `return await waitOutNight();`);
   }
   if (/without the right tool|Craft one first/i.test(lastFailure) || (milestone === 'stone_pickaxe' && noPickaxe && !nothingNearby)) {
