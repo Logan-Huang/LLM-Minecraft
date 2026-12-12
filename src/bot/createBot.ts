@@ -146,8 +146,11 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   // beats a step there.
   const edges = new Map<string, number>();
   let edgesAt = Date.now();
+  // Any drop that ends in lava, however short, in any dimension: a bot walking the shore of the
+  // Nether's lava sea over magma slipped off a ledge 3 blocks up and could not climb back out.
   m.exclusionAreasStep.push((block) => {
-    if (!block?.position || !/nether|end/.test(String(bot.game?.dimension ?? ''))) return 0;
+    if (!block?.position) return 0;
+    const hell = /nether|end/.test(String(bot.game?.dimension ?? ''));
     if (Date.now() - edgesAt > 3000) {
       edges.clear();
       edgesAt = Date.now();
@@ -155,7 +158,11 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
     const k = block.position.toString();
     let v = edges.get(k);
     // (The long scan down for lava only at an edge: it is costly, and most steps are not at one.)
-    if (v === undefined) edges.set(k, (v = cliffEdge(bot, block.position, 5) ? (lavaDropEdge(bot, block.position, 5) ? 25 : 4) : 0));
+    if (v === undefined) {
+      const p = block.position;
+      v = cliffEdge(bot, p, 2) && lavaDropEdge(bot, p, 1, hell ? 48 : 32) ? 25 : hell && cliffEdge(bot, p, 5) ? 4 : 0;
+      edges.set(k, v);
+    }
     return v;
   });
   // No bridging over chasms, the void or lava (the pathfinder skips a move costing over 100). Towers

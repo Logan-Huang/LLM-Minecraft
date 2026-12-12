@@ -532,6 +532,30 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return { ok: out && alive && Boolean(h?.note?.startsWith('Escaped')), detail: `${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health} | bucket ${countItem(c.bot, 'water_bucket')}` };
   },
 
+  async 'lava-lip'(c) {
+    // Lava a block below the ground round it (the Nether's lava sea under a netherrack shore): a bot
+    // that slipped in bobbed against the lip for 4 s and burned. It has to dig a way out and get out.
+    const x = CX + 8;
+    const z = CZ - 14;
+    cmd(`fill ${x - 2} ${P} ${z - 2} ${x + 2} ${P} ${z + 2} netherrack`);
+    cmd(`fill ${x - 1} ${P} ${z - 1} ${x + 1} ${P} ${z + 1} air`);
+    cmd(`fill ${x - 1} ${P - 2} ${z - 1} ${x + 1} ${P - 1} ${z + 1} lava`);
+    cmd(`give ${c.name} iron_pickaxe`);
+    await sleep(800);
+    await tp(c, x + 0.5, P - 1, z + 0.5);
+    const out = await waitFor(() => c.reflexes.history.some((h) => h.name === 'escape-lava'), 20_000);
+    await sleep(3000);
+    const h = c.reflexes.history.find((q) => q.name === 'escape-lava');
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    const p = c.bot.entity.position.clone();
+    // Out first, then clear it away.
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 2} ${P - 2} ${z - 2} ${x + 2} ${P - 1} ${z + 2} dirt`);
+    cmd(`fill ${x - 2} ${P} ${z - 2} ${x + 2} ${P} ${z + 2} dirt`);
+    cmd(`fill ${x - 2} ${P + 1} ${z - 2} ${x + 2} ${P + 2} ${z + 2} air`);
+    return { ok: out && alive && Boolean(h?.note?.startsWith('Escaped')), detail: `${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health} | at ${p.floored()}` };
+  },
+
   async 'standing-in-fire'(c) {
     // Fire on netherrack never burns out: a bot that stood in it eating (as one did, to death) only loses food.
     const x = CX + 6;

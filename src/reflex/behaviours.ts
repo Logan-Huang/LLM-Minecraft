@@ -127,6 +127,12 @@ export async function escapeLava(c: ReflexCtx): Promise<string> {
       stalls = before - after < 0.3 ? stalls + 1 : 0;
       // Walled in (its own box, a tunnel): dig the block in the way, if it comes away quickly.
       if (!escaped && stalls && after >= 1.3 && (await digToward(c, spot))) stalls = 0;
+      // Right under a lip too high to climb out of lava onto (it bobbed against one for 4 s and
+      // burned): dig out the lip's top block, so the step is a block lower.
+      else if (!escaped && stalls && after < 1.3 && spot.y - bot.entity.position.y >= 1.3 && (await digLip(c, spot))) {
+        spots[i] = spot.offset(0, -1, 0);
+        stalls = 0;
+      }
       if (!escaped && stalls >= (after < 1.3 ? 2 : 1)) {
         i++;
         stalls = 0;
@@ -174,6 +180,33 @@ async function digToward(c: ReflexCtx, spot: Vec3): Promise<boolean> {
     );
   }
   if (dug) log.debug(`escape-lava: dug through toward ${spot}`);
+  return dug;
+}
+
+/**
+ * Dig out the block a lava escape `spot` stands on, if it comes away quickly, has firm ground under
+ * it and no lava beside it to run in: the way out is then a block lower. Returns whether it dug.
+ */
+export async function digLip(c: ReflexCtx, spot: Vec3): Promise<boolean> {
+  const { bot } = c;
+  const lip = spot.offset(0, -1, 0);
+  const b = bot.blockAt(lip);
+  if (!b || b.boundingBox !== 'block' || !b.diggable || /obsidian|bedrock|spawner|chest|furnace|portal/.test(b.name)) return false;
+  if (bot.blockAt(lip.offset(0, -1, 0))?.boundingBox !== 'block') return false;
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) if (isLava(bot.blockAt(lip.offset(dx, 0, dz)))) return false;
+  if (bot.entity.position.offset(0, 1.62, 0).distanceTo(lip.offset(0.5, 0.5, 0.5)) > 4.5) return false;
+  if (fastestDigMs(bot, b) * (bot.entity.onGround ? 1 : 5) > 1500) return false;
+  await guard(bot.tool.equipForBlock(b, {}), c.signal).catch((err) => {
+    if (err instanceof ReflexAborted) throw err;
+  });
+  const dug = await guard(bot.dig(b, true), c.signal).then(
+    () => true,
+    (err) => {
+      if (err instanceof ReflexAborted) throw err;
+      return false;
+    },
+  );
+  if (dug) log.debug(`escape-lava: dug out the lip at ${lip}`);
   return dug;
 }
 

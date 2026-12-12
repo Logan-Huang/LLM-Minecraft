@@ -114,8 +114,15 @@ export const MAX_UNDERWATER_STEPS = 10;
 export function longestUnderwater(bot: Pick<Bot, 'blockAt'>, path: Array<{ x: number; y: number; z: number }>): number {
   let run = 0;
   let longest = 0;
+  // Water at head height with air right over it is a swim at the surface (the feet sit in the top
+  // water block while it floats): it can breathe there. A bot respawned at sea refused every way
+  // to land when those counted.
+  const air = (b: { name?: string } | null) => !b || /^(air|cave_air|void_air)$/.test(b.name ?? '');
   for (const n of path) {
-    if (isWaterBlock(bot.blockAt(new Vec3(Math.floor(n.x), Math.floor(n.y) + 1, Math.floor(n.z))))) longest = Math.max(longest, ++run);
+    const x = Math.floor(n.x);
+    const y = Math.floor(n.y);
+    const z = Math.floor(n.z);
+    if (isWaterBlock(bot.blockAt(new Vec3(x, y + 1, z))) && !air(bot.blockAt(new Vec3(x, y + 2, z)))) longest = Math.max(longest, ++run);
     else run = 0;
   }
   return longest;
