@@ -30,7 +30,6 @@ import {
   digOut,
   eat,
   escapeLava,
-  findAirPocket,
   FIREBALLERS,
   fight,
   fireAround,
@@ -61,7 +60,7 @@ import { angry, digNook, fightFromPit, inNook, nookPlan, nookSpot, safeInNook } 
 import type { SkillContext } from '../skills/types.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
-import { aimedAt, clearFireFlag, heavyNeutralNear, OUTRUN, senseAll, senseThreats, SHOTS, threatWeight, type Sense, type Threat } from './senses.js';
+import { aimedAt, clearFireFlag, heavyNeutralNear, OUTRUN, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -656,8 +655,8 @@ export class Reflexes {
     const bot = this.bot;
     const mcData = this.mcData;
     const hasFood = (allowBad: boolean) => Boolean(bestFood(bot, mcData) ?? (allowBad ? bestFood(bot, mcData, true) : undefined));
-    // Air within reach while under water; looked up at most once a second (only when air runs low).
-    let airSeen = { at: 0, near: true };
+    // How many blocks of swimming to the nearest air while under water; looked up at most once a second.
+    let airSeen: { at: number; moves: number | undefined } = { at: 0, moves: 0 };
     let waterTries: number[] = [];
     // Water to step into within 10 blocks; looked up at most once a second (only while burning).
     let waterSeen = { at: 0, near: false };
@@ -697,12 +696,21 @@ export class Reflexes {
         urgent: true,
         maxMs: 30_000,
         check: (s) => {
-          if (!s.headInWater || s.oxygen > 13) return undefined;
+          if (!s.headInWater || s.oxygen >= 20) return undefined;
           if (s.oxygen <= 6) return `running out of air (${s.oxygen}/20)`;
-          // No air within reach (a flooded cave): start for it sooner, while there is breath to get far:
-          // at about half the air bar, as a player turns back, with as much breath left as it took.
-          if (Date.now() - airSeen.at > 1000) airSeen = { at: Date.now(), near: Boolean(findAirPocket(bot, 6, 4, true)) };
-          return airSeen.near ? undefined : `running low on air (${s.oxygen}/20) with none close`;
+          // How far the air is the way a player swims there (round the rock, under the ledges), not as
+          // the crow flies: start for it with half as long again as the swim takes, at about 2 blocks
+          // a second, and a second and a half over (a bubble of air lasts 0.75 s). Recording 28 waited
+          // for 6 air with the surface 5 blocks off past a ledge, and drowned on the way. No air within
+          // 16 blocks (a flooded cave): at about half the bar, as a player turns back while there is
+          // as much breath left as it took to get there.
+          if (Date.now() - airSeen.at > 1000) {
+            const route = swimRoute(bot, 16);
+            airSeen = { at: Date.now(), moves: route ? route.length - 1 : undefined };
+          }
+          if (airSeen.moves === undefined) return s.oxygen <= 13 ? `running low on air (${s.oxygen}/20) with none within 16 blocks` : undefined;
+          const need = airSeen.moves * 0.55 + 1;
+          return s.oxygen * 0.75 <= need * 1.5 + 1.5 ? `running low on air (${s.oxygen}/20), ${airSeen.moves} blocks of swimming from the nearest air` : undefined;
         },
         run: (c) => leaveWater(c, 'Was running out of air'),
       },

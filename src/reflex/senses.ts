@@ -283,6 +283,45 @@ export function findSafeSpot(bot: Bot, radius: number, opts: { dry?: boolean; av
   return findSafeSpots(bot, radius, opts, 1)[0];
 }
 
+/**
+ * The way through the water to the nearest place to breathe, as a player swims out from under an
+ * overhang: a search over the cells the bot's body fits through (feet and head cell both open:
+ * water, water plants or air), out to the first one with air at head height. The cells from the
+ * bot's own to that one, or undefined if there is none within `radius` across (8 down, `radius` up)
+ * or `cap` cells. A straight push at the nearest surface snags on the rock between: recording 28
+ * drowned 5 blocks from open water, pinned under the roof of a lake.
+ */
+export function swimRoute(bot: Bot, radius = 16, cap = 30_000): Vec3[] | undefined {
+  const start = bot.entity.position.floored();
+  const key = (p: Vec3) => `${p.x},${p.y},${p.z}`;
+  const prev = new Map<string, Vec3 | undefined>([[key(start), undefined]]);
+  const open = (p: Vec3) => isPassable(bot.blockAt(p));
+  const breathable = (p: Vec3) => {
+    const head = bot.blockAt(p.offset(0, 1, 0));
+    return isPassable(head) && !isWater(head);
+  };
+  // Up first: of two ways as short, the one that rises sooner.
+  const dirs = [new Vec3(0, 1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1), new Vec3(0, -1, 0)];
+  const queue: Vec3[] = [start];
+  for (let i = 0; i < queue.length && prev.size < cap; i++) {
+    const p = queue[i];
+    if (i > 0 && breathable(p)) {
+      const route: Vec3[] = [];
+      for (let q: Vec3 | undefined = p; q; q = prev.get(key(q))) route.unshift(q);
+      return route;
+    }
+    for (const d of dirs) {
+      const q = p.plus(d);
+      if (Math.abs(q.x - start.x) > radius || Math.abs(q.z - start.z) > radius || q.y < start.y - 8 || q.y > start.y + radius) continue;
+      const k = key(q);
+      if (prev.has(k)) continue;
+      prev.set(k, p);
+      if (open(q) && open(q.offset(0, 1, 0))) queue.push(q);
+    }
+  }
+  return undefined;
+}
+
 /** Up to `limit` such spots, nearest first. */
 export function findSafeSpots(bot: Bot, radius: number, opts: { dry?: boolean; avoidLava?: boolean; up?: number } = {}, limit = 5): Vec3[] {
   const base = bot.entity.position.floored();

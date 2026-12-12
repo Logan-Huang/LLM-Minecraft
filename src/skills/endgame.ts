@@ -16,9 +16,11 @@ import { throwEnderEye, useItemOn, compass } from './advanced.js';
 import { fightEntity } from './base.js';
 import { restUp } from './survival.js';
 import { approach } from './nether.js';
-import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
+import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, withDrops } from './helpers.js';
 import { centre, digAt, digDown, digSafety, digTowards, fmt, pickUpNearby, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
+
+export { safeDrop };
 
 const { goals } = pathfinderPkg;
 
@@ -76,32 +78,6 @@ async function searchOn(ctx: SkillContext, blocks: number, seen: () => boolean):
   }
   searchHeading.set(bot, h);
   return moved;
-}
-
-/**
- * How far the bot may drop on purpose: as far as leaves it at 14 health or more (a fall of n blocks
- * costs n - 3), 8 blocks at most; under 5, none worth it.
- */
-export function safeDrop(bot: Bot): number {
-  const d = Math.min(8, Math.floor(bot.health) - 11);
-  return d >= 5 ? d : 0;
-}
-
-/**
- * Run `fn` with the pathfinder allowed to drop safeDrop() blocks instead of 3, as
- * a player jumps down a few blocks to the forest floor below a ledge rather than look for stairs.
- */
-async function withDrops<T>(bot: Bot, fn: () => Promise<T>): Promise<T> {
-  const m = bot.pathfinder.movements as unknown as { maxDropDown: number } | undefined;
-  const d = safeDrop(bot);
-  if (!m || d <= m.maxDropDown) return fn();
-  const old = m.maxDropDown;
-  m.maxDropDown = d;
-  try {
-    return await fn();
-  } finally {
-    m.maxDropDown = old;
-  }
 }
 
 /** Walks about a warped forest in a row with no enderman found, by bot (kept across turns). */

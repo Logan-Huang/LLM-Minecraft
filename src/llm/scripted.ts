@@ -251,7 +251,7 @@ export function failureBeforeInterruption(prompt: string): string {
   return '';
 }
 
-const demoRules: Script = (req) => {
+const demoRules: Script = (req, callIndex) => {
   const milestone = /\[milestone:([a-z0-9_]+)\]/.exec(req.prompt)?.[1] ?? 'unknown';
   // A reflex cut the last action short (a fight, a flee): what it was put right goes on, as a
   // player picks up where they left off. Run 17 went for its furnace three times after a death, cut
@@ -343,9 +343,21 @@ const demoRules: Script = (req) => {
   // 19 built its portal by the lava 60 blocks down and started on them there, in the dark among the
   // mobs that spawn in it: two minutes of running from zombies, skeletons and creepers, then a
   // creeper killed it, with the diamond pickaxe and the iron armour.
-  const climbFailed = recentActions.trim().split('\n').slice(-3).some((l) => /\[climb to the surface\] FAILED/.test(l));
-  if (milestone === 'bow_arrows' && /\(overworld/.test(req.prompt) && posY < 45 && !climbFailed) {
-    return reply('The bow and arrows need the surface (chickens on the grass, spiders at night): climb back up out of the dark caves first.', 'climb to the surface', `return await climbUp(64);`);
+  // A climb stopped on the way (water over the stairs every way, gravel) says to tunnel on a few blocks
+  // and try again from there: do that, twice at most, before starting on the bow down there (recording
+  // 28 went for gravel in a lake from there instead, and drowned under its rock roof).
+  const lines = recentActions.trim().split('\n').filter((l) => /^Turn \d+ \[/.test(l));
+  const climbFailed = lines.slice(-3).some((l) => /\[climb to the surface\] FAILED/.test(l));
+  const climbFails = lines.slice(-6).filter((l) => /\[climb to the surface\] FAILED/.test(l)).length;
+  if (milestone === 'bow_arrows' && /\(overworld/.test(req.prompt) && posY < 45) {
+    const lastLine = lines.at(-1) ?? '';
+    if (!climbFailed || /\[tunnel on\]/.test(lastLine)) {
+      return reply('The bow and arrows need the surface (chickens on the grass, spiders at night): climb back up out of the dark caves first.', 'climb to the surface', `return await climbUp(64);`);
+    }
+    if (/\[climb to the surface\] FAILED/.test(lastLine) && climbFails <= 2) {
+      const way = ['north', 'east', 'south', 'west'][callIndex % 4];
+      return reply(`The way up is blocked here: tunnel ${way} a few blocks and climb from there.`, 'tunnel on', `return await tunnel('${way}', 8);`);
+    }
   }
   if (/No fuel/i.test(lastFailure)) {
     return reply('Nothing to burn in the furnace: mine coal if there is some close, else cut logs.', 'get fuel', `if (findBlocks('coal_ore', 32, 1).length) return await mineBlock('coal_ore', 3);\nreturn await mineBlock('log', 3);`);

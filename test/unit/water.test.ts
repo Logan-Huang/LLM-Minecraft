@@ -102,3 +102,36 @@ test('roofedOver: rock over the water above the head, before any air', async () 
   assert.equal(roofedOver(botIn(67, 'air')), false, 'open water, surface 3 up');
   assert.equal(roofedOver(botIn(80, 'stone')), false, 'deep water: no roof in sight');
 });
+
+test("swimRoute: out from under a lake's rock roof, round the ledge, to the open water", async () => {
+  const { swimRoute } = await import('../../src/reflex/senses.js');
+  // Recording 28: water 4 deep (y 1-4) from x 0 to 9; a rock roof over x 0-5 leaves it 2 deep there,
+  // with a ledge hanging into the way out at x 5 (y 2, z 0 and 1); open sky over x 6-9.
+  const kind = (p: Vec3) => {
+    if (p.x < 0 || p.x > 9 || p.z < -2 || p.z > 2 || p.y < 1) return 'stone';
+    if (p.x <= 5 && p.y >= 3) return 'stone';
+    if (p.x === 5 && p.y === 2 && (p.z === 0 || p.z === 1)) return 'stone';
+    return p.y <= 4 ? 'water' : 'air';
+  };
+  const bot = {
+    entity: { position: new Vec3(1.5, 1, 0.5) },
+    blockAt: (p: Vec3) => {
+      const name = kind(p);
+      return { name, type: 0, boundingBox: name === 'stone' ? 'block' : 'empty', position: p, getProperties: () => ({}) };
+    },
+  } as never;
+  const route = swimRoute(bot, 16);
+  assert.ok(route, 'a way out');
+  const last = route.at(-1)!;
+  assert.equal(kind(last.offset(0, 1, 0)), 'air', 'ends with air at head height');
+  assert.ok(last.x >= 6 && last.y === 4, `at the open surface, not ${last}`);
+  for (let i = 1; i < route.length; i++) {
+    assert.equal(route[i].distanceTo(route[i - 1]), 1, 'one block at a time');
+    assert.notEqual(kind(route[i]), 'stone');
+    assert.notEqual(kind(route[i].offset(0, 1, 0)), 'stone', `room for the head at ${route[i]}`);
+  }
+  assert.equal(route.length - 1, 4 + 1 + 3 + 1, 'the shortest way: 5 across, 3 up and 1 round the ledge');
+  // Sealed in: no way.
+  const sealed = { entity: { position: new Vec3(1.5, 1, 0.5) }, blockAt: (p: Vec3) => ({ name: p.y >= 3 ? 'stone' : 'water', type: 0, boundingBox: p.y >= 3 ? 'block' : 'empty', position: p, getProperties: () => ({}) }) } as never;
+  assert.equal(swimRoute(sealed, 6), undefined);
+});

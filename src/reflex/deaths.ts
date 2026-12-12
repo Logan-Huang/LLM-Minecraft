@@ -8,6 +8,7 @@ import { inventoryCounts } from '../bot/inventory.js';
 import { clearDeathSpot, setDeathSpot, waterSurfaceAbove, underRock } from '../bot/deathSpot.js';
 import { dangerAt, markAvoid, noteMobDeath } from '../bot/danger.js';
 import { dimensionOf } from '../goals/curriculum.js';
+import { swimRoute } from './senses.js';
 import type { DeathRecord } from '../goals/progress.js';
 
 const require = createRequire(import.meta.url);
@@ -84,8 +85,13 @@ export class DeathTracker {
     let lostForGood = e.isInLava ? 'they burned in the lava' : pos.y < minY ? 'they fell into the void' : undefined;
     const surface = lostForGood ? undefined : waterSurfaceAbove(bot, pos.offset(0, 1, 0)) ?? waterSurfaceAbove(bot, pos);
     // Drowned in a flooded cave (a bot walked 172 blocks back towards one before the pathfinder gave up):
-    // fetching them would be the same dive with no air at the end of it.
-    if (surface && (bot.oxygenLevel ?? 20) <= 0 && underRock(bot, surface)) lostForGood = 'they sank in a flooded cave, under rock with no air over the water: going back would mean drowning again';
+    // fetching them would be the same dive with no air at the end of it. Unless the way out to air is
+    // short: 10 blocks of swimming is 5 s each way, a dive a player makes for an iron pickaxe and a
+    // bed (recording 28 drowned under a lake's rock roof 5 blocks from open water, and left them).
+    if (surface && (bot.oxygenLevel ?? 20) <= 0 && underRock(bot, surface)) {
+      const route = swimRoute(bot, 12);
+      if (!route || route.length - 1 > 10) lostForGood = 'they sank in a flooded cave, under rock with no air over the water: going back would mean drowning again';
+    }
     setDeathSpot(bot, { at: Date.now(), pos, dimension: dimensionOf(bot), lostForGood, items: inv, ...(surface ? { surface } : {}) });
     this.earlyMessage = undefined;
   }

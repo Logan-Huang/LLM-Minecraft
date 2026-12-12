@@ -173,6 +173,32 @@ export async function putOutFire(ctx: SkillContext, reach = 4.5): Promise<number
 }
 
 /**
+ * How far the bot may drop on purpose: as far as leaves it at 14 health or more (a fall of n blocks
+ * costs n - 3), 8 blocks at most; under 5, none worth it.
+ */
+export function safeDrop(bot: Bot): number {
+  const d = Math.min(8, Math.floor(bot.health) - 11);
+  return d >= 5 ? d : 0;
+}
+
+/**
+ * Run `fn` with the pathfinder allowed to drop safeDrop() blocks instead of 3, as
+ * a player jumps down a few blocks to the forest floor below a ledge rather than look for stairs.
+ */
+export async function withDrops<T>(bot: Bot, fn: () => Promise<T>): Promise<T> {
+  const m = bot.pathfinder.movements as unknown as { maxDropDown: number } | undefined;
+  const d = safeDrop(bot);
+  if (!m || d <= m.maxDropDown) return fn();
+  const old = m.maxDropDown;
+  m.maxDropDown = d;
+  try {
+    return await fn();
+  } finally {
+    m.maxDropDown = old;
+  }
+}
+
+/**
  * Walk to a pathfinder goal. Stops 3 s before the action's deadline (SkillError) if not there yet,
  * and stops and swims up if the route runs under water and the bot is running out of air.
  * `stopIf` is checked four times a second: a reason from it stops the walk (SkillError). With no
@@ -183,7 +209,7 @@ export async function gotoGoal(
   ctx: SkillContext,
   goal: Goal,
   maxMs = Infinity,
-  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean; slowDigs?: boolean } = {},
+  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean; slowDigs?: boolean; drops?: boolean } = {},
 ): Promise<void> {
   checkAbort(ctx);
   const { bot } = ctx;
@@ -232,7 +258,11 @@ export async function gotoGoal(
   bot.on('goal_reached', onReached);
   const plans = watchPlans(bot);
   // A planned route with a long swim under water: refuse it before the bot is in it.
-  const onPath = (r: { path?: Array<{ x: number; y: number; z: number }> }) => {
+  // How far the search got before it found no way: a few hundred places means the bot is shut in
+  // (a tree's crown left floating, a pillar), not that the goal is cut off.
+  let searched = Infinity;
+  const onPath = (r: { status?: string; visitedNodes?: number; path?: Array<{ x: number; y: number; z: number }> }) => {
+    if (r.status === 'noPath') searched = r.visitedNodes ?? Infinity;
     if (opts.forAir || opts.longSwim || halted) return;
     const run = longestUnderwater(bot, r.path ?? []);
     if (run > MAX_UNDERWATER_STEPS) {
@@ -246,6 +276,14 @@ export async function gotoGoal(
   } catch (err) {
     if (drowning) await surface(ctx, Math.max(0, Math.min(10_000, timeLeft(ctx) - 1000)));
     if (err instanceof SkillError && /^(Stuck|Walking there took)/.test(err.message)) throw new SkillError(`${err.message} (${plans.describe()})`);
+    // Up on a perch with only drops of more than 3 blocks off it: jump down, as a player does, with
+    // health to spare. Recording 28 came back from a death onto the crown of a tree whose trunk it
+    // had cut at the start, 6 blocks up, and spent 450 turns there: every walk "No path to the goal!".
+    const left = maxMs === Infinity ? Math.min(timeLeft(ctx) - 3000, 60_000) : maxMs - (Date.now() - started);
+    if (!opts.drops && (err as Error).name === 'NoPath' && searched < 1500 && safeDrop(bot) > 3 && left > 4000) {
+      log.debug(`gotoGoal: no way from ${bot.entity.position.floored()} after ${searched} places: trying with drops of up to ${safeDrop(bot)} blocks`);
+      return withDrops(bot, () => gotoGoal(ctx, goal, left, { ...opts, drops: true }));
+    }
     throw err;
   } finally {
     plans.stop();

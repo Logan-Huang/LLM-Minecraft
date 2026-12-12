@@ -328,6 +328,46 @@ async function trace(c: Ctx, ms: number): Promise<void> {
 }
 
 type Check = { ok: boolean; detail: string };
+async function lakeOverhang(c: Ctx, drowned: boolean): Promise<Check> {
+  // Recording 28's death: at the bottom of a lake, under a rock roof that leaves the water 2 deep,
+  // with the open surface 5 blocks off and a ledge hanging into the way. Pushing straight at the
+  // surface pinned it under the roof until it drowned; it has to swim the way out, under the ledge.
+  const x0 = CX - 20;
+  const y0 = P + 12;
+  const z0 = CZ + 14;
+  cmd(`fill ${x0 - 1} ${y0} ${z0 - 3} ${x0 + 10} ${y0 + 5} ${z0 + 3} stone`);
+  cmd(`fill ${x0} ${y0 + 1} ${z0 - 2} ${x0 + 9} ${y0 + 4} ${z0 + 2} water`);
+  cmd(`fill ${x0} ${y0 + 3} ${z0 - 2} ${x0 + 5} ${y0 + 4} ${z0 + 2} stone`);
+  cmd(`fill ${x0 + 5} ${y0 + 2} ${z0} ${x0 + 5} ${y0 + 2} ${z0 + 1} stone`);
+  // Open sky over the rest, with low banks to climb out onto.
+  cmd(`fill ${x0 + 6} ${y0 + 5} ${z0 - 3} ${x0 + 10} ${y0 + 5} ${z0 + 3} air`);
+  await sleep(700);
+  let minAir = 20;
+  const watch = setInterval(() => (minAir = Math.min(minAir, readAir(c.bot))), 100);
+  try {
+    const action = await c.host.startAction();
+    await tp(c, x0 + 1.5, y0 + 1, z0 + 0.5);
+    if (drowned) cmd(`summon drowned ${x0 + 3} ${y0 + 1} ${z0 - 1}`);
+    const reason = await Promise.race([action.interrupted, sleep(40_000).then(() => '')]);
+    action.stop();
+    await waitFor(() => !c.reflexes.busy && c.reflexes.history.some((h) => h.name === 'surface'), 40_000);
+    await sleep(1500); // a death is only recorded a moment after it happens
+    const h = c.reflexes.history.find((x) => x.name === 'surface');
+    const p = c.bot.entity.position.clone();
+    // With the drowned, the fight reflex may take over first, and its hits cost health.
+    const alive = c.host.deaths.length === 0 && c.bot.health >= (drowned ? 8 : 14) && !headUnderWater(c.bot);
+    return {
+      ok: alive && (drowned || /air/.test(reason)),
+      detail: `interrupt="${reason}" | ${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health} air low ${minAir} | at ${p.floored()}`,
+    };
+  } finally {
+    clearInterval(watch);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x0 - 1} ${y0} ${z0 - 3} ${x0 + 10} ${y0 + 6} ${z0 + 3} air`);
+    if (drowned) cmd('kill @e[type=drowned]');
+  }
+}
+
 const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   async 'zombie-fight'(c) {
     cmd(`give ${c.name} stone_sword`);
@@ -813,6 +853,53 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     const alive = c.host.deaths.length === 0 && c.bot.health > 0 && Math.abs(p.x - (x0 + 8)) < 12 && Math.abs(p.y - y0) < 8;
     cmd(`fill ${x0} ${y0} ${z0 - 2} ${x0 + 16} ${y0 + 5} ${z0 + 2} air`);
     return { ok: alive && /air/.test(reason), detail: `interrupt="${reason}" | ${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health} | at ${p.floored()}` };
+  },
+
+  async 'lake-overhang'(c) {
+    return lakeOverhang(c, false);
+  },
+
+  async 'lake-overhang-drowned'(c) {
+    // The same, with a drowned at the bot (as in recording 28): its hits knock the bot off its way.
+    return lakeOverhang(c, true);
+  },
+
+  async perched(c) {
+    // Recording 28 came back from a death onto the crown of a tree whose trunk it had cut at the
+    // start: leaves 6 blocks over the ground and nothing under them. Every walk was "No path to the
+    // goal!" (the pathfinder drops 3 blocks at most) for 450 turns. It has to jump down, as a player does.
+    const x0 = CX + 18;
+    const z0 = CZ - 18;
+    const leaves = 'oak_leaves[persistent=true]';
+    cmd(`fill ${x0 - 2} ${P + 6} ${z0 - 2} ${x0 + 2} ${P + 6} ${z0 + 2} ${leaves}`);
+    cmd(`fill ${x0 - 2} ${P + 7} ${z0 - 2} ${x0 + 2} ${P + 8} ${z0 + 2} ${leaves} hollow`);
+    cmd(`fill ${x0 - 1} ${P + 7} ${z0 - 1} ${x0 + 1} ${P + 8} ${z0 + 1} air`);
+    await sleep(700);
+    const ctx = (signal: AbortSignal, ms: number): SkillContext => ({ bot: c.bot, mcData: c.mcData, signal, deadline: Date.now() + ms, log: (m) => log.info(`  ${m}`) });
+    try {
+      await tp(c, x0 + 0.5, P + 7, z0 + 0.5);
+      await sleep(1000);
+      const before = c.bot.health;
+      const action = await c.host.startAction();
+      let walk = '';
+      try {
+        await gotoGoal(ctx(new AbortController().signal, 40_000), new goals.GoalNear(x0 + 10, P + 1, z0, 1), 30_000);
+        walk = 'got there';
+      } catch (e) {
+        walk = (e as Error).message;
+      } finally {
+        action.stop();
+      }
+      await sleep(1500); // a death is only recorded a moment after it happens
+      const p = c.bot.entity.position.clone();
+      const there = p.distanceTo(new Vec3(x0 + 10.5, P + 1, z0 + 0.5)) < 2.5;
+      return {
+        ok: there && c.host.deaths.length === 0 && c.bot.health >= 14,
+        detail: `${walk.slice(0, 120)} | health ${before} → ${c.bot.health} | at ${p.floored()}`,
+      };
+    } finally {
+      cmd(`fill ${x0 - 2} ${P + 6} ${z0 - 2} ${x0 + 2} ${P + 8} ${z0 + 2} air`);
+    }
   },
 
   async 'steep-pool'(c) {

@@ -228,7 +228,7 @@ test('the scripted provider goes somewhere else after five actions that each fai
   assert.notEqual(JSON.parse(demoScript(req(p(25, slow)), 7)).subgoal, 'tunnel on');
 });
 
-test('the scripted provider climbs to the surface before the bow stage when deep down, unless the climb just failed', () => {
+test('the scripted provider climbs to the surface before the bow stage when deep down, tunnelling on when the climb is blocked', () => {
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
   const p = (y: number, recent = '') =>
     `[milestone:bow_arrows]\nPosition: x=69747.5 y=${y} z=-110233.5 (overworld, dripstone_caves)\nTime: day (6000/24000)\nInventory (5 kinds): iron_sword x1, cobblestone x40, gravel x10, arrow x12\n` +
@@ -238,7 +238,17 @@ test('the scripted provider climbs to the surface before the bow stage when deep
   assert.match(deep.code, /climbUp\(64\)/);
   // Up top: on with the bow.
   assert.notEqual(JSON.parse(demoScript(req(p(70)), 3)).subgoal, 'climb to the surface');
-  // The climb just failed: not straight back into it.
-  const failed = 'Turn 80 [climb to the surface] FAILED in 30.2s → SkillError: No safe way up | inventory: no change';
-  assert.notEqual(JSON.parse(demoScript(req(p(-54, failed)), 3)).subgoal, 'climb to the surface');
+  // The climb just failed: not straight back into it, but on a few blocks along a tunnel (as its
+  // error says), then up again from there; after two such failures, on with the bow down there.
+  const failed = (n: number) => `Turn ${n} [climb to the surface] FAILED in 30.2s → SkillError: No safe way up | inventory: no change`;
+  const tunnelled = (n: number) => `Turn ${n} [tunnel on] OK in 6.1s → Tunnelled 8 blocks west | inventory: +8 cobblestone`;
+  const on = JSON.parse(demoScript(req(p(-54, failed(80))), 3));
+  assert.equal(on.subgoal, 'tunnel on');
+  assert.match(on.code, /tunnel\('west', 8\)/);
+  assert.equal(JSON.parse(demoScript(req(p(-54, [failed(80), tunnelled(81)].join('\n'))), 4)).subgoal, 'climb to the surface');
+  const twice = [failed(80), tunnelled(81), failed(82)].join('\n');
+  assert.equal(JSON.parse(demoScript(req(p(-54, twice)), 5)).subgoal, 'tunnel on');
+  const thrice = [failed(80), tunnelled(81), failed(82), tunnelled(83), failed(84)].join('\n');
+  const given = JSON.parse(demoScript(req(p(-54, thrice)), 6)).subgoal;
+  assert.ok(given !== 'climb to the surface' && given !== 'tunnel on', `on with the bow, not ${given}`);
 });

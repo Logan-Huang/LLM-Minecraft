@@ -3,7 +3,10 @@
 // "Could not climb ... the steps did not take", turn after turn. A player punches the stone (7.5 s a
 // block by hand) and climbs out.
 //
-//   npm run test:climb-bare -- [--server-cmd server/cmd.txt] [--depth 5] [--hop]
+//   npm run test:climb-bare -- [--server-cmd server/cmd.txt] [--depth 5] [--hop] [--tool diamond_pickaxe] [--block deepslate]
+//
+// With --tool and --block, how quickly it climbs with a pickaxe: a bot with a diamond pickaxe took
+// a minute to climb 13 blocks of deepslate in recording 28.
 //
 // Builds a block of stone in the sky at x/z 6800 (21 wide, y 176 to 184).
 
@@ -18,7 +21,15 @@ import { Vec3 } from 'vec3';
 import { climbUp, hopOnto } from '../../src/skills/progression.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
-const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' }, depth: { type: 'string', default: '5' }, hop: { type: 'boolean', default: false } } });
+const { values } = parseArgs({
+  options: {
+    'server-cmd': { type: 'string', default: 'server/cmd.txt' },
+    depth: { type: 'string', default: '5' },
+    hop: { type: 'boolean', default: false },
+    tool: { type: 'string' },
+    block: { type: 'string', default: 'stone' },
+  },
+});
 const cmdFile = path.resolve(values['server-cmd']!);
 if (!fs.existsSync(cmdFile)) {
   console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
@@ -35,11 +46,12 @@ async function main() {
   const { bot, mcData } = await createAgentBot(config);
   const name = bot.username;
   cmd(`forceload add ${C - R - 2} ${C - R - 2} ${C + R + 2} ${C + R + 2}`);
-  cmd(`fill ${C - R} ${FEET - 4} ${C - R} ${C + R} ${TOP} ${C + R} stone`);
+  cmd(`fill ${C - R} ${FEET - 4} ${C - R} ${C + R} ${TOP} ${C + R} ${values.block}`);
   cmd(`fill ${C - R} ${TOP + 1} ${C - R} ${C + R} ${TOP + 4} ${C + R} air`);
   cmd(`fill ${C} ${FEET} ${C} ${C} ${Math.min(TOP, FEET + 1)} ${C} air`);
   cmd(`gamemode survival ${name}`);
   cmd(`clear ${name}`);
+  if (values.tool) cmd(`give ${name} ${values.tool}`);
   const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
   // --hop: off-centre in the hole, as run 19 stood (x .3, z .7), for the hop by hand.
   cmd(`tp ${name} ${C + (values.hop ? 0.3 : 0.5)} ${FEET} ${C + (values.hop ? 0.7 : 0.5)}`);
@@ -60,7 +72,7 @@ async function main() {
   }
   const y = bot.entity.position.y;
   const ok = y >= TOP + 0.5;
-  log.info(`${ok ? 'PASS' : 'FAIL'} climbUp bare-handed through ${DEPTH} of stone: ${result} | y ${y.toFixed(1)}, ${Math.round((Date.now() - t0) / 1000)} s`);
+  log.info(`${ok ? 'PASS' : 'FAIL'} climbUp ${values.tool ? `with a ${values.tool}` : 'bare-handed'} through ${DEPTH} of ${values.block}: ${result} | y ${y.toFixed(1)}, ${Math.round((Date.now() - t0) / 1000)} s`);
   cmd(`forceload remove ${C - R - 2} ${C - R - 2} ${C + R + 2} ${C + R + 2}`);
   bot.quit();
   setTimeout(() => process.exit(ok ? 0 : 1), 300);

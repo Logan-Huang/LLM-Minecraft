@@ -21,7 +21,7 @@ import { countItem } from '../bot/inventory.js';
 import type { JunkHole } from '../bot/housekeeping.js';
 import { FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
-import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, threatWeight, touchingLava, type Threat } from './senses.js';
+import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
 
@@ -80,20 +80,87 @@ function skillCtx(c: ReflexCtx, ms: number): SkillContext {
 const at = (p: Vec3) => `(${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})`;
 const hp = (bot: Bot) => `health ${Math.round(bot.health)}/20`;
 
-/** Walk/swim/jump straight at a point with raw controls (pathfinder is useless inside lava). */
+/**
+ * Walk/swim/jump straight at a cell (where the feet go) with raw controls (pathfinder is useless
+ * inside lava). Jumps in water or lava, or to get up onto a higher cell or over a step, not on level
+ * ground: a bot hopping out of a pool onto a bank one block wide was on the ground for a tick at a
+ * time, the check missed it, and it hopped on over the far side (16 blocks down). Checked every tick,
+ * and it lets go of forward once over the cell.
+ */
 async function scramble(c: ReflexCtx, target: Vec3, until: () => boolean, ms: number): Promise<boolean> {
   const { bot } = c;
   const end = Date.now() + ms;
   try {
     while (Date.now() < end) {
       if (until()) return true;
-      await bot.lookAt(target.offset(0.5, 1.2, 0.5), true);
-      bot.setControlState('forward', true);
-      bot.setControlState('jump', true);
+      const pos = bot.entity.position;
+      const e = bot.entity as unknown as { isInWater?: boolean; isInLava?: boolean; isCollidedHorizontally?: boolean };
+      const wet = Boolean(e.isInWater);
+      const over = Math.hypot(target.x + 0.5 - pos.x, target.z + 0.5 - pos.z) < 0.3;
+      if (!over) await bot.lookAt(target.offset(0.5, 1.2, 0.5), true);
+      bot.setControlState('forward', !over);
+      bot.setControlState('jump', wet || Boolean(e.isInLava) || target.y > pos.y + 0.1 || Boolean(e.isCollidedHorizontally));
       // Sprinting in water switches to the swimming pose, which can't climb out onto a bank.
-      const wet = Boolean((bot.entity as unknown as { isInWater?: boolean }).isInWater);
-      bot.setControlState('sprint', bot.food > 6 && !wet);
-      await sleep(100, c.signal);
+      bot.setControlState('sprint', bot.food > 6 && !wet && !over);
+      await sleep(50, c.signal);
+    }
+    return until();
+  } finally {
+    bot.clearControlStates();
+  }
+}
+
+/**
+ * Swim a route of cells (from swimRoute) with raw controls, as a player does: level at each cell's
+ * height (jump to rise, let go to sink), so as to pass under a ledge rather than pinned to the roof,
+ * and on to the next once in it. A knock off course (a drowned's hit) that leaves it stuck for a
+ * second finds the way again from where it is. True once `until` holds.
+ */
+async function swimAlong(c: ReflexCtx, route: Vec3[], until: () => boolean, ms: number): Promise<boolean> {
+  const { bot } = c;
+  const end = Date.now() + ms;
+  let path = route;
+  let i = 1;
+  let best = Infinity;
+  let bestAt = Date.now();
+  let replans = 0;
+  try {
+    while (Date.now() < end) {
+      if (until()) return true;
+      if (i >= path.length) break;
+      const pos = bot.entity.position;
+      const wp = path[i];
+      const cx = wp.x + 0.5;
+      const cz = wp.z + 0.5;
+      const across = Math.hypot(cx - pos.x, cz - pos.z);
+      if (across < 0.4 && pos.y >= wp.y - 0.2 && pos.y < wp.y + 0.7) {
+        i++;
+        best = Infinity;
+        bestAt = Date.now();
+        continue;
+      }
+      const left = across + Math.abs(wp.y + 0.1 - pos.y);
+      if (left < best - 0.1) {
+        best = left;
+        bestAt = Date.now();
+      } else if (Date.now() - bestAt > 1200) {
+        const again = replans < 4 ? swimRoute(bot, 16) : undefined;
+        replans++;
+        log.debug(`leave-water: stuck at ${bot.entity.position.floored()} on the way to ${wp}, ${again ? `a new way of ${again.length - 1} moves` : 'no new way'}`);
+        if (!again) break;
+        path = again;
+        i = 1;
+        best = Infinity;
+        bestAt = Date.now();
+        continue;
+      }
+      // Level, then across: rise while below the cell (or while the next one is higher still).
+      const next = path[i + 1];
+      bot.setControlState('jump', pos.y < wp.y + 0.1 || (next !== undefined && next.y > wp.y && across < 0.6));
+      if (across > 0.15) await bot.lookAt(new Vec3(cx, pos.y + 1.62, cz), true);
+      bot.setControlState('forward', across > 0.2);
+      bot.setControlState('sprint', false);
+      await sleep(50, c.signal);
     }
     return until();
   } finally {
@@ -548,7 +615,14 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
     while (Date.now() < end && headInWater(bot)) await sleep(100, c.signal);
     surfaced = !headInWater(bot);
     if (!surfaced) {
-      // Something above us (ice, a cave ceiling): head for the nearest pocket of air.
+      // Something above us (ice, a cave ceiling): swim the way through the water to the nearest air,
+      // round the rock and under the ledges.
+      const route = swimRoute(bot, 16);
+      log.debug(`leave-water: way to air ${route ? `${route.length - 1} moves to ${route.at(-1)}` : 'none within 16'}, at ${bot.entity.position.floored()} (air ${bot.oxygenLevel ?? 20}/20)`);
+      if (route) surfaced = await swimAlong(c, route, () => !headInWater(bot), Math.min(20_000, 3000 + route.length * 800));
+    }
+    if (!surfaced) {
+      // No way found, or it did not get there: head for the nearest pocket of air.
       // A water surface to come up at, close or further off (a flooded cave): open air beyond a rock
       // wall only looks close, so that is the last resort.
       const pocket = findAirPocket(bot, 8, 4, true);
