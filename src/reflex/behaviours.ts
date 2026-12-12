@@ -458,6 +458,7 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
     let lastSwing = 0;
     let lastStep = 0;
     let jumpedAt = 0;
+    let reEquipped = 0;
     let tickMs = 150;
     while (Date.now() < end) {
       await sleep(tickMs, c.signal);
@@ -468,8 +469,14 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
       }
       // Keep after the current target until it is 16 blocks off, even when it ducks out of sight.
       const near = threats().filter((t) => (t.engage || (t.entity === target && t.dist < 16)) && t.kind !== 'explosive' && t.kind !== 'avoid');
-      log.debug(`fight #${target.id}: alive=${alive(target)} near=${near.map((t) => `${t.name}@${t.dist.toFixed(1)}`).join(',')} health=${bot.health}`);
+      log.debug(`fight #${target.id}: alive=${alive(target)} near=${near.map((t) => `${t.name}@${t.dist.toFixed(1)}`).join(',')} health=${bot.health} held=${bot.heldItem?.name ?? '-'} ${watch.state()}`);
       if (!near.length) break;
+      // Something else swapped the sword out (an action still winding down, a bow drawn): put it back.
+      if (weapon && bot.heldItem?.name !== weapon.name && Date.now() - reEquipped > 2000) {
+        reEquipped = Date.now();
+        const w = bestWeapon(bot);
+        if (w) await guard(bot.equip(w, 'hand'), c.signal).catch(() => {});
+      }
       // Hit whatever is closest, preferring what's hitting us: a knocked-back target can wait.
       const best = near.find((t) => t.attackedUs && t.dist <= 3.5) ?? near[0]!;
       const cur = near.find((t) => t.entity === target);
@@ -524,6 +531,7 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
           await bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
           bot.attack(target);
           lastSwing = Date.now();
+          watch.swung();
           if (guarding) guardShield.raise(target);
           log.debug(`fight: swing at ${target.name} #${target.id} (reach ${reach.toFixed(1)}${falling ? ', critical' : ''})`);
         } else if (stepping && bot.pathfinder.isMoving()) guardShield.lower();
@@ -532,10 +540,9 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
         continue;
       }
       guardShield.lower();
-      if (!bot.pvp.target && alive(target)) {
-        void bot.pvp.attack(target).catch(() => {});
-        watch.started();
-      } else if (await watch.check(target)) log.debug(`fight: mineflayer-pvp stopped swinging at ${target.name} #${target.id}; hit it by hand`);
+      if (!bot.pvp.target && alive(target)) void bot.pvp.attack(target).catch(() => {});
+      // Whatever mineflayer-pvp is up to: in reach with no swing for 1.5 s, hit it by hand.
+      if (await watch.check(target)) log.debug(`fight: no swing at ${target.name} #${target.id} in reach (${watch.state()}); hit it by hand`);
     }
     if (Date.now() >= end) outcome = 'gave up after 20s';
   } finally {

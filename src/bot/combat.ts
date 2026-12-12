@@ -3,6 +3,7 @@
 // weapon's cooldown (and raises the shield between them); this only adds the jump.
 
 import type { Bot } from 'mineflayer';
+import type { Entity } from 'prismarine-entity';
 import type { Vec3 } from 'vec3';
 
 /** Ticks from the jump to the hit: the bot is past the top of the jump and falling by then. */
@@ -116,16 +117,22 @@ export class ShieldGuard {
 
 /**
  * mineflayer-pvp swings on a tick counter that stops for good when one of its swings fails part-way
- * (the counter is left below zero and is only reset by a new target). Watch for its swings; when
- * the mob has been in reach for a second and none has come for 1.5 s, hit it by hand and restart
- * the counter.
+ * (the counter is left below zero and is only reset by a new target), and it swings only on physics
+ * ticks, from its own idea of the target. Watch for swings, its own and those the caller makes by hand
+ * (swung()); when the mob has been in reach for a second and none has come for 1.5 s, hit it by hand
+ * and restart the counter. One wither skeleton killed a bot in iron armour by a blaze spawner while
+ * mineflayer-pvp swung once in 12 s and this watch, which then waited for mineflayer-pvp to have a
+ * target, never stepped in.
  */
 export class PvpWatch {
   private last = Date.now();
   private reachSince?: number;
   stalls = 0;
+  /** Swings mineflayer-pvp made since the watch started. */
+  pvpSwings = 0;
   private readonly onSwing = () => {
     this.last = Date.now();
+    this.pvpSwings++;
   };
 
   constructor(private readonly bot: Bot) {
@@ -137,10 +144,14 @@ export class PvpWatch {
     this.last = Date.now();
   }
 
-  /** Swing by hand if mineflayer-pvp has stalled. Returns true if it did. */
+  /** Call after hitting the target by hand. */
+  swung(): void {
+    this.last = Date.now();
+  }
+
+  /** Swing by hand if no swing has come for a while with the target in reach. Returns true if it did. */
   async check(target: { position: Vec3; height?: number }): Promise<boolean> {
     const pvp = (this.bot as unknown as { pvp?: { target?: unknown; timeToNextAttack?: number } }).pvp;
-    if (!pvp?.target) return false;
     const mid = target.position.offset(0, (target.height ?? 1) / 2, 0);
     if (this.bot.entity.position.offset(0, 1.62, 0).distanceTo(mid) > 3) {
       this.reachSince = undefined;
@@ -152,10 +163,16 @@ export class PvpWatch {
     this.last = Date.now();
     this.stalls++;
     await this.bot.lookAt(mid, true).catch(() => {});
-    this.bot.attack(pvp.target as never);
+    this.bot.attack(target as Entity);
     // About a sword's recharge before its next swing.
-    pvp.timeToNextAttack = 12;
+    if (pvp?.target) pvp.timeToNextAttack = 12;
     return true;
+  }
+
+  /** What mineflayer-pvp is doing, for a debug line. */
+  state(): string {
+    const pvp = (this.bot as unknown as { pvp?: { target?: { id?: number }; timeToNextAttack?: number } }).pvp;
+    return `pvp ${pvp?.target ? `#${pvp.target.id} next ${pvp.timeToNextAttack}` : 'idle'}, ${this.pvpSwings} pvp swings, last swing ${((Date.now() - this.last) / 1000).toFixed(1)}s ago`;
   }
 
   dispose(): void {

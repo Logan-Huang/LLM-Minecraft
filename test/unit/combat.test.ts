@@ -60,6 +60,25 @@ test('no hand swing at a mob out of reach', async (t) => {
   watch.dispose();
 });
 
+test('a hand swing when mineflayer-pvp has no target at all, and none just after a hand swing', async (t) => {
+  // One wither skeleton killed a bot while mineflayer-pvp sat idle and the watch waited for it.
+  t.mock.timers.enable({ apis: ['Date'], now: 2_000_000 });
+  const { bot, target, hits, pvp } = fakeBot(new Vec3(1.5, 64, 0));
+  (bot as unknown as { pvp: { target?: unknown } }).pvp.target = undefined;
+  const watch = new PvpWatch(bot);
+  assert.equal(await watch.check(target), false, 'just came into reach');
+  t.mock.timers.tick(1000);
+  watch.swung();
+  t.mock.timers.tick(1000);
+  assert.equal(await watch.check(target), false, 'swung by hand 1 s ago');
+  t.mock.timers.tick(600);
+  assert.equal(await watch.check(target), true);
+  assert.deepEqual(hits, [target]);
+  assert.equal(pvp.timeToNextAttack, -7, 'no timer to restart');
+  assert.match(watch.state(), /pvp idle, 0 pvp swings/);
+  watch.dispose();
+});
+
 test('a pathfinder dig that will never end is cleared without changing the goal', () => {
   // Stand-in for mineflayer-pathfinder's own handling: a path reset while its dig flag is set
   // listens for 'diggingAborted' and clears the flag when it comes.

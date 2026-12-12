@@ -646,6 +646,38 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return witherPair(c, 2);
   },
 
+  async 'wither-by-spawner'(c) {
+    // One wither skeleton coming along a fortress bridge (a drop on each side) at a bot in iron
+    // armour beside a blaze spawner, bow in hand: one like it killed a bot there in 12 s while the
+    // fight swung once. It should be killed, and the bot should live.
+    const y = P + 20;
+    const x = CX - 12;
+    const z = CZ + 12;
+    cmd(`fill ${x - 1} ${y} ${z - 7} ${x + 1} ${y} ${z + 7} nether_bricks`);
+    cmd(`setblock ${x + 1} ${y + 1} ${z} spawner`);
+    for (const item of ['iron_sword', 'shield', 'bow', 'arrow 32']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'bow') === 1 && countItem(c.bot, 'shield') === 1, 3000);
+    await tp(c, x + 0.5, y + 1, z - 0.5);
+    const bow = c.bot.inventory.items().find((i) => i.name === 'bow');
+    if (bow) await c.bot.equip(bow, 'hand').catch(() => {});
+    const skels = () => Object.values(c.bot.entities).filter((e) => e.name === 'wither_skeleton').length;
+    cmd(`summon wither_skeleton ${x + 0.5} ${y + 1} ${z + 5.5}`);
+    const seen = await waitFor(() => skels() === 1, 5000);
+    const killed = await waitFor(() => skels() === 0 || c.host.deaths.length > 0, 40_000);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const at = c.bot.entity.position;
+    cmd(`kill @e[type=wither_skeleton,x=${x},y=${y},z=${z},distance=..40]`);
+    cmd(`fill ${x - 3} ${y} ${z - 8} ${x + 3} ${y + 3} ${z + 8} air`);
+    return {
+      ok: seen && killed && skels() === 0 && c.host.deaths.length === 0,
+      detail: `${notes.join(' / ')} | health ${c.bot.health} | at ${at.toString()}`,
+    };
+  },
+
   async 'hide-from-skeleton'(c) {
     // Health 4, a shovel, and a skeleton shooting from 12 blocks: time enough to dig a covered
     // hole (arrows can't reach it) before the skeleton walks over and drops in.

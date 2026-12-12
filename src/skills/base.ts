@@ -1113,12 +1113,14 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
           await bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
           bot.attack(target);
           lastSwing = Date.now();
+          watch.swung();
         } else if (stepping && bot.pathfinder.isMoving()) shield.lower();
         else shield.raise(target);
-      } else if (!bot.pvp.target) {
-        void bot.pvp.attack(target).catch(() => {});
-        watch.started();
-      } else if (await watch.check(target)) log.debug(`fightEntity: mineflayer-pvp stopped swinging at ${label}; hit it by hand`);
+      } else {
+        if (!bot.pvp.target) void bot.pvp.attack(target).catch(() => {});
+        // Whatever mineflayer-pvp is up to: in reach with no swing for 1.5 s, hit it by hand.
+        if (await watch.check(target)) log.debug(`fightEntity: no swing at ${label} in reach (${watch.state()}); hit it by hand`);
+      }
       await sleepCtx(ctx, 250);
     }
   } finally {

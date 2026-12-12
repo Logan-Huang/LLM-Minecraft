@@ -256,8 +256,13 @@ async function backOff(ctx: SkillContext, range: number): Promise<void> {
  * blaze spawner and waits beside it for blazes to come, fighting with the shield up between swings.
  * Under 14 health it backs off out of their range and heals to 18 first; stops to report if it can't.
  */
-/** Spawners the bot could not get near, by position: after two calls it looks for another one. */
-const spawnerMisses = new WeakMap<object, Map<string, number>>();
+/**
+ * Spawners the bot could not get near, by position: after two misses it looks for another one, for
+ * 5 minutes. For good, a bot that fell back from the blazes at both spawners of a fortress went on
+ * looking for a third one, with 4 rods to get, for the rest of its run.
+ */
+const spawnerMisses = new WeakMap<object, Map<string, { n: number; at: number }>>();
+const SPAWNER_MISS_MS = 5 * 60_000;
 
 /**
  * When the bot last fell back from a crowd of blazes, kept across calls: it holds the ground it fell
@@ -379,7 +384,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       if (!farSpawners) spawnerMisses.set(bot, (farSpawners = new Map()));
       const spawner = bot
         .findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: 128, count: 8 })
-        .filter((p) => (farSpawners!.get(p.toString()) ?? 0) < 2)
+        .filter((p) => {
+          const miss = farSpawners!.get(p.toString());
+          return !miss || miss.n < 2 || Date.now() - miss.at > SPAWNER_MISS_MS;
+        })
         .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
       if (!spawner) {
         // Walk on through the fortress: to its far end, where the corridors go on.
@@ -445,7 +453,9 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // Blazes only spawn with a player within 16 blocks of the spawner.
         const left = bot.entity.position.distanceTo(spawner);
         if (left > 12) {
-          farSpawners.set(spawner.toString(), (farSpawners.get(spawner.toString()) ?? 0) + 1);
+          const miss = farSpawners.get(spawner.toString());
+          const expired = !miss || Date.now() - miss.at > SPAWNER_MISS_MS;
+          farSpawners.set(spawner.toString(), { n: expired ? 1 : miss.n + 1, at: Date.now() });
           if (unreachable.has(spawner.toString())) {
             note = `; could not get near the spawner at ${fmt(spawner)} (${Math.round(left)} blocks off)`;
             break;
