@@ -12,6 +12,10 @@ export function inventoryCounts(bot: Bot): Record<string, number> {
     const item = bot.inventory.slots[slot];
     if (item) add(item.name, item.count);
   }
+  // On the cursor, between the two clicks of a move (an equip from the bag): recording 42's turns cut
+  // off by a fight read "-1 iron_sword" twice, counted as the reflex took the sword in hand.
+  const cursor = new Set([bot.inventory, bot.currentWindow].filter(Boolean).map((w) => (w as { selectedItem?: { name: string; count: number } | null }).selectedItem));
+  for (const item of cursor) if (item) add(item.name, item.count);
   return counts;
 }
 
