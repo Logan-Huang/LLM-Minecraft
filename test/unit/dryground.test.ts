@@ -92,3 +92,22 @@ test('lavaStandFor: from the shore where there is one; else a ledge cut into the
   // Out in the middle of the lake, out of the bucket's reach from any wall: none.
   assert.equal(lavaStandFor(lavaLakeBot(false), new Vec3(3, 10, 3)), undefined);
 });
+
+test('lavaStandFor: not from a cell diagonal to the lava with rock on both sides, where the bucket hits the corner', async () => {
+  const { lavaStandFor } = await import('../../src/skills/progression.js');
+  // Stone all round; one lava source at (0, 10, 0) with air over it, a cell diagonal to it (-1, -1)
+  // and one straight beside it (1, 0), each two high, as recording 41's tunnels by a lava pocket left.
+  const open = ['0,11,0', '0,12,0', '-1,11,-1', '-1,12,-1', '1,11,0', '1,12,0'];
+  const blockAt = (at: Vec3) => {
+    const p = at.floored();
+    const k = `${p.x},${p.y},${p.z}`;
+    const name = k === '0,10,0' ? 'lava' : open.includes(k) ? 'air' : 'stone';
+    return { name, position: p, boundingBox: name === 'stone' ? 'block' : 'empty', hardness: name === 'stone' ? 1.5 : 0 };
+  };
+  // Nearer the diagonal cell, which the old line check took.
+  const bot = { blockAt, entity: { position: new Vec3(-3.5, 11, -3.5) } } as unknown as Bot;
+  const r = lavaStandFor(bot, new Vec3(0, 10, 0));
+  assert.ok(r, 'a stand');
+  assert.equal(r!.dig, false);
+  assert.deepEqual([r!.stand.x, r!.stand.y, r!.stand.z], [1, 11, 0], `straight beside the lava: ${r!.stand}`);
+});

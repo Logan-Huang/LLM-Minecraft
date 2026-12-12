@@ -1286,7 +1286,14 @@ export function lavaStandFor(bot: Bot, p: Vec3): { stand: Vec3; dig: boolean } |
           if (!open && !(dig && cuttable(q) && cuttable(head))) continue;
           const eye = q.offset(0.5, 1.62, 0.5);
           const aim = p.offset(0.5, 0.9, 0.5);
-          if (eye.distanceTo(aim) > 4.2 || !clear(eye, aim, p, dig ? [q, head] : [])) continue;
+          // Clear from anywhere the bot may stand in the cell, not just its middle: from a cell
+          // diagonal to the lava the middle's line runs exactly through the corner between the two
+          // blocks beside it, where the sampled points never fall into either, while the bucket's
+          // own line, from a bot a little off the middle, hits one. Recording 41's bot was left with
+          // an empty bucket from three diagonal cells in a row, a solid block on both sides of each,
+          // and filled it at the first source it stood straight beside.
+          const eyes = [eye, ...[[-0.25, -0.25], [-0.25, 0.25], [0.25, -0.25], [0.25, 0.25]].map(([x, z]) => eye.offset(x!, 0, z!))];
+          if (eye.distanceTo(aim) > 4.2 || !eyes.every((e) => clear(e, aim, p, dig ? [q, head] : []))) continue;
           const cuts = [q, head].filter((c) => !passable(bot.blockAt(c))).length;
           const cost = q.distanceTo(me) + Math.hypot(dx, dz) + 3 * cuts;
           if (cost < bestCost) {
@@ -1342,6 +1349,8 @@ export async function fetchLava(ctx: SkillContext, range = 64): Promise<string> 
       }
       try {
         await gotoGoal(ctx, new goals.GoalBlock(stand.x, stand.y, stand.z), Math.max(15_000, Math.min(30_000, timeLeft(ctx) - 25_000)));
+        // In the middle of the cell, where the line to the lava was found clear (see lavaStandFor).
+        await centre(ctx);
         await useLookingAt(ctx, 'bucket', p.offset(0.5, 0.9, 0.5));
         if (await waitFor(ctx, () => countItem(bot, 'lava_bucket') > 0, 800)) return `filled a bucket with lava at ${fmt(p)}`;
         // Aimed just over the surface (a source is 0.89 high), the line can pass over it, or reach its
