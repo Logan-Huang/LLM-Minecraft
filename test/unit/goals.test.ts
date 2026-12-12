@@ -257,26 +257,12 @@ test('the bed is set aside for want of sheep and taken up again when sheep or 3 
   assert.equal(bed.setAside.resumeWhen(ctx({ white_wool: 3 }, 5, 'the_nether')), false);
 });
 
-test('the bow is put off at once beside a portal deep in a mine, with no chickens about', () => {
+test('the bow is not put off for a portal deep in a mine: it comes before the Nether', () => {
+  // Recording 36 went in with only a sword and was killed by the blazes round a spawner. The bow is
+  // set aside only after its turns with no chickens or spiders found.
   const bow = CURRICULUM.find((m) => m.id === 'bow_arrows')!;
-  assert.ok(bow.setAside?.putOffWhen);
-  const ctx = (o: { y: number; portal: boolean; chickenAt?: number; inv?: Record<string, number>; dimension?: string }) =>
-    ({
-      dimension: o.dimension ?? 'overworld',
-      count: (n: string) => o.inv?.[n] ?? 0,
-      blockNearby: (n: string) => n === 'nether_portal' && o.portal,
-      bot: {
-        entity: { position: { y: o.y, distanceTo: () => 0 } },
-        entities: o.chickenAt === undefined ? {} : { 7: { name: 'chicken', position: { distanceTo: () => o.chickenAt } } },
-      },
-    }) as unknown as CheckContext;
-  const off = bow.setAside!.putOffWhen!;
-  // Recording 32: the portal at y -53, no chickens down there.
-  assert.equal(off(ctx({ y: -53, portal: true })), true);
-  assert.equal(off(ctx({ y: 70, portal: true })), false, 'built on the surface: the chickens are up here');
-  assert.equal(off(ctx({ y: -53, portal: false })), false, 'no portal in sight');
-  assert.equal(off(ctx({ y: -53, portal: true, chickenAt: 10 })), false, 'chickens in the cave');
-  assert.equal(off(ctx({ y: -53, portal: true, inv: { bow: 1, arrow: 12 } })), false, 'a bow and arrows already');
+  assert.equal(bow.setAside?.putOffWhen, undefined);
+  assert.equal(bow.setAside?.afterTurns, 6);
 });
 
 test('the gold helmet: worn gold counts; taken up only where gold ore is close, before the Nether', () => {

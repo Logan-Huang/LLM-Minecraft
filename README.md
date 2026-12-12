@@ -312,9 +312,11 @@ of model calls it took.
 A milestone that can wait can be set aside when the world doesn't offer it yet, as a player leaves
 the bed for later when there are no sheep about. Three can: the bed; the bow and arrows (after 6
 turns or more with no more string, flint, feathers or arrows: no chickens or spiders about; it comes
-back when chickens are in sight, or once the eyes of ender are made, before the stronghold; and it is
-put off at once beside a portal just built deep in a mine with no chickens there, so the bot goes
-through the portal rather than climb away from it); and the gold helmet, which is gold close by, as
+back when chickens are in sight, or once the eyes of ender are made, before the stronghold. It used
+to be put off at once beside a portal just built deep in a mine with no chickens there, so the bot
+went through the portal rather than climb away from it; recording 36 did that, met ten to sixteen
+blazes round a spawner with only a sword, and was killed by them, so now the bow comes first, as a
+player brings one to a fortress, and the walk back to the saved portal finds the way down again); and the gold helmet, which is gold close by, as
 a player picks it up on the way, not a search of its own: it is put off at once with no gold ore
 within 32 blocks (or in the Nether, or once blaze rods, pearls or eyes are carried), after 4 turns
 without more gold, and comes back when gold ore is within 12 blocks in the Overworld before the
