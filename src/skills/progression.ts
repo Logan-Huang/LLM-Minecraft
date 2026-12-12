@@ -11,6 +11,7 @@ import type { Block } from 'prismarine-block';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { countItem } from '../bot/inventory.js';
+import { log } from '../log/logger.js';
 import { explore, mineBlock, placeAt } from './base.js';
 import { markAvoid, zonesToAvoid } from '../bot/danger.js';
 import { abortable, abortableWithin, checkAbort, FALLS, gotoGoal, resolveBlockNames, blockIds, sleepCtx, timeLeft } from './helpers.js';
@@ -501,6 +502,44 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
   }
   const end = bot.entity.position.floored();
   return `Tunnelled ${dug} blocks ${dirName} to ${fmt(end)}${note}`;
+}
+
+/**
+ * Mine a way to a block a walk could not get to (ore sealed in rock, a route the pathfinder gave up
+ * on): straight at it, a stair step down or a tunnel step across, until it is within reach. A player
+ * digs to an ore in sight rather than hunt for a way round. Not upwards: three or more blocks up is
+ * left to the walk. True once the block is within reach.
+ */
+export async function digTowards(ctx: SkillContext, target: Vec3, ms: number): Promise<boolean> {
+  const { bot } = ctx;
+  const end = Date.now() + ms;
+  const centre = target.offset(0.5, 0.5, 0.5);
+  const within = () => bot.entity.position.offset(0, 1.62, 0).distanceTo(centre) <= 4.3;
+  let stuck = 0;
+  for (let steps = 0; !within() && steps < 24 && stuck < 2; steps++) {
+    checkAbort(ctx);
+    if (Date.now() > end - 2000 || timeLeft(ctx) < 5000) break;
+    const feet = bot.entity.position.floored();
+    const dx = target.x - feet.x;
+    const dz = target.z - feet.z;
+    const dy = target.y - feet.y;
+    if (dy >= 3) break;
+    const dirName = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north';
+    heading.set(bot, dirName);
+    try {
+      if (dy <= -2) await stairStep(ctx, true);
+      else {
+        const r = await tunnel(ctx, dirName, 1);
+        if (/stopped: (?!to stay)/.test(r)) break;
+      }
+    } catch (err) {
+      checkAbort(ctx);
+      log.debug(`digTowards ${fmt(target)}: ${(err as Error).message}`);
+      break;
+    }
+    stuck = bot.entity.position.floored().equals(feet) ? stuck + 1 : 0;
+  }
+  return within();
 }
 
 const PICK_TIER = ['wooden_pickaxe', 'golden_pickaxe', 'stone_pickaxe', 'iron_pickaxe', 'diamond_pickaxe', 'netherite_pickaxe'];

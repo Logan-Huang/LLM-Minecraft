@@ -515,6 +515,25 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         const near = positions.filter((p) => p.distanceTo(block.position) <= 2.5);
         for (const p of near) failed.add(p.toString());
         markUnreachable(bot, [block.position, ...near]);
+        // Close by in rock: mine a way to it, once, as a player digs to an ore in sight (run 18 gave up
+        // on iron 7 blocks off, twice, after 30 s of the walk looking for a way round each time).
+        const key = block.position.toString();
+        if (!dugTowards.has(key) && block.position.distanceTo(bot.entity.position) <= 16 && timeLeft(ctx) > 15_000) {
+          dugTowards.add(key);
+          const { digTowards } = await import('./progression.js');
+          const there = await digTowards(ctx, block.position, Math.min(25_000, timeLeft(ctx) - 8000)).catch((e: Error) => {
+            checkAbort(ctx);
+            log.debug(`mineBlock: digging towards the ${block.name} at ${key} failed: ${e.message}`);
+            return false;
+          });
+          log.debug(`mineBlock: dug towards the ${block.name} at ${key}: ${there ? 'within reach' : 'not there'}`);
+          if (there) {
+            for (const p of near) failed.delete(p.toString());
+            failed.delete(key);
+            last = block.position.clone();
+            continue;
+          }
+        }
       }
       if (outOfAir) {
         await surface(ctx, Math.max(0, Math.min(10_000, timeLeft(ctx) - 2000)));
