@@ -692,9 +692,17 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
         // With no air found on the way up, this swim is the way out: the walk's own guard (stop a
         // route that goes under water as the air runs low) would stop the escape itself. Recording
         // 26 drowned so, in a flooded pocket at y 34: "the route went under water", then nothing.
-        await gotoGoal(skillCtx(c, 20_000), new goals.GoalNear(spot.x, spot.y, spot.z, 2), 20_000, { longSwim: true, forAir: !surfaced }).catch((err: unknown) => {
-          if (c.signal.aborted) throw err;
-        });
+        // While the pathfinder thinks (no path yet, or none), keep the head up: one stood still for
+        // 18 s with no path to a bank, sank 8 blocks to the bottom of the sea, and drowned. And with
+        // air over it, the swim stops for breath before the bar runs out (then breathes and goes on).
+        const stopTreading = treadWater(bot);
+        const lowAir = () => (surfaced && headInWater(bot) && (bot.oxygenLevel ?? 20) <= 7 ? 'low on air' : undefined);
+        await gotoGoal(skillCtx(c, 20_000), new goals.GoalNear(spot.x, spot.y, spot.z, 2), 20_000, { longSwim: true, forAir: !surfaced, stopIf: lowAir })
+          .catch((err: unknown) => {
+            if (c.signal.aborted) throw err;
+          })
+          .finally(stopTreading);
+        if (surfaced && headInWater(bot)) await breathe(c);
       }
       landed = await scramble(c, spot, () => !wet() && bot.entity.onGround, 5000);
       if (landed) break;
@@ -801,6 +809,30 @@ async function digStepsOut(c: ReflexCtx, toward: Vec3): Promise<boolean> {
 }
 
 /** Tread water at the surface (jump held) until the air is full again, up to `ms`. */
+/**
+ * Hold jump (swim up) while in water and the pathfinder has no path to follow, as a player treads
+ * water; let go once it moves the bot itself. Returns the function that stops it.
+ */
+export function treadWater(bot: Bot): () => void {
+  const pf = (bot as unknown as { pathfinder?: { isMoving(): boolean } }).pathfinder;
+  let held = false;
+  const timer = setInterval(() => {
+    const wet = Boolean((bot.entity as unknown as { isInWater?: boolean }).isInWater);
+    const idle = !(pf?.isMoving() ?? false);
+    if (wet && idle) {
+      bot.setControlState('jump', true);
+      held = true;
+    } else if (held) {
+      held = false;
+      if (idle) bot.setControlState('jump', false);
+    }
+  }, 100);
+  return () => {
+    clearInterval(timer);
+    if (held && !(pf?.isMoving() ?? false)) bot.setControlState('jump', false);
+  };
+}
+
 async function breathe(c: ReflexCtx, ms = 6000): Promise<void> {
   const { bot } = c;
   const end = Date.now() + ms;
