@@ -638,6 +638,9 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
       };
     } finally {
       clearInterval(watch);
+      // Down to the platform first: the tunnel floor is 20 blocks up (the next scenario began with a
+      // fall to death when it was cleared from under the bot).
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
       cmd(`fill ${x0 - 1} ${y0} ${z0 - 1} ${x0 + 45} ${y0 + 6} ${z0 + 1} air`);
     }
   },
