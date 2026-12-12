@@ -228,3 +228,33 @@ test('hot floor: a burn that lifts the bot off the magma for a tick does not sta
   hot.check(sense(t1, false));
   assert.equal(hot.check(sense(t1 + 2000, true)), undefined);
 });
+
+test('a blaze at arm\'s length is fought, not walled in with; one shooting from further off is hidden from', async (t) => {
+  const { Reflexes } = await import('../../src/reflex/index.js');
+  const mcData = (await import('minecraft-data')).default('1.21.4');
+  const noop = () => {};
+  const bot = {
+    registry: mcData,
+    pathfinder: { movements: {} },
+    on: noop,
+    _client: { on: noop },
+    game: { dimension: 'the_nether' },
+    inventory: { items: () => [], slots: [] },
+  };
+  const host = { control: new ControlLock(), isActing: () => true, isPaused: () => false, interruptAction: noop, note: noop, turnNumber: () => 1, recordDeath: noop };
+  const reflexes = new Reflexes(bot as never, mcData as never, host as never);
+  (reflexes as unknown as { hidePlan: () => object }).hidePlan = () => ({ type: 'box' });
+  const hide = (reflexes as unknown as { list: Array<{ name: string; check: (s: object) => string | undefined }> }).list.find((r) => r.name === 'hide')!;
+  t.mock.timers.enable({ apis: ['Date'], now: 5_000_000 });
+  const blaze = (dist: number) => ({ name: 'blaze', kind: 'ranged', engage: true, visible: true, dist, entity: {} });
+  const sense = (health: number, threats: object[]) => ({
+    now: Date.now(), health, withering: 0, onFire: false, inWater: false, inLava: false, onGround: true, acting: true, threats, engaged: threats,
+  });
+  // The death: one blaze 0.4 blocks off at 11 health. The box would have shut it in.
+  assert.equal(hide.check(sense(11, [blaze(0.4)])), undefined);
+  assert.equal(hide.check(sense(11, [blaze(0.4), blaze(12)])), undefined, 'the near one first');
+  // From further off, or three of them, or at 4 health: out of their sight.
+  assert.match(hide.check(sense(11, [blaze(9)])) ?? '', /^1 blaze shooting \(health 11\/20\): walling in/);
+  assert.match(hide.check(sense(11, [blaze(1), blaze(8), blaze(12)])) ?? '', /^3 blazes shooting/);
+  assert.match(hide.check(sense(4, [blaze(1)])) ?? '', /^1 blaze shooting \(health 4\/20\)/);
+});

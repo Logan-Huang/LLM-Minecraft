@@ -765,7 +765,11 @@ export class Reflexes {
           // Against several, or with health down, get out of their sight in a covered hole and heal.
           // A blaze in sight shoots from 20 blocks off: one that close counts, engaged or not.
           const flyers = s.threats.filter((t) => FIREBALLERS.has(t.name) && (t.engage || (t.visible && t.dist < 22)));
-          const volley = flyers.length >= 3 || (flyers.length >= 1 && s.health <= 12);
+          // But one or two with one at arm's length: walling in shuts it in with the bot (a blaze 0.4
+          // blocks off was inside the box, and the bot burned from 11 health to dead in 6 s). A player
+          // kills it: four hits of a sword. The fight goes on.
+          const atArms = flyers.length <= 2 && s.health > 4 && flyers.some((t) => t.name === 'blaze' && t.dist <= 3.5);
+          const volley = !atArms && (flyers.length >= 3 || (flyers.length >= 1 && s.health <= 12));
           // Alight in the Nether and losing health steadily with nothing in view to fight: fireballs
           // from out of sight keep lighting it again. A bot stood resting like that for 45 s, eating,
           // from 10 health to dead. Out of their sight in a covered hole, the fire burns out.

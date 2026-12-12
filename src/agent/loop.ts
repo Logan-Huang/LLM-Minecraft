@@ -165,6 +165,8 @@ export class Agent {
     this.state.stats.deaths += 1;
     this.diedSinceLastTurn = true;
     // Whatever the action was doing no longer applies: the inventory is gone and the bot is at spawn.
+    // Nor does the one a reflex broke into just before (a blaze fight that ended in the death).
+    this.resume = undefined;
     this.interruptAction('the bot died');
     this.d.progress.save();
     log.fail('Bot died');
