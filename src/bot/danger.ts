@@ -69,6 +69,12 @@ export function markAvoid(bot: Bot, pos: Vec3, why: string, radius = 48, dimensi
   return z;
 }
 
+/** Forget the zone round pos (a spawner that has been broken). */
+export function forgetZone(bot: Bot, pos: Vec3, dimension = dimensionOf(bot)): void {
+  const list = zones.get(bot);
+  if (list) zones.set(bot, list.filter((z) => !(z.dimension === dimension && z.pos.distanceTo(pos) <= 2)));
+}
+
 /** The zones that apply to this bot now: all of them until it is geared, then only the `always` ones. */
 export function zonesToAvoid(bot: Bot, now = Date.now()): DangerZone[] {
   const list = dangerZones(bot, now);
@@ -122,7 +128,7 @@ export function describeDanger(bot: Bot, now = Date.now()): string | undefined {
     return `(${Math.round(z.pos.x)}, ${Math.round(z.pos.y)}, ${Math.round(z.pos.z)}) within ${z.radius}, ${d} blocks away: ${z.why} (for ${mins} more min)`;
   });
   return list.every((z) => z.always)
-    ? `Places to keep away from: ${parts.join('; ')}. Nothing a player makes stands up to that: work somewhere else.`
+    ? `Places to keep away from: ${parts.join('; ')}. ${list.some((z) => /warden|brute/.test(z.why)) ? 'Nothing a player makes stands up to that: work' : 'Work'} somewhere else.`
     : `Dangerous places: ${parts.join('; ')}. Keep away until you have a sword and armour; get stone and wood elsewhere.`;
 }
 

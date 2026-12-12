@@ -624,6 +624,9 @@ export class Reflexes {
     // spider and the skeleton.
     const melee = threats.filter((t) => t.kind === 'melee' && t.dist < 10);
     if (!melee.length || (melee.some((t) => CLIMBERS.has(t.name)) && !horde)) return undefined;
+    // Spiders alone: they climb straight up after it. Recording 37's bot, five cave spiders on it,
+    // spent two seconds failing to put a block down among them, and was at 6 health when it fought.
+    if (melee.every((t) => CLIMBERS.has(t.name))) return undefined;
     // Nor with blazes or ghasts about: up there it is in plain view of their fireballs (a bot built
     // one from a wither skeleton with blazes round a spawner and was fireballed from 13 health to 0).
     if ((archers && !horde) || fireballers) return undefined;

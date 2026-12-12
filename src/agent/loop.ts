@@ -8,7 +8,7 @@ import type { Config } from '../config.js';
 import { formatDelta, gainedWorth, inventoryCounts, inventoryDelta } from '../bot/inventory.js';
 import { haltBot } from '../bot/halt.js';
 import { ControlLock } from './control.js';
-import { buildSnapshot } from '../bot/observe.js';
+import { buildSnapshot, isHostile } from '../bot/observe.js';
 import { advance, makeCheckContext, regearTarget, trackStall, type CheckContext, type Milestone, type StallTrack } from '../goals/curriculum.js';
 import { WorldMemory } from './world.js';
 import type { ActionSummary, DeathRecord, ProgressState, ProgressStore, UsagePause } from '../goals/progress.js';
@@ -20,6 +20,7 @@ import { runSandboxed, type RunResult } from '../sandbox/runner.js';
 import type { SkillRegistry } from '../skills/registry.js';
 import { SkillLibrary } from '../skills/library.js';
 import { isNightTime } from '../skills/survival.js';
+import { describeSpawner, spawnersNear } from '../skills/spawners.js';
 import type { SkillContext } from '../skills/types.js';
 import { parseAction, type Action } from './parse.js';
 import { buildRetryPrompt, buildSystemPrompt, buildTurnPrompt } from './prompts.js';
@@ -494,17 +495,20 @@ export class Agent {
     }
     log.turn(`#${turn} ${milestone.id}${subgoalBefore ? ` / ${subgoalBefore}` : ''} (prompt ${prompt.length + this.system.length} chars)`);
 
-    // PLAN (or carry on with what a reflex broke into: the same milestone, nothing to rethink)
-    const again = this.resume && this.resume.milestone === milestone.id && !rethink ? this.resume : undefined;
+    // PLAN (or carry on with what a reflex broke into: the same milestone, nothing to rethink; or
+    // first deal with a mob spawner close by, as a player does before going on with the work)
+    const spawner = this.spawnerAction();
+    const again = !spawner && this.resume && this.resume.milestone === milestone.id && !rethink ? this.resume : undefined;
     this.resume = undefined;
     let plan: Awaited<ReturnType<Agent['plan']>>;
     try {
-      if (again) {
-        log.info(`Carrying on after the reflex (${again.why}): no new plan`);
+      if (again || spawner) {
+        if (again) log.info(`Carrying on after the reflex (${again.why}): no new plan`);
+        else log.info(`Mob spawner close by: ${spawner!.subgoal} before the work`);
         // Nobody reads this turn's prompt: its notes wait for the next one that is planned.
         this.events.unshift(...events.map((text) => ({ text, count: 1 })));
       }
-      plan = again ? { action: { ...again.action, skills: undefined }, calls: [] } : await this.plan(prompt, milestone.id);
+      plan = spawner ? { action: spawner, calls: [] } : again ? { action: { ...again.action, skills: undefined }, calls: [] } : await this.plan(prompt, milestone.id);
     } catch (err) {
       if (err instanceof RestartTurn) {
         // Put the notes back for the fresh observation.
@@ -741,6 +745,48 @@ export class Agent {
   private setPaused(paused: boolean): void {
     this.paused = paused;
     for (const l of this.pauseListeners) l(paused);
+  }
+
+  /** Mob spawners met, by position: how often each was gone for or left (see spawnerAction). */
+  private readonly spawnerTries = new Map<string, { breaks: number; leaves: number; at: number }>();
+
+  /**
+   * A mob spawner within 20 blocks in the Overworld: break it before going on with the work, as a
+   * player does, or, too hurt, crowded or without a pickaxe, keep away from it and work somewhere
+   * else. Twice each per spawner in 10 minutes, then the planner is left to it. (Recording 37 worked
+   * beside a cave spider spawner for two and a half minutes, through four fights, and died there.)
+   */
+  private spawnerAction(): Action | undefined {
+    const { bot, mcData } = this.d;
+    if (!bot.entity) return undefined;
+    const sp = spawnersNear(bot, 20)[0];
+    if (!sp) return undefined;
+    const now = Date.now();
+    const key = sp.pos.toString();
+    let t = this.spawnerTries.get(key);
+    if (!t || now - t.at > 10 * 60_000) this.spawnerTries.set(key, (t = { breaks: 0, leaves: 0, at: now }));
+    const what = describeSpawner(sp);
+    const me = bot.entity.position;
+    const crowd = Object.values(bot.entities).filter((e) => e !== bot.entity && isHostile(e, mcData) && e.position.distanceTo(me) < 10).length;
+    const pickaxe = bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'));
+    if (pickaxe && t.breaks < 2 && bot.health >= 12 && crowd <= 3) {
+      t.breaks++;
+      return {
+        thought: `A ${what}, ${Math.round(sp.dist)} blocks off: break it before going on, or it keeps sending ${sp.mob ?? 'mob'}s at me.`,
+        subgoal: 'break the spawner',
+        code: 'return await breakSpawner();',
+      };
+    }
+    if (t.leaves < 2) {
+      t.leaves++;
+      const why = !pickaxe ? 'no pickaxe' : bot.health < 12 ? `health ${Math.round(bot.health)}` : crowd > 3 ? `${crowd} mobs round it` : 'could not break it';
+      return {
+        thought: `A ${what}, ${Math.round(sp.dist)} blocks off, and I can't break it now (${why}): keep away from it and work somewhere else.`,
+        subgoal: 'leave the spawner',
+        code: 'return await leaveSpawner();',
+      };
+    }
+    return undefined;
   }
 
   private async execute(code: string, turn = this.state.turn, calls: Array<{ name: string; ok: boolean; error?: string }> = []): Promise<RunResult> {

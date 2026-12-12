@@ -225,6 +225,12 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   bot.on('spawn', parkourHere);
   bot.pathfinder.setMovements(m);
   bot.pathfinder.thinkTimeout = 10_000;
+  // No stepping to the edge before a bridging block, nor back to the middle after it. After such a
+  // block the pathfinder walks back to the middle of the block it stands on before it does anything
+  // else, and nothing clears that spot: a bot that died bridging away from seven cave spiders
+  // (recording 37) respawned 70 blocks away, and its pathfinder never made a plan again (8 minutes
+  // of "no plan yet", standing at the spawn). The vanilla server needs neither step to place a block.
+  (bot.pathfinder as unknown as { LOSWhenPlacingBlocks: boolean }).LOSWhenPlacingBlocks = false; // in the JS, not the typings
   bot.collectBlock.movements = m;
   // mineflayer-pvp otherwise installs its own default Movements on every attack, undoing all of the above.
   if (bot.pvp) bot.pvp.movements = m;
