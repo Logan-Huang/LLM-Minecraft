@@ -1,4 +1,5 @@
 import type { Block } from 'prismarine-block';
+import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { haltBot } from '../bot/halt.js';
@@ -352,6 +353,25 @@ function isLeaves(block: Block | null): boolean {
  * first. Solid ground first; leaves only when there is nothing else (up a tree), since a block sits
  * on leaves just as well.
  */
+/** Things that don't stop a block going in: drops, orbs, arrows and other thrown things. */
+const NON_BLOCKING = /^(?:item|experience_orb|arrow|spectral_arrow|trident|snowball|egg|ender_pearl|potion|fishing_bobber|\w*fireball|wither_skull|area_effect_cloud|marker|lightning_bolt)$/;
+
+/**
+ * Whether a block at `pos` would overlap the bot's own body or a mob's: the server refuses to place
+ * it there. The bot is 0.6 wide, so standing off the middle of its block it reaches into the next
+ * one: in a 1x2 tunnel the one free cell beside it was refused three times running.
+ */
+export function blockedByEntity(bot: Bot, pos: Vec3): Entity | undefined {
+  for (const e of Object.values(bot.entities)) {
+    if (e !== bot.entity && NON_BLOCKING.test(e.name ?? '')) continue;
+    const w = (e.width || 0.6) / 2;
+    const h = e.height || 1.8;
+    const at = e.position;
+    if (pos.x < at.x + w && pos.x + 1 > at.x - w && pos.z < at.z + w && pos.z + 1 > at.z - w && pos.y < at.y + h && pos.y + 1 > at.y) return e;
+  }
+  return undefined;
+}
+
 export function findPlacementSpots(ctx: SkillContext): Vec3[] {
   const { bot } = ctx;
   const feet = bot.entity.position.floored();
@@ -366,6 +386,7 @@ export function findPlacementSpots(ctx: SkillContext): Vec3[] {
         const under = bot.blockAt(pos.offset(0, -1, 0));
         const onLeaves = isLeaves(under);
         if (!isSolid(under) && !onLeaves) continue;
+        if (blockedByEntity(bot, pos)) continue;
         const dist = Math.abs(dx) + Math.abs(dz);
         candidates.push({ pos, score: Math.abs(dy) * 3 + (dist === 1 ? 0 : dist) + (onLeaves ? 20 : 0) });
       }

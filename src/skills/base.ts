@@ -19,6 +19,7 @@ import {
   blockIds,
   checkAbort,
   findGround,
+  blockedByEntity,
   findPlacementSpots,
   goNear,
   gotoGoal,
@@ -697,7 +698,6 @@ export async function placeBlock(ctx: SkillContext, name: string, pos?: unknown)
       spots = findPlacementSpots(ctx).slice(0, 3);
     }
   }
-  if (!spots.length) throw new SkillError('No free spot with solid ground next to the bot; move somewhere flatter or pass a position');
   const errors: string[] = [];
   for (const spot of spots) {
     try {
@@ -707,7 +707,35 @@ export async function placeBlock(ctx: SkillContext, name: string, pos?: unknown)
       errors.push((err as Error).message);
     }
   }
+  // In a 1x2 tunnel there is nowhere to put a block but the tunnel itself: dig a nook in the wall
+  // at foot level, as a player does, and put it there.
+  try {
+    const nook = await digNook(ctx);
+    if (nook) return await placeAt(ctx, itemName, nook);
+  } catch (err) {
+    checkAbort(ctx);
+    errors.push((err as Error).message);
+  }
+  if (!errors.length) throw new SkillError('No free spot with solid ground next to the bot; move somewhere flatter or pass a position');
   throw new SkillError(`Could not place ${itemName} near the bot (${errors.join('; ')})`);
+}
+
+/** Dig out a wall block beside the bot's feet, with solid ground under it, to put something in. */
+async function digNook(ctx: SkillContext): Promise<Vec3 | undefined> {
+  const { bot } = ctx;
+  // Loaded when needed: progression.ts imports this module.
+  const { digAt, digSafety } = await import('./progression.js');
+  const feet = bot.entity.position.floored();
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    const p = feet.offset(dx, 0, dz);
+    const b = bot.blockAt(p);
+    if (!b || !isSolid(b) || b.diggable === false || /ore|obsidian|spawner|chest|furnace|table|_bed|portal|bedrock/.test(b.name)) continue;
+    if (!isSolid(bot.blockAt(p.offset(0, -1, 0))) || !digSafety(bot, p).ok) continue;
+    ctx.log(`no room beside the bot: digging a nook at (${p.x}, ${p.y}, ${p.z})`);
+    await digAt(ctx, p);
+    if (isPlaceableAt(bot.blockAt(p))) return p;
+  }
+  return undefined;
 }
 
 export async function placeAt(ctx: SkillContext, itemName: string, target: Vec3): Promise<string> {
@@ -739,7 +767,10 @@ export async function placeAt(ctx: SkillContext, itemName: string, target: Vec3)
   const center = target.offset(0.5, 0.5, 0.5);
   const feet = bot.entity.position.floored();
   const standingIn = feet.x === target.x && feet.z === target.z && (feet.y === target.y || feet.y + 1 === target.y);
-  if (standingIn || bot.entity.position.offset(0, 1.6, 0).distanceTo(center) > reach) {
+  const inTheWay = blockedByEntity(bot, target);
+  if (inTheWay && inTheWay !== bot.entity) throw new SkillError(`A ${inTheWay.name ?? 'mob'} is standing at (${target.x}, ${target.y}, ${target.z}); place it elsewhere or deal with it first`);
+  // Off the middle of its own block, the bot's body reaches into the next one: step clear first.
+  if (standingIn || inTheWay || bot.entity.position.offset(0, 1.6, 0).distanceTo(center) > reach) {
     await gotoGoal(ctx, new goals.GoalPlaceBlock(target, bot.world as never, { range: reach, LOS: true } as never));
   }
   const item = bot.inventory.items().find((i) => i.name === itemName);
