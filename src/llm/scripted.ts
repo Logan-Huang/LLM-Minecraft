@@ -313,7 +313,10 @@ const demoRules: Script = (req) => {
   // (a worn iron pickaxe to remake with no planks for sticks failed 750 times over 10 minutes).
   // Deep in a mine with nothing to burn or cut: back up to the surface, where the trees are.
   const posY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64);
-  if (/\(overworld/.test(req.prompt) && posY < 45 && /No fuel|No (?:\w+_)?log within/i.test(lastFailure)) {
+  // Short of wood deep down: up first. Run 17, out of planks for sticks at y 35, set off for a log 28
+  // blocks over its head and gave up after 30 s of the way up; at y 3 the same turn after a climb.
+  const woodShort = /No fuel|No (?:\w+_)?log within|more (?:\w+_)?(?:planks|log)\b|no planks to make one|Could not mine any (?:\w+_)?log/i;
+  if (/\(overworld/.test(req.prompt) && posY < 45 && woodShort.test(lastFailure)) {
     return reply('Nothing to burn and no trees down here: climb back up to the surface for wood.', 'climb to the surface', `return await climbUp(64);`);
   }
   if (/No fuel/i.test(lastFailure)) {

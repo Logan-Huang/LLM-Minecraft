@@ -177,3 +177,13 @@ test('scripted: a remedy cut short by a reflex goes on next turn', () => {
   assert.equal(failureBeforeInterruption(recent([furnace, 'Turn 73 [craft furnace] OK in 40.0s → furnaces: 1 | inventory: +1 furnace'])), '');
   assert.equal(failureBeforeInterruption(recent(['Turn 71 [hunt and cook] OK in 9.9s → Killed chicken | inventory: +1 chicken', cut])), '');
 });
+
+test('scripted: short of wood deep down, climb before going for a log', () => {
+  const failure = 'SkillError: Missing ingredients for 4 stick: 2 more planks (any type) (need 2, have 0)';
+  const inventory = 'stone_pickaxe x1, iron_ingot x3, cobblestone x20';
+  assert.equal(code(prompt({ tick: 6000, y: 35, failure, inventory })), 'return await climbUp(64);');
+  assert.equal(code(prompt({ tick: 6000, y: 35, inventory, failure: 'SkillError: Could not mine any log: Reaching oak_log at (1, 63, 2) took longer than 30s' })), 'return await climbUp(64);');
+  assert.equal(code(prompt({ tick: 6000, y: 70, failure, inventory })), "return await mineBlock('log', 3);");
+  // Not in the Nether, where there is no surface to climb to.
+  assert.notEqual(code(prompt({ tick: 6000, y: 35, failure, inventory, dim: 'the_nether' })), 'return await climbUp(64);');
+});
