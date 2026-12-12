@@ -728,6 +728,15 @@ export class Reflexes {
     }
     // Archers back off and strafe; chasing one with bare fists just trades health for nothing.
     if (!armed && engaged.every((t) => t.kind === 'ranged')) return { action: 'flee', why: `${nearest.name} shooting and no weapon`, target: nearest };
+    // One or two blazes and nothing else, one at arm's length: the hide leaves them to the fight then
+    // (walls would shut the close one in with the bot), so kill the close one, four hits of a sword, as
+    // a player does. Counting them as a crowd sent a bot at 13 health running from two, one 0.3
+    // blocks off: it ran onto a fungus canopy, and a fireball knocked it off, 19 blocks down.
+    const fireballers = engaged.filter((t) => FIREBALLERS.has(t.name));
+    const closeBlaze = fireballers.find((t) => t.name === 'blaze' && t.dist <= 3.5);
+    if (armed && closeBlaze && fireballers.length === engaged.length && fireballers.length <= 2) {
+      return { action: 'fight', why: `blaze ${closeBlaze.dist.toFixed(1)} blocks away`, target: closeBlaze };
+    }
     const load = engaged.reduce((n, t) => n + threatWeight(t), 0);
     if (load > maxFoes) return { action: 'flee', why: `${engaged.length} hostile mobs`, target: nearest, load };
     // A running skill that fights these mobs itself (killBlazes at the spawner, huntEndermen): leave

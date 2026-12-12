@@ -260,17 +260,19 @@ export function bedSpots(bot: Bot, radius = 4): Array<{ foot: Vec3; stand: Vec3 
     const b = bot.blockAt(p);
     return Boolean(b && b.boundingBox === 'empty' && !fluid(b));
   };
+  // The server will not let a player sleep with a solid block over either half ("obstructed").
+  const roofed = (p: Vec3) => bot.blockAt(p.offset(0, 1, 0))?.boundingBox === 'block';
   const out: Array<{ foot: Vec3; stand: Vec3; score: number }> = [];
   for (let dx = -radius; dx <= radius; dx++) {
     for (let dz = -radius; dz <= radius; dz++) {
       for (let dy = -2; dy <= 2; dy++) {
         const foot = feet.offset(dx, dy, dz);
-        if (!free(foot) || !isSolid(bot.blockAt(foot.offset(0, -1, 0)))) continue;
+        if (!free(foot) || roofed(foot) || !isSolid(bot.blockAt(foot.offset(0, -1, 0)))) continue;
         for (const dir of SIDES) {
           const head = foot.plus(dir);
           const stand = foot.minus(dir);
           if (head.equals(feet) || head.equals(feet.offset(0, 1, 0))) continue;
-          if (!free(head) || !open(stand) || !open(stand.offset(0, 1, 0)) || !isSolid(bot.blockAt(stand.offset(0, -1, 0)))) continue;
+          if (!free(head) || roofed(head) || !open(stand) || !open(stand.offset(0, 1, 0)) || !isSolid(bot.blockAt(stand.offset(0, -1, 0)))) continue;
           const score = stand.distanceTo(feet) + Math.abs(dy) * 2 + (isSolid(bot.blockAt(head.offset(0, -1, 0))) ? 0 : 3);
           out.push({ foot, stand, score });
         }
@@ -278,6 +280,42 @@ export function bedSpots(bot: Bot, radius = 4): Array<{ foot: Vec3; stand: Vec3 
     }
   }
   return out.sort((a, b) => a.score - b.score).map(({ foot, stand }) => ({ foot, stand }));
+}
+
+/**
+ * Dig a bed's room out of the wall at the bot's feet: two cells in a line from it, two high (the
+ * server refuses sleep under a solid block), on solid floor, with nothing to let water or lava in.
+ * True if a room was cleared.
+ */
+async function digBedRoom(ctx: SkillContext): Promise<boolean> {
+  const { bot } = ctx;
+  const { digAt, digSafety } = await import('./progression.js');
+  const feet = bot.entity.position.floored();
+  const fluid = (p: Vec3) => /water|lava/.test(bot.blockAt(p)?.name ?? '');
+  const keep = /ore|obsidian|spawner|chest|furnace|table|_bed|portal|bedrock|torch/;
+  const clear = (p: Vec3) => bot.blockAt(p)?.boundingBox === 'empty' && !fluid(p);
+  const cellOk = (p: Vec3) => {
+    const b = bot.blockAt(p);
+    if (!b || fluid(p) || fluid(p.offset(0, 1, 0))) return false;
+    if (clear(p)) return true;
+    return isSolid(b) && b.diggable !== false && !keep.test(b.name) && digSafety(bot, p).ok;
+  };
+  const up = (p: Vec3) => p.offset(0, 1, 0);
+  for (const dir of [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)]) {
+    const foot = feet.plus(dir);
+    const head = foot.plus(dir);
+    const cells = [foot, up(foot), head, up(head)];
+    if (!isSolid(bot.blockAt(foot.offset(0, -1, 0))) || !isSolid(bot.blockAt(head.offset(0, -1, 0))) || !cells.every(cellOk)) continue;
+    try {
+      ctx.log(`no room for the bed: digging it a space at (${foot.x}, ${foot.y}, ${foot.z})`);
+      for (const p of cells) if (!clear(p)) await digAt(ctx, p);
+      if (cells.every(clear)) return true;
+    } catch (err) {
+      checkAbort(ctx);
+      ctx.log(`bed space: ${(err as Error).message}`);
+    }
+  }
+  return false;
 }
 
 /**
@@ -308,6 +346,9 @@ async function sleepInBed(ctx: SkillContext): Promise<string> {
     // a cramped spot at dusk lost its night to "no spot within 4 blocks").
     let spots = bedSpots(bot);
     if (!spots.length) spots = bedSpots(bot, 12);
+    // Down a mine there is often no two-block floor anywhere: dig one out of the wall, as a player
+    // does (recording 38 lost a night to "no spot within 12 blocks" at y 49).
+    if (!spots.length && (await digBedRoom(ctx))) spots = bedSpots(bot, 2);
     // Stand behind the foot, facing the way the bed is to lie; any free spot only if none has room.
     const tries: Array<{ foot: Vec3; stand?: Vec3 }> = spots.length ? spots.slice(0, 5) : findPlacementSpots(ctx).slice(0, 3).map((foot) => ({ foot }));
     for (const { foot, stand } of tries) {

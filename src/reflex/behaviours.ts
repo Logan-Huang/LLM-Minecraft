@@ -1200,6 +1200,11 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
         const critReady = !guarding || falling || now - jumpedAt > 750;
         if (reach <= 3 && since > every && critReady) {
           guardShield.lower();
+          // The sword back in hand first, as a player flicks to it: after a shot the bow stayed drawn
+          // for 3 s, and the pathfinder's step under the target put the pickaxe in hand, and a bot
+          // hit a blaze 2 blocks off with the bow and then the pickaxe, killed nothing, and ran.
+          const w = bestWeapon(bot);
+          if (w && bot.heldItem?.name !== w.name) await guard(bot.equip(w, 'hand'), c.signal).catch(() => {});
           await bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
           bot.attack(target);
           lastSwing = Date.now();

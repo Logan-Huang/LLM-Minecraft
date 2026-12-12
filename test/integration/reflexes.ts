@@ -1536,6 +1536,48 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'blaze-pair-close'(c) {
+    // Two blazes at a bot at 13 health in iron with a sword, shield, bow and arrows, one of them 2
+    // blocks off: the hide leaves walling in to the fight then, and the fight called it a crowd and
+    // ran (with the bow and then the pickaxe in hand for its last swings), onto a fungus canopy, where
+    // a fireball knocked it 19 blocks down. It should stand and kill the close one, sword in hand.
+    const y = P + 30;
+    const x = CX + 12;
+    const z = CZ + 12;
+    cmd(`fill ${x - 6} ${y} ${z - 6} ${x + 6} ${y} ${z + 6} nether_bricks`);
+    for (const item of ['iron_sword', 'shield', 'bow', 'arrow 32', 'cooked_beef 16', 'netherrack 32']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'arrow') === 32, 3000);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    cmd(`damage ${c.name} 7 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 13.5, 3000);
+    const mobs = () => Object.values(c.bot.entities).filter((e) => e.name === 'blaze').length;
+    const t0 = Date.now();
+    cmd(`summon blaze ${x + 2.5} ${y + 1.5} ${z + 0.5}`);
+    cmd(`summon blaze ${x - 3.5} ${y + 2} ${z + 2.5}`);
+    const seen = await waitFor(() => mobs() === 2, 5000);
+    let first = 0;
+    let fledFirst = false;
+    let low = c.bot.health;
+    await waitFor(() => {
+      low = Math.min(low, c.bot.health);
+      if (!first && mobs() < 2) first = Date.now() - t0;
+      if (!first && c.reflexes.history.some((h) => h.name === 'flee')) fledFirst = true;
+      return Boolean(first) || c.host.deaths.length > 0;
+    }, 40_000);
+    await waitFor(() => !c.reflexes.busy, 8000);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    cmd(`fill ${x - 7} ${y} ${z - 7} ${x + 7} ${y + 6} ${z + 7} air`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    return {
+      ok: seen && Boolean(first) && !fledFirst && c.host.deaths.length === 0 && c.bot.health > 0,
+      detail: `${notes.join(' / ')} | first blaze ${first ? `dead at ${(first / 1000).toFixed(1)} s` : 'alive'}${fledFirst ? ', ran before that' : ''} | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
   async 'piglin-pair'(c) {
     // Two piglins (no gold worn, so they go for the bot) at a bot in iron armour with sword and
     // shield at full health. One like it swung at least nine times at a pair, killed neither, and
