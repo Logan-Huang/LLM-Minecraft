@@ -377,7 +377,15 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   let note = '';
   const misses = new Map<number, number>();
   const range = () => (dimensionOf(bot) === 'the_nether' ? 40 : 30);
-  const fresh = (e: Entity) => (misses.get(e.id) ?? 0) < 2;
+  // Not one already tried twice and left (out of reach), unless it is angry and close: then it is on
+  // its way, and with the reflexes leaving endermen to this skill, one left out hit a bot from 20
+  // health to 9 while it walked on towards another, and killed it.
+  let hurtAt = 0;
+  const onHurt = (e: Entity) => {
+    if (e === bot.entity) hurtAt = Date.now();
+  };
+  const fresh = (e: Entity) =>
+    (misses.get(e.id) ?? 0) < 2 || ((angry(bot, e) || Date.now() - hurtAt < 3000) && e.position.distanceTo(bot.entity.position) < 8);
   // One the bot can get at from here: angry (it comes), about level with the bot, or close and in
   // clear view (a stare brings it). Not one down among the fungi below a ledge: walk down to those.
   const level = (e: Entity) => Math.abs(e.position.y - bot.entity.position.y) < 3;
@@ -390,9 +398,11 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   // Fighting endermen is this skill's job: the reflexes leave them to it (as killBlazes does blazes)
   // rather than stop it each time one turns on the bot, after which the next turn starts it over.
   let release = claim(bot, 'mob:enderman');
+  bot.on('entityHurt', onHurt);
   try {
     return await hunt();
   } finally {
+    bot.off('entityHurt', onHurt);
     release();
   }
 
