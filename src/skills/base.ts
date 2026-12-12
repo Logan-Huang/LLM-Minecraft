@@ -479,6 +479,11 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       }
       checkAbort(ctx);
       failed.add(block.position.toString());
+      // Could not get to it: nor to the rest of that tree or vein, most likely (run 15 spent 56 s on
+      // two logs of one trunk up a cliff). Another one next.
+      if (!outOfAir && /took longer than|no path|path was stopped|cannot reach|could not reach/i.test((err as Error).message)) {
+        for (const p of positions) if (p.distanceTo(block.position) <= 2.5) failed.add(p.toString());
+      }
       if (outOfAir) {
         await surface(ctx, Math.max(0, Math.min(10_000, timeLeft(ctx) - 2000)));
         errors.push(`ran low on air under water going for the ${block.name} at ${block.position}`);
