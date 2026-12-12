@@ -4,6 +4,7 @@
 
 import type { Bot } from 'mineflayer';
 import type { Item } from 'prismarine-item';
+import type { Vec3 } from 'vec3';
 import { ARMOR_SLOTS, ARMOR_TIERS } from './gear.js';
 
 const WORN_SLOT: Record<string, number> = { head: 5, torso: 6, legs: 7, feet: 8 };
@@ -91,17 +92,80 @@ export function junk(bot: Bot): Array<{ name: string; type: number; count: numbe
   return out.sort((a, b) => b.count - a.count);
 }
 
-/** Drop junk behind the bot until at least `want` slots are free (or nothing is left to drop). */
+/**
+ * Lava a toss lands in, as a player throws junk into it: 1.5 blocks off or more and within a
+ * toss, no higher than the feet, in sight. A pile dropped on the ground where the bot stays (an enderman hunter's nook) is
+ * picked straight back up: one bot dropped 1,026 netherrack and had 1,051 back a turn later, its
+ * bag full again with pearls still to pick up.
+ */
+export function lavaToToss(bot: Bot): Vec3 | undefined {
+  const lava = (bot as unknown as { registry?: { blocksByName?: Record<string, { id: number }> } }).registry?.blocksByName?.lava?.id;
+  if (lava === undefined || typeof bot.findBlocks !== 'function') return undefined;
+  const me = bot.entity.position;
+  return bot
+    .findBlocks({ matching: lava, maxDistance: 6, count: 40 })
+    .filter((p) => {
+      const flat = Math.hypot(p.x + 0.5 - me.x, p.z + 0.5 - me.z);
+      return flat >= 1.5 && flat <= 4.5 && p.y <= Math.floor(me.y) && p.y >= Math.floor(me.y) - 4 && tossPitch(flat, me.y + 1.62 - (p.y + 0.9)).miss < 0.4;
+    })
+    .find((p) => {
+      const b = bot.blockAt(p);
+      return Boolean(b && bot.canSeeBlock(b));
+    });
+}
+
+/**
+ * How far off a tossed stack lands, horizontally, `drop` blocks below the eyes, thrown at `pitch`
+ * (up positive, as mineflayer has it). A toss leaves 0.3 below the eyes at 0.3 blocks a tick along
+ * the look, plus 0.1 up; an item falls 0.04 a tick faster each tick and keeps 98% of its speed.
+ */
+export function tossLanding(pitch: number, drop: number): number {
+  let vx = 0.3 * Math.cos(pitch);
+  let vy = 0.3 * Math.sin(pitch) + 0.1;
+  let x = 0;
+  let y = -0.3;
+  for (let t = 0; t < 80; t++) {
+    vy -= 0.04;
+    if (y + vy <= -drop) return x + vx * ((y + drop) / -vy);
+    x += vx;
+    y += vy;
+    vx *= 0.98;
+    vy *= 0.98;
+  }
+  return x;
+}
+
+/**
+ * The pitch at which a toss lands nearest `dist` blocks off and `drop` below the eyes, and how far
+ * from it that is. Looking straight at lava drops the stack short of anything over 2 blocks off.
+ */
+export function tossPitch(dist: number, drop: number): { pitch: number; miss: number } {
+  let best = { pitch: -Math.PI / 4, miss: Infinity };
+  for (let deg = -70; deg <= 50; deg += 2) {
+    const pitch = (deg * Math.PI) / 180;
+    const miss = Math.abs(tossLanding(pitch, drop) - dist);
+    if (miss < best.miss) best = { pitch, miss };
+  }
+  return best;
+}
+
+/** Drop junk until at least `want` slots are free (or nothing is left to drop): into lava if any is in reach, else behind the bot. */
 export async function dropJunk(bot: Bot, want = 4): Promise<string[]> {
   const dropped: string[] = [];
   const list = junk(bot);
   if (!list.length) return dropped;
-  // Face away from where the bot is heading, so it doesn't walk straight back over the pile.
-  await bot.look(bot.entity.yaw + Math.PI, 0.3, true);
+  const lava = lavaToToss(bot);
+  // Into the lava; or away from where the bot is heading, so it doesn't walk straight back over the pile.
+  if (lava) {
+    const me = bot.entity.position;
+    const at = lava.offset(0.5, 0.9, 0.5);
+    const yaw = Math.atan2(-(at.x - me.x), -(at.z - me.z));
+    await bot.look(yaw, tossPitch(Math.hypot(at.x - me.x, at.z - me.z), me.y + 1.62 - at.y).pitch, true);
+  } else await bot.look(bot.entity.yaw + Math.PI, 0.3, true);
   for (const j of list) {
     if (freeSlots(bot) >= want && dropped.length) break;
     await bot.toss(j.type, null, j.count);
-    dropped.push(`${j.count} ${j.name}`);
+    dropped.push(`${j.count} ${j.name}${lava ? ' into lava' : ''}`);
   }
   return dropped;
 }
