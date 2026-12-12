@@ -230,6 +230,8 @@ export async function gotoGoal(
   };
   let anchor = bot.entity.position.clone();
   let anchorAt = Date.now();
+  let stillSince = Date.now();
+  let stillLogged = 0;
   const watch = setInterval(() => {
     const air = readAir(bot);
     if (!opts.forAir && air >= 0 && air <= 8 && headUnderWater(bot)) {
@@ -243,9 +245,22 @@ export async function gotoGoal(
       return;
     }
     // Digging or placing blocks on the way legitimately keeps the bot in place.
-    if (bot.entity.position.distanceTo(anchor) > 1.5 || bot.pathfinder.isMining() || bot.pathfinder.isBuilding()) {
+    if (bot.entity.position.distanceTo(anchor) > 1.5) {
       anchor = bot.entity.position.clone();
       anchorAt = Date.now();
+      stillSince = Date.now();
+    } else if (Date.now() - stillSince > 25_000) {
+      // Digging or building on the spot, but not for ever: one block takes 9.4 s at most with a
+      // diamond pickaxe (obsidian), and a few blocks round a corner well under 25 s.
+      halt(new SkillError(`Stuck: digging or building on one spot for 25s at ${bot.entity.position.floored()} and getting nowhere. Try another direction or clear the way.`));
+    } else if (bot.pathfinder.isMining() || bot.pathfinder.isBuilding()) {
+      anchorAt = Date.now();
+      // What holds it there, now and then: a bot stood 20 s at a time "moving" toward a fortress floor.
+      if (Date.now() - stillSince > 8000 && Date.now() - stillLogged > 8000) {
+        stillLogged = Date.now();
+        const dig = (bot as unknown as { targetDigBlock?: { name: string; position: Vec3 } }).targetDigBlock;
+        log.debug(`gotoGoal: ${Math.round((Date.now() - stillSince) / 1000)} s in one place ${bot.pathfinder.isMining() ? `digging${dig ? ` ${dig.name} at ${dig.position}` : ''}` : 'placing'} (held ${bot.heldItem?.name ?? 'nothing'})`);
+      }
     } else if (Date.now() - anchorAt > STUCK_MS) {
       halt(new SkillError(`Stuck: no progress for ${STUCK_MS / 1000}s at ${bot.entity.position.floored()}. Try another direction or clear the way.`));
     }
