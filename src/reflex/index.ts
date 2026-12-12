@@ -821,7 +821,12 @@ export class Reflexes {
             this.hotSince = undefined;
             return undefined;
           }
-          if (s.engaged.length) return undefined;
+          // A fight or a run takes the bot off it anyway; but a mob it can't get at (nor run from)
+          // is no reason to stand there burning.
+          if (s.engaged.length && this.combatChoice(s)) {
+            if (Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) log.debug(`hot-floor: on ${hot.name}, left to fight/flee: engaged=${s.engaged.map((t) => `${t.name}@${t.dist.toFixed(1)}`).join(',')}`);
+            return undefined;
+          }
           this.hotSince ??= s.now;
           const on = s.now - this.hotSince;
           const moving = (bot as unknown as { pathfinder?: { isMoving(): boolean } }).pathfinder?.isMoving() ?? false;

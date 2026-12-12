@@ -892,6 +892,50 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'pillar-raise'(c) {
+    // On its 3-block hide pillar at 12 health, bare-handed, with a wither skeleton penned on a step
+    // a block up beside it: its head comes over the pillar's top, and it hits the bot there. The bot
+    // should not come down into it but put a block more under itself, out of its reach.
+    const x = CX + 14;
+    const z = CZ + 14;
+    cmd(`fill ${x} ${P + 1} ${z} ${x} ${P + 3} ${z} netherrack`);
+    cmd(`setblock ${x + 1} ${P + 1} ${z} stone`);
+    cmd(`fill ${x + 2} ${P + 1} ${z - 1} ${x + 2} ${P + 4} ${z + 1} glass`);
+    cmd(`fill ${x + 1} ${P + 1} ${z - 1} ${x + 1} ${P + 4} ${z - 1} glass`);
+    cmd(`fill ${x + 1} ${P + 1} ${z + 1} ${x + 1} ${P + 4} ${z + 1} glass`);
+    cmd(`damage ${c.name} 8 minecraft:generic`);
+    cmd(`give ${c.name} netherrack 16`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'netherrack') === 16 && c.bot.health <= 12.5, 3000);
+    await tp(c, x + 0.5, P + 4, z + 0.5);
+    (c.reflexes as unknown as { shelter?: unknown }).shelter = {
+      type: 'pillar',
+      origin: new Vec3(x, P + 1, z),
+      cover: new Vec3(x, P + 3, z),
+      kind: 'emergency',
+      since: Date.now(),
+    };
+    const skels = () => Object.values(c.bot.entities).filter((e) => e.name === 'wither_skeleton');
+    cmd(`summon wither_skeleton ${x + 1.5} ${P + 2} ${z + 0.5}`);
+    const seen = await waitFor(() => skels().length === 1, 5000);
+    const raised = await waitFor(() => c.reflexes.history.some((h) => h.name === 'raise-pillar') || c.host.deaths.length > 0, 25_000);
+    await waitFor(() => !c.reflexes.busy, 6000);
+    const h = c.reflexes.history.find((q) => q.name === 'raise-pillar');
+    const top = c.bot.blockAt(new Vec3(x, P + 4, z))?.name;
+    const at = c.bot.entity.position.clone();
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    const notes = c.reflexes.history.map((q) => `${q.name}: ${q.note ?? q.error}`);
+    cmd(`kill @e[type=wither_skeleton,x=${x},y=${P},z=${z},distance=..20]`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 1} ${P + 1} ${z - 2} ${x + 3} ${P + 8} ${z + 2} air`);
+    return {
+      ok: seen && raised && alive && Boolean(h?.note && /block higher/.test(h.note)) && top === 'netherrack' && at.y >= P + 4.9,
+      detail: `${notes.join(' / ')} | top ${top} | health ${c.bot.health} | at ${at.floored()}`,
+    };
+  },
+
   async 'hide-from-skeleton'(c) {
     // Health 4, a shovel, and a skeleton shooting from 12 blocks: time enough to dig a covered
     // hole (arrows can't reach it) before the skeleton walks over and drops in.
