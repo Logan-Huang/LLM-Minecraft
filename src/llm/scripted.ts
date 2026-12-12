@@ -313,7 +313,12 @@ const demoRules: Script = (req) => {
   // Enough for the two sticks: two sticks, two planks or a log. With one plank the craft failed every
   // other turn for 10 minutes in run 13, between turns on the milestone.
   const sum = (re: RegExp) => [...inventory.matchAll(re)].reduce((n, m) => n + Number(m[1]), 0);
-  const wood = sum(/\bstick x(\d+)/g) >= 2 || sum(/_planks x(\d+)/g) >= 2 || /_(?:log|stem|wood) x/.test(inventory);
+  // Sticks it could make (2 planks make 4, a log 4 planks). With the diamond pickaxe still to come,
+  // enough for its 2 sticks as well: run 17 made its spare from the last 2 sticks, mined 4 diamonds
+  // at y -9 with no wood left for the pickaxe's sticks, and drowned walking to a tree for them.
+  const sticksCould = sum(/\bstick x(\d+)/g) + Math.floor(sum(/_planks x(\d+)/g) / 2) * 4 + sum(/_(?:log|stem|wood) x(\d+)/g) * 8;
+  const diamondAhead = !/diamond_pickaxe x/.test(inventory) && ['iron_armor', 'water_bucket', 'diamond_pickaxe'].includes(milestone);
+  const wood = sticksCould >= (diamondAhead ? 4 : 2);
   if (
     ['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal'].includes(milestone) &&
     /\(overworld/.test(req.prompt) && /iron_pickaxe x/.test(inventory) && !/stone_pickaxe x/.test(inventory) &&

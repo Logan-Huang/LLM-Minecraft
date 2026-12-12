@@ -116,6 +116,19 @@ test('scripted: no spare stone pickaxe with one plank and no sticks or logs', ()
   assert.ok(code(p('iron_pickaxe x1, diamond_pickaxe x1, cobblestone x64, oak_log x1, obsidian x10')).includes('craftStonePickaxe'));
 });
 
+test('scripted: no spare stone pickaxe from the sticks the diamond pickaxe needs', () => {
+  const p = (inventory: string) => prompt({ tick: 6000, y: 30, inventory }).replace('[milestone:iron_pickaxe]', '[milestone:diamond_pickaxe]');
+  const spare = 'return await craftStonePickaxe();';
+  // Two sticks: those are the diamond pickaxe's.
+  assert.notEqual(code(p('iron_pickaxe x1, cobblestone x64, stick x2, crafting_table x1')), spare);
+  assert.notEqual(code(p('iron_pickaxe x1, cobblestone x64, stick x3')), spare);
+  // Wood for both (2 planks make 4 sticks).
+  assert.ok(code(p('iron_pickaxe x1, cobblestone x64, oak_planks x2')).includes('craftStonePickaxe'));
+  assert.ok(code(p('iron_pickaxe x1, cobblestone x64, stick x4, crafting_table x1')).includes('craftStonePickaxe'));
+  assert.ok(code(p('iron_pickaxe x1, cobblestone x64, stick x2, oak_planks x2')).includes('craftStonePickaxe'));
+  assert.ok(code(p('iron_pickaxe x1, cobblestone x64, oak_log x1')).includes('craftStonePickaxe'));
+});
+
 test('scripted: a log short for planks cuts logs, rather than call the same skill again', () => {
   const failure = 'SkillError: Missing ingredients for 8 oak_planks: 1 more oak_log (need 2, have 1)';
   const p = prompt({ tick: 6000, y: 70, failure, inventory: 'iron_pickaxe x1, iron_chestplate x1, iron_ingot x3, oak_log x1' }).replace(
