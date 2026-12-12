@@ -506,10 +506,10 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         // (lava near, a ledge, open ground under the bot), the fight in the open as before.
         let r: string;
         const noPit = target.isValid && angry(bot, target) ? await digNook(ctx).catch((err) => (err as Error).message) : 'it never turned on the bot';
+        const close = () => target.isValid && angry(bot, target) && target.position.distanceTo(bot.entity.position) < 10;
         if (!noPit) {
           r = await fightFromPit(ctx, target, Math.min(30_000, timeLeft(ctx) - 8000));
-          const close = target.isValid && angry(bot, target) && target.position.distanceTo(bot.entity.position) < 10;
-          if (/never came within reach|would not come down/.test(r) && close) {
+          if (/never came within reach|would not come down/.test(r) && close()) {
             const waits = (stuck.get(target.id) ?? 0) + 1;
             stuck.set(target.id, waits);
             if (waits >= 2) {
@@ -523,6 +523,13 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         } else {
           if (target.isValid && angry(bot, target)) ctx.log(`no pit here (${noPit}): fighting in the open`);
           r = await fightEntity(ctx, target, Math.min(25, (timeLeft(ctx) - 6000) / 1000));
+          // Fought it twice and it is still there, angry and close, out of reach (a bot swung at one
+          // 5 blocks off for four turns): leave it.
+          if (!/^Killed/.test(r) && close()) {
+            const tries = (stuck.get(target.id) ?? 0) + 1;
+            stuck.set(target.id, tries);
+            if (tries >= 2) leftAlone.add(target.id);
+          }
         }
         ctx.log(`enderman ${d} blocks off: ${r}`);
         if (/^Killed/.test(r)) kills++;
