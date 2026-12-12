@@ -128,10 +128,28 @@ export function createTranslator(fromVersion: string, toVersion: string): Transl
  * widened, served in place of the files. Each fix must match as often as expected, or the file is
  * served as it is (a newer bundle may have changed).
  */
+/**
+ * The background colour for a dimension, as the game's own fog colour: the bundle paints every
+ * dimension light blue, and in recording 41 the gaps in the Nether's rock (and the cutaway views
+ * through it) showed a blue overworld sky. Nether: the nether wastes' fog (#330808); the End: its
+ * dark sky; anything else stays light blue.
+ */
+export function skyColour(dimension: string | undefined): number {
+  const d = String(dimension ?? '');
+  if (/nether/.test(d)) return 0x330808;
+  if (/(^|[_:])end$/.test(d)) return 0x14101a;
+  return 0xadd8e6;
+}
+
 export function patchedViewerScript(file: 'index.js' | 'worker.js', source: string): { text: string; ok: boolean } {
   const fixes: Array<[string, string, number]> =
     file === 'index.js'
-      ? [['for(let i=0;i<256;i+=16)', 'for(let i=-64;i<320;i+=16)', 2]]
+      ? [
+          ['for(let i=0;i<256;i+=16)', 'for(let i=-64;i<320;i+=16)', 2],
+          // A 'sky' event sets the background colour (skyColour): the bundle paints every dimension
+          // light blue, so in the Nether each gap in the rock showed an overworld sky.
+          ['s=!0,u.listen(o),', 's=!0,u.listen(o),o.on("sky",(t=>{u.scene.background&&u.scene.background.set(t)})),', 1],
+        ]
       : [
           ['if(g.position.y<0)continue', 'if(g.position.y<-64)continue', 1],
           ['if(n.position.y<0)continue', 'if(n.position.y<-64)continue', 1],
@@ -572,6 +590,8 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
 
   io.on('connection', (socket: any) => {
     socket.emit('version', viewerVersion);
+    let sky = skyColour(bot.game?.dimension);
+    socket.emit('sky', sky);
     const worldView = new WorldView(world, viewDistance, bot.entity.position, socket);
     void worldView.init(bot.entity.position);
 
@@ -605,6 +625,12 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
       // too, or the Overworld stays on screen in the Nether (and chunks at the same coordinates
       // count as loaded already and never come through).
       chunkColumnUnload: (pos: Vec3) => worldView.unloadChunk(pos),
+      // A portal (or a death in the Nether) changes the dimension: change the sky with it. 'game'
+      // comes once mineflayer has read the new dimension ('respawn' can come before).
+      game: () => {
+        const c = skyColour(bot.game?.dimension);
+        if (c !== sky) socket.emit('sky', (sky = c));
+      },
       blockUpdate: (oldBlock: any, newBlock: any) => {
         const sid: number = newBlock?.stateId ?? 0;
         socket.emit('blockUpdate', { pos: oldBlock.position, stateId: translator ? translator.state(sid) : sid });

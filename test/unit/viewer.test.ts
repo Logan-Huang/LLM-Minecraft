@@ -301,7 +301,18 @@ test("the viewer's scripts are served with the world's full height (y -64 to 320
   assert.ok(!/position\.y<0\)continue/.test(worker.text));
   assert.ok(worker.text.includes('l.sections[Math.floor((n-(l.minY||0))/16)]'));
   assert.ok(!/sections\[Math\.floor\([a-z]\/16\)\]/.test(worker.text), 'no section lookup that assumes y 0 is left');
+  assert.ok(index.text.includes('o.on("sky",(t=>{u.scene.background&&u.scene.background.set(t)}))'), 'the sky colour follows the dimension');
   // A bundle that changed: served as it is.
   const other = patchedViewerScript('index.js', 'for(let j=0;j<256;j+=16){}');
   assert.deepEqual(other, { text: 'for(let j=0;j<256;j+=16){}', ok: false });
+});
+
+test('the sky is the fog colour of the dimension: dark red in the Nether, dark in the End, blue elsewhere', async () => {
+  const { skyColour } = await import('../../src/viewer/index.js');
+  assert.equal(skyColour('the_nether'), 0x330808);
+  assert.equal(skyColour('minecraft:the_nether'), 0x330808);
+  assert.equal(skyColour('the_end'), 0x14101a);
+  assert.equal(skyColour('minecraft:the_end'), 0x14101a);
+  assert.equal(skyColour('overworld'), 0xadd8e6);
+  assert.equal(skyColour(undefined), 0xadd8e6);
 });

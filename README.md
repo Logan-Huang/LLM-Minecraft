@@ -139,7 +139,11 @@ there has been room for 3 seconds, and only switches to or from the bot's eyes, 
 spot straight behind it, after 3 seconds; in a test where the room behind the bot is 3.5 blocks one
 second and the full distance the next, sampled once a second, the live camera's distance jumped by
 2.2 blocks at 19 of 19 frames and the steady one's at none, and it was back out 10 s after the
-room stayed.
+room stayed. Measured on recording 41 (each picture's sideways shift from the one before, by phase
+correlation at 320x180), the view went one way and straight back, more than 4 pixels each time, at
+30 of its 6728 frames; 19 of those were in the first three minutes the bot was stranded on its bridge
+in the Nether (frames 5958 to 6145), where the bot itself walked a block one way and back again and
+again and the camera went with it (the stranding is fixed: see findFortress).
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell
@@ -148,7 +152,10 @@ serves those scripts with six spots changed (the two section loops, the two sect
 the two face checks now start at y -64), and a depth check in a room carved at y -42 showed the deepslate,
 the ore and the room's floor where before there was sky (`test/unit/viewer.test.ts` checks that the
 installed scripts still match; if a newer prismarine-viewer changes them, they are served as they
-are, with a warning).
+are, with a warning). The scripts also paint the sky light blue in every dimension, so in recording
+41 each gap in the Nether's rock, and each cutaway through it, showed an overworld sky; a seventh
+change lets the agent set the colour, and it sends the dimension's own: the Nether's dark red fog
+(#330808), the End's dark sky, light blue elsewhere, changed when the bot goes through a portal.
 
 Other flags:
 
