@@ -560,7 +560,12 @@ export class Reflexes {
     // one from a wither skeleton with blazes round a spawner and was fireballed from 13 health to 0).
     if ((archers && !horde) || fireballers) return undefined;
     const pillar = pillarPlan(bot, this.mcData, feet, melee.map((t) => t.entity));
-    return pillar.ok ? { type: 'pillar', plan: pillar.plan } : undefined;
+    if (pillar.ok) return { type: 'pillar', plan: pillar.plan };
+    // Endermen alone, and no hole or pillar here (a huge fungus's cap, air under it and caps over
+    // it): walls and a roof. One hits only what it can see, and cannot take netherrack or stone out of
+    // a wall. A pearl hunter on such a cap fought one in the open from 20 health to 7, then ran and died.
+    if (threats.every((t) => t.name === 'enderman') && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
+    return undefined;
   }
 
   /**
@@ -727,21 +732,36 @@ export class Reflexes {
         urgent: true,
         maxMs: 30_000,
         check: (s) => {
-          if (!s.onGround || s.inWater || s.inLava || s.health > 14) return undefined;
+          if (this.shelter || !s.onGround || s.inWater || s.inLava || s.health > 14) return undefined;
           // While it is still on its way: digging in takes 2 or 3 s, and one at the bot's side takes
           // 11 health in three (that is the hide reflex's: up out of its reach at once).
           const others = s.engaged.filter((t) => t.name !== 'enderman');
           if (others.length) return undefined;
           const coming = Object.values(bot.entities).filter((e) => e.name === 'enderman' && angry(bot, e) && e.position.distanceTo(bot.entity.position) <= 16);
           const nearest = Math.min(...coming.map((e) => e.position.distanceTo(bot.entity.position)));
-          if (!coming.length || enderUpon(s.health, nearest) || (this.cooldown.get('enderman-nook') ?? 0) > s.now) return undefined;
+          if (!coming.length || (this.cooldown.get('enderman-nook') ?? 0) > s.now || inNook(bot)) return undefined;
+          // No room for a nook here (a huge fungus's cap, air under it): walls and a roof where it
+          // stands, once the fight in the open has cost 8 health. A pearl hunter on such a cap fought
+          // on from 20 health to 7 with no reflex taking it on, then ran (no use: it teleports) and died.
+          const feet = bot.entity.position.floored();
+          if (!nookPlan(bot, feet).ok && !nookSpot(bot, 4)) {
+            if (s.health > 12 || this.hidePlan()?.type === 'pillar' || !boxPlan(bot, mcData, feet).ok) return undefined;
+            return `angry enderman ${Math.round(nearest)} blocks off at health ${Math.round(s.health)}/20 and no room for a nook: walling in`;
+          }
+          if (enderUpon(s.health, nearest)) return undefined;
           // Already in one: the pearl hunt fights from it (and the flee and the fight leave it be).
           // The hunt digs its own as it turns one on the bot: leave that to it while health holds.
-          if (inNook(bot) || (s.acting && claimed(bot, 'mob:enderman') && s.health > 10)) return undefined;
-          if (!nookPlan(bot, bot.entity.position.floored()).ok && !nookSpot(bot, 4)) return undefined;
+          if (s.acting && claimed(bot, 'mob:enderman') && s.health > 10) return undefined;
           return `angry enderman ${Math.round(nearest)} blocks off at health ${Math.round(s.health)}/20: into a space two high, where it cannot follow`;
         },
         run: async (c) => {
+          const feet = bot.entity.position.floored();
+          if (!nookPlan(bot, feet).ok && !nookSpot(bot, 4)) {
+            const r = await boxIn(c, 'emergency');
+            this.shelter = r.shelter;
+            if (!r.shelter) this.cooldown.set('enderman-nook', Date.now() + 20_000);
+            return r.note;
+          }
           const sc: SkillContext = { bot, mcData, signal: c.signal, deadline: Date.now() + 28_000, log: (...a: unknown[]) => log.debug(`enderman-nook: ${a.map(String).join(' ')}`) };
           const hp0 = Math.round(bot.health);
           const why = await digNook(sc).catch((err: Error) => err.message);
@@ -771,7 +791,10 @@ export class Reflexes {
           // blocks off was inside the box, and the bot burned from 11 health to dead in 6 s). A player
           // kills it: four hits of a sword. The fight goes on.
           const atArms = flyers.length <= 2 && s.health > 4 && flyers.some((t) => t.name === 'blaze' && t.dist <= 3.5);
-          const volley = !atArms && (flyers.length >= 3 || (flyers.length >= 1 && s.health <= 12));
+          // Two with health under 14 is where the fight gives way to running (combatChoice), and running
+          // in the open only gives them more shots: a bot ran from two at 14 health, alight, walled in
+          // only at 8, and burned to death inside. Wall or dig in then instead.
+          const volley = !atArms && (flyers.length >= 3 || (flyers.length >= 2 && s.health < 14) || (flyers.length >= 1 && s.health <= 12));
           // Alight in the Nether and losing health steadily with nothing in view to fight: fireballs
           // from out of sight keep lighting it again. A bot stood resting like that for 45 s, eating,
           // from 10 health to dead. Out of their sight in a covered hole, the fire burns out.

@@ -462,7 +462,14 @@ and once the smelt is done and the furnace empty it picks a furnace it put down 
 without one a furnace drops nothing), as a player carries one on, so the next meal or ingot far away
 doesn't need 8 more cobblestone. It burns coal first, then wood; with neither, a wooden tool that a
 better one has replaced, and a lava bucket once the 10 obsidian for the portal are cast (long run 6,
-60 blocks down with raw iron and a lava bucket, asked for logs for 9 minutes). `placeBlock` without a position picks a free spot next to the bot on
+60 blocks down with raw iron and a lava bucket, asked for logs for 9 minutes). Collecting what it left
+cooking (`smeltItem(input, 'auto', 0)`) puts fuel in again when the fire has gone out with items still
+in it. The furnace's fuel bar can reach mineflayer before it listens for it, and a cold furnace sends
+no more, so a cold one read as burning: recording 34 waited by one each turn for 22 minutes, coal in
+its bag. The furnace block's lit state settles it now, and with nothing to burn the items come back
+out, to go in again once there is fuel. `craftItem` takes planks of mixed kinds where the game does
+(the shield, the table, sticks, tools, chests, beds): minecraft-data lists one recipe per kind of plank,
+so 4 oak and 2 acacia planks made no shield in recording 34. `placeBlock` without a position picks a free spot next to the bot on
 solid ground; up a tree it uses leaves if there's nothing else, or climbs down to ground first. When ingredients are missing, the error lists every item the recipe
 accepts ("3 more cobbled_deepslate or blackstone or cobblestone"). `attack` fights as the fight
 reflex does: on a ledge or beside lava it steps onto firm ground first and holds it, letting the mob

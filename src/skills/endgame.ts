@@ -603,8 +603,15 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
     const d = e.position.distanceTo(bot.entity.position);
     return angry(bot, e) ? d < 32 : (level(e) && d < 24) || (d < STARE_RANGE && inView(bot, e));
   };
+  // A huge fungus's cap (wart blocks and shroomlights over air, stems through them) is no ground to
+  // fight one on: no pit can be dug in it, and a fight there drops from layer to layer, out of reach
+  // and in its. A bot walked over to an enderman 33 blocks up on the caps, turned another on itself
+  // there, fought it from 20 health to 7 and died. Pick the fight from the forest floor, as a player
+  // picks the ground: no stare or walk up to a calm one from a cap, and no walk over to one on a cap.
+  const onCap = (p: Vec3) => /wart_block$|^shroomlight$|_(stem|hyphae)$/.test(bot.blockAt(p.offset(0, -0.5, 0).floored())?.name ?? '');
+  const meOnCap = () => onCap(bot.entity.position);
   // Walks stop for an enderman the bot can get at: the loop goes for it.
-  const seen = () => Boolean(nearest(ctx, 'enderman', range(), (e) => fresh(e) && reachable(e)));
+  const seen = () => Boolean(nearest(ctx, 'enderman', range(), (e) => fresh(e) && reachable(e) && (angry(bot, e) || !meOnCap())));
   // Fighting endermen is this skill's job: the reflexes leave them to it (as killBlazes does blazes)
   // rather than stop it each time one turns on the bot, after which the next turn starts it over.
   let release = claim(bot, 'mob:enderman');
@@ -634,7 +641,7 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         }
       }
       // An angry one first, then one the bot can get at or stare at.
-      const target = nearest(ctx, 'enderman', 24, (e) => fresh(e) && angry(bot, e)) ?? nearest(ctx, 'enderman', STARE_RANGE, (e) => fresh(e) && reachable(e));
+      const target = nearest(ctx, 'enderman', 24, (e) => fresh(e) && angry(bot, e)) ?? (meOnCap() ? undefined : nearest(ctx, 'enderman', STARE_RANGE, (e) => fresh(e) && reachable(e)));
       if (target) {
         emptyWalks.delete(bot);
         const d = Math.round(target.position.distanceTo(bot.entity.position));
@@ -702,7 +709,7 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         continue;
       }
       // Some in range but none to get at from here (down below a ledge, say): go down to the nearest.
-      const below = nearest(ctx, 'enderman', range(), fresh);
+      const below = nearest(ctx, 'enderman', range(), (e) => fresh(e) && !onCap(e.position));
       if (below) {
         const from = bot.entity.position.clone();
         const p = below.position.clone();

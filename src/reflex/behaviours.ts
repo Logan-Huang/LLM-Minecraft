@@ -16,7 +16,7 @@ import { lowerShield } from '../bot/halt.js';
 import { lastBreath } from '../bot/water.js';
 import { log } from '../log/logger.js';
 import { placeAt } from '../skills/base.js';
-import { digAt, digSafety } from '../skills/progression.js';
+import { centre, digAt, digSafety } from '../skills/progression.js';
 import { countItem } from '../bot/inventory.js';
 import type { JunkHole } from '../bot/housekeeping.js';
 import { FALLS, gotoGoal } from '../skills/helpers.js';
@@ -1413,8 +1413,26 @@ export const ARCHERS = new Set(['skeleton', 'stray', 'bogged', 'parched', 'pilla
 const COVER_PREFERENCE = ['dirt', 'cobblestone', 'netherrack', 'cobbled_deepslate', 'andesite', 'diorite', 'granite', 'tuff', 'stone', 'deepslate', 'blackstone', 'basalt', 'coarse_dirt', 'mud_bricks', 'end_stone'];
 const NOT_COVER = /sand$|gravel|concrete_powder|anvil|crafting_table|furnace|chest|barrel|table|tnt|_ore$|scaffolding|leaves|glass|ice$|_bed$|torch|shulker|spawner|beacon/;
 
+/**
+ * Blocks an enderman picks up (the game's enderman_holdable tag, the full blocks of it): one took
+ * out of a wall or a pillar of them opens it. Not netherrack, stone or cobblestone.
+ */
+export const ENDER_HOLDABLE = /^(dirt|coarse_dirt|rooted_dirt|mud|muddy_mangrove_roots|moss_block|pale_moss_block|grass_block|podzol|mycelium|sand|red_sand|gravel|clay|pumpkin|carved_pumpkin|melon|tnt|cactus|crimson_nylium|warped_nylium)$/;
+
+/** An enderman within 24 blocks: cover goes up in blocks it cannot take out, where there are any. */
+export function enderNear(bot: Bot): boolean {
+  const me = bot.entity?.position;
+  return Boolean(me) && Object.values(bot.entities ?? {}).some((e) => e.name === 'enderman' && e.position.distanceTo(me!) < 24);
+}
+
 export function coverItem(bot: Bot, mcData: IndexedData): string | undefined {
   const items = bot.inventory.items();
+  const ender = enderNear(bot);
+  for (const n of COVER_PREFERENCE) if (!(ender && ENDER_HOLDABLE.test(n)) && items.some((i) => i.name === n)) return n;
+  if (ender) {
+    const safe = items.find((i) => mcData.blocksByName[i.name]?.boundingBox === 'block' && !NOT_COVER.test(i.name) && !ENDER_HOLDABLE.test(i.name) && !/_(log|planks)$/.test(i.name));
+    if (safe) return safe.name;
+  }
   for (const n of COVER_PREFERENCE) if (items.some((i) => i.name === n)) return n;
   const any = items.find((i) => {
     const b = mcData.blocksByName[i.name];
@@ -1533,7 +1551,9 @@ export function pillarPlan(
   const tall = mobs.some((m) => (m.height ?? 0) > 2.5);
   const enough = Math.max(3, need);
   const want = Math.max(enough, tall ? 5 : 0);
-  const ranked = [...counts].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]);
+  // Not blocks an enderman takes out from under the bot, with one about, while there are others.
+  const held = (n: string) => (tall && ENDER_HOLDABLE.test(n) ? 1 : 0);
+  const ranked = [...counts].sort((a, b) => held(a[0]) - held(b[0]) || rank(a[0]) - rank(b[0]) || b[1] - a[1]);
   const pick = ranked.find(([, n]) => n >= want) ?? ranked.find(([, n]) => n >= enough) ?? ranked.find(([, n]) => n >= need);
   if (!pick) return { ok: false, why: need > 2 ? `fewer than ${need} blocks to build over the mobs with` : 'fewer than 2 blocks to build with' };
   let height = Math.min(want, pick[1]);
@@ -1853,7 +1873,7 @@ export function boxPlan(bot: Bot, mcData: IndexedData, feet: Vec3): { ok: true; 
 export function coverOrder(bot: Bot, feet: Vec3, cells: Vec3[]): Vec3[] {
   const me = feet.offset(0.5, 1, 0.5);
   const shooters = Object.values(bot.entities)
-    .filter((e) => (e.name === 'blaze' || e.name === 'ghast') && e.position.distanceTo(me) < 32)
+    .filter((e) => (e.name === 'blaze' || e.name === 'ghast' || e.name === 'enderman') && e.position.distanceTo(me) < 32)
     .map((e) => e.position.minus(me));
   // How squarely a side (a unit step from the feet) faces the shooters: 1 straight at one.
   const facing = (dx: number, dz: number): number =>
@@ -1878,6 +1898,12 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
   const feet = bot.entity.position.floored();
   const plan = boxPlan(bot, mcData, feet);
   if (!plan.ok) return { note: `Could not wall in at ${at(feet)}: ${plan.why}.` };
+  // Off the middle of its block the bot's body reaches into a wall cell, and the block cannot go in
+  // there (two of three bots walling in on a fungus cap were left with both cells of one side open).
+  const off = (v: number) => Math.abs(v - Math.floor(v) - 0.5) > 0.18;
+  if (off(bot.entity.position.x) || off(bot.entity.position.z)) await centre(skillCtx(c, 1500)).catch((err) => {
+    if (err instanceof ReflexAborted) throw err;
+  });
   const placed: Vec3[] = [];
   const missed: Vec3[] = [];
   const cover = feet.offset(0, 2, 0);
@@ -1886,6 +1912,13 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
     const item = coverItem(bot, mcData);
     if (!item) return false;
     try {
+      // A mob standing in the cell keeps the block out (an enderman beside a bot walling in on a
+      // fungus cap left two gaps, and killed it): knock it back first, as the pillar does.
+      const pressed = pressedAll(bot, p);
+      if (pressed.length) {
+        for (const m of pressed) bot.attack(m);
+        await sleep(60, c.signal);
+      }
       await placeAt(skillCtx(c, 4000), item, p);
       placed.push(p);
       return true;
@@ -1912,6 +1945,8 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
   const open = sides.flatMap((d) => [feet.plus(d), feet.plus(d).offset(0, 1, 0)]).filter((p) => bot.blockAt(p)?.boundingBox !== 'block').length;
   // Any gap lets fireballs in, and in a shelter the bot neither runs nor fights: all or nothing.
   if (bot.blockAt(cover)?.boundingBox !== 'block' || open > 0) {
+    const gaps = sides.flatMap((d) => [feet.plus(d), feet.plus(d).offset(0, 1, 0)]).filter((p) => bot.blockAt(p)?.boundingBox !== 'block');
+    log.debug(`boxIn: gaps ${gaps.map(at).join(' ')}; bot at ${bot.entity.position.x.toFixed(2)}, ${bot.entity.position.z.toFixed(2)}`);
     return { note: `Tried to wall in at ${at(feet)} but ${open} side gap(s) and ${bot.blockAt(cover)?.boundingBox === 'block' ? 'a roof' : 'no roof'} (placed ${placed.length}).` };
   }
   const shelter: Shelter = { type: 'box', origin: feet, cover, kind, since: Date.now(), placed };

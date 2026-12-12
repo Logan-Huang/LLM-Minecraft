@@ -263,12 +263,12 @@ async function endermanOn(c: Ctx, dist: number, damage: number, expect: string, 
     return e ? `enderman ${e.position.distanceTo(c.bot.entity.position).toFixed(1)} off, angry=${angry(c.bot, e)}` : 'no enderman in view';
   };
   const atTook = seenAs();
-  // Up out of its reach (a pillar five high, or a covered hole) is as good as the kill where allowed:
-  // the bot lives, and the enderman cannot get at it there.
+  // Up out of its reach (a pillar five high, a covered hole, or walls and a roof) is as good as the
+  // kill where allowed: the bot lives, and the enderman cannot get at it there.
   const killed = await waitFor(() => died || !ender() || (shelterOk && Boolean(c.reflexes.sheltered)), 60_000);
   const shelter = c.reflexes.sheltered?.type;
   if (shelterOk && shelter && ender()) await waitFor(() => died, 8000);
-  const safeUp = shelterOk && !died && c.bot.health > 0 && (shelter === 'pillar' || shelter === 'hole');
+  const safeUp = shelterOk && !died && c.bot.health > 0 && (shelter === 'pillar' || shelter === 'hole' || shelter === 'box');
   if (safeUp) cmd(`kill @e[type=enderman,x=${CX},y=${P},z=${CZ},distance=..24]`);
   await waitFor(() => died || !c.reflexes.busy, 5000);
   c.bot.removeListener('death', onDeath);
@@ -1087,6 +1087,20 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     const p = c.bot.entity.position.floored();
     const inWall = p.x === CX - 2 && p.y === P + 1 && p.z === CZ;
     return { ok: r.ok && inWall, detail: `${r.detail}${inWall ? ' (in the hillside)' : ' (not in the hillside nook)'}` };
+  },
+
+  async 'enderman-cap'(c) {
+    // On a huge fungus's cap: wart blocks one thick with air under them (no pit, no nook) and another
+    // cap 3 blocks over (no room for a pillar). A pearl hunter fought an enderman in the open there
+    // from 20 health to 7 with no reflex taking it on, then ran, and died. At 12 health with one
+    // coming: walls and a roof of netherrack, where it cannot see the bot or take the blocks out.
+    cmd(`fill ${CX - 6} ${P - 3} ${CZ - 6} ${CX + 12} ${P - 1} ${CZ + 6} air`);
+    cmd(`fill ${CX - 6} ${P} ${CZ - 6} ${CX + 12} ${P} ${CZ + 6} warped_wart_block`);
+    cmd(`fill ${CX - 6} ${P + 4} ${CZ - 6} ${CX + 12} ${P + 4} ${CZ + 6} warped_wart_block`);
+    await sleep(500);
+    const r = await endermanOn(c, 5, 8, 'enderman-nook|hide', true);
+    const boxed = /sheltered in: box/.test(r.detail);
+    return { ok: r.ok && boxed, detail: `${r.detail}${boxed ? '' : ' (not walled in)'}` };
   },
 
   async 'enderman-pressed'(c) {

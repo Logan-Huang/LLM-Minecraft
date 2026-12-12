@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import type { IndexedData } from 'minecraft-data';
-import { boxPlan, coverOrder, pillarPlan } from '../../src/reflex/behaviours.js';
+import { boxPlan, coverItem, coverOrder, pillarPlan } from '../../src/reflex/behaviours.js';
 
 /** A 3-wide nether-brick bridge along z at y 63 with nothing under it; `solid` adds blocks. */
 function bridgeBot(carried: Array<{ name: string; count: number }>, solid: Vec3[] = []) {
@@ -139,4 +139,24 @@ test('pillarPlan: against an enderman, over the ground beside the pillar too (it
   // The same step means nothing to a zombie that is not on it.
   const z = pillarPlan(step.bot, step.mcData, feet, [{ position: new Vec3(0.5, 64, 2.5), height: 1.95 }]);
   assert.ok(z.ok && z.plan.height === 3, JSON.stringify(z));
+});
+
+test('coverItem: dirt first, but not with an enderman about, which takes it out of a wall', () => {
+  const carried = [
+    { name: 'dirt', count: 40 },
+    { name: 'netherrack', count: 12 },
+  ];
+  const { bot, mcData } = bridgeBot(carried);
+  const b = bot as unknown as { entity: { position: Vec3 }; entities: object };
+  b.entity = { position: new Vec3(0, 64, 0) };
+  b.entities = {};
+  assert.equal(coverItem(bot, mcData), 'dirt');
+  b.entities = { 1: { name: 'enderman', position: new Vec3(3, 64, 0) } };
+  assert.equal(coverItem(bot, mcData), 'netherrack');
+  // Far off, or nothing else carried: dirt all the same.
+  b.entities = { 1: { name: 'enderman', position: new Vec3(40, 64, 0) } };
+  assert.equal(coverItem(bot, mcData), 'dirt');
+  const only = bridgeBot([{ name: 'dirt', count: 40 }]);
+  Object.assign(only.bot, { entity: { position: new Vec3(0, 64, 0) }, entities: { 1: { name: 'enderman', position: new Vec3(3, 64, 0) } } });
+  assert.equal(coverItem(only.bot, only.mcData), 'dirt');
 });
