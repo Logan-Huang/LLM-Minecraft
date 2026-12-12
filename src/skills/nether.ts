@@ -6,6 +6,7 @@ import type { Entity } from 'prismarine-entity';
 import { claim } from '../bot/claims.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
+import { log } from '../log/logger.js';
 import { fightEntity } from './base.js';
 import { launcher } from './end.js';
 import { canSee } from '../reflex/senses.js';
@@ -275,6 +276,20 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   return `A nether fortress is in sight at ${fmt(seen)}, ${dist} blocks away; not there yet. Call findFortress() again to go on.`;
 }
 
+/**
+ * Is there solid ground under this mob (within 30 blocks), not lava or the void? What it drops lands
+ * there; over lava it burns.
+ */
+function overGroundAt(ctx: SkillContext, p: Vec3): boolean {
+  for (let dy = 1; dy <= 30; dy++) {
+    const b = ctx.bot.blockAt(p.floored().offset(0, -dy, 0));
+    if (!b) return false;
+    if (b.name === 'lava') return false;
+    if (b.boundingBox === 'block') return true;
+  }
+  return false;
+}
+
 function nearestBlaze(ctx: SkillContext, range: number, ok: (e: Entity) => boolean = () => true): Entity | undefined {
   const me = ctx.bot.entity.position;
   return Object.values(ctx.bot.entities)
@@ -350,6 +365,7 @@ export async function fetchDrops(ctx: SkillContext, at: Vec3, names: string[], r
     (e) => e.name === 'item' && Math.hypot(e.position.x - at.x, e.position.z - at.z) <= radius && e.position.y <= at.y + 2 && e.position.y >= at.y - 24 && wanted(e),
   );
   const before = names.reduce((n, x) => n + countItem(bot, x), 0);
+  log.debug(`fetchDrops: ${drops.length} drop(s) within ${radius} of ${at.floored()}, ${Math.round(at.distanceTo(bot.entity.position))} blocks off`);
   for (const d of drops.slice(0, 3)) {
     if (timeLeft(ctx) < 10_000 || !bot.entities[d.id]) continue;
     // Still falling, or come to rest: what it lands on, down the column, is lava or no ground at all.
@@ -407,8 +423,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   // walks over for it. A bot shot five dead 18 to 25 blocks off, picked up only what lay within 8
   // blocks, and had no rods.
   const deaths: Vec3[] = [];
+  const overGround = (e: Entity) => overGroundAt(ctx, e.position);
   const onDead = (e: Entity) => {
-    if (e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 48) deaths.push(e.position.clone());
+    if (e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 48) {
+      deaths.push(e.position.clone());
+      log.debug(`killBlazes: a blaze died at ${e.position.floored()} (${overGround(e) ? 'over ground' : 'over lava or a drop'}), ${e.position.distanceTo(bot.entity.position).toFixed(1)} blocks off`);
+    }
   };
   bot.on('entityDead', onDead);
   try {
@@ -433,7 +453,16 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
     // One out of sight goes on the list only when close (it comes at the bot): a bot picked one 17
     // blocks off behind the fortress wall, found nowhere to see it from, and stood 20 s for nothing.
     const near = (e: Entity) => e.position.distanceTo(here) < 8 || canSee(bot, e);
-    return (shooter ? nearestBlaze(ctx, 32, (e) => fresh(e) && canSee(bot, e)) : undefined) ?? nearestBlaze(ctx, 24, (e) => (offLevel ? inView(e) : fresh(e)) && near(e));
+    // A blaze shot over lava drops its rod into the lava. With a bow, one over solid ground first, as
+    // a player waits for it to drift over the fortress floor; one over lava only once it is close
+    // (it is shooting at the bot then). A bot shot five dead 19 to 28 blocks off and had no rods.
+    if (shooter) {
+      const ground = nearestBlaze(ctx, 32, (e) => fresh(e) && canSee(bot, e) && overGround(e));
+      if (ground) return ground;
+      const close = nearestBlaze(ctx, 14, (e) => fresh(e) && canSee(bot, e));
+      if (close) return close;
+    }
+    return nearestBlaze(ctx, 24, (e) => (offLevel ? inView(e) : fresh(e)) && near(e) && (!shooter || e.position.distanceTo(here) < 14 || overGround(e)));
   }
 
   async function blazeLoop(): Promise<string> {
