@@ -681,6 +681,7 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
   let landed = false;
   let dug = false;
   let problem = spots.length ? '' : ', no dry ground within 12 blocks';
+  log.debug(`leave-water: banks ${spots.map((p) => at(p)).join(' ') || 'none'}, at ${bot.entity.position.floored()} (surfaced ${surfaced}, air ${bot.oxygenLevel ?? 20}/20)`);
   for (const spot of spots) {
     try {
       // The way to the bank goes along the bottom: fill up on air at the surface first, as a player
@@ -703,14 +704,17 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
           })
           .finally(stopTreading);
         if (surfaced && headInWater(bot)) await breathe(c);
+        log.debug(`leave-water: swam for ${at(spot)}, now at ${bot.entity.position.floored()} (air ${bot.oxygenLevel ?? 20}/20)`);
       }
       landed = await scramble(c, spot, () => !wet() && bot.entity.onGround, 5000);
+      log.debug(`leave-water: scramble onto ${at(spot)}: ${landed ? 'out' : `not out, at ${bot.entity.position.floored()}`} (air ${bot.oxygenLevel ?? 20}/20)`);
       if (landed) break;
       // The bank is too high to jump onto from the water (the pathfinder won't dig its way out of a
       // pool either): dig steps into it at the water line and climb them, as a player does.
       if (wet() && !dug && (bot.oxygenLevel ?? 20) > 8) {
         dug = true;
         landed = await digStepsOut(c, spot);
+        log.debug(`leave-water: steps dug towards ${at(spot)}: ${landed ? 'out' : `not out, at ${bot.entity.position.floored()}`}`);
         if (landed) {
           problem = '';
           break;

@@ -769,6 +769,39 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return { ok: done && dry && c.bot.health >= 18, detail: `${h?.note ?? h?.error ?? 'nothing'} | in water: ${!dry}` };
   },
 
+  async 'sea-cliff'(c) {
+    // Real terrain (seed 12345): the blaze-stage bot respawned at sea with nothing but clay, swam to
+    // the cliffs at (77, 62, -85) and came up under a stone overhang: one block of air over the
+    // water, stone above that, and no dry ground at the water line. It drowned there 10 minutes
+    // later, lifted to the air and sinking back 20 times. It has to get out onto dry ground.
+    cmd('time set noon');
+    cmd(`clear ${c.name}`);
+    cmd(`give ${c.name} clay_ball 8`);
+    await tp(c, 77.5, 58, -83.5);
+    await sleep(2000);
+    let low = c.bot.health;
+    let minAir = 20;
+    const watch = setInterval(() => {
+      minAir = Math.min(minAir, readAir(c.bot));
+      low = Math.min(low, c.bot.health);
+    }, 100);
+    const wet = () => Boolean((c.bot.entity as unknown as { isInWater?: boolean }).isInWater);
+    try {
+      const out = await waitFor(() => !wet() && c.bot.entity.onGround && c.host.deaths.length === 0, 150_000);
+      await sleep(1500); // a death is only recorded a moment after it happens
+      const p = c.bot.entity.position.clone();
+      const notes = c.reflexes.history.filter((h) => h.name === 'leave-water' || h.name === 'surface').map((h) => `${h.name}: ${h.note ?? h.error}`);
+      return {
+        ok: out && c.host.deaths.length === 0 && c.bot.health > 0,
+        detail: `${out ? 'out' : 'still in the water'} at ${p.floored()} | health low ${low}, air low ${minAir} | ${notes.length} runs: ${notes.slice(-3).join(' / ').slice(0, 400)}`,
+      };
+    } finally {
+      clearInterval(watch);
+      cmd('time set midnight');
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    }
+  },
+
   async 'open-sea'(c) {
     // Deep water with no bank it can climb onto (walls three blocks over the water): it has to keep its
     // head up while the way out finds nothing. One at sea came up for air, stood still 18 s while the

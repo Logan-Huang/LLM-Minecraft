@@ -646,7 +646,21 @@ export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: num
       continue;
     }
     if (!inNook(bot)) return `Out of the nook before the enderman was dead (${hits} hits)`;
-    if (nook) await plugRoof(ctx, nook);
+    // One in the tunnel beside the bot (it took the roof over the first block and stepped into the
+    // column, three high then): one block further in, where it is two off and out of reach. Before
+    // the roof is mended: the gap is where the enderman stands, so the block will not go in, and a
+    // test bot that tried first took three hits (11 health) in the two seconds that cost.
+    // And with the gap left open and an enderman close by: in now, before it comes through.
+    const near = Object.values(bot.entities).filter((e) => e.name === 'enderman' && e.position.y < bot.entity.position.y + 1);
+    const beside = near.some((e) => e.position.distanceTo(bot.entity.position) < 1.5);
+    if (nook && !beside) await plugRoof(ctx, nook);
+    const open = Boolean(nook && roofGaps(bot, nook).length && near.some((e) => e.position.distanceTo(bot.entity.position) < 4));
+    if ((beside || open) && nook && deepened < 2 && (await deepenNook(ctx, nook))) {
+      deepened++;
+      nook = nooks.get(bot);
+      floor = bot.health;
+      continue;
+    }
     const over = Boolean(nook && angry(bot, target) && target.position.y >= nook.pit.y + 2.5 && Math.min(flat(target, nook.end), flat(target, nook.mid)) < 1.6);
     if (over && nook) {
       lastNear = Date.now();
@@ -659,15 +673,6 @@ export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: num
         continue;
       }
     } else overSince = 0;
-    // One in the tunnel beside the bot (it took the roof over the first block and stepped into the
-    // column, three high then): one block further in, where it is two off and out of reach.
-    const beside = Object.values(bot.entities).some((e) => e.name === 'enderman' && e.position.y < bot.entity.position.y + 1 && e.position.distanceTo(bot.entity.position) < 1.5);
-    if (beside && nook && deepened < 2 && (await deepenNook(ctx, nook))) {
-      deepened++;
-      nook = nooks.get(bot);
-      floor = bot.health;
-      continue;
-    }
     // Hurt in the pit. An enderman can drop in beside the bot (the pit is open above, and only the bot
     // is in the way): then it is in sword reach all the time, so keep hitting unless health is low.
     // Hurt with none in the pit: something else reaches it (arrows): leave the fight.
