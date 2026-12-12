@@ -474,7 +474,7 @@ async function shoreUpRoof(ctx: SkillContext, nook: Nook): Promise<void> {
  * and in sword reach. One that got in so hit a bot from 11 health to 3 in the nook, and killed it
  * as it left. Only where the new cell is shut in all round, roofed and floored. True once in it.
  */
-async function deepenNook(ctx: SkillContext, nook: Nook): Promise<boolean> {
+async function deepenNook(ctx: SkillContext, nook: Nook, reason = 'an enderman in the tunnel beside the bot'): Promise<boolean> {
   const { bot } = ctx;
   const dir = nook.end.minus(nook.mid);
   const next = nook.end.plus(dir);
@@ -494,7 +494,7 @@ async function deepenNook(ctx: SkillContext, nook: Nook): Promise<boolean> {
     return undefined;
   })();
   if (why) {
-    log.debug(`pit: an enderman in the tunnel beside the bot, and no cell further in (${why})`);
+    log.debug(`pit: ${reason}, and no cell further in (${why})`);
     return false;
   }
   try {
@@ -510,7 +510,7 @@ async function deepenNook(ctx: SkillContext, nook: Nook): Promise<boolean> {
   nooks.set(bot, { pit: nook.mid, mid: nook.end, end: next });
   const weapon = bestWeapon(bot);
   if (weapon && bot.heldItem?.name !== weapon.name) await bot.equip(weapon, 'hand').catch(() => {});
-  log.debug(`pit: an enderman in the tunnel beside the bot: one block further in, to ${fmt(next)}`);
+  log.debug(`pit: ${reason}: one block further in, to ${fmt(next)}`);
   return true;
 }
 
@@ -644,9 +644,9 @@ async function pitFight(ctx: SkillContext, target: Entity, maxMs: number, died: 
   let deepened = 0;
   // One block further into the rock (twice at most; once it finds no room, not again).
   let noRoom = false;
-  const deeper = async (): Promise<boolean> => {
+  const deeper = async (why: string): Promise<boolean> => {
     if (!nook || deepened >= 2 || noRoom) return false;
-    if (!(await deepenNook(ctx, nook))) {
+    if (!(await deepenNook(ctx, nook, why))) {
       noRoom = true;
       return false;
     }
@@ -698,7 +698,8 @@ async function pitFight(ctx: SkillContext, target: Entity, maxMs: number, died: 
     const atGap = holes.some((r) => endermen.some((e) => Math.abs(e.position.y - r.y) < 4 && Math.hypot(e.position.x - (r.x + 0.5), e.position.z - (r.z + 0.5)) < 2.5));
     if (nook && !beside && !atGap) await plugRoof(ctx, nook);
     const open = Boolean(nook && holes.some((r) => bot.blockAt(r)?.boundingBox === 'empty') && endermen.some((e) => angry(bot, e) && e.position.distanceTo(me) < 6));
-    if ((beside || atGap || open) && (await deeper())) continue;
+    const why = beside ? 'an enderman beside the bot' : atGap ? `an enderman at the gap in the roof at ${holes.map(fmt).join(' ')}` : `the roof open at ${holes.map(fmt).join(' ')} with an angry enderman close`;
+    if ((beside || atGap || open) && (await deeper(why))) continue;
     const over = Boolean(nook && angry(bot, target) && target.position.y >= nook.pit.y + 2.5 && Math.min(flat(target, nook.end), flat(target, nook.mid)) < 1.6);
     if (over && nook) {
       lastNear = Date.now();
@@ -717,7 +718,7 @@ async function pitFight(ctx: SkillContext, target: Entity, maxMs: number, died: 
     if (bot.health < floor - 0.5) {
       const inWithIt = Object.values(bot.entities).some((e) => e.name === 'enderman' && e.position.y < bot.entity.position.y + 1 && e.position.distanceTo(bot.entity.position) < 1.5);
       // In with it: one block further in first, out of its reach, rather than out into the open.
-      if (inWithIt && (await deeper())) continue;
+      if (inWithIt && (await deeper('hurt, with an enderman in the tunnel beside the bot'))) continue;
       if (bot.health <= 8 || (!inWithIt && startHealth - bot.health >= 4)) return `Hurt in the nook (lost ${lost()} health${inWithIt ? ', an enderman got in beside it' : ''})`;
     }
     floor = Math.min(floor, bot.health);

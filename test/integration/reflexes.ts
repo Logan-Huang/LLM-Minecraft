@@ -1179,8 +1179,10 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     await sleep(500);
     const r = await endermanOn(c, 10, 9, 'enderman-nook');
     const p = c.bot.entity.position.floored();
-    const inWall = p.x === CX - 2 && p.y === P + 1 && p.z === CZ;
-    return { ok: r.ok && inWall, detail: `${r.detail}${inWall ? ' (in the hillside)' : ' (not in the hillside nook)'}` };
+    // Or one block further into the hillside: the fight steps in there when an enderman takes a roof
+    // block (this hill is dirt) and stands at the gap.
+    const inWall = (p.x === CX - 2 || p.x === CX - 3) && p.y === P + 1 && p.z === CZ;
+    return { ok: r.ok && inWall, detail: `${r.detail}${inWall ? ` (in the hillside${p.x === CX - 3 ? ', one block further in' : ''})` : ' (not in the hillside nook)'}` };
   },
 
   async 'enderman-roof-taken'(c) {

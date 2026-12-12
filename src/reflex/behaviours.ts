@@ -1679,9 +1679,24 @@ export function pressedAll(bot: Bot, cell: Vec3): Entity[] {
   });
 }
 
+/**
+ * A cell beside `from` to step into and build the pillar from instead, when a mob stands in the
+ * bot's own: floor under it, room for the jump (three open cells), no mob in it, and the furthest
+ * from the mobs in the way.
+ */
+function sidestepCell(bot: Bot, from: Vec3, mobs: Entity[]): Vec3 | undefined {
+  const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  return sides
+    .map((d) => from.plus(d))
+    .filter((p) => isStandable(bot.blockAt(p.offset(0, -1, 0))) && [0, 1, 2].every((dy) => isPassable(bot.blockAt(p.offset(0, dy, 0)))) && !pressedAll(bot, p).length)
+    .map((p) => ({ p, d: Math.min(...mobs.map((m) => Math.hypot(m.position.x - (p.x + 0.5), m.position.z - (p.z + 0.5)))) }))
+    .sort((a, b) => b.d - a.d)[0]?.p;
+}
+
 export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['kind']): Promise<{ note: string; shelter?: Shelter }> {
   const { bot, mcData } = c;
-  const origin = bot.entity.position.floored();
+  let origin = bot.entity.position.floored();
+  let sidestepped = false;
   const id = mcData.itemsByName[plan.item]?.id;
   const carried = bot.inventory.items().filter((it) => it.type === id).reduce((n, it) => n + it.count, 0);
   const height = Math.min(Math.max(plan.height, (plan.topY ?? 0) - origin.y), 5, Math.max(plan.height, carried));
@@ -1727,6 +1742,31 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
         if (!ok) {
           const inWay = pressedAll(bot, cell).map((m) => m.name).join(',') || 'none';
           log.debug(`pillar: block ${i + 1} try ${attempt + 1} at ${at(cell)} failed: feet ${(yAt - cell.y).toFixed(2)} over the cell, hit ${pressed.length}, in the way now ${inWay}${why ? `, ${why}` : ''}`);
+          // A mob still in the first cell: no more tries here (each is a second of its hits).
+          if (i === 0 && !sidestepped && inWay !== 'none') break;
+        }
+      }
+      // The first block refused with a mob standing in the cell (an enderman pressed against the bot
+      // went on hitting it from 4 health to dead while it tried twice more there): one step away
+      // from it, as a player does, and the pillar from there.
+      if (!ok && i === 0 && !sidestepped) {
+        sidestepped = true;
+        const inWay = pressedAll(bot, cell);
+        const away = inWay.length ? sidestepCell(bot, origin, inWay) : undefined;
+        if (away) {
+          await waitUntil(c, () => bot.entity.onGround, 600);
+          const centre = away.offset(0.5, 0, 0.5);
+          await guard(bot.lookAt(centre.offset(0, 1.6, 0), true), c.signal);
+          bot.setControlState('forward', true);
+          await waitUntil(c, () => Math.hypot(bot.entity.position.x - centre.x, bot.entity.position.z - centre.z) < 0.3, 700);
+          bot.clearControlStates();
+          log.debug(`pillar: ${inWay.map((m) => m.name).join(',')} in the first cell at ${at(origin)}: stepped to ${at(away)} (now at ${at(bot.entity.position)})`);
+          if (bot.entity.position.floored().equals(away)) {
+            origin = away;
+            await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
+            i = -1;
+            continue;
+          }
         }
       }
       if (!ok) throw new Error(`could not place ${plan.item} at ${at(cell)} (a mob in the way?)`);
