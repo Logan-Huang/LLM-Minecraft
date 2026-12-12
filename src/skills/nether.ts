@@ -63,8 +63,16 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
   const { bot } = ctx;
   const id = ctx.mcData.blocksByName.netherrack?.id;
   if (id === undefined || !bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'))) return fillerCount(ctx);
+  // Where it found no rock it could get to a little while ago (out on a bridge over the lava sea):
+  // not again from about here. Recording 33's bot spent two whole turns there, 54 s each, walking at
+  // netherrack across the lava and back, with no time left to travel on.
+  const here = bot.entity.position.clone();
+  const dry = noRock.get(bot);
+  if (dry && Date.now() - dry.at < 120_000 && dry.pos.distanceTo(here) < 16) return fillerCount(ctx);
+  const start = fillerCount(ctx);
+  const until = Date.now() + 25_000;
   const tried: Vec3[] = [];
-  for (let round = 0; round < 6 && fillerCount(ctx) < want && timeLeft(ctx) > 12_000; round++) {
+  for (let round = 0; round < 6 && fillerCount(ctx) < want && timeLeft(ctx) > 12_000 && Date.now() < until; round++) {
     const feet = bot.entity.position.floored();
     const eye = bot.entity.position.offset(0, 1.62, 0);
     const spots = bot
@@ -79,7 +87,7 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
       const t = spots.find((p) => tried.every((q) => q.distanceTo(p) > 8));
       if (!t || tried.length >= 3) break;
       tried.push(t);
-      await gotoGoal(ctx, new goals.GoalNear(t.x, t.y, t.z, 2), 15_000).catch(() => {});
+      await gotoGoal(ctx, new goals.GoalNear(t.x, t.y, t.z, 2), Math.max(3000, Math.min(15_000, until - Date.now()))).catch(() => {});
       continue;
     }
     for (const p of inReach.slice(0, Math.max(1, want - fillerCount(ctx)))) {
@@ -88,8 +96,13 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
     }
     await pickUpNearby(ctx, 5, ['netherrack']).catch(() => {});
   }
+  if (fillerCount(ctx) <= start) noRock.set(bot, { pos: here.clone(), at: Date.now() });
+  else noRock.delete(bot);
   return fillerCount(ctx);
 }
+
+/** Where restockFiller last came away with nothing, by bot. */
+const noRock = new WeakMap<object, { pos: Vec3; at: number }>();
 
 /**
  * One step up the way d: clear head room, put a block down to stand on where there is none (never
