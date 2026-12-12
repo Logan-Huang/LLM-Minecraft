@@ -906,6 +906,9 @@ export async function eat(c: ReflexCtx, allowBad: boolean): Promise<string> {
   await guard(bot.equip(food, 'hand'), c.signal);
   try {
     await guard(bot.consume(), c.signal);
+    // The food update can trail the end of eating: wait for it, or the next tick sees the old value
+    // and eats a second piece (one bot ate two steaks for one, "food 17 → 17").
+    for (let i = 0; i < 10 && bot.food === before && before < 20; i++) await sleep(50, c.signal);
   } finally {
     // Put the tool back in hand so a half-finished job can carry on.
     if (prevHeld && prevHeld !== food.name) {
