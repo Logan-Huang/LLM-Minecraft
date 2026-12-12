@@ -215,7 +215,9 @@ export function senseThreats(bot: Bot, mcData: IndexedData, attackers: Map<numbe
     if (attackedUs) engage = dist <= (kind === 'ranged' ? (bow && visible && name === 'blaze' ? 24 : 16) : brute ? 14 : 10);
     else if (kind === 'melee') engage = dist <= 3 || (dist <= 7 && visible && dy <= 3);
     // Charging an archer across a valley costs more than it saves: only when close or shooting at us.
-    else if (kind === 'ranged') engage = dist <= 3 || (dist <= 6 && visible);
+    // A blaze in sight is always about to shoot: with a bow, shoot it first, as a player does, up to
+    // 16 blocks off (one hovering 10 blocks off a bot with a bow was left alone for 45 s).
+    else if (kind === 'ranged') engage = dist <= 3 || (dist <= (bow && name === 'blaze' ? 16 : 6) && visible);
     else if (kind === 'explosive') engage = dist <= 4 || (dist <= 7 && visible);
     // A warden finds the bot by sound and smell, not sight, and its sonic boom goes through walls
     // from 15 blocks: one in sensing range at all is one to get away from.
