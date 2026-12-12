@@ -10,7 +10,7 @@ import { dimensionOf } from '../goals/curriculum.js';
 import { log } from '../log/logger.js';
 import { eat, fightEntity } from './base.js';
 import { launcher } from './end.js';
-import { canSee } from '../reflex/senses.js';
+import { canSee, isOnFire } from '../reflex/senses.js';
 import { shelterOf } from '../reflex/index.js';
 import { restUp } from './survival.js';
 import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
@@ -438,6 +438,8 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   const explored = new Set<string>();
   let levelMisses = 0;
   const misses = missesOf(bot);
+  /** Rods already run over for (one that could not be reached is not tried again). */
+  const dashed = new Set<number>();
   const unreachable = new Set<string>();
   // Worth a try: not yet missed twice, or close enough now to hit.
   const fresh = (e: Entity) => (misses.get(e.id) ?? 0) < 2 || e.position.distanceTo(bot.entity.position) < 5;
@@ -522,6 +524,26 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
     return nearestBlaze(ctx, 24, (e) => (offLevel ? inView(e) : fresh(e)) && near(e) && (!shooter || e.position.distanceTo(here) < 14 || overGround(e)));
   }
 
+  /**
+   * A blaze rod lying within 20 blocks, on firm ground and in view, not tried for already: one to run
+   * over for between shots. Not from inside a shelter, nor hurt or alight, nor with a blaze right on
+   * the bot (one within 5 blocks is fought first).
+   */
+  function rodToFetch(): Entity | undefined {
+    if (bot.health < 14 || shelterOf(bot) || isOnFire(bot)) return undefined;
+    const here = bot.entity.position;
+    if (nearestBlaze(ctx, 5)) return undefined;
+    return Object.values(bot.entities)
+      .filter((e) => {
+        if (e.name !== 'item' || dashed.has(e.id)) return false;
+        const dy = e.position.y - here.y;
+        if (Math.hypot(e.position.x - here.x, e.position.z - here.z) > 20 || dy > 3 || dy < -8) return false;
+        const item = (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
+        return item?.name === 'blaze_rod' && overGroundAt(ctx, e.position.offset(0, 0.5, 0)) && canSee(bot, e);
+      })
+      .sort((a, b) => a.position.distanceTo(here) - b.position.distanceTo(here))[0];
+  }
+
   async function blazeLoop(): Promise<string> {
     const retreatedAt = () => lastRetreat.get(bot) ?? 0;
     let restocked = 0;
@@ -591,6 +613,16 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // Rods dropped by a blaze the reflexes killed.
       if (Object.values(bot.entities).some((e) => e.name === 'item' && e.position.distanceTo(bot.entity.position) < 12)) {
         await pickUpNearby(ctx, 12, ['blaze_rod']).catch(() => {});
+      }
+      // A rod lying in sight on firm ground: a player runs over for it between shots, more blazes about
+      // or not, while healthy. Round a spawner there is always another in view, and a bot that waited
+      // for a moment with none shot blazes dead for half an hour there and never fetched a rod.
+      const rod = rodToFetch();
+      if (rod && timeLeft(ctx) > 15_000) {
+        dashed.add(rod.id);
+        ctx.log(`a blaze rod lies ${Math.round(rod.position.distanceTo(bot.entity.position))} blocks off: running over for it`);
+        await walkUntil(ctx, () => bot.health < 12, (c) => fetchDrops(c, rod.position.clone(), ['blaze_rod'], 1.5)).catch(() => {});
+        continue;
       }
       // And where one died further off, unless another blaze is in sight to shoot first.
       while (deaths.length && !pickBlaze() && timeLeft(ctx) > 15_000) {

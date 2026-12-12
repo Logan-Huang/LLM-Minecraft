@@ -15,6 +15,7 @@ import { bestFood, bestWeapon } from '../bot/gear.js';
 import { lowerShield } from '../bot/halt.js';
 import { lastBreath } from '../bot/water.js';
 import { log } from '../log/logger.js';
+import { isHostile } from '../bot/observe.js';
 import { placeAt } from '../skills/base.js';
 import { centre, digAt, digSafety } from '../skills/progression.js';
 import { countItem } from '../bot/inventory.js';
@@ -1460,6 +1461,11 @@ export interface Shelter {
   since: number;
   /** Box: the blocks it placed, taken down again on the way out. */
   placed?: Vec3[];
+  /**
+   * Box: when a window opened in its walls (to shoot blazes from) was last shut again. A hit taken
+   * through the window before then doesn't mean anything has got in.
+   */
+  sealedAt?: number;
 }
 
 /** Mobs that climb walls: a pillar is no escape from them. */
@@ -2135,6 +2141,7 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000): 
         if (err instanceof ReflexAborted) throw err;
       });
     }
+    if (bot.blockAt(w)?.boundingBox === 'block') s.sealedAt = Date.now();
   };
   const open = async (side: Vec3): Promise<boolean> => {
     const cell = feet.plus(side).offset(0, 1, 0);
@@ -2175,6 +2182,17 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000): 
         break;
       }
       const me = bot.entity.position;
+      // Anything that hits up close coming over (a wither skeleton, a piglin): shut the window and stay
+      // in. One walked up to a bot shooting from its window and hit it through it, 20 → 12 in 20 s, and
+      // its withering drove the bot out of the walls to die.
+      const walker = Object.values(bot.entities).find(
+        (e) => e !== bot.entity && isHostile(e, mcData) && !FIREBALLERS.has(e.name ?? '') && e.position.distanceTo(me) < 8,
+      );
+      if (walker) {
+        await shut();
+        end = `closed the window: a ${walker.name} ${Math.round(walker.position.distanceTo(me))} blocks off`;
+        break;
+      }
       const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(me) < 24);
       if (blazes.length) lastNear = Date.now();
       else if (Date.now() - lastNear > 8000) {

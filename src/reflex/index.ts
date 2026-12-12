@@ -477,7 +477,9 @@ export class Reflexes {
     // On a pillar, a mob that can't climb only reaches the bot at the top of a jump: running down
     // into it (two wither skeletons, at 8 health) is far worse than staying up, where the bot hits
     // back and the raise-pillar reflex puts a block more under it. A spider climbing up is another matter.
-    return over && inside && !this.meleeHitWithin(3000, sh.since, sh.type === 'pillar' ? (n) => REACH_UP.has(n) : undefined);
+    // A box whose window (see fightFromCover) has been shut since: hits through it are behind it.
+    const after = Math.max(sh.since, sh.sealedAt ?? 0);
+    return over && inside && !this.meleeHitWithin(3000, after, sh.type === 'pillar' ? (n) => REACH_UP.has(n) : undefined);
   }
 
   /**
@@ -1284,7 +1286,7 @@ export class Reflexes {
           if (s.health < 16 || s.onFire || s.inLava || s.now - sh.since < 3000) return undefined;
           const threats = this.threatsNow();
           const blazes = threats.filter((t) => t.name === 'blaze' && t.dist < 24).length;
-          // Only blazes: anything on the ground drops in through an open roof.
+          // Only blazes: anything on the ground walks up to the window and hits through it.
           if (!blazes || threats.some((t) => t.name !== 'blaze' && t.kind !== 'avoid' && t.dist < 16)) return undefined;
           return `healed (${Math.round(s.health)}/20) with ${blazes} blaze${blazes === 1 ? '' : 's'} about: shooting from a window in the walls`;
         },
