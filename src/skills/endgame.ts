@@ -18,7 +18,7 @@ import { coverItem, ENDER_HOLDABLE } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { restUp } from './survival.js';
 import { approach } from './nether.js';
-import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, withDrops } from './helpers.js';
+import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
 import { centre, digAt, digDown, digSafety, digTowards, fmt, pickUpNearby, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -613,6 +613,15 @@ function strikePoint(bot: Bot, e: Entity): Vec3 | undefined {
  * is dead, or none has come near for 10 s, or the bot is hurt anyway (something can reach it).
  */
 export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: number): Promise<string> {
+  const death = watchDeath(ctx.bot, target);
+  try {
+    return await pitFight(ctx, target, maxMs, death.died);
+  } finally {
+    death.stop();
+  }
+}
+
+async function pitFight(ctx: SkillContext, target: Entity, maxMs: number, died: () => boolean): Promise<string> {
   const { bot } = ctx;
   const weapon = bestWeapon(bot);
   if (weapon && bot.heldItem?.name !== weapon.name) await bot.equip(weapon, 'hand').catch(() => {});
@@ -651,6 +660,8 @@ export async function fightFromPit(ctx: SkillContext, target: Entity, maxMs: num
   while (Date.now() < end) {
     checkAbort(ctx);
     if (!target.isValid || !bot.entities[target.id]) {
+      // Out of the bot's world without a death: it teleported off out of range.
+      if (!died()) return `The enderman teleported off before it died (${hits} hits, lost ${lost()} health, health ${Math.round(bot.health)}/20)`;
       return `Killed enderman from a nook two high off a pit, where it could not reach (${hits} hits, lost ${lost()} health, health ${Math.round(bot.health)}/20)`;
     }
     const atMid = Boolean(nook && bot.entity.position.floored().equals(nook.mid));

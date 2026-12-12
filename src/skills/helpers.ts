@@ -491,6 +491,21 @@ const NON_BLOCKING = /^(?:item|experience_orb|arrow|spectral_arrow|trident|snowb
  * it there. The bot is 0.6 wide, so standing off the middle of its block it reaches into the next
  * one: in a 1x2 tunnel the one free cell beside it was refused three times running.
  */
+/**
+ * Whether a mob really died, as the server says (its death), rather than went out of the bot's world:
+ * an enderman that teleports off past the tracking range, or a mob that despawns, is gone from
+ * bot.entities as surely as a dead one, and a fight that took that for a kill went looking for drops
+ * that were never there. Call stop() when done.
+ */
+export function watchDeath(bot: Bot, target: Entity): { died: () => boolean; stop: () => void } {
+  let died = false;
+  const onDead = (e: Entity) => {
+    if (e.id === target.id) died = true;
+  };
+  bot.on('entityDead', onDead);
+  return { died: () => died, stop: () => bot.removeListener('entityDead', onDead) };
+}
+
 export function blockedByEntity(bot: Bot, pos: Vec3): Entity | undefined {
   for (const e of Object.values(bot.entities)) {
     if (e !== bot.entity && NON_BLOCKING.test(e.name ?? '')) continue;

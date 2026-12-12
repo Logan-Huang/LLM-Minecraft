@@ -14,29 +14,7 @@ import { log } from '../log/logger.js';
 import { craftRecipe, enoughWithAnyPlanks, type CraftRecipe } from '../bot/crafting.js';
 import { ARMOR_SLOTS, ARMOR_TIERS, bestFood as bestFoodFor, bestOf, TIERS } from '../bot/gear.js';
 import { isHostile, isNotableBlock, scanBlocks } from '../bot/observe.js';
-import {
-  abortable,
-  abortableWithin,
-  blockIds,
-  checkAbort,
-  findGround,
-  blockedByEntity,
-  findPlacementSpots,
-  goNear,
-  gotoGoal,
-  have,
-  isPlaceableAt,
-  isSolid,
-  nearestBlock,
-  resolveBlockNames,
-  resolveItemName,
-  sleepCtx,
-  surface,
-  stopMotion,
-  timeLeft,
-  toVec3,
-  watchPlans,
-} from './helpers.js';
+import { abortable, abortableWithin, blockedByEntity, blockIds, checkAbort, findGround, findPlacementSpots, goNear, gotoGoal, have, isPlaceableAt, isSolid, nearestBlock, resolveBlockNames, resolveItemName, sleepCtx, stopMotion, surface, timeLeft, toVec3, watchDeath, watchPlans } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
 import { cliffEdge, isFlyer, lavaNear, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
@@ -1384,6 +1362,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   const stopCrits = startCriticalHits(bot);
   const shield = new ShieldGuard(bot);
   const watch = new PvpWatch(bot);
+  const death = watchDeath(bot, target);
   const until = Date.now() + Math.min(Number(maxSeconds) * 1000 || 30_000, Math.max(0, timeLeft(ctx) - 3000));
   let lastPos = target.position.clone();
   let lastSwing = 0;
@@ -1499,13 +1478,18 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   } finally {
     bot.off('path_update', onPath);
     watch.dispose();
+    death.stop();
     stopCrits();
     bot.pvp.forceStop();
     shield.lower();
     lowerShield(bot);
     if (stepping) bot.pathfinder.setGoal(null);
   }
-  const dead = !bot.entities[target.id] || !target.isValid;
+  // Gone from sight is not dead for an enderman: it teleports, and one that went off out of
+  // tracking range was counted as a kill, with no pearl to show for it.
+  const gone = !bot.entities[target.id] || !target.isValid;
+  const dead = death.died() || (gone && target.name !== 'enderman');
+  if (gone && !dead) return `The ${label} teleported off before it died (health ${Math.round(bot.health)}/20)`;
   if (!dead)
     log.debug(
       `fightEntity: ${label} still alive after ${((Date.now() - t0) / 1000).toFixed(1)} s: ticks held ${held}, chased ${chased}; own swings ${swings}, closest ${nearest.toFixed(1)}, ` +
