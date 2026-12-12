@@ -208,7 +208,11 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
       const before = bot.entity.position.y;
       const dir = COMPASS_ORDER[stuck % 4]!;
       await netherLeg(ctx, dir, 3, target.y + 1).catch(() => 0);
-      if (Math.abs(bot.entity.position.y - before) < 1 && Math.abs(bot.entity.position.y - y0) < 1 && ++stuck >= 4) return false;
+      // On a floor one block thick over open air (a bridge or a roof), with the floor below out of a
+      // safe drop: two ways tried are enough. Four took 55 s a call, and a bot spent nine calls so.
+      const feet = bot.entity.position.floored();
+      const overAir = target.y < feet.y - 3 && passable(bot.blockAt(feet.offset(0, -2, 0))) && passable(bot.blockAt(feet.offset(0, -3, 0)));
+      if (Math.abs(bot.entity.position.y - before) < 1 && Math.abs(bot.entity.position.y - y0) < 1 && (stuck += overAir ? 2 : 1) >= 4) return false;
       continue;
     }
     if (fillerCount(ctx) < 16) await restockFiller(ctx);
@@ -357,6 +361,24 @@ function walkedOf(bot: object): Array<{ p: Vec3; at: number }> {
   const list = (fortressWalked.get(bot) ?? []).filter((w) => now - w.at < WALKED_MS);
   fortressWalked.set(bot, list);
   return list;
+}
+
+/**
+ * Fortress floors well above or below the bot that it could not get to, kept across calls for 10
+ * minutes, with the ground round them: a bot on a roof one block thick, 14 blocks over a fortress
+ * floor with a drop on every side, tried the floor under it again each call for nine turns, a block
+ * further along the roof each time, before it went on through the fortress.
+ */
+const floorMisses = new WeakMap<object, Array<{ p: Vec3; at: number }>>();
+function floorMissesOf(bot: object): Array<{ p: Vec3; at: number }> {
+  const now = Date.now();
+  const list = (floorMisses.get(bot) ?? []).filter((m) => now - m.at < WALKED_MS);
+  floorMisses.set(bot, list);
+  return list;
+}
+/** Within 10 blocks across and 4 up or down of a floor the bot could not get to. */
+function nearMissedFloor(bot: object, p: Vec3): boolean {
+  return floorMissesOf(bot).some((m) => Math.hypot(m.p.x - p.x, m.p.z - p.z) < 10 && Math.abs(m.p.y - p.y) < 4);
 }
 
 /** Blazes the bot failed to reach, by entity id: kept across calls so a new turn doesn't try the same ones. */
@@ -591,12 +613,18 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           // a 1 s failure with a walk for 25 turns, 30 blocks from a fortress above it.
           const other = bot
             .findBlocks({ matching: blockIds(ctx, FORTRESS_BLOCKS), maxDistance: 96, count: 3000, useExtraInfo: isFloor })
-            .filter((p) => !explored.has(p.toString()) && !walked.some((w) => w.p.distanceTo(p) < 12))
+            .filter((p) => !explored.has(p.toString()) && !walked.some((w) => w.p.distanceTo(p) < 12) && !nearMissedFloor(bot, p))
             .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
           if (!other) {
             if (kills || got()) break;
             // All of it walked over in the last 10 minutes and still no spawner: say so, rather than
             // send the planner to findFortress(), which finds this same fortress and stops at once.
+            const missed = floorMissesOf(bot).filter((m) => m.p.distanceTo(me) < 96);
+            if (missed.length) {
+              throw new SkillError(
+                `No blaze spawner in the part of this fortress the bot can walk; the floors at ${missed.map((m) => fmt(m.p)).join(', ')} are ${missed.every((m) => m.p.y < me.y) ? 'below' : 'out of reach'} with no way down found: findFortress('<another direction>') to come at it from another side, or another fortress`,
+              );
+            }
             if (bot.findBlocks({ matching: blockIds(ctx, FORTRESS_BLOCKS), maxDistance: 96, count: 1 }).length) {
               throw new SkillError(
                 'Walked this fortress over and found no blaze spawner within 96 blocks: findFortress(\'<another direction>\') to look for another part of it or another fortress',
@@ -611,6 +639,9 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), async (c) => {
             reached = await approach(c, other);
           }).catch(() => {});
+          // Not reached, with no blaze to stop for: leave that floor and the ground round it, in this call
+          // and the next ones, and try another part of the fortress.
+          if (!reached && !nearestBlaze(ctx, 20, inView)) floorMissesOf(bot).push({ p: other.clone(), at: Date.now() });
           if (!reached && !nearestBlaze(ctx, 20, fresh) && ++levelMisses >= 2) {
             note = `; could not reach the fortress floors ${dy > 0 ? 'above' : 'below'} (nearest at ${fmt(other)})`;
             break;
