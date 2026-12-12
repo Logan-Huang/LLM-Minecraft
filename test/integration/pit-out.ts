@@ -2,7 +2,7 @@
 // stone pickaxe broken at y 60 with the trees at y 72.
 //
 //   npm run test:pit-out -- [--server-cmd server/cmd.txt] [--far]
-//     [--mode tower|punch|logs|ore|vein|lavafuel|down|aquifer|lake]
+//     [--mode tower|punch|logs|ore|vein|lavafuel|down|pond|aquifer|lake]
 //
 // tower: an open shaft one block wide, 8 deep, the bot at the bottom with 40 cobblestone and nothing
 //   else to build with. A player builds up out of it; the pathfinder kept cobblestone for tools only.
@@ -24,6 +24,9 @@
 // down: in a lump 17 blocks across and 69 deep, the same pocket with a stone pickaxe, a pocket 60
 //   blocks under it and 7 across, and a call to travel there. Recording 40, 114 blocks over its
 //   portal and 7 across, took 2½ minutes to get back to it through the rock.
+// pond: down, with the bot in a flooded shaft 6 deep under a pond 7 across and 2 deep on top of the
+//   lump, open to the sky. Recording 40, back from a death for its portal 120 blocks under such a pond
+//   (its old shaft, water poured in), spent four turns there: "No safe way down ... water" each time.
 // aquifer: the same pocket with a stone pickaxe and a bucket, a covered pocket of water in the stone
 //   two blocks east (x+3..4, feet and head high), and a call to fill the bucket. Recording 40's bot,
 //   in its mine by such a pocket, scooped through the rock at four sources: nothing happened.
@@ -32,7 +35,7 @@
 //   climbing out of its mine for a bow, found water every way up at y 55 and set the bow aside.
 // Passes if a walk to a spot on top gets there (logs: if a log is in the bag; ore: raw iron; vein:
 //   five raw iron, the lone ore left; lavafuel: an iron ingot and the bucket back; down: within 4
-//   blocks of the place; aquifer: a water bucket; lake: at the lake's top, alive).
+//   blocks of the place, and pond too; aquifer: a water bucket; lake: at the lake's top, alive).
 //
 // Builds a lump of stone in the sky at x/z 7600 (y 170 up).
 
@@ -73,7 +76,8 @@ const ore = values.mode === 'ore';
 const aquifer = values.mode === 'aquifer';
 const vein = values.mode === 'vein';
 const lavafuel = values.mode === 'lavafuel';
-const down = values.mode === 'down';
+const pond = values.mode === 'pond';
+const down = values.mode === 'down' || pond;
 const lake = values.mode === 'lake';
 // down: the place to go, 60 blocks under the bot and 7 across, as the portal in recording 40 was
 // (114 under it there).
@@ -117,6 +121,12 @@ async function main() {
   if (down) {
     cmd(`give ${name} stone_pickaxe 1`);
     cmd(`fill ${C + DOWN[0]!} ${FEET + DOWN[1]!} ${C + DOWN[2]!} ${C + DOWN[0]!} ${FEET + DOWN[1]! + 1} ${C + DOWN[2]!} air`);
+  }
+  if (pond) {
+    // The pond on top (its banks a step over the water), and the shaft under it full of water from
+    // 3 below the bot's feet up to the pond's floor.
+    cmd(`fill ${C - 3} ${TOP - 1} ${C - 3} ${C + 3} ${TOP} ${C + 3} water`);
+    cmd(`fill ${C} ${FEET - 3} ${C} ${C} ${TOP - 2} ${C} water`);
   }
   if (lake) {
     cmd(`give ${name} stone_pickaxe 1`);

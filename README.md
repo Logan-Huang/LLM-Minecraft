@@ -351,6 +351,12 @@ health to 3, and a ghast finished it. So from the obsidian step on, once the dia
 on the same terms, after the sword. That is 13 armour points against 6. The head is left for the
 gold helmet. Neither rule has been through a recorded run yet; the unit tests check when they fire.
 
+Ore that wants an iron pickaxe, with only a stone one carried, gets the iron one made, not one more
+stone one. Recording 40, back from its death with a stone pickaxe, went for gold for its helmet and
+crafted five more stone pickaxes in under five minutes, told each time that the ore "drops nothing
+without the right tool (e.g. iron_pickaxe)", then set the helmet aside. Now that failure, with a
+stone pickaxe and nothing better carried, calls `makeIronPickaxe` (a unit test checks it).
+
 ### World memory
 
 `src/agent/world.ts` keeps what is worth finding again in `data/progress.json`, and every prompt
@@ -1054,10 +1060,23 @@ aside" after 21 s (2 of 2), as recording 40 did. In a lump 13 across the new cod
 in 4 s, and the code before passed 2 of 2 in 15 and 16 s, by tunnelling 8 blocks east out from
 under the lake.
 
+`pond`: `travelTo` the place 60 down and 7 across, from the bottom of a flooded shaft 6 deep under a
+pond 7 across and 2 deep, open to the sky, with its banks a step over the water. Recording 40's bot,
+back from its death for its portal 120 blocks under its old shaft, which water had poured into,
+spent four turns there, six minutes, "No safe way down ... water" each time. The code before failed 2 of 2 at
+once: at the bottom of the water the pathfinder found no way out ("boxed in"), and the newer code
+that digs down first did the same (2 of 2). Now `toDryLand` swims up first, holding jump, then climbs
+onto the bank as a player does, facing it, forward and jump (the pathfinder swims but won't climb out
+onto a bank), and counts itself out only on the bank's level, dry, with the bank under its middle,
+for 0.3 s. It passed 3 of 3, there in 80 to 85 s in 2 calls (once it slipped back into the pond on
+its first step down and climbed out again). Before the last of those conditions, 4 runs of 6 passed
+and 2 stopped 4.3 and 4.4 blocks off.
+
 ```bash
 npm run test:pit-out -- --mode tower
 npm run test:pit-out -- --mode ore --far
 npm run test:pit-out -- --mode lake
+npm run test:pit-out -- --mode pond
 ```
 
 The blaze-spawner arena builds, in the Nether at x/z 7000, a nether-brick floor 31 x 31 with a blaze

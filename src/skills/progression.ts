@@ -338,6 +338,44 @@ export function overWater(bot: Bot): boolean {
  * whenever the air runs low and goes on, as a player does: the walk's own guard stopped a bot in a
  * cave full of falling water at y 44 on the way out, turn after turn, and it never left (recording 38).
  */
+function inWater(bot: Bot): boolean {
+  return Boolean((bot.entity as unknown as { isInWater?: boolean }).isInWater);
+}
+
+/**
+ * Out of the water onto the bank at `stand` (the cell for the feet), as a player climbs out: face it,
+ * forward and jump while in the water or below it, and let go of forward once over it (a bank one
+ * block wide is easily hopped over). True once on dry ground.
+ */
+export async function scrambleOnto(ctx: SkillContext, stand: Vec3, ms: number): Promise<boolean> {
+  const { bot } = ctx;
+  const end = Date.now() + ms;
+  // On the bank's level and dry for 0.3 s, with the bank under its middle: a bot jumping at a bank
+  // stands on its edge for a tick at a time, and can stand on its lip with its middle still over the
+  // water (pond runs took either for out, and the dig down that came next started in the water).
+  const out = () =>
+    !inWater(bot) && bot.entity.onGround && bot.entity.position.y >= stand.y - 0.2 && standable(bot.blockAt(bot.entity.position.floored().offset(0, -1, 0)));
+  let outSince = 0;
+  try {
+    while (Date.now() < end) {
+      checkAbort(ctx);
+      if (!out()) outSince = 0;
+      else if (!outSince) outSince = Date.now();
+      else if (Date.now() - outSince >= 300) return true;
+      const p = bot.entity.position;
+      const over = Math.hypot(stand.x + 0.5 - p.x, stand.z + 0.5 - p.z) < 0.3;
+      if (!over) await bot.lookAt(stand.offset(0.5, 1.2, 0.5), true);
+      bot.setControlState('forward', !over);
+      bot.setControlState('jump', inWater(bot) || stand.y > p.y + 0.1 || Boolean((bot.entity as unknown as { isCollidedHorizontally?: boolean }).isCollidedHorizontally));
+      bot.setControlState('sprint', false);
+      await sleepCtx(ctx, 50);
+    }
+    return out();
+  } finally {
+    bot.clearControlStates();
+  }
+}
+
 export async function toDryLand(ctx: SkillContext, radius = 48): Promise<string> {
   const { bot } = ctx;
   const spot = dryGround(bot, bot.entity.position, radius);
@@ -345,6 +383,8 @@ export async function toDryLand(ctx: SkillContext, radius = 48): Promise<string>
   const goal = new goals.GoalBlock(spot.x, spot.y + 1, spot.z);
   let breaths = 0;
   let noPath = 0;
+  let swam = '';
+  let scrambled = false;
   for (;;) {
     let low = false;
     const lowAir = () => {
@@ -362,6 +402,31 @@ export async function toDryLand(ctx: SkillContext, radius = 48): Promise<string>
         await sleepCtx(ctx, 500);
         continue;
       }
+      // Down a column of water (a flooded shaft) the pathfinder finds no way out: up it first,
+      // holding jump as a player swims up. Then to the bank: the pathfinder swims but won't climb out
+      // onto one, so near it, push onto it as a player does, facing it, forward and jump. Recording
+      // 40, back for its portal down its old shaft with water poured in, spent four turns in it.
+      if (!low && !scrambled && inWater(bot) && timeLeft(ctx) > 6000) {
+        scrambled = true;
+        const from = bot.entity.position.floored();
+        if (headUnderWater(bot)) {
+          const y0 = bot.entity.position.y;
+          await surface(ctx, Math.min(12_000, timeLeft(ctx) - 4000));
+          swam = ` (swam ${Math.round(bot.entity.position.y - y0)} blocks up first)`;
+        }
+        const stand = spot.offset(0, 1, 0);
+        const p = bot.entity.position;
+        if (Math.hypot(stand.x + 0.5 - p.x, stand.z + 0.5 - p.z) > 2.5) {
+          await gotoGoal(ctx, new goals.GoalNear(stand.x, stand.y, stand.z, 1), Math.min(15_000, timeLeft(ctx) - 4000), { longSwim: true }).catch((e: Error) => {
+            checkAbort(ctx);
+            log.debug(`toDryLand: swim to ${fmt(stand)}: ${e.message}`);
+          });
+        }
+        const out = await scrambleOnto(ctx, stand, 5000);
+        log.debug(`toDryLand: no way to ${fmt(stand)} from the water at ${fmt(from)}${swam}; scrambled onto the bank: ${out ? 'out' : `not out, at ${fmt(bot.entity.position.floored())}`}`);
+        if (out) break;
+        continue;
+      }
       if (!low || breaths >= 4) throw err;
     }
     breaths++;
@@ -375,7 +440,7 @@ export async function toDryLand(ctx: SkillContext, radius = 48): Promise<string>
       bot.setControlState('jump', false);
     }
   }
-  return `Walked to dry ground at ${fmt(spot.offset(0, 1, 0))}${breaths ? ` (up for air ${breaths} time${breaths > 1 ? 's' : ''} on the way)` : ''}`;
+  return `Walked to dry ground at ${fmt(spot.offset(0, 1, 0))}${swam}${breaths ? ` (up for air ${breaths} time${breaths > 1 ? 's' : ''} on the way)` : ''}`;
 }
 
 /**
@@ -431,9 +496,11 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
     }
     if (wet(bot)) {
       // Broke into a flooded cave: get out onto dry rock before going on.
+      log.debug(`digDown: wet at ${fmt(bot.entity.position)} after ${shaft} down, ${stairs} stairs`);
       parts.push(await toDryLand(ctx, 24));
       continue;
     }
+    if (shaft + stairs < 3) log.debug(`digDown: at ${fmt(bot.entity.position)}, ${shaftSafe(bot, feet) ? 'straight down' : `stairs (${heading.get(bot) ?? facing(bot)})`}`);
     if (shaftSafe(bot, feet)) {
       await shaftStep(ctx, feet);
       shaft++;

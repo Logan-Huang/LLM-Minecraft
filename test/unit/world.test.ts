@@ -303,3 +303,19 @@ test('the scripted provider makes iron leggings and boots before the Nether, aft
   const nether = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10, iron_sword x1').replace('(overworld)', '(the_nether)')), 8));
   assert.notEqual(nether.subgoal, 'leggings and boots');
 });
+
+test('the scripted provider makes an iron pickaxe, not another stone one, for ore that wants iron', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (inv: string, fail: string) =>
+    `[milestone:gold_helmet]\nPosition: x=10 y=-50 z=10 (overworld)\nEquipped: hand=stone_pickaxe, offhand=shield, armor=\nInventory (5 kinds): ${inv}\nLAST ACTION FAILED: ${fail}\n# Your learned skills\nNone yet.`;
+  const gold = 'SkillError: deepslate_gold_ore drops nothing without the right tool (e.g. iron_pickaxe). Craft one first.';
+  // Recording 40 ended up with six stone pickaxes so.
+  const stone = JSON.parse(demoScript(req(p('stone_pickaxe x2, cobbled_deepslate x40, stick x4', gold)), 8));
+  assert.equal(stone.subgoal, 'iron pickaxe');
+  assert.match(stone.code, /makeIronPickaxe\(\)/);
+  // With no pickaxe at all, or for stone a wooden one won't mine, still the stone one first.
+  const none = JSON.parse(demoScript(req(p('cobbled_deepslate x40, stick x4', gold)), 8));
+  assert.equal(none.subgoal, 'remake pickaxe');
+  const wood = JSON.parse(demoScript(req(p('wooden_pickaxe x1, stick x4', 'SkillError: stone drops nothing without the right tool (e.g. stone_pickaxe). Craft one first.')), 8));
+  assert.equal(wood.subgoal, 'remake pickaxe');
+});

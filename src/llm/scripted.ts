@@ -358,6 +358,14 @@ const demoRules: Script = (req, callIndex) => {
   // Short of wood for it: the wood rule below first (a bot with 6 planks and no logs called this nine
   // times, each "Need 1 more planks: mine a log first", wandering between).
   const woodShort = /No fuel|No (?:\w+_)?log within|more (?:\w+_)?(?:planks|log)\b|no planks to make one|Could not mine any (?:\w+_)?log/i;
+  // Ore that wants an iron pickaxe (gold, diamond, redstone) with only a stone one carried: the iron
+  // one, not one more stone one. Recording 40, back from a death, went for gold for a helmet and
+  // crafted five more stone pickaxes in under five minutes, each "drops nothing without the right tool (e.g.
+  // iron_pickaxe)", then set the helmet aside.
+  const wantPick = /without the right tool \(e\.g\. (\w+)_pickaxe\)/i.exec(lastFailure)?.[1];
+  if (wantPick === 'iron' && /\bstone_pickaxe x/.test(inventory) && !/\b(?:iron|diamond|netherite)_pickaxe x/.test(inventory)) {
+    return viaSkill(req, 'This ore needs an iron pickaxe, and a stone one is all I have: mine and smelt iron for one.', 'iron pickaxe', S.makeIronPickaxe, 'makeIronPickaxe()');
+  }
   if (
     !/more (?:\w+_)?(?:planks|log)\b|no planks to make one/i.test(lastFailure) &&
     (/without the right tool|Craft one first/i.test(lastFailure) || (milestone === 'stone_pickaxe' && noPickaxe && !nothingNearby))
