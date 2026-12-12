@@ -252,7 +252,8 @@ for (let i = 0; i < runs; i++) {
     const s = res.progress.stats;
     reports.push({
       name,
-      ok: res.progress.milestoneIndex >= res.milestones,
+      // Done, not set aside: a stage set aside also moves the index to the end.
+      ok: res.progress.milestoneIndex >= res.milestones && res.progress.completed.some((c) => c.id === values.until),
       milestones: `${new Set(res.progress.completed.map((c) => c.id)).size}/${res.milestones}${res.progress.setAside?.length ? ` (set aside: ${res.progress.setAside.join(', ')})` : ''}`,
       turns: res.outcome.turns,
       llmCalls: s.llmCalls,

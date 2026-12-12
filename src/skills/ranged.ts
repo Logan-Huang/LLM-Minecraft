@@ -2,6 +2,7 @@
 // a sword), flint from gravel, feathers from chickens, and sticks. The End crystals on the pillars
 // are shot down with them, and the dragon is shot as it flies past.
 
+import type { Bot } from 'mineflayer';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Entity } from 'prismarine-entity';
 import { countItem } from '../bot/inventory.js';
@@ -80,22 +81,50 @@ export async function flintFromGravel(ctx: SkillContext, want: number): Promise<
   return `flint ${countItem(bot, 'flint')}/${want} (broke ${broken} gravel)`;
 }
 
-/** Feathers: hunt chickens until `want` feathers are in hand, exploring when none is in sight. */
+/**
+ * Which way the grass is, as an explore() direction: the mean offset of grass blocks within 48, if
+ * it leans clearly one way. Chickens (and the other farm animals) spawn on grass.
+ */
+export function towardsGrass(bot: Bot, ids: number[]): string {
+  const me = bot.entity.position;
+  const grass = bot.findBlocks({ matching: ids, maxDistance: 48, count: 400 });
+  if (grass.length < 20) return 'random';
+  const dx = grass.reduce((n, p) => n + p.x - me.x, 0) / grass.length;
+  const dz = grass.reduce((n, p) => n + p.z - me.z, 0) / grass.length;
+  if (Math.hypot(dx, dz) < 8) return 'random';
+  const ew = Math.abs(dx) > Math.abs(dz) * 0.4 ? (dx > 0 ? 'east' : 'west') : '';
+  const ns = Math.abs(dz) > Math.abs(dx) * 0.4 ? (dz > 0 ? 'south' : 'north') : '';
+  return `${ns}${ew}`;
+}
+
+/**
+ * Feathers: hunt chickens until `want` feathers are in hand. None in sight: back to ones seen on the
+ * way, else out over the grass, 64 blocks a look, for as long as the action has time. A bot that
+ * looked twice 40 blocks off at random, saw none and gave up set the bow aside in 3 of 4 tries.
+ */
 async function feathers(ctx: SkillContext, want: number): Promise<string> {
   const { bot } = ctx;
   let kills = 0;
   let looked = 0;
   while (countItem(bot, 'feather') < want && timeLeft(ctx) > 10_000) {
     checkAbort(ctx);
-    const chicken = nearestMob(ctx, ['chicken'], 48);
+    // As far as the server says where mobs are: a player sees a chicken across a valley.
+    const chicken = nearestMob(ctx, ['chicken'], 96);
     if (!chicken) {
-      if (looked++ >= 2) return `feathers ${countItem(bot, 'feather')}/${want}: no chickens in sight (they live on grass, near villages and in plains)`;
-      // Back to chickens seen on the way, before a random look round.
+      if (timeLeft(ctx) < 20_000) {
+        if (looked) return `feathers ${countItem(bot, 'feather')}/${want}: no chickens in sight after ${looked} look(s) round (they live on grass, near villages and in plains)`;
+        break;
+      }
+      looked++;
+      // Back to chickens seen on the way, before a look round.
       const back = await goToSeen(ctx, 'chicken').catch((err: Error) => {
         checkAbort(ctx);
         return err instanceof SkillError ? '' : Promise.reject(err);
       });
-      if (!back || /none here now/.test(back)) await explore(ctx, 'random', 40);
+      if (!back || /none here now/.test(back)) {
+        const ids = ['grass_block', 'short_grass', 'tall_grass'].map((n) => ctx.mcData.blocksByName[n]?.id).filter((id): id is number => id !== undefined);
+        await explore(ctx, towardsGrass(bot, ids), 64);
+      }
       continue;
     }
     if (await huntOne(ctx, chicken, ['feather', 'chicken'])) kills++;

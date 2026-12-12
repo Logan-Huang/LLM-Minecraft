@@ -197,3 +197,34 @@ test('lava beside the bot counts once the edge of its body box is in it', async 
   lava.add('58,65,-61');
   assert.equal(touchingLava(bot), false);
 });
+
+test('hot floor: a burn that lifts the bot off the magma for a tick does not start the count again', async () => {
+  const { Reflexes } = await import('../../src/reflex/index.js');
+  const mcData = (await import('minecraft-data')).default('1.21.4');
+  const { Vec3 } = await import('vec3');
+  const noop = () => {};
+  const magma = { name: 'magma_block', boundingBox: 'block' };
+  const bot = {
+    registry: mcData,
+    pathfinder: { movements: {}, isMoving: () => false },
+    on: noop,
+    _client: { on: noop },
+    game: { dimension: 'overworld' },
+    inventory: { items: () => [], slots: [] },
+    entity: { position: new Vec3(0.5, 5, 0.5) },
+    getControlState: () => false,
+    blockAt: (p: { y: number }) => (p.y === 4 ? magma : { name: 'air', boundingBox: 'empty' }),
+  };
+  const host = { control: new ControlLock(), isActing: () => false, isPaused: () => false, interruptAction: noop, note: noop, turnNumber: () => 1, recordDeath: noop };
+  const reflexes = new Reflexes(bot as never, mcData as never, host as never);
+  const hot = (reflexes as unknown as { list: Array<{ name: string; check: (s: object) => string | undefined }> }).list.find((r) => r.name === 'hot-floor')!;
+  const t0 = 9_000_000;
+  const sense = (now: number, onGround: boolean, health = 10) => ({ now, health, withering: 0, onFire: false, inWater: false, inLava: false, onGround, acting: false, threats: [], engaged: [] });
+  // Run 125/126: on the ground at every other 250 ms tick, the burn's lift in between.
+  for (let i = 0; i < 5; i++) assert.equal(hot.check(sense(t0 + i * 250, i % 2 === 0)), undefined, `tick ${i}`);
+  assert.match(hot.check(sense(t0 + 1250, true)) ?? '', /standing on magma block/, 'over 1.2 s on it, give or take a lift');
+  // Off it for good (2 s): the count starts again.
+  const t1 = t0 + 10_000;
+  hot.check(sense(t1, false));
+  assert.equal(hot.check(sense(t1 + 2000, true)), undefined);
+});

@@ -260,3 +260,16 @@ test('mineBlock memory: a block a walk never got to is left be for 5 minutes, un
   me.position = new Vec3(10, 2, 2); // dug down beside them since
   assert.equal(leftBe(bot, t0 + 1000).size, 0, 'within reach now: worth a try');
 });
+
+test('towardsGrass: the way the grass leans, or random where it is all round or scarce', async () => {
+  const { towardsGrass } = await import('../../src/skills/ranged.js');
+  const { Vec3 } = await import('vec3');
+  const bot = (cells: Array<[number, number]>) =>
+    ({ entity: { position: new Vec3(0, 64, 0) }, findBlocks: () => cells.map(([x, z]) => new Vec3(x, 63, z)) }) as unknown as import('mineflayer').Bot;
+  const patch = (cx: number, cz: number) => Array.from({ length: 30 }, (_, i) => [cx + (i % 6), cz + Math.floor(i / 6)] as [number, number]);
+  assert.equal(towardsGrass(bot(patch(30, -3)), [1]), 'east');
+  assert.equal(towardsGrass(bot(patch(-30, 25)), [1]), 'southwest');
+  assert.equal(towardsGrass(bot(patch(-3, -40)), [1]), 'north');
+  assert.equal(towardsGrass(bot([...patch(30, -3), ...patch(-35, -3)]), [1]), 'random', 'all round');
+  assert.equal(towardsGrass(bot(patch(30, 0).slice(0, 10)), [1]), 'random', 'scarce');
+});

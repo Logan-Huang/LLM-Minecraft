@@ -843,6 +843,12 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return witherPair(c, 4, 1, 0);
   },
 
+  async 'wither-one-low'(c) {
+    // One wither skeleton on a bot at 8 health: a hit or two from dead, and no outrunning it. Up a
+    // pillar out of its reach, and hit it from there (a bot that fought, then ran, died in a fortress).
+    return witherPair(c, 4, 1, 12);
+  },
+
   async 'wither-pair-fight'(c) {
     // Two at full health: it takes them on, and builds up out of reach if health drops under 16.
     return witherPair(c, 4, 2, 0);

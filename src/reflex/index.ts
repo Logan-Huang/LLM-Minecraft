@@ -126,6 +126,7 @@ export class Reflexes {
   private breathSince?: number;
   /** Since when the bot has stood on magma or a campfire (see the hot-floor reflex). */
   private hotSince?: number;
+  private hotLastAt = 0;
   /** The creeper being fought (the flee leaves it to the duel), and when duels are off after one failed. */
   private duelling?: number;
   private creeperDuelBan = 0;
@@ -658,8 +659,11 @@ export class Reflexes {
           const burningDown = s.onFire && !s.inWater && /nether/.test(String(this.bot.game?.dimension ?? '')) && s.health <= 10 && lost >= 3;
           // Two wither skeletons on it with health under 16: three blocks up is out of their reach
           // (they can't climb, and a sword reaches down to them), as a player does in a fortress.
+          // One is a fight at full health (no health lost in 3 of 3), but under 10, counting the
+          // withering still to come, a hit or two from dead, and it can't be outrun: up out of its
+          // reach too. A bot at 7 withering turned to fight a second one, ran at 5, and died running.
           const skels = s.engaged.filter((t) => t.name === 'wither_skeleton' && t.dist <= 8).length;
-          const witherPair = skels >= 2 && s.health - s.withering < 16 && flyers.length < 2;
+          const witherPair = ((skels >= 2 && s.health - s.withering < 16) || (skels >= 1 && s.health - s.withering < 10)) && flyers.length < 2;
           if (this.shelter || !s.onGround || s.inWater || s.inLava) return undefined;
           if (!burningDown && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
@@ -671,9 +675,11 @@ export class Reflexes {
             if (plan.type === 'pillar') return undefined;
             return `burning (health ${Math.round(s.health)}/20, ${Math.round(lost)} lost in 6 s) with nothing in view: ${plan.type === 'hole' ? 'digging in' : 'walling in'} out of sight`;
           }
-          if (witherPair && !volley) {
+          // Before the flyers: one blaze shooting is less of a threat than a wither skeleton at arm's
+          // length that can't be outrun (the blaze-run death above had one blaze in sight).
+          if (witherPair) {
             if (plan.type !== 'pillar' && s.health > 6) return undefined;
-            return `${skels} wither skeletons on it (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
+            return `${skels} wither skeleton${skels === 1 ? '' : 's'} on it (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
           }
           if (volley && plan.type !== 'pillar') {
             return `${flyers.length} ${flyers[0]!.name}${flyers.length === 1 ? '' : 's'} shooting (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : 'walling in'} out of sight`;
@@ -816,11 +822,19 @@ export class Reflexes {
         urgent: true,
         maxMs: 6000,
         check: (s) => {
-          const hot = !s.inLava && !s.inWater && s.onGround && !bot.getControlState('sneak') ? hotFloor(bot) : undefined;
+          const under = hotFloor(bot);
+          const hot = under && !s.inLava && !s.inWater && s.onGround && !bot.getControlState('sneak') ? under : undefined;
+          if (under && !hot && Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) {
+            log.debug(`hot-floor: on ${under.name} but held back: inLava=${s.inLava} inWater=${s.inWater} onGround=${s.onGround} sneak=${bot.getControlState('sneak')} health=${s.health}`);
+          }
+          // Not on it just now: off it for good only after a moment. Each burn (every half second)
+          // lifts the bot off the block for a tick or two; a timer that started over then never
+          // reached its limit, and a bot burned to death on magma in the reflex tests 2 runs in 9.
           if (!hot) {
-            this.hotSince = undefined;
+            if (this.hotSince !== undefined && s.now - this.hotLastAt > 1500) this.hotSince = undefined;
             return undefined;
           }
+          this.hotLastAt = s.now;
           // A fight or a run takes the bot off it anyway; but a mob it can't get at (nor run from)
           // is no reason to stand there burning.
           if (s.engaged.length && this.combatChoice(s)) {
@@ -830,6 +844,7 @@ export class Reflexes {
           this.hotSince ??= s.now;
           const on = s.now - this.hotSince;
           const moving = (bot as unknown as { pathfinder?: { isMoving(): boolean } }).pathfinder?.isMoving() ?? false;
+          if (Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) log.debug(`hot-floor: on ${hot.name} for ${on} ms, moving=${moving}, health=${s.health}`);
           if (on >= 4000 || (on >= 1200 && !moving) || (on >= 400 && s.health <= 8)) return `standing on ${hot.name.replace(/_/g, ' ')}`;
           return undefined;
         },
