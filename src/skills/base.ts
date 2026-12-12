@@ -298,6 +298,31 @@ function miningCost(ctx: SkillContext, p: Vec3, me: Vec3): number {
   return cost;
 }
 
+/**
+ * The nearest of these blocks out in the open beyond `near` blocks and within `range` (as far as the
+ * loaded world goes): nothing but air, leaves or logs over it, so a player would see it from afar, as
+ * trees on the skyline. Ore inside a hill does not count.
+ */
+export function farInSight(bot: Bot, ids: number[], near: number, range = 128): Vec3 | undefined {
+  const me = bot.entity.position;
+  const open = (p: Vec3) => {
+    for (let y = 1; y <= 24; y++) {
+      const b = bot.blockAt(p.offset(0, y, 0));
+      if (!b) return true;
+      if (b.name === 'air' || b.name === 'cave_air') {
+        if (y >= 3) return true;
+        continue;
+      }
+      if (!/_leaves$|_log$|_stem$|^vine$|^snow$/.test(b.name)) return false;
+    }
+    return true;
+  };
+  return bot
+    .findBlocks({ matching: ids, maxDistance: range, count: 64 })
+    .filter((p) => p.distanceTo(me) > near && open(p))
+    .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+}
+
 /** Blocks the bot ran low on air going for, per bot: not worth another dive this session. */
 const diveFailed = new WeakMap<Bot, Set<string>>();
 
@@ -317,6 +342,8 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
   const failed = new Set<string>();
   const deep = new Set<string>();
   const dugTowards = new Set<string>();
+  let walkedFar = false;
+  let farNote = '';
   let dives = diveFailed.get(bot);
   if (!dives) diveFailed.set(bot, (dives = new Set()));
   const errors: string[] = [];
@@ -337,8 +364,22 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       .filter((p) => !failed.has(p.toString()));
     if (!positions.length) {
       if (got() === 0) {
+        // None within 48 blocks: a player looks further, to trees on the skyline. Run 15 started 32
+        // blocks from a forest, saw "no log within 48 blocks", and explored the other way out to sea.
+        const far = !walkedFar && timeLeft(ctx) > 15_000 ? farInSight(bot, ids, 48) : undefined;
+        if (far) {
+          walkedFar = true;
+          const from = bot.entity.position.clone();
+          ctx.log(`${name} in sight ${Math.round(far.distanceTo(from))} blocks off: walking over`);
+          await gotoGoal(ctx, new goals.GoalNear(far.x, far.y, far.z, 12), Math.min(45_000, timeLeft(ctx) - 8000)).catch((err) => {
+            checkAbort(ctx);
+            log.debug(`mineBlock: walking to the ${name} at ${far} failed: ${(err as Error).message}`);
+          });
+          farNote = ` (walked ${Math.round(bot.entity.position.distanceTo(from))} blocks towards the ${name} seen at ${Math.round(far.x)}, ${Math.round(far.y)}, ${Math.round(far.z)})`;
+          continue;
+        }
         const under = deep.size ? ` (${deep.size} more deep under water, too far down to dive for)` : '';
-        throw new SkillError(`No ${name} within 48 blocks${failed.size ? ' that the bot could reach' : ''}${under}. Try explore() first.`);
+        throw new SkillError(`No ${name} within 48 blocks${failed.size ? ' that the bot could reach' : ''}${under}${farNote}. Try explore() first.`);
       }
       stoppedEarly = ` (no more ${name} nearby)`;
       break;
