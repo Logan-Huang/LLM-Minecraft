@@ -184,6 +184,14 @@ export interface FollowCameraOptions {
   /** The last smoothing of the view direction, and of the eyes when looking through the bot's. */
   viewLag: number;
   insideLag: number;
+  /**
+   * Seconds a change of view (through the bot's eyes or not, under rock or not) must hold before the
+   * camera switches; and seconds the room behind the bot must stay before it eases back out after
+   * being pulled in, and how slowly it then does.
+   */
+  modeHold: number;
+  outHold: number;
+  outLag: number;
 }
 
 const CAMERA_DEFAULTS: FollowCameraOptions = {
@@ -200,6 +208,9 @@ const CAMERA_DEFAULTS: FollowCameraOptions = {
   travelLag: 0.5,
   viewLag: 0.12,
   insideLag: 0.15,
+  modeHold: 1,
+  outHold: 0,
+  outLag: 0.8,
 };
 
 /**
@@ -218,6 +229,14 @@ export const STEADY_CAMERA: Partial<FollowCameraOptions> = {
   travelLag: 3,
   viewLag: 0.4,
   insideLag: 0.6,
+  // In caves the room behind the bot changes from moment to moment (pockets of air in the rock), and
+  // with a picture a second the camera was pulled in to the bot's back in one frame, eased out in the
+  // next, and in at the next again, or switched between its own view and the bot's eyes, frame after
+  // frame: recording 36's most back-and-forth stretch was the bot in such a cave. So: once pulled in,
+  // it stays in until there has been room for 3 s, and each view holds 3 s.
+  modeHold: 3,
+  outHold: 3,
+  outLag: 1.5,
 };
 
 /**
@@ -281,6 +300,9 @@ export class FollowCamera {
   /** Rock over the bot's head (a mine, a cave): the camera may go into the rock for a cutaway. */
   private under = false;
   private underSince = -Infinity;
+  /** Since when the room behind the bot has been more than the camera's distance (see outHold). */
+  private roomySince = 0;
+  private spotSince = 0;
   private clock = 0;
   private yaw = 0;
   private pitch = 0;
@@ -334,13 +356,13 @@ export class FollowCamera {
     const target = this.target.p;
     // Under rock or out under the sky, held for a second before it changes (a cave mouth, an overhang).
     const under = this.rockOverhead(target);
-    if (under !== this.under && (cut || this.clock - this.underSince > 1)) {
+    if (under !== this.under && (cut || this.clock - this.underSince > this.o.modeHold)) {
       this.under = under;
       this.underSince = this.clock;
     }
     const best = this.pickSpot(target);
     const tight = this.inside ? best.free < 3 : best.free < 1.8;
-    if (tight !== this.inside && (cut || this.clock - this.modeSince > 1)) {
+    if (tight !== this.inside && (cut || this.clock - this.modeSince > this.o.modeHold)) {
       this.inside = tight;
       this.modeSince = this.clock;
     }
@@ -356,8 +378,11 @@ export class FollowCamera {
       yaw = e.yaw;
       pitch = Math.max(-0.6, Math.min(0.35, e.pitch));
     } else {
-      // Pull in fast (the bot must not be hidden for long), ease back out slowly.
-      this.dist = cut ? best.free : this.dist + (best.free - this.dist) * (1 - Math.exp(-dt / (best.free < this.dist ? 0.08 : 0.8)));
+      // Pull in fast (the bot must not be hidden for long), ease back out slowly, and only once the
+      // room has been there for outHold seconds.
+      if (best.free < this.dist + 0.05) this.roomySince = this.clock;
+      const goal = best.free < this.dist || this.clock - this.roomySince >= this.o.outHold ? best.free : this.dist;
+      this.dist = cut ? best.free : this.dist + (goal - this.dist) * (1 - Math.exp(-dt / (goal < this.dist ? 0.08 : this.o.outLag)));
       const want = target.plus(best.dir.scaled(this.dist));
       eye = cut ? (this.eye.snap(want), want) : this.eye.step(want, this.o.eyeLag, this.o.eyeLag, dt);
       const look = target.minus(eye);
@@ -429,12 +454,19 @@ export class FollowCamera {
     // Kept while it has the room to show the bot from a few blocks off (pulled in before leaves, or
     // in the rock short of where it comes out): a hop to another spot swings the whole picture.
     if (cur.free >= Math.min(cur.len * 0.95, 4)) {
-      // The current spot is clear: go back to the plain one behind the bot once that is clear too.
-      if (this.spot !== 0 && room[0]!.free >= room[0]!.len * 0.95) this.spot = 0;
+      // The current spot is clear: go back to the plain one behind the bot once that is clear too (the
+      // steady camera after it has been somewhere for outHold seconds: no hop there and back again).
+      if (this.spot !== 0 && room[0]!.free >= room[0]!.len * 0.95 && this.clock - this.spotSince >= this.o.outHold) {
+        this.spot = 0;
+        this.spotSince = this.clock;
+      }
     } else {
       let bi = 0;
       for (let i = 1; i < room.length; i++) if (room[i]!.free > room[bi]!.free + 0.5) bi = i;
-      if (room[bi]!.free > cur.free + 1) this.spot = bi;
+      if (room[bi]!.free > cur.free + 1) {
+        this.spot = bi;
+        this.spotSince = this.clock;
+      }
     }
     return room[this.spot]!;
   }

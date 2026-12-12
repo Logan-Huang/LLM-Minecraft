@@ -251,6 +251,41 @@ test('steady camera: after a turn onto a long straight walk it still comes round
   assert.ok(Math.abs(eye.z - entity.position.z) < 2, `nearly straight behind, z off by ${(eye.z - entity.position.z).toFixed(1)}`);
 });
 
+test('steady camera: in a cave whose room behind the bot comes and goes each second, it stays pulled in instead of pumping in and out', () => {
+  // Air pockets in the rock behind a bot walking a cave: 3.5 blocks of room one second, the full
+  // distance the next. Stepped at 20 Hz, looked at once a second (the timelapse), as recording 36's
+  // most back-and-forth stretch was.
+  const jumps = (steady: boolean) => {
+    const room = { wallAt: 3.5 as number | undefined };
+    const entity = { position: new Vec3(0.5, 64, 0.5), yaw: 0, pitch: -1.2 };
+    const world = {
+      raycast: (from: Vec3, dir: Vec3, range: number) =>
+        room.wallAt !== undefined && room.wallAt < range ? { intersect: from.plus(dir.scaled(room.wallAt)) } : null,
+    };
+    const cam = new FollowCamera({ entity, world } as unknown as Bot, steady ? STEADY_CAMERA : {});
+    cam.step(0.05);
+    const frames: number[] = [];
+    for (let i = 1; i <= 20 * 20; i++) {
+      room.wallAt = Math.floor(i / 20) % 2 === 0 ? 3.5 : undefined;
+      const { eye } = cam.step(0.05);
+      if (i % 20 === 0) frames.push(eye.distanceTo(entity.position.offset(0, 1.2, 0)));
+    }
+    let count = 0;
+    for (let i = 1; i < frames.length; i++) if (Math.abs(frames[i]! - frames[i - 1]!) > 1) count++;
+    // Then the room stays: it eases back out.
+    room.wallAt = undefined;
+    let eye = cam.step(0.05).eye;
+    for (let i = 0; i < 20 * 10; i++) eye = cam.step(0.05).eye;
+    return { count, after: eye.distanceTo(entity.position.offset(0, 1.2, 0)), inside: cam.inside };
+  };
+  const plain = jumps(false);
+  const steady = jumps(true);
+  assert.ok(plain.count >= 10, `the live camera pumps in and out (it is meant to follow closely), got ${plain.count} jumps`);
+  assert.equal(steady.count, 0, 'the steady camera does not jump by more than a block from one frame to the next');
+  assert.ok(steady.after > 5, `once the room has stayed it is back out behind the bot, got ${steady.after.toFixed(1)}`);
+  assert.equal(steady.inside, false);
+});
+
 test("the viewer's scripts are served with the world's full height (y -64 to 320), not 0 to 256", async () => {
   const { patchedViewerScript } = await import('../../src/viewer/index.js');
   const { readFileSync } = await import('node:fs');

@@ -131,7 +131,15 @@ tree trunk or zigzagging swung it to and fro from frame to frame. Steady, it fol
 gone over the last 3 seconds, turns at most 17 degrees a second and glides after it more slowly. In
 a test of a bot circling a trunk, sampled once a second, the view turned at most 6.9 degrees between
 frames, against 19.1 live; after a sharp turn the bot is at most 24.5 degrees off the middle of the
-picture.
+picture. In caves, the room behind the bot comes and goes as it walks past pockets in the rock, and
+recording 36's two most back-and-forth stretches (frames 224 to 244 and 766 to 800) were the bot in
+such a cave, the camera right at its back in one frame and well behind it in the next. The camera
+still pulls in at once (the bot must not be hidden), but the steady one only eases back out once
+there has been room for 3 seconds, and only switches to or from the bot's eyes, or back to the
+spot straight behind it, after 3 seconds; in a test where the room behind the bot is 3.5 blocks one
+second and the full distance the next, sampled once a second, the live camera's distance jumped by
+2.2 blocks at 19 of 19 frames and the steady one's at none, and it was back out 10 s after the
+room stayed.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell
