@@ -263,3 +263,20 @@ test('vein: past the count, only ore touching one just mined and close to the bo
   assert.deepEqual(veinNext([new Vec3(10, 41, 10)], mined, new Vec3(17, 42, 10)), []);
   assert.deepEqual(veinNext(found, [], at), []);
 });
+
+test('the crafting table comes along down a mine or in the Nether, wood or no wood', async () => {
+  const { tableComesAlong } = await import('../../src/skills/base.js');
+  const { Vec3 } = await import('vec3');
+  const bot = (y: number, items: Array<[string, number]>, dimension = 'overworld') => ({
+    game: { dimension },
+    entity: { position: new Vec3(0, y, 0) },
+    inventory: { items: () => items.map(([name, count]) => ({ name, count })), slots: [] },
+  });
+  // On the surface with wood to spare: left where it stands, as before.
+  assert.equal(tableComesAlong(bot(70, [['oak_log', 4]]) as never), false);
+  assert.equal(tableComesAlong(bot(70, [['oak_planks', 4]]) as never), true, 'short of wood');
+  assert.equal(tableComesAlong(bot(70, [['oak_log', 8], ['iron_axe', 1]]) as never), true, 'an axe takes it up in a moment');
+  // Recording 42: by the lava at y -50 with wood to spare, it left the table and later had none.
+  assert.equal(tableComesAlong(bot(-50, [['oak_log', 4]]) as never), true);
+  assert.equal(tableComesAlong(bot(70, [['oak_log', 4]], 'minecraft:the_nether') as never), true);
+});

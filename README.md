@@ -513,7 +513,10 @@ reach of, such as one left up a tree, is skipped and a new one placed; one in th
 rather than walking back to one left more than 8 blocks off), and makes missing planks and sticks
 from logs on the way. With under 12 planks' worth of wood left it takes a table it put down along
 again, as players carry theirs: run 18 left its table with one log, made sticks from the log down a
-mine, and had 2 planks for the table its next pickaxe needed. `smeltItem` places a furnace from the inventory when none is within 32 blocks,
+mine, and had 2 planks for the table its next pickaxe needed. Below y 50 or in the Nether it takes
+it along whatever wood it has: recording 42 put its table down by the lava to make a bucket, left it
+there with wood to spare, and 23 minutes later had no table and no planks for one, so its shovel,
+leggings and bow all waited on a climb for logs. `smeltItem` places a furnace from the inventory when none is within 32 blocks,
 and once the smelt is done and the furnace empty it picks a furnace it put down back up (with a pickaxe;
 without one a furnace drops nothing), as a player carries one on, so the next meal or ingot far away
 doesn't need 8 more cobblestone. It burns coal first, then wood (but never its only crafting table:

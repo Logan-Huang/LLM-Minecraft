@@ -803,6 +803,20 @@ async function ensureCraftingTable(ctx: SkillContext, reservePlanks = 0): Promis
 /** Tables the bot put down itself (it can take those with it). */
 const placedTables = new Set<string>();
 
+/** Whether a crafting table the bot put down goes back in the bag after crafting (see takeTableAlong). */
+export function tableComesAlong(bot: Bot): boolean {
+  // With an axe it comes up in a moment, so always, as a player keeps one in the bag: wood plenty now
+  // goes on sticks and fuel later. Recording 34, down a mine with the ingot for its bucket, had no
+  // table and no planks to make one, and no way up for wood.
+  const axe = bot.inventory.items().some((i) => i.name.endsWith('_axe'));
+  // Nor down a mine or in the Nether, wood or no wood: the wood goes on sticks and torches and the
+  // trees are far. Recording 42 put its table down by the lava to make a bucket and left it there;
+  // 23 minutes later it had no table and no planks for one, and its shovel, leggings and bow all
+  // waited on a climb for logs.
+  const away = !String(bot.game?.dimension ?? 'overworld').endsWith('overworld') || bot.entity.position.y < 50;
+  return axe || away || countItem(bot, 'log') * 4 + countItem(bot, 'planks') < 12;
+}
+
 /**
  * Short of wood (under 12 planks' worth, logs counted as 4), take the crafting table it put down
  * along, as players carry theirs: otherwise the next craft far from trees has no table and nothing to
@@ -810,11 +824,7 @@ const placedTables = new Set<string>();
  * and had 2 planks for the table its next pickaxe needed.
  */
 async function takeTableAlong(ctx: SkillContext, table: Block): Promise<void> {
-  // With an axe it comes up in a moment, so always, as a player keeps one in the bag: wood plenty now
-  // goes on sticks and fuel later. Recording 34, down a mine with the ingot for its bucket, had no
-  // table and no planks to make one, and no way up for wood.
-  const axe = ctx.bot.inventory.items().some((i) => i.name.endsWith('_axe'));
-  if (!axe && have(ctx, 'log') * 4 + have(ctx, 'planks') >= 12) return;
+  if (!tableComesAlong(ctx.bot)) return;
   await pickUpPlaced(ctx, table, 'crafting_table', placedTables);
 }
 
