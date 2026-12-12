@@ -1188,6 +1188,13 @@ its walls in three window fights (6, 1 and 3 kills), but it never went out for t
 its turns found it walled in with 3 to 12 blazes about at full health, and it ended each one there.
 With a spawner making more, the crowd outside never thinned below the 4 that keep it in.
 
+A grab-prize reflex was tried and dropped: at full health, with nothing that walks within 16
+blocks and no blaze within 5, it ran out up to 14 blocks for a blaze rod lying there, taking its
+walls down for one. In 10 runs of `open` on its four versions the bot got 18 rods (6 and 4 in the
+best two) and died 5 times, against 6 rods and no deaths in 4 runs on the code without it. With a
+rod lying outside it left off the window fight, and from inside its walls, seeing none of the mobs
+outside, it judged the way clear and came out to the crowd that killed it.
+
 The fortress-trail check runs `findFortress('west')` for 150 s at the end of its own tunnel, as
 recording 40's bot was, blocked at the end of a tunnel through the Nether's rock: it turned back
 along it and went to and fro along one line 190 blocks long for four turns. In the Nether at y 60, at
