@@ -17,7 +17,7 @@ import { placeAt } from '../skills/base.js';
 import { FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, threatWeight, touchingLava, type Threat } from './senses.js';
-import { markDanger } from '../bot/danger.js';
+import { markAvoid, markDanger } from '../bot/danger.js';
 
 const { goals } = pathfinderPkg;
 
@@ -754,6 +754,8 @@ export async function flee(
   // Running from three or more at once: somewhere to keep away from until geared.
   const hostile = first.filter((t) => t.kind !== 'avoid');
   if (hostile.reduce((n, t) => n + threatWeight(t), 0) >= 3) markDanger(bot, start, `swarmed by ${summarize(hostile.map((t) => t.name), 'a ')}`);
+  const warden = first.find((t) => t.name === 'warden');
+  if (warden) markAvoid(bot, warden.entity.position, 'a warden (the deep dark)');
   let hurt = false;
   let hurtAt = 0;
   const onHurt = (e: Entity) => {
@@ -816,7 +818,8 @@ export async function flee(
             ? x.visible && x.dist < SAFE_RANGED
             : x.kind === 'ranged'
               ? x.attackedUs && x.visible && x.dist < SAFE_RANGED
-              : x.dist < SAFE),
+              : // A warden's boom reaches 15 blocks through rock, and it follows: clear only once out of sensing.
+                x.name === 'warden' || x.dist < SAFE),
       );
       if (!t.length) {
         safe = true;

@@ -16,6 +16,8 @@ export interface DangerZone {
   why: string;
   /** Times marked. */
   count: number;
+  /** Kept away from even with a sword and armour (a warden: no gear a player makes stands up to it). */
+  always?: boolean;
 }
 
 export const DANGER_MS = 15 * 60_000;
@@ -47,6 +49,30 @@ export function markDanger(bot: Bot, pos: Vec3, why: string, dimension = dimensi
   const z: DangerZone = { pos: pos.clone(), radius: RADIUS, dimension, at: now, why, count: 1 };
   list.push(z);
   return z;
+}
+
+/**
+ * Somewhere to keep away from whatever the gear: a warden's ground. It has 500 health, hits for 30,
+ * and its sonic boom goes through walls from 15 blocks off; it lives in the deep dark, and the
+ * shriekers there call it up again. A player who meets one leaves and mines somewhere else.
+ */
+export function markAvoid(bot: Bot, pos: Vec3, why: string, radius = 48, dimension = dimensionOf(bot), now = Date.now()): DangerZone {
+  const list = live(bot, now);
+  const near = list.find((z) => z.dimension === dimension && z.always && z.pos.distanceTo(pos) <= z.radius);
+  if (near) {
+    near.at = now;
+    near.count++;
+    return near;
+  }
+  const z: DangerZone = { pos: pos.clone(), radius, dimension, at: now, why, count: 1, always: true };
+  list.push(z);
+  return z;
+}
+
+/** The zones that apply to this bot now: all of them until it is geared, then only the `always` ones. */
+export function zonesToAvoid(bot: Bot, now = Date.now()): DangerZone[] {
+  const list = dangerZones(bot, now);
+  return geared(bot) ? list.filter((z) => z.always) : list;
 }
 
 /**
@@ -88,14 +114,16 @@ export function geared(bot: Bot): boolean {
 /** One line for the planner, or nothing (nothing once geared: then it can face what is there). */
 export function describeDanger(bot: Bot, now = Date.now()): string | undefined {
   const here = bot.entity?.position;
-  const list = dangerZones(bot, now);
-  if (!here || !list.length || geared(bot)) return undefined;
+  const list = zonesToAvoid(bot, now);
+  if (!here || !list.length) return undefined;
   const parts = list.map((z) => {
     const d = Math.round(z.pos.distanceTo(here));
     const mins = Math.max(1, Math.round((DANGER_MS - (now - z.at)) / 60_000));
     return `(${Math.round(z.pos.x)}, ${Math.round(z.pos.y)}, ${Math.round(z.pos.z)}) within ${z.radius}, ${d} blocks away: ${z.why} (for ${mins} more min)`;
   });
-  return `Dangerous places: ${parts.join('; ')}. Keep away until you have a sword and armour; get stone and wood elsewhere.`;
+  return list.every((z) => z.always)
+    ? `Places to keep away from: ${parts.join('; ')}. Nothing a player makes stands up to that: work somewhere else.`
+    : `Dangerous places: ${parts.join('; ')}. Keep away until you have a sword and armour; get stone and wood elsewhere.`;
 }
 
 /** Extra cost for the pathfinder to step on a block inside a zone while the bot isn't geared. */
@@ -110,9 +138,9 @@ export function dangerStepCost(bot: Bot): (block: { position: Vec3 }) => number 
       checked = now;
       armed = geared(bot);
     }
-    if (armed) return 0;
     const dim = dimensionOf(bot);
     for (const z of list) {
+      if (armed && !z.always) continue;
       if (z.dimension === dim && now - z.at < DANGER_MS && z.pos.distanceTo(block.position) <= z.radius) return 8;
     }
     return 0;

@@ -213,6 +213,9 @@ export function senseThreats(bot: Bot, mcData: IndexedData, attackers: Map<numbe
     // Charging an archer across a valley costs more than it saves: only when close or shooting at us.
     else if (kind === 'ranged') engage = dist <= 3 || (dist <= 6 && visible);
     else if (kind === 'explosive') engage = dist <= 4 || (dist <= 7 && visible);
+    // A warden finds the bot by sound and smell, not sight, and its sonic boom goes through walls
+    // from 15 blocks: one in sensing range at all is one to get away from.
+    else if (name === 'warden') engage = true;
     else engage = dist <= 6 || (dist <= 14 && visible);
     out.push({ entity: e, name, kind, dist, visible, attackedUs, engage });
   }

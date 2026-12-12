@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Vec3 } from 'vec3';
-import { dangerAt, dangerStepCost, describeDanger, geared, markDanger, noteMobDeath, DANGER_MS } from '../../src/bot/danger.js';
+import { dangerAt, dangerStepCost, describeDanger, geared, markAvoid, markDanger, noteMobDeath, zonesToAvoid, DANGER_MS } from '../../src/bot/danger.js';
+import { senseThreats } from '../../src/reflex/senses.js';
 import { junk, mobDeath } from '../../src/reflex/deaths.js';
 import { segmentNear } from '../../src/skills/base.js';
 
@@ -115,4 +116,36 @@ test('with a stone pickaxe at hand, plain rock is dug with it and the iron one k
   // No stone pickaxe left: back to the fastest.
   items.pop();
   assert.equal(bot.pathfinder.bestHarvestTool(granite as never), iron);
+});
+
+test("a warden's ground is kept away from even in full iron", () => {
+  const armed = fakeBot(['iron_sword'], { 5: 'iron_helmet', 6: 'iron_chestplate', 7: 'iron_leggings', 8: 'iron_boots' });
+  markDanger(armed, new Vec3(0, 60, 30), 'swarmed by 3 skeletons');
+  const z = markAvoid(armed, new Vec3(200, -51, 0), 'a warden (the deep dark)');
+  assert.equal(z.radius, 48);
+  // Geared: the swarm no longer counts, the warden does.
+  assert.deepEqual(zonesToAvoid(armed).map((x) => x.why), ['a warden (the deep dark)']);
+  assert.equal(dangerStepCost(armed)({ position: new Vec3(0, 60, 30) }), 0);
+  assert.equal(dangerStepCost(armed)({ position: new Vec3(230, -50, 10) }), 8);
+  assert.match(describeDanger(armed) ?? '', /Places to keep away from: \(200, -51, 0\) within 48.*Nothing a player makes/);
+  // Marking it again near by renews the same zone.
+  assert.equal(markAvoid(armed, new Vec3(210, -50, 5), 'a warden (the deep dark)'), z);
+  assert.equal(z.count, 2);
+});
+
+test('a warden anywhere in sensing range is a threat to run from, seen or not', () => {
+  const me = new Vec3(0, -50, 0);
+  const warden = { id: 7, name: 'warden', position: new Vec3(20, -50, 0), height: 2.9, metadata: [] };
+  const bot = {
+    entity: { position: me, height: 1.8 },
+    entities: { 7: warden },
+    world: { raycast: () => ({ position: new Vec3(5, -49, 0) }) },
+    blockAt: () => ({ name: 'deepslate', boundingBox: 'block' }),
+  } as never;
+  const mcData = { entitiesByName: { warden: { type: 'hostile' } } } as never;
+  const t = senseThreats(bot, mcData, new Map(), Date.now());
+  assert.equal(t.length, 1);
+  assert.equal(t[0]!.name, 'warden');
+  assert.equal(t[0]!.kind, 'avoid');
+  assert.equal(t[0]!.engage, true);
 });

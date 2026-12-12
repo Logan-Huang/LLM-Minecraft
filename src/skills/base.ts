@@ -38,7 +38,7 @@ import {
 import { headUnderWater, readAir } from '../bot/water.js';
 import { isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
-import { dangerAt, dangerZones, geared } from '../bot/danger.js';
+import { dangerAt, geared, zonesToAvoid } from '../bot/danger.js';
 import { canSee } from '../reflex/senses.js';
 import { launcher, shootMoving } from './end.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
@@ -198,8 +198,8 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
   let seaNote = '';
   if (dir === 'random' || !DIRECTIONS[dir]) {
     const dim = dimOf(bot);
-    // Not towards a place where mobs swarmed or killed the bot, until it is geared.
-    const zones = geared(bot) ? [] : dangerZones(bot);
+    // Not towards a place where mobs swarmed or killed the bot, until it is geared (a warden's, ever).
+    const zones = zonesToAvoid(bot);
     const me = bot.entity.position;
     // Out at sea, water every way for `dist` blocks: look as far as the world is loaded for land, as
     // a player scans the horizon (a bot that respawned in the ocean picked a new way every 32 blocks).
@@ -297,7 +297,8 @@ function miningCost(ctx: SkillContext, p: Vec3, me: Vec3): number {
   if (water > 0) cost += 24; // under or beside water
   if (open === 0 && water === 0) cost += 3; // buried: has to be dug to
   // Where mobs swarmed or killed the bot: any other block within reach first, until it is geared.
-  if (dangerAt(ctx.bot, p) && !geared(ctx.bot)) cost += 60;
+  const den = dangerAt(ctx.bot, p);
+  if (den && (den.always || !geared(ctx.bot))) cost += 60;
   return cost;
 }
 

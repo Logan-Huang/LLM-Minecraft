@@ -234,6 +234,13 @@ const demoRules: Script = (req) => {
   const nothingNearby = /No .+ (?:within|found)|gave up|took longer|timed out/i.test(lastFailure);
   const S = SCRIPT_SKILLS;
 
+  // A warden: no gear a player makes beats it, and its boom reaches through rock. Up out of the deep
+  // dark and well away, then on with the work there (run 16 went back to the same lava four times in
+  // a minute and died to it, with its diamond pickaxe and armour).
+  if (/warden/i.test(lastFailure)) {
+    return reply('A warden: nothing I can make beats it. Up out of the deep dark and well away, then work somewhere else.', 'leave the warden', `return await explore('random', 64);`);
+  }
+
   // After a death, go back for the dropped items first, as a player would.
   const since = /# Since your last turn\n([\s\S]*?)\n\n# /.exec(req.prompt)?.[1] ?? '';
   const recentActions = /# Recent actions[^\n]*\n([\s\S]*?)(?:\n\n# |\nLAST ACTION|\nIts log|$)/.exec(req.prompt)?.[1] ?? '';

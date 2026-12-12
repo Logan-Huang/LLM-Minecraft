@@ -12,6 +12,7 @@ import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { countItem } from '../bot/inventory.js';
 import { mineBlock, placeAt } from './base.js';
+import { zonesToAvoid } from '../bot/danger.js';
 import { abortable, abortableWithin, checkAbort, FALLS, gotoGoal, resolveBlockNames, blockIds, sleepCtx, timeLeft } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -761,7 +762,9 @@ async function fetchLava(ctx: SkillContext): Promise<string> {
     }
     return best;
   };
-  const sources = lavaSources(ctx, 64).filter((q) => !bad!.has(q.toString()));
+  // Not lava on a warden's ground (the deep dark), whatever the gear.
+  const keepOff = zonesToAvoid(bot).filter((z) => z.always);
+  const sources = lavaSources(ctx, 64).filter((q) => !bad!.has(q.toString()) && !keepOff.some((z) => z.pos.distanceTo(q) <= z.radius));
   const reachable = sources.map((p) => ({ p, stand: standFor(p) })).filter((c) => c.stand);
   if (!reachable.length && sources.length) {
     throw new SkillError(`No lava to fill the bucket with (${sources.length} lava source${sources.length === 1 ? '' : 's'} in sight, none with a dry spot within reach)`);

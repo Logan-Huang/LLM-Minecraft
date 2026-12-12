@@ -66,6 +66,10 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   const dim = dimensionOf(bot);
   if (dim !== spot.dimension) throw new SkillError(`The items are in the ${spot.dimension}; you are in the ${dim}`);
   const den = dangerAt(bot, spot.pos, spot.dimension);
+  if (den?.always) {
+    clearDeathSpot(bot);
+    throw new SkillError(`The items lie where ${den.why}: no gear stands up to that, so they stay there. Make new tools.`);
+  }
   if (den && !geared(bot)) {
     clearDeathSpot(bot);
     throw new SkillError(`The items lie in a dangerous place (${den.why}): not going back there without a sword and armour. Left them.`);

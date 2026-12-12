@@ -6,7 +6,7 @@ import type { Entity } from 'prismarine-entity';
 import type { Vec3 } from 'vec3';
 import { inventoryCounts } from '../bot/inventory.js';
 import { clearDeathSpot, setDeathSpot, waterSurfaceAbove, underRock } from '../bot/deathSpot.js';
-import { dangerAt, noteMobDeath } from '../bot/danger.js';
+import { dangerAt, markAvoid, noteMobDeath } from '../bot/danger.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import type { DeathRecord } from '../goals/progress.js';
 
@@ -113,7 +113,9 @@ export class DeathTracker {
     const here = bot.entity.position;
     // Killed by mobs a second time near the same place: the place is the trouble (a cave mouth full
     // of skeletons). Remember it and keep away, items and all, until geared.
-    if (mobDeath(cause, p.context)) noteMobDeath(bot, p.pos, cause.replace(/^was /, ''));
+    // A warden: one death is enough. The bot went back to its sonic boom four times in a minute.
+    if (/warden|sonically-charged/i.test(`${cause} ${p.context}`)) markAvoid(bot, p.pos, 'a warden killed the bot (the deep dark)');
+    else if (mobDeath(cause, p.context)) noteMobDeath(bot, p.pos, cause.replace(/^was /, ''));
     const den = dangerAt(bot, p.pos);
     const worth = Object.keys(p.inv).some((n) => (p.inv[n] ?? 0) > (after[n] ?? 0) && !junk(n));
     if (lostParts.length && (den || !worth)) clearDeathSpot(bot);
@@ -123,7 +125,9 @@ export class DeathTracker {
         (lostParts.length
           ? /lava/i.test(cause) || /in lava/.test(p.context)
             ? 'They burned in the lava: there is nothing to go back for.'
-            : den
+            : den?.always
+              ? `A warden is there (${den.why}): no gear stands up to it. Leave the items; make new tools and work well away from it, out of the deep dark.`
+              : den
               ? `That is a dangerous place (${den.why}): going back there without a sword and armour would mean dying again. Leave the items; get wood, stone and food somewhere else, away from it.`
               : !worth
                 ? 'Only common blocks were lost: not worth the walk back. Get on with the work.'
