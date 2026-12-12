@@ -1051,10 +1051,12 @@ export function spotBeside(bot: Bot): Vec3 | undefined {
  * False if the server refused the block: that spot is left for a minute and the next call tries
  * another. A bot beside its new portal failed four turns in a row, a second each, on one such spot.
  */
-export async function breakGravelOnce(ctx: SkillContext): Promise<boolean> {
+export async function breakGravelOnce(ctx: SkillContext, fetch = true): Promise<boolean> {
   const { bot } = ctx;
   const spot = await spotBesideOrMove(ctx);
   if (!spot) throw new SkillError('No free spot next to the bot, or dry ground within 12 blocks, to place gravel on; explore to dry land');
+  const held = () => countItem(bot, 'flint') + countItem(bot, 'gravel');
+  const before = held();
   try {
     await placeAt(ctx, 'gravel', spot);
   } catch (err) {
@@ -1066,10 +1068,14 @@ export async function breakGravelOnce(ctx: SkillContext): Promise<boolean> {
   // The drop lands in the next cell, inside the pickup reach of a bot that stays where it is: wait
   // for it (block drops can be picked up after half a second), and walk over only if it does not come.
   // Walking over every one made a cycle 2 s; 8 flint at one in ten takes about 80 of them.
-  const held = () => countItem(bot, 'flint') + countItem(bot, 'gravel');
-  const before = held();
+  // Counted against the bag before the gravel went down: the server's word on the placed block comes
+  // before the one on the stack it left, so a count taken after placing was one too many, and every
+  // wait ran its whole second (timed over 38 blocks: place 0.26 s, dig 0.37, wait 0.99, then 0.35 more).
+  // With `fetch` off, one that does not come is left for the caller to sweep up later: about one in
+  // four lands out of reach, and walking over for each put the bot off the middle of its cell, so
+  // the next block took a step back first (a second each).
   await digAt(ctx, spot);
-  if (!(await waitFor(ctx, () => held() > before, 1000))) await pickUpNearby(ctx, 3, ['flint', 'gravel']);
+  if (!(await waitFor(ctx, () => held() >= before, fetch ? 1000 : 700)) && fetch) await pickUpNearby(ctx, 3, ['flint', 'gravel']);
   return true;
 }
 

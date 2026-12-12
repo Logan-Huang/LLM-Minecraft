@@ -731,7 +731,7 @@ A bow and arrows for the End (`src/skills/ranged.ts`):
 
 | Skill | What it does |
 | --- | --- |
-| `makeArrows(n)` | Flint from gravel (it places a gravel block beside it and breaks it again until flint drops, mining gravel when it carries none; in water or with no free spot beside it, it walks to the nearest dry one first), feathers from chickens (any it can see, out to 96 blocks; with none in sight, back to ones it saw on the way, else out over the grass, the way most of it lies, 64 blocks a look while the call has time: two looks of 40 blocks in random directions found none in 3 of 4 runs), sticks, then arrows, 4 to a craft. A full stack takes several calls; each says how far it got. |
+| `makeArrows(n)` | Flint from gravel (it places a gravel block beside it and breaks it again until flint drops, mining gravel when it carries none; in water or with no free spot beside it, it walks to the nearest dry one first), feathers from chickens (any it can see, out to 96 blocks; with none in sight, back to ones it saw on the way, else out over the grass, the way most of it lies, 64 blocks a look while the call has time: two looks of 40 blocks in random directions found none in 3 of 4 runs), sticks, then arrows, 4 to a craft. A full stack takes several calls; each says how far it got. Gravel goes down and is broken again at about 1 s a block, with a stone shovel made first from stone in the bag (by hand, 2.4 to 2.8 s; recording 41's bot broke 12 to 22 a turn of 51 s). |
 | `getString(n)` | String for a bow: cuts cobwebs within 24 blocks with a sword, or kills spiders, which roam at night (the plan works on the arrows by day and the string at night). |
 
 Eyes of ender, the stronghold and the dragon (`src/skills/endgame.ts`, `src/skills/end.ts`):
@@ -991,6 +991,19 @@ its chickens had been, the code before reached none in 2 runs and the new code a
 
 ```bash
 npm run test:corner-jump
+```
+
+The flint check gives the bot 64 gravel, a crafting table, 3 cobblestone and 2 sticks on a stone
+floor in the sky at x/z 7400 and has `flintFromGravel(8)` set gravel down and break it again for up
+to 90 s. The code before broke it by hand at 2.43 and 2.77 s a block (2 runs); with a stone shovel
+made first, 1.98 and 2.15; with the bag also counted before the gravel goes down (the count taken
+after was one too many, so every wait for the drop ran its whole second), 1.63, 1.49 and 1.40; and
+with drops that land out of reach left and swept up later instead of walked to one by one, 1.00,
+0.99 and 1.02 s a block (3 runs of 81, 64 and 58 blocks; 8 flint in two of them, 5 in the third when
+the 90 s ran out).
+
+```bash
+npm run test:flint
 ```
 
 The deep-ore check puts one iron ore 28 blocks down in a block of stone in the sky at x/z 6200 and

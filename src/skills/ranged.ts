@@ -6,6 +6,7 @@ import type { Bot } from 'mineflayer';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Entity } from 'prismarine-entity';
 import { countItem } from '../bot/inventory.js';
+import { log } from '../log/logger.js';
 import { craftItem, equipBest, explore, fightEntity, mineBlock, placeAt } from './base.js';
 import { abortableWithin, checkAbort, gotoGoal, nearestBlock, sleepCtx, timeLeft } from './helpers.js';
 import { breakGravelOnce, pickUpNearby } from './progression.js';
@@ -54,6 +55,24 @@ async function huntOne(ctx: SkillContext, target: Entity, drops: string[]): Prom
 }
 
 /**
+ * A stone shovel for a run of gravel, as a player takes one to it: by hand each block takes 0.9 s, with
+ * the shovel 0.25 s, and 8 flint want about 80 of them (recording 41's bot, bare-handed, broke
+ * 12 to 22 in a 51 s turn). Made only from what is in the bag; with no stone or sticks the gravel
+ * is broken by hand as before.
+ */
+async function shovelForGravel(ctx: SkillContext): Promise<void> {
+  const { bot } = ctx;
+  if (bot.inventory.items().some((i) => i.name.endsWith('_shovel')) || timeLeft(ctx) < 25_000) return;
+  if (!['cobblestone', 'cobbled_deepslate', 'blackstone'].some((n) => countItem(bot, n) >= 1)) return;
+  try {
+    log.debug(`flint: ${await craftItem(ctx, 'stone_shovel', 1)}`);
+  } catch (err) {
+    checkAbort(ctx);
+    log.debug(`flint: no shovel, by hand then: ${(err as Error).message}`);
+  }
+}
+
+/**
  * Flint: break gravel until `want` flint are in hand. Gravel drops flint one time in ten; like a
  * player, it places a gravel block beside it and breaks it again (a miss gives the gravel back),
  * and mines gravel nearby when it carries none.
@@ -62,21 +81,27 @@ export async function flintFromGravel(ctx: SkillContext, want: number): Promise<
   const { bot } = ctx;
   let broken = 0;
   let refusals = 0;
+  if (want - countItem(bot, 'flint') >= 2) await shovelForGravel(ctx);
+  // Drops that land out of reach are left lying, and swept up when the gravel runs out and at the end.
+  const sweep = () => pickUpNearby(ctx, 4, ['flint', 'gravel']).catch(() => checkAbort(ctx));
   while (countItem(bot, 'flint') < want) {
     checkAbort(ctx);
     if (timeLeft(ctx) < 10_000) break;
     if (countItem(bot, 'gravel') < 1) {
+      await sweep();
+      if (countItem(bot, 'gravel') >= 1 || countItem(bot, 'flint') >= want) continue;
       await mineBlock(ctx, 'gravel', 3).catch((err: Error) => {
         checkAbort(ctx);
         if (countItem(bot, 'gravel') < 1) throw new SkillError(`No gravel to break for flint: ${err.message}`);
       });
       continue;
     }
-    if (await breakGravelOnce(ctx)) {
+    if (await breakGravelOnce(ctx, false)) {
       broken++;
       refusals = 0;
     } else if (++refusals >= 4) throw new SkillError('The server refused gravel at 4 spots next to the bot in a row; move somewhere more open');
   }
+  if (timeLeft(ctx) > 4000) await sweep();
   return `flint ${countItem(bot, 'flint')}/${want} (broke ${broken} gravel)`;
 }
 
