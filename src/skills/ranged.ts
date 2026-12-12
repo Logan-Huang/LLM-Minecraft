@@ -13,23 +13,43 @@ import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
 
+/** Mobs the hunt went for and could not kill, by entity id (per bot, across calls). */
+const huntMisses = new WeakMap<object, Map<number, number>>();
+function missesOf(bot: object): Map<number, number> {
+  let m = huntMisses.get(bot);
+  if (!m) huntMisses.set(bot, (m = new Map()));
+  return m;
+}
+
+/** The nearest of these mobs not already missed twice (one up a cliff or across water, say). */
 function nearestMob(ctx: SkillContext, names: string[], range: number): Entity | undefined {
   const me = ctx.bot.entity.position;
+  const misses = missesOf(ctx.bot);
   return Object.values(ctx.bot.entities)
-    .filter((e) => e.name !== undefined && names.includes(e.name) && e.position.distanceTo(me) <= range)
+    .filter((e) => e.name !== undefined && names.includes(e.name) && e.position.distanceTo(me) <= range && (misses.get(e.id) ?? 0) < 2)
     .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
 }
 
-/** Kill one of these mobs (walking closer first when it is far off) and pick up what it drops. */
+/**
+ * Kill one of these mobs (walking closer first when it is far off) and pick up what it drops. One
+ * still far off after the walk is left for now: a bot went for chickens on the far side of hills,
+ * tunnelled 60 cobblestone a turn towards them, and killed none in six turns.
+ */
 async function huntOne(ctx: SkillContext, target: Entity, drops: string[]): Promise<boolean> {
   const { bot } = ctx;
-  if (target.position.distanceTo(bot.entity.position) > 20) {
+  const misses = missesOf(bot);
+  const missed = () => {
+    misses.set(target.id, (misses.get(target.id) ?? 0) + 1);
+    return false;
+  };
+  if (target.position.distanceTo(bot.entity.position) > 12) {
     const p = target.position;
     await gotoGoal(ctx, new goals.GoalNear(p.x, p.y, p.z, 4), Math.min(15_000, timeLeft(ctx) - 8000)).catch(() => {});
+    if (!target.isValid || target.position.distanceTo(bot.entity.position) > 12) return missed();
   }
-  const r = await fightEntity(ctx, target, Math.min(20, (timeLeft(ctx) - 6000) / 1000)).catch((err: Error) => err.message);
+  const r = await fightEntity(ctx, target, Math.min(15, (timeLeft(ctx) - 6000) / 1000)).catch((err: Error) => err.message);
   await pickUpNearby(ctx, 6, drops).catch(() => {});
-  return /^Killed/.test(r);
+  return /^Killed/.test(r) || missed();
 }
 
 /**
