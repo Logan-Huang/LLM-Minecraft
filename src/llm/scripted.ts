@@ -298,7 +298,8 @@ const demoRules: Script = (req, callIndex) => {
   const armour =
     (equipped.match(/_(?:helmet|chestplate|leggings|boots)\b|\bshield\b/g) ?? []).length + (inventory.match(/(?:_(?:helmet|chestplate|leggings|boots)|\bshield) x/g) ?? []).length;
   const goodWeapon = /(?:stone|copper|iron|diamond|netherite)_(?:sword|axe)\b/.test(`${inventory} ${equipped}`);
-  const surfaceY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64) >= 55;
+  // Up top: y 55 or more and not shut off from the sky (in a mountain at y 58 it is a mine).
+  const surfaceY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64) >= 55 && !/^Position: [^\n]*, under rock\)/m.test(req.prompt);
   const restCutShort = /Waited out the night[^\n]*(could not dig in|came out of the shelter)/.test(since) || recentActions.trim().split('\n').slice(-4).filter((l) => /Stopping for the night/.test(l)).length >= 2;
   const night = tick >= 13000 && tick <= 22800 && /\(overworld/.test(req.prompt) && !bedHere && surfaceY && !(armour >= 2 && goodWeapon);
   // The work is underground anyway (iron, diamonds), with a pickaxe and wood for sticks: spend the

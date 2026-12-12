@@ -10,12 +10,12 @@ import type { SkillContext } from '../../src/skills/types.js';
 
 const req = (prompt: string): LLMRequest => ({ system: '', prompt, purpose: 'plan' });
 
-function prompt(o: { tick: number; y?: number; armour?: string; inventory?: string; since?: string; failure?: string; dim?: string }): string {
+function prompt(o: { tick: number; y?: number; armour?: string; inventory?: string; since?: string; failure?: string; dim?: string; rock?: boolean }): string {
   return [
     '[milestone:iron_pickaxe]',
     o.since ? `# Since your last turn\n${o.since}\n` : '',
     '# Observation',
-    `Position: x=10.5 y=${o.y ?? 64} z=3.5 (${o.dim ?? 'overworld'}, standing on grass_block)`,
+    `Position: x=10.5 y=${o.y ?? 64} z=3.5 (${o.dim ?? 'overworld'}, standing on grass_block${o.rock ? ', under rock' : ''})`,
     'Health: 20/20  Food: 20/20  Saturation: 5',
     `Time: night (${o.tick}/24000)`,
     `Equipped: hand=empty, offhand=empty, armor=${o.armour ?? 'none'}`,
@@ -34,6 +34,8 @@ test('scripted: night on the surface with no bed and no armour waits for morning
   assert.notEqual(code(prompt({ tick: 23000 })), 'return await waitOutNight();');
   // Down a mine it is dark anyway.
   assert.notEqual(code(prompt({ tick: 15000, y: 30 })), 'return await waitOutNight();');
+  // So it is 70 blocks into a mountain, high as that is.
+  assert.notEqual(code(prompt({ tick: 15000, y: 58, rock: true })), 'return await waitOutNight();');
   // Not in the Nether.
   assert.notEqual(code(prompt({ tick: 15000, dim: 'the_nether' })), 'return await waitOutNight();');
   // Armour (two pieces, worn or carried) and a real weapon: work on.
@@ -235,4 +237,19 @@ test('scripted: no pickaxe and a plank short for one: cut a log, not the same cr
   // Without that failure, no pickaxe: remake it.
   const fresh = prompt({ tick: 6000, y: 132, inventory: 'oak_planks x6, stick x4, dirt x2' }).replace('[milestone:iron_pickaxe]', '[milestone:stone_pickaxe]');
   assert.notEqual(code(fresh), "return await mineBlock('log', 3);");
+});
+
+test('"under rock" in a mountain, not in a hole dug to wait out the night', async () => {
+  const { underRock } = await import('../../src/bot/observe.js');
+  // Ground at y 63; a roof of `roof` solid blocks from y 66 up; sky light 0 at the head when roofed.
+  const botWith = (roof: number) => ({
+    blockAt: (p: Vec3) => {
+      const solid = p.y <= 63 || (p.y >= 66 && p.y < 66 + roof);
+      return { name: solid ? 'stone' : 'air', boundingBox: solid ? 'block' : 'empty', position: p, skyLight: roof ? 0 : 15 };
+    },
+  }) as never;
+  const at = new Vec3(0.5, 64, 0.5);
+  assert.equal(underRock(botWith(40), at), true, 'deep in rock');
+  assert.equal(underRock(botWith(1), at), false, 'a hole with a one-block roof');
+  assert.equal(underRock(botWith(0), at), false, 'open sky');
 });

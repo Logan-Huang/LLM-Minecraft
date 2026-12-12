@@ -117,6 +117,19 @@ export interface SnapshotOptions {
   radius?: number;
 }
 
+/**
+ * Shut off from the sky (sky light at the head, whatever the time of day) under a good deal of rock:
+ * in a mine or a cave, however high (a bot 70 blocks into a mountain at y 58 waited out the night in
+ * a hole there). Not under the roof of a hole dug to wait out the night in, one or two blocks thick.
+ */
+export function underRock(bot: Pick<Bot, 'blockAt'>, pos: Vec3): boolean {
+  const sky = (bot.blockAt(pos.offset(0, 1, 0)) as unknown as { skyLight?: number } | null)?.skyLight;
+  if (sky === undefined || sky >= 4) return false;
+  let solid = 0;
+  for (let dy = 2; dy <= 25 && solid < 6; dy++) if (bot.blockAt(pos.offset(0, dy, 0))?.boundingBox === 'block') solid++;
+  return solid >= 6;
+}
+
 export function buildSnapshot(bot: Bot, mcData: IndexedData, opts: SnapshotOptions = {}): string {
   const radius = opts.radius ?? 16;
   const pos = bot.entity.position;
@@ -124,15 +137,17 @@ export function buildSnapshot(bot: Bot, mcData: IndexedData, opts: SnapshotOptio
   const dimension = String(bot.game?.dimension ?? 'unknown').replace(/^minecraft:/, '');
   let biome = '';
   let under = '';
+  let rock = '';
   try {
     const here = bot.blockAt(pos);
     const b = (here as unknown as { biome?: { name?: string } })?.biome;
     if (b?.name) biome = `, biome ${b.name}`;
     under = bot.blockAt(pos.offset(0, -1, 0))?.name ?? '';
+    if (dimension === 'overworld' && underRock(bot, pos)) rock = ', under rock';
   } catch {
     /* chunk not loaded */
   }
-  lines.push(`Position: x=${fmt(pos.x)} y=${fmt(pos.y)} z=${fmt(pos.z)} (${dimension}${biome}${under ? `, standing on ${under}` : ''})`);
+  lines.push(`Position: x=${fmt(pos.x)} y=${fmt(pos.y)} z=${fmt(pos.z)} (${dimension}${biome}${under ? `, standing on ${under}` : ''}${rock})`);
   lines.push(
     `Health: ${fmt(bot.health)}/20  Food: ${bot.food}/20  Saturation: ${fmt(bot.foodSaturation ?? 0)}` +
       (bot.oxygenLevel !== undefined && bot.oxygenLevel >= 0 && bot.oxygenLevel < 20 ? `  Oxygen: ${bot.oxygenLevel}/20` : ''),
