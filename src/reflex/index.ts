@@ -121,6 +121,8 @@ export class Reflexes {
   private lastFlee?: { at: number; safe: boolean; pinned?: boolean };
   /** Health over the last 6 s (sampled each tick by the hide check). */
   private hpSamples: Array<{ at: number; health: number }> = [];
+  /** Whether the hide last checked in for burning down (its run plans the shelter the same way). */
+  private hideBurning = false;
   private readonly cooldown = new Map<string, number>();
   private readonly attackers = new Map<number, number>();
   /** When raise-pillar last put a block on (hits before then are dealt with). */
@@ -508,7 +510,7 @@ export class Reflexes {
    * Where to hide when cornered at low health: a covered hole if it can be dug before any melee
    * mob gets there (otherwise they drop in after the bot), else a pillar out of their reach.
    */
-  private hidePlan(horde = Date.now() - this.hordeAt < 3000): { type: 'hole' } | { type: 'box' } | { type: 'pillar'; plan: PillarPlan } | undefined {
+  private hidePlan(horde = Date.now() - this.hordeAt < 3000, burning = false): { type: 'hole' } | { type: 'box' } | { type: 'pillar'; plan: PillarPlan } | undefined {
     const bot = this.bot;
     const feet = bot.entity.position.floored();
     const threats = this.threatsNow();
@@ -547,7 +549,10 @@ export class Reflexes {
     // bot in a pocket by a spawner, seven blazes round it, ran on the spot until it burned).
     const fireballers = threats.filter((t) => FIREBALLERS.has(t.name) && t.dist < 24).length;
     const pinned = Boolean(this.lastFlee?.pinned && Date.now() - this.lastFlee.at < 20_000);
-    if (!witherNear && fireballers > 0 && (fireballers < 4 || pinned) && nearest > 2 && nearestMelee > 8 && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
+    // Alight and burning down with the blazes out past 24 blocks (where a bow shoots them from), and
+    // no hole to dig: walls all the same. A bot shooting blazes at 25 blocks stood eating, alight,
+    // from 9 health to dead in 13 s, the hide turned down for want of a blaze within 24.
+    if (!witherNear && (fireballers > 0 || burning) && (fireballers < 4 || pinned) && nearest > 2 && nearestMelee > 8 && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
     // A pillar is for getting out of melee reach; against arrows alone it only makes a better target.
     // Against a horde that it could not outrun, though, a spider that climbs up and an archer that
     // shoots are two against the bot up there, where on the ground there are all of them: a bot ran
@@ -836,8 +841,17 @@ export class Reflexes {
           if (!burningDown && !enderClose && !horde && !coverNow && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
           if (!volley && !ranAndFailed && !witherPair && !burningDown && !enderClose && !horde && s.health > 4) return undefined;
-          const plan = this.hidePlan(horde);
-          if (!plan) return undefined;
+          this.hideBurning = burningDown;
+          const plan = this.hidePlan(horde, burningDown);
+          if (!plan) {
+            if (burningDown && Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) {
+              const feet = bot.entity.position.floored();
+              const hole = shelterPlan(bot, mcData, feet);
+              const box = boxPlan(bot, mcData, feet);
+              log.debug(`hide: burning down (health ${Math.round(s.health)}, ${Math.round(lost)} lost) and no plan: hole ${hole.ok ? 'ok' : hole.why}; box ${box.ok ? 'ok' : box.why}`);
+            }
+            return undefined;
+          }
           if (burningDown && !volley && !witherPair) {
             if (plan.type === 'pillar') return undefined;
             return `burning (health ${Math.round(s.health)}/20, ${Math.round(lost)} lost in 6 s) with nothing in view: ${plan.type === 'hole' ? 'digging in' : 'walling in'} out of sight`;
@@ -856,7 +870,7 @@ export class Reflexes {
           return `cornered at low health (${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
         },
         run: async (c) => {
-          const plan = this.hidePlan();
+          const plan = this.hidePlan(undefined, this.hideBurning);
           if (!plan) return undefined;
           const r = plan.type === 'hole' ? await digIn(c, 'emergency') : plan.type === 'box' ? await boxIn(c, 'emergency') : await pillarUp(c, plan.plan, 'emergency');
           this.shelter = r.shelter;
