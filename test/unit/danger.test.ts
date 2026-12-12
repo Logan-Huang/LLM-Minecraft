@@ -149,3 +149,22 @@ test('a warden anywhere in sensing range is a threat to run from, seen or not', 
   assert.equal(t[0]!.kind, 'avoid');
   assert.equal(t[0]!.engage, true);
 });
+
+test("sculk in range stops a dig and marks the deep dark to keep off", async () => {
+  const { sculkNear } = await import('../../src/skills/progression.js');
+  const bot = fakeBot(['iron_sword'], { 6: 'iron_chestplate', 7: 'iron_leggings' }) as unknown as Record<string, unknown>;
+  let asked: number[] = [];
+  bot.findBlock = ({ matching }: { matching: number[] }) => {
+    asked = matching;
+    return { position: new Vec3(10, -50, 4) };
+  };
+  const ctx = { bot, mcData: { blocksByName: { sculk_shrieker: { id: 5 }, sculk_sensor: { id: 6 } } } } as never;
+  assert.deepEqual(sculkNear(ctx), new Vec3(10, -50, 4));
+  assert.deepEqual(asked, [5, 6]);
+  const z = zonesToAvoid(bot as never);
+  assert.equal(z.length, 1);
+  assert.equal(z[0]!.radius, 24);
+  assert.match(z[0]!.why, /deep dark/);
+  bot.findBlock = () => null;
+  assert.equal(sculkNear(ctx), undefined);
+});

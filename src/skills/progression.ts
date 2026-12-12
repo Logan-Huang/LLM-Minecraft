@@ -11,8 +11,8 @@ import type { Block } from 'prismarine-block';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { countItem } from '../bot/inventory.js';
-import { mineBlock, placeAt } from './base.js';
-import { zonesToAvoid } from '../bot/danger.js';
+import { explore, mineBlock, placeAt } from './base.js';
+import { markAvoid, zonesToAvoid } from '../bot/danger.js';
 import { abortable, abortableWithin, checkAbort, FALLS, gotoGoal, resolveBlockNames, blockIds, sleepCtx, timeLeft } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -296,6 +296,19 @@ export async function toDryLand(ctx: SkillContext, radius = 48): Promise<string>
  * digDown(y): go down to level y, straight down where the next blocks are safe and in a staircase
  * where they are not (lava or a cave underneath). Returns how far it got; call again to continue.
  */
+/**
+ * The deep dark's sculk sensors and shriekers within `range`: there the bot's own digging and steps
+ * set the shriekers off, and the fourth shriek calls up a warden (run 16 tunnelled into one and died
+ * to its boom). A player who sees sculk turns back and mines elsewhere.
+ */
+export function sculkNear(ctx: SkillContext, range = 10): Vec3 | undefined {
+  const ids = blockIds(ctx, ['sculk_shrieker', 'sculk_sensor', 'calibrated_sculk_sensor']);
+  const at = ids.length ? ctx.bot.findBlock({ matching: ids, maxDistance: range })?.position : undefined;
+  // Kept away from from now on: walks, the lava search and explore go round it.
+  if (at) markAvoid(ctx.bot, at, 'the deep dark (its shriekers call up a warden)', 24);
+  return at;
+}
+
 export async function digDown(ctx: SkillContext, targetY = -50): Promise<string> {
   const { bot } = ctx;
   const ty = Math.max(-60, Math.floor(Number(targetY)));
@@ -315,6 +328,11 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
       break;
     }
     const feet = bot.entity.position.floored();
+    const sculk = sculkNear(ctx);
+    if (sculk) {
+      note = ` (stopped: the deep dark's sculk at ${fmt(sculk)}; a warden comes when it shrieks, so dig down somewhere else)`;
+      break;
+    }
     if (wet(bot)) {
       // Broke into a flooded cave: get out onto dry rock before going on.
       parts.push(await toDryLand(ctx, 24));
@@ -451,6 +469,11 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
       note = ` (stopped: ${stopNear!.join('/')} in sight)`;
       break;
     }
+    const sculk = sculkNear(ctx);
+    if (sculk) {
+      note = ` (stopped: the deep dark's sculk at ${fmt(sculk)}; a warden comes when it shrieks)`;
+      break;
+    }
     const feet = bot.entity.position.floored();
     const front = feet.plus(d);
     const cells = [front.offset(0, 1, 0), front];
@@ -489,9 +512,10 @@ function bestPickaxe(bot: Bot): number {
 function reachableOres(ctx: SkillContext, names: string[], range: number): Vec3[] {
   const { bot } = ctx;
   const me = bot.entity.position;
+  const keepOff = zonesToAvoid(bot).filter((z) => z.always);
   return bot
     .findBlocks({ matching: blockIds(ctx, names), maxDistance: range, count: 64 })
-    .filter((p) => digSafety(bot, p).ok)
+    .filter((p) => digSafety(bot, p).ok && !keepOff.some((z) => z.pos.distanceTo(p) <= z.radius))
     .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
 }
 
@@ -515,6 +539,7 @@ export async function getDiamonds(ctx: SkillContext, n = 3): Promise<string> {
     const y = bot.entity.position.y;
     if (!ores.length && y > -40) {
       parts.push(await digDown(ctx, -50));
+      if (/sculk/.test(parts.at(-1) ?? '') && timeLeft(ctx) > 20_000) parts.push(await explore(ctx, 'random', 48));
       continue;
     }
     if (ores.length) {
@@ -528,6 +553,8 @@ export async function getDiamonds(ctx: SkillContext, n = 3): Promise<string> {
       continue;
     }
     parts.push(await tunnel(ctx, 'ahead', 24, names));
+    // Into the deep dark: away from it altogether (explore goes up and round its marked ground).
+    if (/sculk/.test(parts.at(-1) ?? '') && timeLeft(ctx) > 20_000) parts.push(await explore(ctx, 'random', 48));
   }
   return `${parts.join('. ')}. Diamonds: ${have()}/${want}`;
 }

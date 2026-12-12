@@ -332,12 +332,17 @@ const demoRules: Script = (req) => {
     return reply('No lava within reach here: go deeper, where lava pools are common, or tunnel on.', 'find lava', [
       // Down at the lava lakes' level, on in one heading (a new random one each turn went back and
       // forth over the same 24 blocks), turning only where the way ahead is blocked.
-      'if (bot.entity.position.y > -45) return await digDown(-54);',
+      // Stopped by the deep dark's sculk: somewhere else altogether.
+      'if (bot.entity.position.y > -45) {',
+      '  const d = await digDown(-54);',
+      "  return /sculk/.test(d) ? d + '; ' + (await explore('random', 48)) : d;",
+      '}',
       "let r = await tunnel('ahead', 32);",
       "for (const dir of ['north', 'east', 'south', 'west'].sort(() => Math.random() - 0.5)) {",
       '  if (!/Tunnelled [0-3] blocks/.test(r)) break;',
       "  r += '; ' + (await tunnel(dir, 24));",
       '}',
+      "if (/sculk/.test(r) && /Tunnelled [0-3] blocks[^;]*$/.test(r)) r += '; ' + (await explore('random', 48));",
       'return r;',
     ].join('\n'));
   }
