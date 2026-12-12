@@ -8,6 +8,7 @@ import { countItem } from '../bot/inventory.js';
 import { craftItem, equipBest, explore, fightEntity, mineBlock, placeAt } from './base.js';
 import { abortableWithin, checkAbort, gotoGoal, nearestBlock, timeLeft } from './helpers.js';
 import { digAt, pickUpNearby, spotBesideOrMove } from './progression.js';
+import { goToSeen } from './survival.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -69,7 +70,12 @@ async function feathers(ctx: SkillContext, want: number): Promise<string> {
     const chicken = nearestMob(ctx, ['chicken'], 48);
     if (!chicken) {
       if (looked++ >= 2) return `feathers ${countItem(bot, 'feather')}/${want}: no chickens in sight (they live on grass, near villages and in plains)`;
-      await explore(ctx, 'random', 40);
+      // Back to chickens seen on the way, before a random look round.
+      const back = await goToSeen(ctx, 'chicken').catch((err: Error) => {
+        checkAbort(ctx);
+        return err instanceof SkillError ? '' : Promise.reject(err);
+      });
+      if (!back || /none here now/.test(back)) await explore(ctx, 'random', 40);
       continue;
     }
     if (await huntOne(ctx, chicken, ['feather', 'chicken'])) kills++;

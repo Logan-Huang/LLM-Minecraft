@@ -12,6 +12,7 @@ import { Vec3 } from 'vec3';
 import { dimensionOf } from '../goals/curriculum.js';
 import type { Place, ProgressStore } from '../goals/progress.js';
 import { log } from '../log/logger.js';
+import { describeSightings } from '../bot/sightings.js';
 
 const MAX_NOTES = 30;
 const MAX_MODEL_PLACES = 30;
@@ -206,6 +207,8 @@ export class WorldMemory {
             .join('\n'),
       );
     }
+    const seen = describeSightings(this.bot);
+    if (seen) parts.push(seen);
     const notes = Object.entries(this.st.notes);
     if (notes.length) parts.push(`# Your notes\n${notes.map(([k, v]) => `- ${k}: ${v}`).join('\n')}`);
     return parts.join('\n\n');

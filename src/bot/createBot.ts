@@ -15,6 +15,7 @@ import { installDigGuard } from './digGuard.js';
 import { dangerStepCost } from './danger.js';
 import { installToolEconomy } from './toolEconomy.js';
 import { trackAir } from './water.js';
+import { trackSightings } from './sightings.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
 
@@ -192,6 +193,7 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
     checkTimeoutInterval: 60_000,
   });
   trackAir(bot);
+  trackSightings(bot);
   bot.loadPlugin(pathfinder);
   bot.loadPlugin(toolPkg.plugin);
   bot.loadPlugin(collectBlockPkg.plugin);

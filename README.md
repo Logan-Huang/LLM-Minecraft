@@ -307,6 +307,12 @@ lists it with distances:
 - **Places and notes the model keeps**: `remember("base")` saves where the bot stands,
   `remember("iron", {x, y, z})` a position, `remember("plan", "text")` a note (up to 30 of each);
   `recall` and `forget` read and remove them.
+- **Animals seen lately** (`src/bot/sightings.ts`, kept in memory only): every 2 s the cows, pigs,
+  sheep, chickens, rabbits and goats in view are grouped into spots 24 blocks across, each with how
+  many were there and when. The prompt lists the nearest spot of each kind that is out of sight, and
+  `goToSeen(kind)` walks back to it, as a player heads back to the flock they passed. Hunting, the
+  bed's wool and the arrows' feathers try that before exploring at random. A spot the bot comes back
+  to and finds empty is dropped, and any spot after 20 minutes.
 - **Flags** that milestone checks need, such as `dragonKilled`: set when the dragon's death is seen,
   when the game sends the end credits, or when the bot goes from the End back to the Overworld.
 
@@ -513,6 +519,7 @@ Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/neth
 | `travelTo(x, y, z)` | Goes to a far place (a remembered portal, a base) in legs of up to 64 blocks, walking where it can and tunnelling where it can't; says how far is left when a call runs out of time. |
 | `restUp(health)` | Stands still and lets health come back, eating to keep food at 18 or more (health only regenerates then); stops if a hostile mob comes close. The hunting skills rest like this between fights instead of giving up. |
 | `waitOutNight()` | At night on the surface with no bed and no armour: once the action ends the agent waits between turns, paused, while the dig-in reflex makes a covered hole three deep where it stands (or within 5 blocks), and the reflexes climb out at daybreak. Throws by day, in the Nether or the End, and where there is no spot to dig in close by. The agent gives up the wait after 40 s with no shelter up, when the bot leaves the shelter, or after 12 minutes. As a player does on the first nights, rather than hunt or chop in the dark. |
+| `goToSeen(kind)` | Walks back to where animals of that kind (or `'food'`, `'wool'`, `'feathers'`) were seen in the last 20 minutes, up to 400 blocks off, and says whether they are still there. |
 | `recoverItems()` | After a death: walks back to where it died and picks the dropped items up before they despawn (5 minutes), over several calls if it is far; says so when they burned in lava or lie out of reach. An item it has twice failed to get to (down a hole, bobbing in a flooded cave) is left, so the bot doesn't spend minutes on a few cobblestone. The death note in the next prompt suggests it. |
 
 A bow and arrows for the End (`src/skills/ranged.ts`):
@@ -728,6 +735,17 @@ the inventory and checks that the furnace comes back into the inventory afterwar
 
 ```bash
 npm run test:crafting
+```
+
+Two more cases make a bed with no crafting table nearby: with wood for both the table and the bed's
+three planks it makes both; with wood for only one it keeps the wood and says to mine a log (a run
+made the table from the bed's planks and was left with one at the table).
+
+The sightings check builds a road 120 blocks long in the sky at z 5500 with three sheep held still at
+the far end, shows them to the bot, moves it to the near end and calls `goToSeen('wool')`.
+
+```bash
+npm run test:sightings
 ```
 
 The shooting check builds obsidian pillars on a platform at x/z 5300, puts an end crystal on each and

@@ -12,6 +12,7 @@
     "test:reflexes": "tsx test/integration/reflexes.ts",
     "test:curriculum": "tsx test/integration/curriculum.ts",
     "test:crafting": "tsx test/integration/crafting.ts",
+    "test:sightings": "tsx test/integration/sightings.ts",
     "test:shooting": "tsx test/integration/shooting.ts",
     "timelapse": "tsx scripts/timelapse.ts"
   },

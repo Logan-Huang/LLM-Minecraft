@@ -10,6 +10,7 @@ import { eat } from './base.js';
 import { checkAbort, gotoGoal, sleepCtx, timeLeft } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 import { dangerAt, geared } from '../bot/danger.js';
+import { FOOD_ANIMALS, forgetSighting, nearestSighting } from '../bot/sightings.js';
 import { candidateSpots, shelterPlan } from '../reflex/behaviours.js';
 
 const { goals } = pathfinderPkg;
@@ -187,7 +188,55 @@ export async function waitOutNight(ctx: SkillContext): Promise<string> {
   );
 }
 
+/**
+ * goToSeen(kind = 'food', maxDistance = 400): walk back to where animals of that kind were seen in
+ * the last 20 minutes ("food" is any animal with meat, "wool" sheep, "feathers" chickens), as a
+ * player heads back to the flock they passed, instead of exploring at random for one.
+ */
+export async function goToSeen(ctx: SkillContext, kind: unknown = 'food', maxDistance: unknown = 400): Promise<string> {
+  const { bot } = ctx;
+  const k = String(kind ?? 'food').toLowerCase().replace(/^minecraft:/, '').trim();
+  const alias: Record<string, string[]> = { food: FOOD_ANIMALS, meat: FOOD_ANIMALS, animal: FOOD_ANIMALS, animals: FOOD_ANIMALS, wool: ['sheep'], feather: ['chicken'], feathers: ['chicken'] };
+  const kinds = alias[k] ?? [k === 'sheep' ? k : k.replace(/s$/, '')];
+  const range = Math.max(32, Math.min(1000, Number(maxDistance) || 400));
+  const near = (r: number) => {
+    const me = bot.entity.position;
+    return Object.values(bot.entities)
+      .filter((e) => e.name !== undefined && kinds.includes(e.name) && e.position.distanceTo(me) < r)
+      .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
+  };
+  const inView = near(24);
+  if (inView) return `A ${inView.name} is in sight already, ${Math.round(inView.position.distanceTo(bot.entity.position))} blocks off`;
+  const s = nearestSighting(bot, kinds, range);
+  if (!s) throw new SkillError(`No ${kinds.join(' or ')} seen within ${range} blocks in the last 20 minutes; explore to find some`);
+  const what = `${s.count > 1 ? s.count : 'a'} ${s.kind}${s.count > 1 && s.kind !== 'sheep' ? 's' : ''}`;
+  const mins = Math.round((Date.now() - s.at) / 60_000);
+  const when = mins < 1 ? 'just now' : `${mins} min ago`;
+  const t = s.pos.floored();
+  const far = s.pos.distanceTo(bot.entity.position);
+  if (far > 48) {
+    const { travelTo } = await import('./endgame.js');
+    const r = await travelTo(ctx, t.x, t.y, t.z);
+    if (!/^Arrived/.test(r) && s.pos.distanceTo(bot.entity.position) > 32 && !near(32)) return `${r} (going back to ${what} seen there ${when})`;
+  } else {
+    await gotoGoal(ctx, new goals.GoalNear(t.x, t.y, t.z, 4), Math.min(40_000, timeLeft(ctx) - 6000)).catch(() => {});
+  }
+  const found = near(40);
+  if (found) return `Back where ${what} were seen ${when}: a ${found.name} ${Math.round(found.position.distanceTo(bot.entity.position))} blocks off`;
+  forgetSighting(bot, s);
+  return `Back at (${t.x}, ${t.y}, ${t.z}), where ${what} were seen ${when}: none here now`;
+}
+
 export const SURVIVAL_SKILLS: SkillDef[] = [
+  {
+    name: 'goToSeen',
+    signature: "goToSeen(kind = 'food', maxDistance = 400)",
+    description:
+      "Walk back to where animals of that kind were seen in the last 20 minutes ('sheep', 'chicken', 'cow', ..., or 'food' for any with meat): faster than exploring at random. Throws if none were seen.",
+    keywords: ['animal', 'sheep', 'wool', 'chicken', 'feather', 'cow', 'pig', 'food', 'hunt', 'seen', 'back', 'find'],
+    source: 'base',
+    run: (ctx, kind, maxDistance) => goToSeen(ctx, kind, maxDistance),
+  },
   {
     name: 'recoverItems',
     signature: 'recoverItems()',

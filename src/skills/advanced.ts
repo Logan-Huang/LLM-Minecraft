@@ -333,24 +333,52 @@ async function sleepInBed(ctx: SkillContext): Promise<string> {
       return ` Could not pick the bed up: ${(err as Error).message}`;
     }
   };
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await abortableWithin(ctx, bot.sleep(bot.blockAt(bed.position) ?? bed), 5000, 'getting into bed');
-      break;
-    } catch (err) {
-      checkAbort(ctx);
-      const msg = (err as Error).message;
-      if (attempt < 2 && /half bed/.test(msg)) {
-        await sleepCtx(ctx, 500);
-        continue;
+  // When the server turns the bed down it says why on the action bar ("You may not rest now; there
+  // are monsters nearby", "...the bed is too far away", "This bed is obstructed"), while mineflayer
+  // only times out with "bot is not sleeping". Keep what it said.
+  let said = '';
+  const onBar = (m: unknown) => {
+    said = String(m);
+  };
+  const onMsg = (text: string, position?: string) => {
+    if (position === 'game_info' || /\b(rest|sleep|bed)\b/i.test(text)) said = text;
+  };
+  bot.on('actionBar', onBar);
+  bot.on('messagestr', onMsg);
+  try {
+    for (let attempt = 1; ; attempt++) {
+      said = '';
+      try {
+        await abortableWithin(ctx, bot.sleep(bot.blockAt(bed.position) ?? bed), 5000, 'getting into bed');
+        break;
+      } catch (err) {
+        checkAbort(ctx);
+        const raw = (err as Error).message;
+        const msg = /not sleeping/.test(raw) && said ? said : raw;
+        if (attempt < 2 && /half bed/.test(msg)) {
+          await sleepCtx(ctx, 500);
+          continue;
+        }
+        // Too far by the server's count: step right up to it and try once more.
+        if (attempt < 2 && /too far/i.test(msg)) {
+          await goNear(ctx, bed.position, 1).catch(() => {});
+          continue;
+        }
+        const why = /monsters (are )?nearby/i.test(msg)
+          ? 'monsters are close: deal with them or move away first'
+          : /not night|only at night|sleep only/i.test(msg)
+            ? 'it is not night yet'
+            : /obstructed/i.test(msg)
+              ? 'the bed is obstructed (a block over it): set it down somewhere open'
+              : /not sleeping/.test(raw)
+                ? 'the server did not put the bot to bed and gave no reason'
+                : msg;
+        throw new SkillError(`Could not sleep: ${why}.${await pickUp()}`);
       }
-      const why = /monsters (are )?nearby/i.test(msg)
-        ? 'monsters are close: deal with them or move away first'
-        : /not night/i.test(msg)
-          ? 'it is not night yet'
-          : msg;
-      throw new SkillError(`Could not sleep: ${why}.${await pickUp()}`);
     }
+  } finally {
+    bot.off('actionBar', onBar);
+    bot.off('messagestr', onMsg);
   }
   // With every player in bed the night is skipped in about 5 seconds.
   const woke = new Promise<void>((r) => bot.once('wake', () => r()));
