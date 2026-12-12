@@ -926,6 +926,24 @@ export interface PillarPlan {
 }
 
 /**
+ * The level a mob stands at: its own y, or, in the air no more than a jump over the ground (up to
+ * 1.3 blocks), the top of the ground under it.
+ */
+export function standingY(bot: Bot, p: Vec3): number {
+  const x = Math.floor(p.x);
+  const z = Math.floor(p.z);
+  for (let y = Math.floor(p.y - 0.01); y >= Math.floor(p.y) - 2; y--) {
+    const b = bot.blockAt(new Vec3(x, y, z));
+    if (!b || b.boundingBox !== 'block') continue;
+    const shapes = (b as unknown as { shapes?: number[][] }).shapes;
+    const top = y + (shapes?.length ? Math.max(...shapes.map((sh) => sh[4] ?? 1)) : 1);
+    if (top > p.y + 0.01) continue;
+    return p.y - top <= 1.3 ? top : p.y;
+  }
+  return p.y;
+}
+
+/**
  * Can the bot jump-place blocks straight up from here, high enough to stand over the heads of
  * `mobs` (the melee ones after it)? Three blocks clear a zombie with room for its jumps, and just
  * clear a wither skeleton (2.4 tall) on the same level; mobs standing higher take more. A bot that
@@ -946,8 +964,10 @@ export function pillarPlan(
     const b = mcData.blocksByName[i.name];
     if (b && b.boundingBox === 'block' && !NOT_COVER.test(i.name)) counts.set(i.name, (counts.get(i.name) ?? 0) + i.count);
   }
-  // Blocks up until the bot's feet are over the highest mob's head.
-  const need = Math.max(2, ...mobs.map((m) => Math.ceil(m.position.y + (m.height ?? 1.95) - feet.y - 1e-6)));
+  // Blocks up until the bot's feet are over the highest mob's head, counted from what it stands on:
+  // a wither skeleton caught mid-jump made a 4-block pillar, too high to hit the pair from, and they
+  // stood under it until the test gave up.
+  const need = Math.max(2, ...mobs.map((m) => Math.ceil(standingY(bot, m.position) + (m.height ?? 1.95) - feet.y - 1e-6)));
   if (need > 5) return { ok: false, why: `the mobs stand too high over the bot for a pillar (${need} blocks)` };
   const want = Math.max(3, need);
   const ranked = [...counts].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]);
