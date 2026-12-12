@@ -3,6 +3,7 @@
 
 import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Entity } from 'prismarine-entity';
+import type { Bot } from 'mineflayer';
 import { claim } from '../bot/claims.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
@@ -400,6 +401,9 @@ export async function fetchDrops(ctx: SkillContext, at: Vec3, names: string[], r
   return names.reduce((n, x) => n + countItem(bot, x), 0) - before;
 }
 
+/** Where blazes died lately (and when), for the next call to walk over to for the rods. */
+const blazeDeaths = new WeakMap<Bot, { p: Vec3; at: number }[]>();
+
 export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   const { bot } = ctx;
   inNether(ctx);
@@ -438,11 +442,21 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   // Where blazes died, shot from afar by this skill or the reflexes: a rod drops there, and a player
   // walks over for it. A bot shot five dead 18 to 25 blocks off, picked up only what lay within 8
   // blocks, and had no rods.
-  const deaths: Vec3[] = [];
+  // Kept from call to call: a turn's call often ends (its time up, a reflex) just after a kill, and
+  // the rod lies 5 minutes before it despawns. Two of five kills in a run were never walked over to so.
+  const diedAt = new Map<Vec3, number>();
+  const deaths: Vec3[] = (blazeDeaths.get(bot) ?? [])
+    .filter((d) => Date.now() - d.at < 240_000 && d.p.distanceTo(bot.entity.position) < 64)
+    .map((d) => {
+      diedAt.set(d.p, d.at);
+      return d.p;
+    });
   const overGround = (e: Entity) => overGroundAt(ctx, e.position);
   const onDead = (e: Entity) => {
     if (e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 48) {
-      deaths.push(e.position.clone());
+      const p = e.position.clone();
+      deaths.push(p);
+      diedAt.set(p, Date.now());
       log.debug(`killBlazes: a blaze died at ${e.position.floored()} (${overGround(e) ? 'over ground' : 'over lava or a drop'}), ${e.position.distanceTo(bot.entity.position).toFixed(1)} blocks off`);
     }
   };
@@ -452,6 +466,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   } finally {
     release();
     bot.removeListener('entityDead', onDead);
+    blazeDeaths.set(
+      bot,
+      deaths.map((p) => ({ p, at: diedAt.get(p) ?? Date.now() })),
+    );
   }
 
   /**
@@ -537,7 +555,11 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // One hovering out of reach (over lava or a drop): leave it after two tries.
         else misses.set(blaze.id, (misses.get(blaze.id) ?? 0) + 1);
         await pickUpNearby(ctx, 8, ['blaze_rod']);
-        if (/^Killed/.test(r) && d > 6 && !deaths.length) deaths.push(blaze.position.clone());
+        if (/^Killed/.test(r) && d > 6 && !deaths.length) {
+          const p = blaze.position.clone();
+          deaths.push(p);
+          diedAt.set(p, Date.now());
+        }
         continue;
       }
       // Just fell back from a crowd: hold this ground a while and take on the ones that follow,
