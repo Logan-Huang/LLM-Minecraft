@@ -37,7 +37,9 @@ import {
   holeSafeDistance,
   inReachBelow,
   leaveBreath,
+  hotFloor,
   leaveFire,
+  leaveHotFloor,
   leaveWater,
   pillarPlan,
   pillarUp,
@@ -114,6 +116,8 @@ export class Reflexes {
   private corneredAt = 0;
   /** When the bot stepped into the dragon's breath (for the grace a fighting skill gets). */
   private breathSince?: number;
+  /** Since when the bot has stood on magma or a campfire (see the hot-floor reflex). */
+  private hotSince?: number;
   private enabled: boolean;
   /** Recent reflex runs, for tests and logs. */
   readonly history: Array<{ name: string; reason: string; note?: string; error?: string; ms: number }> = [];
@@ -545,6 +549,8 @@ export class Reflexes {
       }
       return waterSeen.near;
     };
+    // Eating stands still for seconds: not on a floor that burns, unless there is no way off it.
+    const burningUnderfoot = () => Boolean(hotFloor(bot)) && (this.cooldown.get('hot-floor') ?? 0) <= Date.now();
     return [
       {
         name: 'escape-lava',
@@ -724,6 +730,34 @@ export class Reflexes {
         },
       },
       {
+        // Magma burns half a heart every half second. An action that stops on it, then the eat reflex
+        // standing still to eat there, burned a bot from 12 health to 0. Crossing it on a path is
+        // fine: only a bot that stays on it (or is low on health) is moved off.
+        name: 'hot-floor',
+        priority: 60,
+        urgent: true,
+        maxMs: 6000,
+        check: (s) => {
+          const hot = !s.inLava && !s.inWater && s.onGround && !bot.getControlState('sneak') ? hotFloor(bot) : undefined;
+          if (!hot) {
+            this.hotSince = undefined;
+            return undefined;
+          }
+          if (s.engaged.length) return undefined;
+          this.hotSince ??= s.now;
+          const on = s.now - this.hotSince;
+          const moving = (bot as unknown as { pathfinder?: { isMoving(): boolean } }).pathfinder?.isMoving() ?? false;
+          if (on >= 4000 || (on >= 1200 && !moving) || (on >= 400 && s.health <= 8)) return `standing on ${hot.name.replace(/_/g, ' ')}`;
+          return undefined;
+        },
+        run: async (c) => {
+          const note = await leaveHotFloor(c);
+          if (hotFloor(bot)) this.cooldown.set('hot-floor', Date.now() + 3000);
+          this.hotSince = undefined;
+          return note;
+        },
+      },
+      {
         name: 'put-out-fire',
         priority: 55,
         urgent: true,
@@ -750,7 +784,7 @@ export class Reflexes {
         maxMs: 8000,
         check: (s) => {
           // Up on a pillar, out of reach of what is below, there is time to eat.
-          if ((s.engaged.length && this.shelter?.type !== 'pillar') || s.food >= 20) return undefined;
+          if ((s.engaged.length && this.shelter?.type !== 'pillar') || s.food >= 20 || burningUnderfoot()) return undefined;
           if (s.food <= 6 && hasFood(true)) return `starving (food ${s.food}/20)`;
           // Badly hurt, food goes all the way up: only at 20 (with saturation) does health come back
           // fast, a point every half second, against one every 4 s at 18 or 19, and withering takes
@@ -768,7 +802,7 @@ export class Reflexes {
         urgent: false,
         maxMs: 8000,
         check: (s) => {
-          if (s.engaged.length || s.food >= 20 || !hasFood(false)) return undefined;
+          if (s.engaged.length || s.food >= 20 || !hasFood(false) || burningUnderfoot()) return undefined;
           if (s.food <= 14) return `hungry (food ${s.food}/20)`;
           if (s.health < 18 && s.food < 18) return `healing up (health ${Math.round(s.health)}/20)`;
           return undefined;

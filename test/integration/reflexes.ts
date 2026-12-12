@@ -25,7 +25,7 @@ import { countItem } from '../../src/bot/inventory.js';
 import { loadConfig } from '../../src/config.js';
 import type { DeathRecord } from '../../src/goals/progress.js';
 import { log } from '../../src/log/logger.js';
-import { fireAround } from '../../src/reflex/behaviours.js';
+import { fireAround, hotFloor } from '../../src/reflex/behaviours.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
 
 const { values } = parseArgs({
@@ -515,6 +515,27 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     const alive = c.bot.health > 0 && c.host.deaths.length === 0;
     const clear = fireAround(c.bot).length === 0;
     return { ok: done && alive && clear && c.bot.health >= 8, detail: `${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health}` };
+  },
+
+  async 'magma-floor'(c) {
+    // An action ended on magma and the eat reflex stood there eating, burning from 12 health to 0.
+    const x = CX - 6;
+    const z = CZ + 6;
+    cmd(`fill ${x - 1} ${P} ${z - 1} ${x + 1} ${P} ${z + 1} magma_block`);
+    cmd(`give ${c.name} bread 8`);
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 14, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    cmd(`damage ${c.name} 8 minecraft:generic`);
+    await sleep(500);
+    await tp(c, x + 0.5, P + 1, z + 0.5);
+    const done = await waitFor(() => c.reflexes.history.some((h) => h.name === 'hot-floor'), 10_000);
+    await sleep(6000);
+    const h = c.reflexes.history.find((x) => x.name === 'hot-floor');
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    const off = !hotFloor(c.bot);
+    const order = c.reflexes.history.map((x) => x.name).join(',');
+    return { ok: done && alive && off && c.bot.health >= 8, detail: `${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health} food ${c.bot.food} | ${order}` };
   },
 
   async 'idle-under-water'(c) {

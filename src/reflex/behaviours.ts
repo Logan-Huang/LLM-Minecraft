@@ -397,6 +397,63 @@ export async function leaveFire(c: ReflexCtx): Promise<string | undefined> {
   return `${out ? how : 'Tried to get out of the fire'} at ${at(fires[0].position)} (health ${start} → ${Math.round(bot.health)}/20).`;
 }
 
+/** Floors that burn whoever stands on them without sneaking: half a heart every half second. */
+export const HOT_FLOORS = new Set(['magma_block', 'campfire', 'soul_campfire']);
+
+/**
+ * The hot block the bot stands on, if any: the one under its middle, or (standing over an edge, with
+ * nothing under the middle) one under a corner of its box.
+ */
+export function hotFloor(bot: Bot): Block | undefined {
+  const p = bot.entity.position;
+  const y = Math.floor(p.y - 0.2);
+  const under = (x: number, z: number) => bot.blockAt(new Vec3(Math.floor(x), y, Math.floor(z)));
+  const mid = under(p.x, p.z);
+  if (mid && mid.boundingBox !== 'empty') return HOT_FLOORS.has(mid.name) ? mid : undefined;
+  for (const dx of [-0.3, 0.3])
+    for (const dz of [-0.3, 0.3]) {
+      const b = under(p.x + dx, p.z + dz);
+      if (b && HOT_FLOORS.has(b.name)) return b;
+    }
+  return undefined;
+}
+
+/**
+ * Nearest place to stand that is not a hot floor: a solid block under it, feet and head open, no lava
+ * beside it. Same level first, then a step up or down, up to `radius` blocks off.
+ */
+export function coolSpot(bot: Bot, radius = 3): Vec3 | undefined {
+  const feet = bot.entity.position.floored();
+  const spots: Array<{ p: Vec3; d: number }> = [];
+  for (let dx = -radius; dx <= radius; dx++)
+    for (let dz = -radius; dz <= radius; dz++)
+      for (const dy of [0, 1, -1]) {
+        if (!dx && !dz) continue;
+        const p = feet.offset(dx, dy, dz);
+        if (!isStandable(bot.blockAt(p.offset(0, -1, 0))) || !isPassable(bot.blockAt(p)) || !isPassable(bot.blockAt(p.offset(0, 1, 0)))) continue;
+        if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([x, z]) => isLava(bot.blockAt(p.offset(x!, 0, z!))) || isLava(bot.blockAt(p.offset(x!, -1, z!))))) continue;
+        spots.push({ p, d: Math.hypot(dx, dz) + Math.abs(dy) * 0.6 });
+      }
+  spots.sort((a, b) => a.d - b.d);
+  return spots[0]?.p;
+}
+
+/** Step off magma (or a campfire) onto the nearest cool floor. */
+export async function leaveHotFloor(c: ReflexCtx): Promise<string | undefined> {
+  const { bot } = c;
+  const hot = hotFloor(bot);
+  if (!hot) return undefined;
+  const start = Math.round(bot.health);
+  const what = hot.name.replace(/_/g, ' ');
+  const to = coolSpot(bot, 3) ?? coolSpot(bot, 6);
+  if (!to) return `Standing on ${what} at ${at(hot.position)}, which burns, with no cooler floor within 6 blocks (health ${start}/20).`;
+  await gotoGoal(skillCtx(c, 4000), new goals.GoalBlock(to.x, to.y, to.z), 4000).catch((e) => {
+    if (e instanceof ReflexAborted) throw e;
+  });
+  const off = !hotFloor(bot);
+  return `${off ? 'Stepped off' : 'Tried to step off'} the ${what} at ${at(hot.position)} (health ${start} → ${Math.round(bot.health)}/20).`;
+}
+
 // ---------------------------------------------------------------- water
 
 /** Swim up for air, then out of the water to the nearest dry ground. */

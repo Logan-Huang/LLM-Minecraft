@@ -123,6 +123,12 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
     };
     m.exclusionAreasStep.push((block) => (block?.position && besideLava(block.position) ? 40 : 0));
   }
+  // Magma burns each step on it: a detour of a few blocks is cheaper (a cost, not a ban: the basalt
+  // deltas are full of it). The pathfinder passes the cell the feet move into.
+  const magma = mcData.blocksByName.magma_block?.id;
+  if (magma !== undefined) {
+    m.exclusionAreasStep.push((block) => (block?.position && bot.blockAt(block.position.offset(0, -1, 0))?.type === magma ? 6 : 0));
+  }
   // In the Nether and the End keep off the edges of cliffs where there is another way (a fall there
   // lands in lava or the void, and a knock-back is all it takes): a small cost, not a ban.
   const edges = new Map<string, boolean>();
