@@ -262,6 +262,11 @@ export async function gotoGoal(
         log.debug(`gotoGoal: ${Math.round((Date.now() - stillSince) / 1000)} s in one place ${bot.pathfinder.isMining() ? `digging${dig ? ` ${dig.name} at ${dig.position}` : ''}` : 'placing'} (held ${bot.heldItem?.name ?? 'nothing'})`);
       }
     } else if (Date.now() - anchorAt > STUCK_MS) {
+      // Where it was trying to step, and what is there, for the log.
+      const next = (bot.pathfinder as unknown as { path?: Array<{ x: number; y: number; z: number }> }).path?.[0];
+      const at = next ? new Vec3(Math.floor(next.x), Math.floor(next.y), Math.floor(next.z)) : undefined;
+      const cells = at ? [at.offset(0, -1, 0), at, at.offset(0, 1, 0)].map((p) => bot.blockAt(p)?.name ?? '?').join('/') : '';
+      log.debug(`gotoGoal: stuck at ${bot.entity.position.floored()} (on ${bot.blockAt(bot.entity.position.offset(0, -0.2, 0).floored())?.name ?? '?'}); next step ${at ? `${at} (below/feet/head: ${cells})` : 'none'}`);
       halt(new SkillError(`Stuck: no progress for ${STUCK_MS / 1000}s at ${bot.entity.position.floored()}. Try another direction or clear the way.`));
     }
   }, 250);
