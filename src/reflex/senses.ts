@@ -191,6 +191,10 @@ export function classify(name: string): ThreatKind {
 export function senseThreats(bot: Bot, mcData: IndexedData, attackers: Map<number, number>, now: number): Threat[] {
   const me = bot.entity.position;
   const out: Threat[] = [];
+  // With a bow, a blaze shooting from further off is in range too: one knocked back by an
+  // arrow kept shooting from 16 to 24 blocks, past where the fight let it go, and lived.
+  const items = bot.inventory?.items?.() ?? [];
+  const bow = items.some((i) => i.name === 'bow') && items.some((i) => /arrow$/.test(i.name));
   for (const e of Object.values(bot.entities)) {
     if (e === bot.entity || !e.position || !e.name) continue;
     const name = e.name;
@@ -208,7 +212,7 @@ export function senseThreats(bot: Bot, mcData: IndexedData, attackers: Map<numbe
     const dy = Math.abs(e.position.y - me.y);
     const visible = dist <= 24 ? canSee(bot, e) : false;
     let engage: boolean;
-    if (attackedUs) engage = dist <= (kind === 'ranged' ? 16 : brute ? 14 : 10);
+    if (attackedUs) engage = dist <= (kind === 'ranged' ? (bow && visible && name === 'blaze' ? 24 : 16) : brute ? 14 : 10);
     else if (kind === 'melee') engage = dist <= 3 || (dist <= 7 && visible && dy <= 3);
     // Charging an archer across a valley costs more than it saves: only when close or shooting at us.
     else if (kind === 'ranged') engage = dist <= 3 || (dist <= 6 && visible);

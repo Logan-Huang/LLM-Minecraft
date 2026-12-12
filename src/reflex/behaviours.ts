@@ -1029,7 +1029,9 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
         break;
       }
       // Keep after the current target until it is 16 blocks off, even when it ducks out of sight.
-      const near = threats().filter((t) => (t.engage || (t.entity === target && t.dist < 16)) && t.kind !== 'explosive' && t.kind !== 'avoid');
+      // A blaze or ghast to shoot at: until 24 off (one knocked back by an arrow went on shooting from there).
+      const keep = isFlyer(target) && launcher(skillCtx(c, 1000))?.item === 'bow' ? 24 : 16;
+      const near = threats().filter((t) => (t.engage || (t.entity === target && t.dist < keep)) && t.kind !== 'explosive' && t.kind !== 'avoid');
       log.debug(`fight #${target.id}: alive=${alive(target)} near=${near.map((t) => `${t.name}@${t.dist.toFixed(1)}`).join(',')} health=${bot.health} held=${bot.heldItem?.name ?? '-'} ${watch.state()}`);
       if (!near.length) break;
       // Something else swapped the sword out (an action still winding down, a bow drawn): put it back.
