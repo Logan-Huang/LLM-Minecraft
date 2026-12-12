@@ -7,7 +7,7 @@ import toolPkg from 'mineflayer-tool';
 import type { Config } from '../config.js';
 import { Vec3 } from 'vec3';
 import { cloudCost } from './breath.js';
-import { cliffEdge } from './combat.js';
+import { cliffEdge, lavaDropEdge } from './combat.js';
 import { installFastBlockSearch } from './fastSearch.js';
 import { installGazeGuard } from './gaze.js';
 import { installDigWatchdog } from './digWatch.js';
@@ -134,7 +134,9 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   }
   // In the Nether and the End keep off the edges of cliffs where there is another way (a fall there
   // lands in lava or the void, and a knock-back is all it takes): a small cost, not a ban.
-  const edges = new Map<string, boolean>();
+  // Over lava (the Nether's lava sea under a fungus cap or a ledge), much more: a detour of 25 blocks
+  // beats a step there.
+  const edges = new Map<string, number>();
   let edgesAt = Date.now();
   m.exclusionAreasStep.push((block) => {
     if (!block?.position || !/nether|end/.test(String(bot.game?.dimension ?? ''))) return 0;
@@ -144,8 +146,9 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
     }
     const k = block.position.toString();
     let v = edges.get(k);
-    if (v === undefined) edges.set(k, (v = cliffEdge(bot, block.position, 5)));
-    return v ? 4 : 0;
+    // (The long scan down for lava only at an edge: it is costly, and most steps are not at one.)
+    if (v === undefined) edges.set(k, (v = cliffEdge(bot, block.position, 5) ? (lavaDropEdge(bot, block.position, 5) ? 25 : 4) : 0));
+    return v;
   });
   // No bridging over chasms, the void or lava (the pathfinder skips a move costing over 100). Towers
   // and holes with a floor close below are fine.

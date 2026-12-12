@@ -75,6 +75,32 @@ export function cliffEdge(bot: Bot, feet: Vec3, depth = 4): boolean {
   return false;
 }
 
+/**
+ * Open air under the feet block, or beside it, down to lava `depth` or more blocks below (scanning up
+ * to `scan` blocks): a slip, a knock-back or a bad step there is a fall into lava. Vines and the like
+ * count as air. A bot crossing a huge warped fungus's cap 23 blocks over the Nether's lava sea
+ * stepped into a gap in it and fell in.
+ */
+export function lavaDropEdge(bot: Bot, feet: Vec3, depth = 3, scan = 48): boolean {
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      if ((dx || dz) && bot.blockAt(feet.offset(dx, 0, dz))?.boundingBox !== 'empty') continue;
+      let open = 0;
+      for (let dy = -1; dy >= -scan; dy--) {
+        const b = bot.blockAt(feet.offset(dx, dy, dz));
+        if (!b) break;
+        if (b.name === 'lava') {
+          if (open >= depth) return true;
+          break;
+        }
+        if (b.boundingBox !== 'empty' || b.name === 'water') break;
+        open++;
+      }
+    }
+  }
+  return false;
+}
+
 const FLYERS = new Set(['blaze', 'ghast', 'phantom', 'vex', 'bee', 'allay', 'breeze']);
 
 export function isFlyer(e: { name?: string }): boolean {

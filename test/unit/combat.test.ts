@@ -213,3 +213,20 @@ test('a cliff edge is a drop under the feet or beside them, not one behind a wal
   assert.equal(cliffEdge(world(true) as never, new Vec3(0, 64, 0)), false, 'a wall along the edge');
   assert.equal(riskyAt(world(false) as never, new Vec3(0, 64, 0)), true);
 });
+
+test('a lava drop edge: open air down to lava, under the feet or beside them; not a drop onto rock', async () => {
+  const { lavaDropEdge } = await import('../../src/bot/combat.js');
+  // A fungus cap at y 53 for x <= 0; for x >= 1 air (and vines) down to `below` at y 31.
+  const world = (below: string) => ({
+    blockAt: (p: Vec3) => {
+      if (p.x <= 0 && p.y === 53) return { name: 'warped_wart_block', boundingBox: 'block' };
+      if (p.x >= 1 && p.y === 40) return { name: 'weeping_vines', boundingBox: 'empty' };
+      if (p.y <= 31) return { name: below, boundingBox: below === 'lava' ? 'empty' : 'block' };
+      return { name: 'air', boundingBox: 'empty' };
+    },
+  });
+  assert.equal(lavaDropEdge(world('lava') as never, new Vec3(0, 54, 0)), true, 'beside a drop into lava');
+  assert.equal(lavaDropEdge(world('lava') as never, new Vec3(1, 54, 0)), true, 'over the drop, on vines or nothing');
+  assert.equal(lavaDropEdge(world('lava') as never, new Vec3(-2, 54, 0)), false, 'two blocks back on the cap');
+  assert.equal(lavaDropEdge(world('netherrack') as never, new Vec3(0, 54, 0)), false, 'a drop onto rock');
+});
