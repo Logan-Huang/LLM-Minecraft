@@ -103,6 +103,19 @@ export function touchingLava(bot: Bot, at?: Vec3): boolean {
   return false;
 }
 
+/**
+ * Lava about to run onto the bot: beside its feet or head (the cells it stands in are air, so lava
+ * level with them runs in), or just over its head (it falls in). Diagonal cells do not run in.
+ */
+export function lavaComing(bot: Bot): Vec3[] {
+  const feet = bot.entity.position.floored();
+  const cells: Vec3[] = [];
+  for (const dy of [0, 1])
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) cells.push(feet.offset(dx, dy, dz));
+  cells.push(feet.offset(0, 2, 0));
+  return cells.filter((q) => isLava(bot.blockAt(q)));
+}
+
 /** Entity flag 0x01 in metadata index 0 means "on fire". */
 export function isOnFire(bot: Bot): boolean {
   const meta = (bot.entity as unknown as { metadata?: Record<number, unknown> }).metadata;

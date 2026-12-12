@@ -825,6 +825,37 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return { ok: out && alive && Boolean(h?.note?.startsWith('Escaped')), detail: `${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health} | at ${p.floored()}` };
   },
 
+  async 'lava-pocket'(c) {
+    // Recording 39's death: the bot stood in a pocket at the level of a lava pool it had taken a
+    // bucket from, and the pool ran back into the pocket. Here a pocket 1 by 2 in a lump of stone,
+    // with a lava source one block of stone away; the stone goes, and the lava runs at the bot.
+    const x = CX - 24;
+    const z = CZ + 24;
+    const y = P + 14;
+    cmd(`fill ${x - 2} ${y - 1} ${z - 2} ${x + 4} ${y + 2} ${z + 2} stone`);
+    cmd(`fill ${x} ${y} ${z} ${x} ${y + 1} ${z} air`);
+    cmd(`setblock ${x + 2} ${y} ${z} lava`);
+    cmd(`give ${c.name} cobblestone 16`);
+    await sleep(800);
+    await tp(c, x + 0.5, y, z + 0.5);
+    await sleep(1500);
+    const h0 = c.bot.health;
+    cmd(`setblock ${x + 1} ${y} ${z} air`);
+    const done = await waitFor(() => c.reflexes.history.some((h) => h.name === 'block-lava'), 8000);
+    await sleep(4000);
+    const h = c.reflexes.history.find((q) => q.name === 'block-lava');
+    const inLava = ['lava', 'escape-lava'].some((n) => c.reflexes.history.some((q) => q.name === n));
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    const cells = [new Vec3(x, y, z), new Vec3(x + 1, y, z)].map((q) => c.bot.blockAt(q)?.name ?? '?').join('/');
+    const health = c.bot.health;
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 2} ${y - 1} ${z - 2} ${x + 4} ${y + 2} ${z + 2} air`);
+    return {
+      ok: done && alive && !inLava && health >= h0 - 1,
+      detail: `${h?.note ?? h?.error ?? 'nothing'} | pocket/gap ${cells} | health ${h0} → ${health} | ${c.reflexes.history.map((q) => q.name).join(',')}`,
+    };
+  },
+
   async 'standing-in-fire'(c) {
     // Fire on netherrack never burns out: a bot that stood in it eating (as one did, to death) only loses food.
     const x = CX + 6;

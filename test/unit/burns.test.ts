@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { burnStepCost, nearBurn, noteBurn } from '../../src/bot/burns.js';
+import { lavaComing } from '../../src/reflex/senses.js';
 
 function botAt(pos: Vec3, lava: string[]) {
   const set = new Set(lava);
@@ -36,4 +37,13 @@ test('lavaTop: how high the pool the bot floats in comes, so a lip a block above
   assert.equal(lavaTop(botAt(new Vec3(5008.5, 198.1, 4986.5), pool)), 200, 'sunk to the bottom');
   assert.equal(lavaTop(botAt(new Vec3(5008.5, 197.6, 4986.5), pool)), 200, 'feet below, head in it');
   assert.equal(lavaTop(botAt(new Vec3(5010.5, 199.4, 4986.5), pool)), undefined, 'beside it, not in it');
+});
+
+test('lavaComing: lava level with the feet or head runs in, as does lava over the head; diagonal and lower lava do not', () => {
+  const at = (lava: string[]) => botAt(new Vec3(10.5, 64, 10.5), lava);
+  assert.deepEqual(lavaComing(at(['11,64,10'])).map(String), ['(11, 64, 10)']);
+  assert.deepEqual(lavaComing(at(['10,65,9'])).map(String), ['(10, 65, 9)']);
+  assert.deepEqual(lavaComing(at(['10,66,10'])).map(String), ['(10, 66, 10)']);
+  // A mould's lava, a block below the feet beside it, and a pool a block below: not running in.
+  assert.deepEqual(lavaComing(at(['11,63,10', '12,63,10', '11,64,11'])), []);
 });

@@ -34,6 +34,7 @@ import {
   shutWindow,
   eat,
   escapeLava,
+  blockLava,
   FIREBALLERS,
   fight,
   fireAround,
@@ -64,7 +65,7 @@ import { angry, digNook, fightFromPit, inNook, nookPlan, nookRoofGap, nookSpot, 
 import type { SkillContext } from '../skills/types.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
-import { aimedAt, clearFireFlag, feetCell, heavyNeutralNear, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
+import { aimedAt, clearFireFlag, feetCell, heavyNeutralNear, lavaComing, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -776,6 +777,25 @@ export class Reflexes {
         maxMs: 15_000,
         check: (s) => (s.inLava ? 'standing in lava' : undefined),
         run: (c) => escapeLava(c),
+      },
+      {
+        // Lava running in beside or over the bot: a block in its way, before it is in lava (where it
+        // has 3 s or so to live). See blockLava.
+        name: 'block-lava',
+        priority: 95,
+        urgent: true,
+        maxMs: 8000,
+        check: (s) => {
+          if (s.inLava || (this.cooldown.get('block-lava') ?? 0) > s.now) return undefined;
+          const cells = lavaComing(bot);
+          return cells.length ? `lava running in at ${cells.map((p) => `(${p.x}, ${p.y}, ${p.z})`).join(', ')}` : undefined;
+        },
+        run: async (c) => {
+          const note = await blockLava(c);
+          // Not on and on at lava it cannot stop: a moment for the other reflexes (escape-lava) and the action.
+          if (lavaComing(bot).length) this.cooldown.set('block-lava', Date.now() + 5000);
+          return note;
+        },
       },
       {
         // Sand or gravel fell on it: dig it off before anything else (seconds to live in there).

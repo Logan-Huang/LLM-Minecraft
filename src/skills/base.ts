@@ -895,7 +895,9 @@ async function digNook(ctx: SkillContext): Promise<Vec3 | undefined> {
 export async function placeAt(ctx: SkillContext, itemName: string, target: Vec3): Promise<string> {
   const { bot, mcData } = ctx;
   const existing = bot.blockAt(target);
-  if (!isPlaceableAt(existing)) {
+  // Into lava too, as a player stops it running at them (it takes a block as water does).
+  const open = (b: Block | null) => isPlaceableAt(b) || b?.name === 'lava';
+  if (!open(existing)) {
     throw new SkillError(`Cannot place at (${target.x}, ${target.y}, ${target.z}): occupied by ${existing?.name ?? 'unloaded chunk'}`);
   }
   const faces = [new Vec3(0, -1, 0), new Vec3(0, 1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
@@ -938,7 +940,7 @@ export async function placeAt(ctx: SkillContext, itemName: string, target: Vec3)
     // placeBlock sometimes times out waiting for the update even though the block was placed.
     await sleepCtx(ctx, 300);
     const now = bot.blockAt(target);
-    if (!now || isPlaceableAt(now)) throw new SkillError(`Failed to place ${itemName}: ${(err as Error).message}`);
+    if (!now || open(now)) throw new SkillError(`Failed to place ${itemName}: ${(err as Error).message}`);
   }
   const placed = bot.blockAt(target);
   return `Placed ${placed?.name ?? placedName ?? itemName} at (${target.x}, ${target.y}, ${target.z})`;

@@ -23,7 +23,7 @@ import type { JunkHole } from '../bot/housekeeping.js';
 import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { launcher, shootMoving } from '../skills/end.js';
-import { canSee, feetCell, findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, seals, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
+import { canSee, feetCell, findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
 
@@ -597,6 +597,38 @@ export async function leaveHotFloor(c: ReflexCtx): Promise<string | undefined> {
   });
   const off = !hotFloor(bot);
   return `${off ? 'Stepped off' : 'Tried to step off'} the ${what} at ${at(hot.position)} (health ${start} → ${Math.round(bot.health)}/20).`;
+}
+
+/**
+ * Lava running in beside the bot's feet or head, or over it (see lavaComing): put a block in each
+ * such cell, as a player does; failing that, step away to dry, safe ground. Recording 39's bot took
+ * a bucket of lava from a pool while standing in a pocket at the pool's level; the pool ran back into
+ * the pocket, and it burned to death in 3 s, its diamond pickaxe and all its things lost in the lava.
+ */
+export async function blockLava(c: ReflexCtx): Promise<string | undefined> {
+  const { bot, mcData } = c;
+  const cells = lavaComing(bot);
+  if (!cells.length) return undefined;
+  const shut: Vec3[] = [];
+  for (const p of cells.slice(0, 4)) {
+    const item = coverItem(bot, mcData);
+    if (!item) break;
+    await placeAt(skillCtx(c, 2500), item, p).catch((err) => {
+      if (err instanceof ReflexAborted) throw err;
+      log.debug(`block-lava: could not put ${item} at ${at(p)}: ${(err as Error).message}`);
+    });
+    if (!isLava(bot.blockAt(p))) shut.push(p);
+  }
+  const left = lavaComing(bot);
+  if (!left.length) return `Put ${shut.length === 1 ? 'a block' : `${shut.length} blocks`} in the way of lava running at the bot (${shut.map(at).join(', ')}).`;
+  const to = findSafeSpots(bot, 5, { avoidLava: true }, 1)[0];
+  if (to) {
+    await gotoGoal(skillCtx(c, 3000), new goals.GoalBlock(to.x, to.y, to.z), 3000).catch((err) => {
+      if (err instanceof ReflexAborted) throw err;
+    });
+  }
+  const clear = !lavaComing(bot).length;
+  return `Lava running at the bot at ${left.map(at).join(', ')}: ${shut.length ? `blocked ${shut.length}, ` : ''}${clear ? `stepped away to ${at(bot.entity.position.floored())}` : 'could not block it or get away'}.`;
 }
 
 // ---------------------------------------------------------------- water
