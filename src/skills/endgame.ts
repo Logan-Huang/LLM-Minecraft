@@ -13,7 +13,8 @@ import { countItem } from '../bot/inventory.js';
 import { bestWeapon } from '../bot/gear.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { throwEnderEye, useItemOn, compass } from './advanced.js';
-import { fightEntity, segmentNear } from './base.js';
+import { fightEntity, placeAt, segmentNear } from './base.js';
+import { coverItem, ENDER_HOLDABLE } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { restUp } from './survival.js';
 import { approach } from './nether.js';
@@ -394,7 +395,37 @@ async function digNookHere(ctx: SkillContext): Promise<string | undefined> {
     await gotoGoal(ctx, new goals.GoalBlock(t.x, t.y, t.z), 4000).catch(() => {});
   }
   nooks.set(bot, plan.nook);
-  return inNook(bot) ? undefined : `dug the nook but did not get to its end (at ${fmt(bot.entity.position)})`;
+  if (!inNook(bot)) return `dug the nook but did not get to its end (at ${fmt(bot.entity.position)})`;
+  await shoreUpRoof(ctx, plan.nook);
+  return undefined;
+}
+
+/**
+ * An enderman takes dirt, grass, sand and the like out of the world: one took a block out of the roof
+ * of a nook in a dirt hill, stepped into the tunnel, three high then, and killed the bot at its end.
+ * From inside, swap any such block over the tunnel for one it cannot take (netherrack, cobblestone),
+ * one at a time, while no enderman is within 3 blocks. Not under sand or gravel, which would fall in.
+ */
+async function shoreUpRoof(ctx: SkillContext, nook: Nook): Promise<void> {
+  const { bot, mcData } = ctx;
+  for (const t of [nook.mid, nook.end]) {
+    const roof = t.offset(0, 2, 0);
+    if (!ENDER_HOLDABLE.test(bot.blockAt(roof)?.name ?? '')) continue;
+    if (/sand$|gravel|concrete_powder/.test(bot.blockAt(roof.offset(0, 1, 0))?.name ?? '')) continue;
+    const item = coverItem(bot, mcData);
+    if (!item || ENDER_HOLDABLE.test(item)) return;
+    const me = bot.entity.position;
+    if (Object.values(bot.entities).some((e) => e.name === 'enderman' && e.position.distanceTo(me) < 3)) return;
+    try {
+      await digAt(ctx, roof);
+      await placeAt(ctx, item, roof);
+      log.debug(`digNook: roof at ${fmt(roof)} swapped for ${item}`);
+    } catch (err) {
+      checkAbort(ctx);
+      log.debug(`digNook: could not swap the roof at ${fmt(roof)}: ${(err as Error).message}`);
+      return;
+    }
+  }
 }
 
 /**

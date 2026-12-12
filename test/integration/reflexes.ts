@@ -162,6 +162,9 @@ async function reset(c: Ctx): Promise<void> {
   // Again until none are left: a killed slime or magma cube splits into smaller ones.
   for (let i = 0; i < 5; i++) {
     cmd(`kill @e[type=!player,x=${CX},y=${P},z=${CZ},distance=..80]`);
+    // And every enderman, wherever it is: one from enderman-wall was still about after this loop,
+    // and killed the bot during the reset for enderman-pressed.
+    cmd('kill @e[type=enderman]');
     if (await waitFor(() => !c.reflexes.busy && !leftovers(), i < 4 ? 2500 : 10_000)) break;
   }
   buildArena();
