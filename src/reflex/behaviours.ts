@@ -23,7 +23,7 @@ import type { JunkHole } from '../bot/housekeeping.js';
 import { FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { launcher, shootMoving } from '../skills/end.js';
-import { canSee, findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, seals, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
+import { canSee, feetCell, findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, seals, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
 
@@ -1496,6 +1496,8 @@ export interface Shelter {
   sealedAt?: number;
   /** Box: the window open in its walls, if any (shut again by the shut-window reflex if left open). */
   window?: Vec3;
+  /** Being taken down to come out: gaps in it are not to be mended. */
+  leaving?: boolean;
 }
 
 /** Mobs that climb walls: a pillar is no escape from them. */
@@ -1731,7 +1733,7 @@ function sidestepCell(bot: Bot, from: Vec3, mobs: Entity[]): Vec3 | undefined {
 
 export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['kind']): Promise<{ note: string; shelter?: Shelter }> {
   const { bot, mcData } = c;
-  let origin = bot.entity.position.floored();
+  let origin = feetCell(bot);
   let sidestepped = false;
   const id = mcData.itemsByName[plan.item]?.id;
   const carried = bot.inventory.items().filter((it) => it.type === id).reduce((n, it) => n + it.count, 0);
@@ -1813,7 +1815,7 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
         // Nowhere to step to (or the step fell short), with a tall mob beside the column: try the
         // pillar where the bot stands after all.
         if (tall.length) {
-          origin = bot.entity.position.floored();
+          origin = feetCell(bot);
           i = -1;
           continue;
         }
@@ -1848,7 +1850,7 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
  */
 export async function raisePillar(c: ReflexCtx, sh: Shelter): Promise<{ note: string; cover?: Vec3 }> {
   const { bot, mcData } = c;
-  const feet = bot.entity.position.floored();
+  const feet = feetCell(bot);
   if (!isPassable(bot.blockAt(feet.offset(0, 2, 0)))) return { note: 'No headroom to build the pillar higher.' };
   const top = bot.blockAt(sh.cover)?.name;
   const blocks = bot.inventory.items().filter((i) => {
@@ -1932,7 +1934,7 @@ async function waitUntil(c: ReflexCtx, cond: () => boolean, ms: number): Promise
 export async function digIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note: string; shelter?: Shelter }> {
   const { bot, mcData } = c;
   if (!bot.entity.onGround || (bot.entity as unknown as { isInWater?: boolean }).isInWater) return { note: 'Could not dig in: not standing on dry ground.' };
-  let feet = bot.entity.position.floored();
+  let feet = feetCell(bot);
   let plan = shelterPlan(bot, mcData, feet);
   if (!plan.ok && kind === 'emergency') return { note: `Could not hide at ${at(feet)}: ${plan.why}.` };
   if (!plan.ok) {
@@ -1940,7 +1942,7 @@ export async function digIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
     const near = candidateSpots(bot, 5).find((p) => shelterPlan(bot, mcData, p).ok);
     if (!near) return { note: `Could not dig in near ${at(feet)}: ${plan.why}. Staying put; reflexes still fight, flee and eat.` };
     await gotoGoal(skillCtx(c, 15_000), new goals.GoalBlock(near.x, near.y, near.z), 15_000);
-    feet = bot.entity.position.floored();
+    feet = feetCell(bot);
     plan = shelterPlan(bot, mcData, feet);
     if (!plan.ok) return { note: `Could not dig in near ${at(feet)}: ${plan.why}.` };
   }
@@ -2074,7 +2076,7 @@ export async function sealCell(c: ReflexCtx, p: Vec3): Promise<boolean> {
 /** Wall the bot in where it stands (see boxPlan): the side facing the shooters first, then the roof, then the rest. */
 export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note: string; shelter?: Shelter }> {
   const { bot, mcData } = c;
-  const feet = bot.entity.position.floored();
+  const feet = feetCell(bot);
   const plan = boxPlan(bot, mcData, feet);
   if (!plan.ok) return { note: `Could not wall in at ${at(feet)}: ${plan.why}.` };
   // Off the middle of its block the bot's body reaches into a wall cell, and the block cannot go in

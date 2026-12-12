@@ -546,7 +546,7 @@ export function findPlacementSpots(ctx: SkillContext): Vec3[] {
  * down, with room to put a block beside it: for when the bot is up a tree or in a pit and there's
  * nowhere to put a block next to it. Never the bot's own spot.
  */
-export function findGround(ctx: SkillContext, radius = 6): Vec3 | undefined {
+export function findGround(ctx: SkillContext, radius = 6, up = 2): Vec3 | undefined {
   const { bot } = ctx;
   const feet = bot.entity.position.floored();
   const open = (p: Vec3) => {
@@ -558,7 +558,7 @@ export function findGround(ctx: SkillContext, radius = 6): Vec3 | undefined {
   for (let dx = -radius; dx <= radius; dx++) {
     for (let dz = -radius; dz <= radius; dz++) {
       if (dx === 0 && dz === 0) continue;
-      for (let dy = 2; dy >= -12; dy--) {
+      for (let dy = up; dy >= -12; dy--) {
         const pos = feet.offset(dx, dy, dz);
         if (!open(pos) || !open(pos.offset(0, 1, 0))) continue;
         if (!isSolid(bot.blockAt(pos.offset(0, -1, 0)))) continue;

@@ -1827,6 +1827,45 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     }
   },
 
+  async 'wall-in-on-soul-sand'(c) {
+    // The soul sand valley: soul sand is 7/8 of a block high, so a bot on it stands inside its
+    // floor's cell, and every shelter was planned a block too low ("box: not standing on a solid
+    // block", "hole: cannot dig air"); one alight with 6 rods burned to death so. Three blazes with a
+    // bow in hand: it walls in, on top of the soul sand.
+    const y = P + 20;
+    const x = CX - 12;
+    const z = CZ + 12;
+    cmd(`fill ${x - 3} ${y} ${z - 3} ${x + 3} ${y} ${z + 3} soul_sand`);
+    cmd(`give ${c.name} bow`);
+    cmd(`give ${c.name} arrow 32`);
+    cmd(`give ${c.name} netherrack 32`);
+    cmd(`effect give ${c.name} resistance 60 2 true`);
+    await sleep(700);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    await sleep(1000);
+    for (const [dx, dz] of [[7, 2], [-7, -2], [2, 8]]) cmd(`summon blaze ${x + dx} ${y + 3} ${z + dz}`);
+    try {
+      const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box' && !c.reflexes.busy, 25_000);
+      const sh = c.reflexes.sheltered;
+      const { seals } = await import('../../src/reflex/senses.js');
+      const f = sh?.origin;
+      const open = f
+        ? [[1, 0], [-1, 0], [0, 1], [0, -1]].flatMap(([dx, dz]) => [f.offset(dx!, 0, dz!), f.offset(dx!, 1, dz!)]).concat([f.offset(0, 2, 0)]).filter((q) => !seals(c.bot.blockAt(q)))
+        : [];
+      const notes = c.reflexes.history.filter((h) => ['hide', 'flee', 'fight'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+      return {
+        ok: walled && f?.y === y + 1 && open.length === 0 && c.host.deaths.length === 0,
+        detail: `${notes.slice(-2).join(' / ')} | box at y ${f?.y ?? '-'} (floor ${y}) | open ${open.length} | health ${c.bot.health}`,
+      };
+    } finally {
+      cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+      cmd(`effect give ${c.name} instant_health 1 2 true`);
+      await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 90_000);
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+      cmd(`fill ${x - 4} ${y} ${z - 4} ${x + 4} ${y + 4} ${z + 4} air`);
+    }
+  },
+
   async 'pause-shelter'(c) {
     c.host.paused = true;
     const dug = await waitFor(() => Boolean(c.reflexes.sheltered) && !c.reflexes.busy, 60_000);

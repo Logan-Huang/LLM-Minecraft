@@ -839,8 +839,13 @@ export async function placeBlock(ctx: SkillContext, name: string, pos?: unknown)
   // No position given: try the best few spots around the bot.
   let spots = findPlacementSpots(ctx).slice(0, 3);
   if (!spots.length) {
-    // Up a tree or on a ledge: get down to solid ground nearby first.
-    const ground = findGround(ctx);
+    // Up a tree or on a ledge: get down to solid ground nearby first. Under water (mining ore on a
+    // lake bed), out onto the bank, which can be a few blocks up: recording 37 went to smelt its
+    // iron with its furnace at the bottom of a lake, found no spot within 2 blocks up, and the turn
+    // was lost; the next one, under water still, ran out of air.
+    const feetIn = ctx.bot.blockAt(ctx.bot.entity.position.floored());
+    const wetNow = feetIn?.name === 'water' || Boolean((ctx.bot.entity as unknown as { isInWater?: boolean }).isInWater);
+    const ground = findGround(ctx, wetNow ? 12 : 6, wetNow ? 6 : 2);
     if (ground) {
       await gotoGoal(ctx, new goals.GoalBlock(ground.x, ground.y, ground.z), 20_000).catch(() => {});
       checkAbort(ctx);

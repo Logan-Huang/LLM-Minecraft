@@ -532,7 +532,9 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   function rodToFetch(): Entity | undefined {
     if (bot.health < 14 || shelterOf(bot) || isOnFire(bot)) return undefined;
     const here = bot.entity.position;
-    if (nearestBlaze(ctx, 5)) return undefined;
+    // Not with a blaze that can shoot it on the way: a bot fetching a rod 18 blocks off with one 6
+    // blocks away went from 20 health to 11 on the walk, alight, and died hiding (6 rods). Shoot it first.
+    if (nearestBlaze(ctx, 10) || nearestBlaze(ctx, 20, (e) => canSee(bot, e))) return undefined;
     return Object.values(bot.entities)
       .filter((e) => {
         if (e.name !== 'item' || dashed.has(e.id)) return false;
@@ -621,7 +623,9 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       if (rod && timeLeft(ctx) > 15_000) {
         dashed.add(rod.id);
         ctx.log(`a blaze rod lies ${Math.round(rod.position.distanceTo(bot.entity.position))} blocks off: running over for it`);
-        await walkUntil(ctx, () => bot.health < 12, (c) => fetchDrops(c, rod.position.clone(), ['blaze_rod'], 1.5)).catch(() => {});
+        // Back to the fight (or the hide reflex) at the first fireball: alight, or 3 health down.
+        const from = bot.health;
+        await walkUntil(ctx, () => bot.health < Math.max(12, from - 3) || isOnFire(bot), (c) => fetchDrops(c, rod.position.clone(), ['blaze_rod'], 1.5)).catch(() => {});
         continue;
       }
       // And where one died further off, unless another blaze is in sight to shoot first.

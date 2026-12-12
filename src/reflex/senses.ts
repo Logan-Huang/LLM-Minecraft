@@ -273,6 +273,20 @@ export function witherLeft(bot: Bot, mcData: IndexedData): number {
 }
 
 /** Full-cube blocks you can stand on (not magma, not leaves you'd fall through, etc.). */
+/**
+ * The cell the bot's feet are in, for shelters (the block it stands on is the one below). On soul
+ * sand (7/8 high), mud or a slab the bot stands inside the top of its floor's cell, and its position
+ * floored is the floor itself: walls, holes and pillars were all planned a block too low there. A
+ * bot in the soul sand valley, alight with 6 rods, was told "box: not standing on a solid block" and
+ * "hole: cannot dig air", and burned to death.
+ */
+export function feetCell(bot: Bot): Vec3 {
+  const p = bot.entity.position;
+  const f = p.floored();
+  const b = bot.blockAt(f);
+  return b && b.boundingBox === 'block' && p.y - f.y > 0.3 ? f.offset(0, 1, 0) : f;
+}
+
 export function isStandable(b: Block | null | undefined): boolean {
   if (!b || b.boundingBox !== 'block') return false;
   return !['magma_block', 'cactus', 'powder_snow', 'campfire', 'soul_campfire', 'sweet_berry_bush'].includes(b.name);

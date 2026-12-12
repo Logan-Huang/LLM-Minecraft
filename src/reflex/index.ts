@@ -64,7 +64,7 @@ import { angry, digNook, fightFromPit, inNook, nookPlan, nookRoofGap, nookSpot, 
 import type { SkillContext } from '../skills/types.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
-import { aimedAt, clearFireFlag, heavyNeutralNear, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
+import { aimedAt, clearFireFlag, feetCell, heavyNeutralNear, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -567,7 +567,7 @@ export class Reflexes {
    */
   private hidePlan(horde = Date.now() - this.hordeAt < 3000, burning = false): { type: 'hole' } | { type: 'box' } | { type: 'pillar'; plan: PillarPlan } | undefined {
     const bot = this.bot;
-    const feet = bot.entity.position.floored();
+    const feet = feetCell(bot);
     const threats = this.threatsNow();
     // Creepers and the like: running is the only answer.
     if (threats.some((t) => (t.kind === 'explosive' || t.kind === 'avoid') && t.dist < 10)) return undefined;
@@ -819,7 +819,7 @@ export class Reflexes {
           // No room for a nook here (a huge fungus's cap, air under it): walls and a roof where it
           // stands, once the fight in the open has cost 8 health. A pearl hunter on such a cap fought
           // on from 20 health to 7 with no reflex taking it on, then ran (no use: it teleports) and died.
-          const feet = bot.entity.position.floored();
+          const feet = feetCell(bot);
           if (!nookPlan(bot, feet).ok && !nookSpot(bot, 4)) {
             if (s.health > 12 || this.hidePlan()?.type === 'pillar' || !boxPlan(bot, mcData, feet).ok) return undefined;
             return `angry enderman ${Math.round(nearest)} blocks off at health ${Math.round(s.health)}/20 and no room for a nook: walling in`;
@@ -831,7 +831,7 @@ export class Reflexes {
           return `angry enderman ${Math.round(nearest)} blocks off at health ${Math.round(s.health)}/20: into a space two high, where it cannot follow`;
         },
         run: async (c) => {
-          const feet = bot.entity.position.floored();
+          const feet = feetCell(bot);
           if (!nookPlan(bot, feet).ok && !nookSpot(bot, 4)) {
             const r = await boxIn(c, 'emergency');
             this.shelter = r.shelter;
@@ -916,7 +916,7 @@ export class Reflexes {
           const plan = this.hidePlan(horde, burningDown);
           if (!plan) {
             if (burningDown && Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) {
-              const feet = bot.entity.position.floored();
+              const feet = feetCell(bot);
               const hole = shelterPlan(bot, mcData, feet);
               const box = boxPlan(bot, mcData, feet);
               log.debug(`hide: burning down (health ${Math.round(s.health)}, ${Math.round(lost)} lost) and no plan: hole ${hole.ok ? 'ok' : hole.why}; box ${box.ok ? 'ok' : box.why}`);
@@ -1331,7 +1331,8 @@ export class Reflexes {
         maxMs: 10_000,
         check: () => {
           const sh = this.shelter;
-          if (sh?.type !== 'box' || this.current?.reflex.name === 'cover-fight') return undefined;
+          // Not while the walls are being opened on purpose: a window to shoot from, or coming out.
+          if (sh?.type !== 'box' || sh.leaving || ['cover-fight', 'dig-out'].includes(this.current?.reflex.name ?? '')) return undefined;
           const p = bot.entity.position;
           if (Math.abs(p.x - (sh.origin.x + 0.5)) > 1 || Math.abs(p.z - (sh.origin.z + 0.5)) > 1 || p.y >= sh.cover.y) return undefined;
           const gap = this.boxGaps(sh)[0];
@@ -1396,8 +1397,14 @@ export class Reflexes {
           // at 3 health can't take the one hit if it is.
           // Archers are no reason to stay in, but blazes and ghasts shoot from 20 blocks: walls that
           // came down at once (they count as ranged) only gave them their shots back.
+          // Nor at 20 blocks: they shoot from much further than that (as far as they can see), and blazes
+          // that lose sight of a bot in its walls hover about 20 to 23 blocks off; walls taken down
+          // with three of them there were walls given up for nothing. Any within 32, seen or not.
+          const me = this.bot.entity.position;
+          const flyers = Object.values(this.bot.entities).some((e) => FIREBALLERS.has(e.name ?? '') && e.position.distanceTo(me) <= 32);
           const clear =
-            this.threatsNow().every((t) => (FIREBALLERS.has(t.name) ? t.dist > 20 : t.dist > 8 || t.kind === 'ranged' || t.kind === 'avoid')) &&
+            !flyers &&
+            this.threatsNow().every((t) => t.dist > 8 || t.kind === 'ranged' || t.kind === 'avoid') &&
             (s.health >= 14 || !heavyNeutralNear(this.bot, 8));
           // But at 6 health or less two arrows kill: a bot with no food climbed out at 2 health in the
           // day with a skeleton about and was running from it again at once. Wait for the archer to go
@@ -1418,6 +1425,7 @@ export class Reflexes {
             this.shelter = undefined;
             return undefined;
           }
+          sh.leaving = true;
           try {
             return await digOut(c, sh);
           } finally {
