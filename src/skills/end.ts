@@ -96,9 +96,36 @@ export async function shootAt(ctx: SkillContext, target: Vec3): Promise<boolean>
   return true;
 }
 
+/** Mobs an arrow must not hit: one hit turns them (zombified piglins: every one nearby) on the bot. */
+const DONT_HIT = new Set(['zombified_piglin', 'piglin', 'enderman', 'iron_golem', 'wolf', 'villager', 'wandering_trader', 'llama', 'trader_llama', 'bee', 'panda', 'polar_bear', 'goat']);
+
+/**
+ * The first mob not to be hit that stands in the line of fire from `eye` to `to`: within a block of
+ * the line, nearer than the target. At a fortress a bot shooting a blaze turned a zombified piglin
+ * on itself, and three of them killed it in eight seconds; a player waits for the piglin to move.
+ */
+export function inLineOfFire(mobs: Array<{ id: number; name?: string; position: Vec3; height?: number }>, eye: Vec3, to: Vec3, targetId?: number): string | undefined {
+  const d = to.minus(eye);
+  const len2 = d.dot(d);
+  if (len2 < 1e-6) return undefined;
+  for (const m of mobs) {
+    if (m.id === targetId || !DONT_HIT.has(m.name ?? '')) continue;
+    // Where the line passes the mob: a block either side of its middle, from below its feet to over
+    // its head (an arrow's arc rises over the straight line), counts as in the way.
+    const h = m.height ?? 1.8;
+    const c = m.position.offset(0, h / 2, 0);
+    const t = c.minus(eye).dot(d) / len2;
+    if (t <= 0 || t * Math.sqrt(len2) > Math.sqrt(len2) - 0.5) continue;
+    const p = eye.plus(d.scaled(t));
+    if (Math.hypot(p.x - c.x, p.z - c.z) < 1 && p.y > m.position.y - 0.5 && p.y < m.position.y + h + 0.8) return m.name;
+  }
+  return undefined;
+}
+
 /**
  * Shoot at something flying (the dragon): draw the bow while watching how it moves, then aim where
- * it will be when the arrow gets there, as a player leads a moving target. False if out of range.
+ * it will be when the arrow gets there, as a player leads a moving target. False if out of range,
+ * or if a mob not to be hit (a zombified piglin) is in the way: the draw is put down, not let go.
  */
 export async function shootMoving(ctx: SkillContext, e: Entity, aim: Vec3): Promise<boolean> {
   const { bot } = ctx;
@@ -113,6 +140,13 @@ export async function shootMoving(ctx: SkillContext, e: Entity, aim: Vec3): Prom
     return { eye, dx: p.x - eye.x, dz: p.z - eye.z, dist: Math.hypot(p.x - eye.x, p.z - eye.z) };
   };
   const first = toward(e.position.plus(aim));
+  const blocking = () => inLineOfFire(Object.values(bot.entities) as never, bot.entity.position.offset(0, 1.62, 0), target, e.id);
+  let target = e.position.plus(aim);
+  const inWay = blocking();
+  if (inWay) {
+    ctx.log(`held the shot: a ${inWay} in the way`);
+    return false;
+  }
   await abortable(ctx, bot.look(Math.atan2(-first.dx, -first.dz), 0, true));
   if (l.charge) bot.activateItem();
   // Watch it for the draw (a bow), or a moment (a snowball).
@@ -125,7 +159,7 @@ export async function shootMoving(ctx: SkillContext, e: Entity, aim: Vec3): Prom
   const v = e.position.minus(p0).scaled(1 / ticks);
   // Where it will be when the arrow arrives: the flight time depends on the distance, which
   // depends on where it will be; a few rounds settle it.
-  let target = e.position.plus(aim);
+  target = e.position.plus(aim);
   let sol: Arc | undefined;
   for (let i = 0; i < 4; i++) {
     const t = toward(target);
@@ -136,6 +170,14 @@ export async function shootMoving(ctx: SkillContext, e: Entity, aim: Vec3): Prom
   const t = toward(target);
   if (!sol) {
     if (l.charge) bot.deactivateItem();
+    return false;
+  }
+  // Something walked into the line while the bow was drawn: put the draw down (a change of hotbar
+  // slot ends it without a shot; the caller takes the sword back up).
+  const walkedIn = blocking();
+  if (walkedIn) {
+    ctx.log(`held the shot: a ${walkedIn} in the way`);
+    if (l.charge) bot.setQuickBarSlot((bot.quickBarSlot + 1) % 9);
     return false;
   }
   await abortable(ctx, bot.look(Math.atan2(-t.dx, -t.dz), sol.pitch, true));
