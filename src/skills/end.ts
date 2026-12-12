@@ -117,8 +117,16 @@ export function arcBlocker(bot: Pick<Bot, 'blockAt'>, eye: Vec3, target: Vec3, a
       const at = new Vec3(eye.x + (dx / dist) * h, eye.y + v, eye.z + (dz / dist) * h);
       if (at.distanceTo(target) < 1) return undefined;
       for (const o of [-0.1, 0, 0.1]) {
-        const b = bot.blockAt(at.offset(0, o, 0).floored());
-        if (b?.boundingBox === 'block') return `${b.name} at ${fmt(b.position)}`;
+        const q = at.offset(0, o, 0);
+        const b = bot.blockAt(q.floored());
+        if (b?.boundingBox !== 'block') continue;
+        // Arrows hit what a block's shape fills, along their centre line: past the post of a fence
+        // or over a slab they go on.
+        const shapes = (b as unknown as { shapes?: number[][] }).shapes ?? [[0, 0, 0, 1, 1, 1]];
+        const [x, y, z] = [q.x - b.position.x, q.y - b.position.y, q.z - b.position.z];
+        if (!shapes.length || shapes.some((sh) => x >= sh[0]! && x <= sh[3]! && y >= sh[1]! && y <= sh[4]! && z >= sh[2]! && z <= sh[5]!)) {
+          return `${b.name} at ${fmt(b.position)}`;
+        }
       }
     }
     px = x;

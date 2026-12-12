@@ -58,3 +58,18 @@ test('arcBlocker: a level shot leaves a one-block window; a steep one hits the w
   // Out the other way there is no window at all.
   assert.match(shot(new Vec3(-14.5, 65.6, 0.5)) ?? '', /netherrack at \(-1, 65, 0\)/);
 });
+
+test('arcBlocker: an arrow passes beside the post of a fence but not through the post', async () => {
+  const { arcBlocker } = await import('../../src/skills/end.js');
+  // A fence at (3, 65, 0) with only its post, from x 3.375 to 3.625 and z 0.375 to 0.625.
+  const bot = {
+    blockAt: (p: Vec3) =>
+      p.x === 3 && p.y === 65 && p.z === 0
+        ? { name: 'nether_brick_fence', boundingBox: 'block', position: p, shapes: [[0.375, 0, 0.375, 0.625, 1.5, 0.625]] }
+        : { name: 'air', boundingBox: 'empty', position: p, shapes: [] },
+  } as never;
+  const eye = new Vec3(0.5, 65.62, 0.5);
+  const shot = (target: Vec3) => arcBlocker(bot, eye, target, solveArcs(ARROW, Math.hypot(target.x - eye.x, target.z - eye.z), target.y - eye.y)[0]!);
+  assert.match(shot(new Vec3(12.5, 65.6, 0.5)) ?? '', /nether_brick_fence at \(3, 65, 0\)/);
+  assert.equal(shot(new Vec3(12.5, 65.6, -1.5)), undefined);
+});
