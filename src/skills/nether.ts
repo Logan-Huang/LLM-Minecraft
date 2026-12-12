@@ -108,6 +108,81 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
 const noRock = new WeakMap<object, { pos: Vec3; at: number }>();
 
 /**
+ * The nearest place on foot with rock to dig for blocks: a search out over the cells the bot can
+ * stand in (level, a step up, or a drop of up to 3 through open air), nearest first, for one with
+ * `minRock` netherrack or more in the 5 x 5 round it at feet height and the two above (never the
+ * floor). Returns the way there cell by cell, the bot's own first; undefined if none within
+ * `maxCells`. Recording 41's bot, out of blocks on a perch 2 over the end of its own bridge across a
+ * soul sand valley (111 blocks back to the rock), stood there 7½ minutes: the rock it could see was
+ * across the air, and every way it tried meant bridging at its own height.
+ */
+export function rockOnFoot(bot: Bot, maxCells = 3000, minRock = 6): Vec3[] | undefined {
+  const start = feetCell(bot);
+  const key = (p: Vec3) => `${p.x},${p.y},${p.z}`;
+  const air = (p: Vec3) => passable(bot.blockAt(p));
+  const canStand = (p: Vec3) => air(p) && air(p.offset(0, 1, 0)) && standable(bot.blockAt(p.offset(0, -1, 0)));
+  const rockNear = (c: Vec3) => {
+    let n = 0;
+    for (let dx = -2; dx <= 2; dx++)
+      for (let dz = -2; dz <= 2; dz++)
+        for (let dy = 0; dy <= 2; dy++) if (bot.blockAt(c.offset(dx, dy, dz))?.name === 'netherrack' && ++n >= minRock) return true;
+    return false;
+  };
+  const prev = new Map<string, Vec3 | undefined>([[key(start), undefined]]);
+  const queue: Vec3[] = [start];
+  for (let i = 0; i < queue.length && i < maxCells; i++) {
+    const c = queue[i]!;
+    if (i > 0 && rockNear(c)) {
+      const way: Vec3[] = [];
+      for (let p: Vec3 | undefined = c; p; p = prev.get(key(p))) way.unshift(p);
+      return way;
+    }
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      for (const dy of [0, 1, -1, -2, -3]) {
+        const n = c.offset(dx, dy, dz);
+        if (dy === 1 && !air(c.offset(0, 2, 0))) continue;
+        let clear = true;
+        for (let y = n.y + 2; y <= c.y + 1 && clear; y++) clear = air(new Vec3(n.x, y, n.z));
+        if (!clear || !canStand(n)) continue;
+        if (!prev.has(key(n))) {
+          prev.set(key(n), c);
+          queue.push(n);
+        }
+        break;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Out of blocks with no rock in reach: walk to the nearest rock on foot (rockOnFoot) and dig blocks
+ * there, as a player out of blocks at the end of a bridge walks back along it to the shore. Returns
+ * what it did for the call's report, or undefined if there was nowhere to go.
+ */
+async function backToRock(ctx: SkillContext): Promise<string | undefined> {
+  const { bot } = ctx;
+  const way = rockOnFoot(bot);
+  if (!way || way.length < 2) return undefined;
+  const from = bot.entity.position.clone();
+  // A waypoint every 10 cells: one goal 100 blocks off over open air can take the path search
+  // longer than it is given.
+  for (let i = Math.min(10, way.length - 1); timeLeft(ctx) > 15_000; i = Math.min(i + 10, way.length - 1)) {
+    const w = way[i]!;
+    const ok = await gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1), 15_000).then(
+      () => true,
+      () => (checkAbort(ctx), false),
+    );
+    if (!ok || i === way.length - 1) break;
+  }
+  const walked = Math.round(bot.entity.position.distanceTo(from));
+  noRock.delete(bot);
+  const had = fillerCount(ctx);
+  const now = await restockFiller(ctx);
+  return `out of blocks, walked ${walked} blocks back to rock and dug ${now - had} (now ${now})`;
+}
+
+/**
  * One step up the way d: clear head room, put a block down to stand on where there is none (never
  * over lava), and climb onto it. False when that is not safe here.
  */
@@ -345,6 +420,7 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   trail.push({ p: start, at: Date.now() });
   const walked = () => trail.map((t) => t.p);
   let offTrail = 0;
+  let wentBack: string | undefined;
   let seen = fortressInSight(ctx);
   while (!seen) {
     checkAbort(ctx);
@@ -369,6 +445,16 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
       // both sides blocked too, back the way it came (at the end of its own bridge over the lava sea
       // with no blocks left, the way back along the bridge is the only one: alternating east and
       // south only, a bot stood there four turns).
+      // Out of blocks with none to dig here: first back on foot to rock (once a call, and with the
+      // time for it: with less, the next call starts with it).
+      if (wentBack === undefined && fillerCount(ctx) < 8 && timeLeft(ctx) > 25_000) {
+        wentBack = (await backToRock(ctx)) ?? '';
+        if (wentBack) {
+          blockedHere.clear();
+          seen = fortressInSight(ctx);
+          continue;
+        }
+      }
       blockedHere.add(dirName);
       const next = turnFrom(dirName, (turns.length - offTrail) % 2 === 1, blockedHere, walked(), bot.entity.position);
       if (!next) break;
@@ -380,7 +466,7 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   }
   heading.set(bot, dirName);
   const travelled = Math.round(Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
-  const way = turns.length ? ` (turned ${turns.join(', ')} around obstacles)` : '';
+  const way = (turns.length ? ` (turned ${turns.join(', ')} around obstacles)` : '') + (wentBack ? ` (${wentBack})` : '');
   if (!seen) {
     return `Travelled ${travelled} blocks ${dirName}${way} to ${fmt(bot.entity.position.floored())}; no fortress in sight yet: call findFortress() again to go on, or findFortress('<direction>') to try another way`;
   }
