@@ -20,6 +20,7 @@ import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { ControlLock } from '../../src/agent/control.js';
 import { createAgentBot } from '../../src/bot/createBot.js';
+import { zonesToAvoid } from '../../src/bot/danger.js';
 import { countItem } from '../../src/bot/inventory.js';
 import { loadConfig } from '../../src/config.js';
 import type { DeathRecord } from '../../src/goals/progress.js';
@@ -396,6 +397,33 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return {
       ok: alive && clear && runs[0]?.name !== 'fight' && c.reflexes.history.some((h) => h.name === 'flee') && health >= 12,
       detail: `${runs.map((h) => `${h.name} (${h.reason}): ${h.note ?? h.error}`).join(' / ')} | bear at ${dist.toFixed(1)} | health ${health.toFixed(1)}`,
+    };
+  },
+
+  async 'warden-flee'(c) {
+    // A warden 8 blocks off, against a bot in full iron with a sword. Here it has no AI, so the test
+    // is about the decision: nothing a player makes stands up to one, and its sonic boom reaches 15
+    // blocks through rock, so the bot runs until it is out of sensing range (24 blocks), not 12, and
+    // marks the ground round it to keep off for good, gear or not (run 16 died to one after running
+    // 3 to 12 blocks at a time and walking back to the same lava).
+    cmd(`give ${c.name} iron_sword`);
+    for (const piece of ['helmet', 'chestplate', 'leggings', 'boots']) cmd(`give ${c.name} iron_${piece}`);
+    await waitFor(() => c.bot.inventory.slots[6]?.name === 'iron_chestplate', 10_000);
+    cmd(`summon warden ${CX + 8.5} ${P + 1} ${CZ + 0.5} {NoAI:1b}`);
+    const wardenDist = () => {
+      const w = Object.values(c.bot.entities).find((e) => e.name === 'warden');
+      return w ? w.position.distanceTo(c.bot.entity.position) : Infinity;
+    };
+    const fled = await waitFor(() => c.reflexes.history.some((h) => h.name === 'flee'), 10_000);
+    await waitFor(() => !c.reflexes.busy && c.reflexes.history.some((h) => h.name === 'flee'), 25_000);
+    const dist = wardenDist();
+    const zone = zonesToAvoid(c.bot).find((z) => z.always && /warden/.test(z.why));
+    cmd('kill @e[type=warden]');
+    const runs = c.reflexes.history.filter((h) => h.name === 'flee' || h.name === 'fight');
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    return {
+      ok: alive && fled && runs[0]?.name === 'flee' && !runs.some((h) => h.name === 'fight') && dist > 22 && Boolean(zone),
+      detail: `${runs.map((h) => `${h.name} (${h.reason}): ${h.note ?? h.error}`).join(' / ')} | warden at ${dist.toFixed(1)} | zone ${zone ? `${zone.radius} round ${zone.pos.floored()}` : 'none'}`,
     };
   },
 
