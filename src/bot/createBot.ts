@@ -18,6 +18,7 @@ import { dangerStepCost } from './danger.js';
 import { burnStepCost, isSwim } from './burns.js';
 import { pileStepCost } from './housekeeping.js';
 import { installToolEconomy } from './toolEconomy.js';
+import { scaffoldIds } from './scaffold.js';
 import { trackAir } from './water.js';
 import { slowDigCost } from './slowDigs.js';
 import { trackSightings } from './sightings.js';
@@ -95,19 +96,23 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   (m as unknown as { exclusionAreasStep: Array<(b: { position: Vec3 }) => number> }).exclusionAreasStep.push(dangerStepCost(bot));
   // Throwaway blocks only: cobblestone and cobbled deepslate are needed for tools and furnaces, and
   // the pathfinder would happily tower with the 3 cobblestone meant for a stone pickaxe.
-  m.scafoldingBlocks = ['dirt', 'netherrack', 'andesite', 'diorite', 'granite', 'tuff']
-    .map((n) => mcData.itemsByName[n]?.id)
-    .filter((id): id is number => id !== undefined);
+  m.scafoldingBlocks = scaffoldIds(bot, mcData);
   for (const name of ['crafting_table', 'furnace', 'chest', 'barrel', 'blast_furnace']) {
     const id = mcData.blocksByName[name]?.id;
     if (id !== undefined) m.blocksCantBreak.add(id);
   }
   // Rock too slow to dig with what the bot carries is no way through (see slowDigs.ts).
-  (m as unknown as { exclusionAreasBreak: Array<(b: Block) => number> }).exclusionAreasBreak.push(slowDigCost(bot));
+  const breaks = (m as unknown as { exclusionAreasBreak: Array<(b: Block) => number> }).exclusionAreasBreak;
+  breaks.push(slowDigCost(bot));
   // Keep a block's width from lava where there is any other way: a knock-back, a fireball or a
   // flow out of a dug block next to it is death, with everything carried. Bridges over lava count.
   const lava = mcData.blocksByName.lava?.id;
   if (lava !== undefined) {
+    // And no route digs a block with lava over it or beside it, which lets the lava run into the
+    // tunnel the bot stands in. The pathfinder's own check (dontCreateFlow) is off for good once
+    // collectBlock has mined one block: it turns it off for its target and never back on.
+    const sides = [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] as const;
+    breaks.push((b) => (b?.position && sides.some(([dx, dy, dz]) => bot.blockAt(b.position.offset(dx, dy, dz))?.type === lava) ? 100 : 0));
     const seen = new Map<string, boolean>();
     let since = Date.now();
     const besideLava = (p: Vec3): boolean => {
@@ -174,13 +179,26 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
     }
     return v;
   });
-  // No bridging over chasms, the void or lava (the pathfinder skips a move costing over 100). Towers
-  // and holes with a floor close below are fine.
-  (m as unknown as { exclusionAreasPlace: Array<(b: { position?: Vec3 } | null) => number> }).exclusionAreasPlace.push((block) =>
-    block?.position && bridgeOverDrop((p) => bot.blockAt(p), block.position) ? 101 : 0,
-  );
-  // Parkour only over gaps with a floor close below (see parkourOverDrop).
+  // No bridging over chasms, the void or lava (the pathfinder skips a move costing over 100). Holes
+  // with a floor close below are fine, and so are towers: a pillar's floor is the blocks it has yet
+  // to place, which the planner can't see, so the check capped every tower at 3 blocks (a bot 8
+  // blocks down a shaft with 40 cobblestone found no way out at all).
   type Pt = { x: number; y: number; z: number };
+  let towering = false;
+  (m as unknown as { exclusionAreasPlace: Array<(b: { position?: Vec3 } | null) => number> }).exclusionAreasPlace.push((block) =>
+    !towering && block?.position && bridgeOverDrop((p) => bot.blockAt(p), block.position) ? 101 : 0,
+  );
+  const mup = m as unknown as { getMoveUp: (node: Pt, neighbors: Pt[]) => void };
+  const moveUp = mup.getMoveUp;
+  mup.getMoveUp = function (this: unknown, node, neighbors) {
+    towering = true;
+    try {
+      moveUp.call(this, node, neighbors);
+    } finally {
+      towering = false;
+    }
+  };
+  // Parkour only over gaps with a floor close below (see parkourOverDrop).
   const mm = m as unknown as { getMoveParkourForward: (node: Pt, dir: { x: number; z: number }, neighbors: Pt[]) => void };
   // (Plain functions, not bound to `m`: the flee reflex copies these movements with digging off.)
   const parkour = mm.getMoveParkourForward;

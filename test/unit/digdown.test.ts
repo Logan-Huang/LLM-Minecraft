@@ -89,3 +89,66 @@ test('a swim beside lava is ruled out; a walk beside it only costs more', async 
   assert.ok(walk >= 40 && walk < 100, `walk beside the pool: ${walk}`);
   assert.equal(cost(4, 62, 10), 0, 'open water well away from it');
 });
+
+test('a tower goes up over a drop; a bridge over one does not', async () => {
+  // The drop check looked for a floor within 3 blocks under each placed block, and a pillar's floor is
+  // the blocks it has yet to place: every tower stopped at 3 (a bot 8 blocks down a shaft with 40
+  // cobblestone found no way out).
+  const { configureMovements } = await import('../../src/bot/createBot.js');
+  const world = new World(null);
+  await world.setColumn(0, 0, new Chunk({ minY: -64, worldHeight: 384 }));
+  await world.setBlockStateId(new Vec3(8, 52, 8), mcData.blocksByName.stone.defaultState);
+  const sync = world.sync;
+  const bot = {
+    registry: mcData,
+    game: { minY: -64, dimension: 'overworld' },
+    entity: { position: new Vec3(8.5, 57, 8.5), effects: {} },
+    entities: {},
+    inventory: { items: () => [], slots: [] },
+    heldItem: null,
+    pathfinder: { bestHarvestTool: () => null, setMovements: () => {} },
+    collectBlock: {},
+    blockAt: (p: Vec3) => sync.getBlock(p),
+    on: () => {},
+  };
+  const m = configureMovements(bot as never, mcData) as unknown as {
+    getMoveUp: (n: unknown, out: Array<{ y: number }>) => void;
+    exclusionPlace: (b: unknown) => number;
+  };
+  const up: Array<{ y: number }> = [];
+  m.getMoveUp({ x: 8, y: 57, z: 8, remainingBlocks: 10 }, up);
+  assert.equal(up.length, 1, 'a tower 5 blocks over the floor');
+  assert.equal(up[0]!.y, 58);
+  assert.ok(m.exclusionPlace(sync.getBlock(new Vec3(9, 57, 8))) > 100, 'a bridging block there is still ruled out');
+});
+
+test('no route digs a block with lava over it or beside it', async () => {
+  // collectBlock turns the pathfinder's own check (dontCreateFlow) off for good on the first block it
+  // mines; a dug block beside lava lets it run into the tunnel the bot stands in.
+  const { configureMovements } = await import('../../src/bot/createBot.js');
+  const world = new World(null);
+  await world.setColumn(0, 0, new Chunk({ minY: -64, worldHeight: 384 }));
+  const set = (x: number, y: number, z: number, name: string) => world.setBlockStateId(new Vec3(x, y, z), mcData.blocksByName[name].defaultState);
+  for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) for (let y = 50; y <= 63; y++) await set(x, y, z, 'dirt');
+  await set(8, 61, 8, 'lava'); // lava beside (9, 61, 8) and over (8, 60, 8)
+  const sync = world.sync;
+  const bot = {
+    registry: mcData,
+    game: { minY: -64, dimension: 'overworld' },
+    entity: { position: new Vec3(4.5, 64, 4.5), effects: {} },
+    entities: {},
+    inventory: { items: () => [], slots: [] },
+    heldItem: null,
+    pathfinder: { bestHarvestTool: () => null, setMovements: () => {} },
+    collectBlock: {},
+    blockAt: (p: Vec3) => sync.getBlock(p),
+    on: () => {},
+  };
+  const m = configureMovements(bot as never, mcData) as unknown as { safeToBreak: (b: unknown) => boolean; dontCreateFlow: boolean };
+  m.dontCreateFlow = false; // as collectBlock leaves it
+  const safe = (x: number, y: number, z: number) => m.safeToBreak(sync.getBlock(new Vec3(x, y, z)));
+  assert.equal(safe(9, 61, 8), false, 'lava beside it');
+  assert.equal(safe(8, 60, 8), false, 'lava over it');
+  assert.equal(safe(8, 62, 8), true, 'lava under it: the lava stays put');
+  assert.equal(safe(4, 61, 4), true, 'well away from it');
+});

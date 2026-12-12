@@ -452,8 +452,8 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       const { makeRoom } = await import('./progression.js');
       await makeRoom(ctx, ctx.mcData.items[[...dropIds][0] ?? -1]?.name);
     }
-    // collectBlock walks without gotoGoal's air check: a block whose only open sides are under water
-    // (the top of a shipwreck) would keep the bot down until the drowning reflex hauls it up.
+    // At the block, under water: one whose only open sides are under water (the top of a shipwreck)
+    // would keep the bot down, digging and gathering, until the drowning reflex hauls it up.
     let outOfAir = false;
     // Ahead of the drowning reflex (it cuts in at 10 with no air close), so the dive is put down as
     // failed here; cut short by the reflex, it went unrecorded and the next turn dived again.
@@ -473,27 +473,42 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         clearInterval(airWatch);
         break;
       }
-      const plans = watchPlans(bot);
-      try {
-        await abortableWithin(ctx, bot.collectBlock.collect(block, { ignoreNoPath: false }), budget, `Reaching ${block.name} at ${block.position}`, () => {
-          bot.collectBlock.cancelTask().catch(() => {});
-          stopMotion(ctx);
-        });
-      } catch (err) {
-        if (err instanceof SkillError && /took longer than/.test(err.message)) throw new SkillError(`${err.message} (${plans.describe()})`);
-        throw err;
-      } finally {
-        plans.stop();
-      }
+      const collect = async (ms: number) => {
+        const plans = watchPlans(bot);
+        try {
+          await abortableWithin(ctx, bot.collectBlock.collect(block, { ignoreNoPath: false }), ms, `Reaching ${block.name} at ${block.position}`, () => {
+            bot.collectBlock.cancelTask().catch(() => {});
+            stopMotion(ctx);
+          });
+        } catch (err) {
+          if (err instanceof SkillError && /took longer than/.test(err.message)) throw new SkillError(`${err.message} (${plans.describe()})`);
+          throw err;
+        } finally {
+          plans.stop();
+        }
+        if (outOfAir) throw new SkillError('out of air');
+        // The pickup packet, or the server putting a refused block back, can trail the dig a tick or two.
+        if (got() <= before) await sleepCtx(ctx, 400);
+      };
+      // Walk there with gotoGoal, then let collectBlock dig. Its own walk, pathfinder.goto(), takes an
+      // empty plan (no way there) for having arrived, and collectBlock then digs from where the bot
+      // stands: recording 39's bot, in a pocket at y 63 with no pickaxe, "broke" 3 logs 10 blocks over
+      // its head in each of its last six turns (the server ignores a dig out of reach, so nothing
+      // dropped); and a log within reach behind rock breaks (the server checks distance, not sight),
+      // its drop out of reach on the surface. gotoGoal tells no way from a way, and digs rock by hand
+      // or builds up when that is all there is.
+      const look = new goals.GoalLookAtBlock(block.position, bot.world as never);
+      if (!look.isEnd(bot.entity.position.floored() as never)) await gotoGoal(ctx, look, budget);
       if (outOfAir) throw new SkillError('out of air');
+      await collect(Math.max(3000, Math.min(20_000, timeLeft(ctx) - 3000)));
+      if (got() <= before && bot.blockAt(block.position)?.type === block.type) {
+        throw new SkillError(`Could not reach the ${block.name} at ${block.position}: it would not break from ${bot.entity.position.floored()}`);
+      }
       broken++;
       last = block.position.clone();
       const sapling = saplingFor(block.name);
       if (sapling && DIRT.has(bot.blockAt(block.position.offset(0, -1, 0))?.name ?? '')) trunkBases.push({ pos: block.position.clone(), sapling });
-      if (dropIds.size && got() <= before) {
-        await sleepCtx(ctx, 400); // the pickup packet can trail the dig by a tick or two
-        if (got() <= before) lostDrops++;
-      }
+      if (dropIds.size && got() <= before) lostDrops++;
     } catch (err) {
       // Out of air under water, whatever stopped it (the drowning reflex too): not that block, nor the
       // rest of the vein under the same water, again this session.
@@ -505,7 +520,7 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       failed.add(block.position.toString());
       // Could not get to it: nor to the rest of that tree or vein, most likely (run 15 spent 56 s on
       // two logs of one trunk up a cliff). Another one next.
-      if (!outOfAir && /took longer than|no path|path was stopped|cannot reach|could not reach/i.test((err as Error).message)) {
+      if (!outOfAir && /took longer than|no path|no way there|path was stopped|cannot reach|could not reach/i.test((err as Error).message)) {
         const near = positions.filter((p) => p.distanceTo(block.position) <= 2.5);
         for (const p of near) failed.add(p.toString());
         markUnreachable(bot, [block.position, ...near]);

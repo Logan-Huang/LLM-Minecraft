@@ -4,6 +4,7 @@ import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { haltBot } from '../bot/halt.js';
 import { slowDigsBarred, withSlowDigs } from '../bot/slowDigs.js';
+import { refreshScaffolding } from '../bot/scaffold.js';
 import { log } from '../log/logger.js';
 import { headUnderWater, isWaterBlock, readAir } from '../bot/water.js';
 import { countItem, familyOf, normalizeName } from '../bot/inventory.js';
@@ -215,6 +216,8 @@ export async function gotoGoal(
   const { bot } = ctx;
   const started = Date.now();
   const barred0 = slowDigsBarred(bot);
+  refreshScaffolding(bot, ctx.mcData);
+  const stuckDigMs = opts.slowDigs ? 50_000 : 25_000;
   const budget = Math.min(maxMs, timeLeft(ctx) - 3000);
   if (budget <= 0) throw new SkillError('No time left in this action to walk anywhere; continue next turn.');
   let drowning = false;
@@ -249,10 +252,12 @@ export async function gotoGoal(
       anchor = bot.entity.position.clone();
       anchorAt = Date.now();
       stillSince = Date.now();
-    } else if (Date.now() - stillSince > 25_000) {
+    } else if (Date.now() - stillSince > stuckDigMs) {
       // Digging or building on the spot, but not for ever: one block takes 9.4 s at most with a
-      // diamond pickaxe (obsidian), and a few blocks round a corner well under 25 s.
-      halt(new SkillError(`Stuck: digging or building on one spot for 25s at ${bot.entity.position.floored()} and getting nowhere. Try another direction or clear the way.`));
+      // diamond pickaxe (obsidian), and a few blocks round a corner well under 25 s. By hand, stone
+      // takes 7.5 s a block and a step up through it three blocks: recording 39's bot, its pickaxe
+      // broken in rock, was stopped 24 s into each step it punched, three blocks dug, turn after turn.
+      halt(new SkillError(`Stuck: digging or building on one spot for ${stuckDigMs / 1000}s at ${bot.entity.position.floored()} and getting nowhere. Try another direction or clear the way.`));
     } else if (bot.pathfinder.isMining() || bot.pathfinder.isBuilding()) {
       anchorAt = Date.now();
       // What holds it there, now and then: a bot stood 20 s at a time "moving" toward a fortress floor.
