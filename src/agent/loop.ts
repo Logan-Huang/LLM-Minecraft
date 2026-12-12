@@ -268,7 +268,15 @@ export class Agent {
         return this.updateMilestones();
       }
     }
-    const { track, stalled } = trackStall(this.stall, pick.id, progress, pick.setAside.afterTurns);
+    let holding = false;
+    try {
+      holding = pick.setAside.inHand?.(cc) ?? false;
+    } catch {
+      /* not known: counts as not */
+    }
+    // With what it needs carried, it gets three times the turns (smelting, a detour), not for ever:
+    // a furnace that can't be fuelled would hold it there.
+    const { track, stalled } = trackStall(this.stall, pick.id, progress, pick.setAside.afterTurns * (holding ? 3 : 1));
     this.stall = track;
     if (!stalled) return pick;
     this.putAside(pick, track.turns - 1);

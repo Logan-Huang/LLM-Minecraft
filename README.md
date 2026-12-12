@@ -335,7 +335,11 @@ player brings one to a fortress, and the walk back to the saved portal finds the
 a player picks it up on the way, not a search of its own: it is put off at once with no gold ore
 within 32 blocks (or in the Nether, or once blaze rods, pearls or eyes are carried), after 4 turns
 without more gold, and comes back when gold ore is within 12 blocks in the Overworld before the
-Nether. Down by the lava where the portal is cast there is usually some in reach. The bed: after 3 turns or more,
+Nether. Down by the lava where the portal is cast there is usually some in reach. With 5 gold
+carried it gets three times the turns, comes back without ore in sight, and an ingot counts as two
+raw gold: recording 42 came to it with 6 raw gold and had it set aside twice "for no gold ore within
+reach", once after a detour for leggings and once while smelting (6 raw became 4 ingots and 1 raw,
+which the old count read as less). The bed: after 3 turns or more,
 the last 3 with no more wool of one colour, it is put off ("Setting "A bed" aside after 3 turns
 without progress (no sheep found): on to "Iron pickaxe"") and the model is told so. It comes back
 when sheep are within 24 blocks or 3 wool of one colour are carried, and counts as done whenever a bed

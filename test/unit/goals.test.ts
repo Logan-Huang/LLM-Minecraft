@@ -283,4 +283,23 @@ test('the gold helmet: worn gold counts; taken up only where gold ore is close, 
   assert.equal(back(ctx({}, ['deepslate_gold_ore'])), true);
   assert.equal(back(ctx({})), false);
   assert.equal(back(ctx({ ender_eye: 12 }, ['gold_ore'])), false, 'on the way to the stronghold');
+  assert.equal(back(ctx({ raw_gold: 6 })), true, 'the gold is carried: no ore needed');
+});
+
+test('the gold helmet with the gold carried: smelting is progress, and it gets more turns', () => {
+  // Recording 42: 6 raw gold, set aside twice for "no gold ore within reach" (a detour, then smelting
+  // 6 raw into 4 ingots and 1 raw, which read as going down).
+  const gold = M('gold_helmet').setAside!;
+  assert.equal(gold.inHand!(ctx({ raw_gold: 6 })), true);
+  assert.equal(gold.inHand!(ctx({ raw_gold: 1, gold_ingot: 4 })), true);
+  assert.equal(gold.inHand!(ctx({ golden_helmet: 1 })), true);
+  assert.equal(gold.inHand!(ctx({ raw_gold: 3 })), false);
+  assert.ok(gold.progress(ctx({ raw_gold: 1, gold_ingot: 4 })) > gold.progress(ctx({ raw_gold: 6 })));
+  assert.ok(gold.progress(ctx({ golden_helmet: 1 })) > gold.progress(ctx({ gold_ingot: 5 })));
+  // Three times the turns: 4 turns without a rise doesn't stall it, 12 do.
+  let track;
+  let stalled = false;
+  let turns = 0;
+  while (!stalled && turns < 20) ({ track, stalled } = trackStall(track, 'gold_helmet', 6, gold.afterTurns * 3)), turns++;
+  assert.equal(turns, 13);
 });

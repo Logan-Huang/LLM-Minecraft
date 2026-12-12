@@ -64,6 +64,11 @@ export interface Milestone {
     /** Put off at once, without the turns, when this holds as the milestone comes up (`putOffWhy` says why). */
     putOffWhen?(c: CheckContext): boolean;
     putOffWhy?: string;
+    /**
+     * What it would be set aside for lacking is carried: it gets three times the turns (they went on
+     * smelting, or on a detour) before it counts as stalled.
+     */
+    inHand?(c: CheckContext): boolean;
   };
 }
 
@@ -338,8 +343,13 @@ export const CURRICULUM: Milestone[] = [
       afterTurns: 4,
       why: 'no gold ore within reach',
       resumeText: 'gold ore is in sight, before the Nether',
-      progress: (c) => c.count('raw_gold') + c.count('gold_ingot') + 5 * c.count('golden_helmet'),
-      resumeWhen: (c) => c.dimension === 'overworld' && beforeTheNether(c) && goldOreNear(c, 12),
+      // Smelting is progress (an ingot counts twice a raw one). Recording 42's bot came to it with 6
+      // raw gold, spent 4 turns on iron leggings and a climb for wood, and it was set aside for "no gold
+      // ore within reach"; taken up again, 6 raw gold became 4 ingots and 1 raw (1 in the furnace), and
+      // it was set aside again: raw plus ingots had gone down.
+      progress: (c) => c.count('raw_gold') + 2 * c.count('gold_ingot') + 12 * c.count('golden_helmet'),
+      inHand: (c) => c.count('golden_helmet') > 0 || c.count('raw_gold') + c.count('gold_ingot') >= 5,
+      resumeWhen: (c) => c.dimension === 'overworld' && beforeTheNether(c) && (goldOreNear(c, 12) || c.count('golden_helmet') > 0 || c.count('raw_gold') + c.count('gold_ingot') >= 5),
       putOffWhen: (c) =>
         c.dimension !== 'overworld' ||
         !beforeTheNether(c) ||
