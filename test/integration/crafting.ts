@@ -33,6 +33,10 @@ const CASES: Array<{
   craft?: [string, number];
   smelt?: [string, string, number];
   expect: Record<string, number>;
+  /** No crafting table on the platform: the craft has to make and place one. */
+  noTable?: boolean;
+  /** The craft should fail with an error matching this (and still meet `expect`). */
+  throws?: RegExp;
 }> = [
   // Two oak planks and a dark oak log: no third oak plank, so make a full set of dark oak planks.
   { name: 'mixed wood, no log of the short kind', give: [['oak_planks', 2], ['dark_oak_log', 1], ['stick', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1 } },
@@ -40,6 +44,18 @@ const CASES: Array<{
   { name: 'mixed wood, log of the short kind', give: [['oak_planks', 2], ['oak_log', 1], ['birch_log', 1], ['stick', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1, birch_log: 1 } },
   // Logs only: planks and sticks on the way.
   { name: 'logs only', give: [['spruce_log', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1 } },
+  // No table near and wood for the bed or the table, not both (run 14 made the table from the log the
+  // bed's planks were to come from, then had 1 plank at the table): keep the wood, and say to mine a log.
+  {
+    name: 'bed, no table near, wood for only one of them',
+    give: [['brown_wool', 3], ['oak_planks', 1], ['acacia_log', 1]],
+    craft: ['brown_bed', 1],
+    noTable: true,
+    throws: /more planks: mine a log/,
+    expect: { brown_wool: 3, planks: 5 },
+  },
+  // No table near and wood for both: the table first, from planks left over after the bed's three.
+  { name: 'bed, no table near, wood for both', give: [['white_wool', 3], ['oak_log', 2]], craft: ['white_bed', 1], noTable: true, expect: { white_bed: 1 } },
   // A furnace put down to smelt is picked up again once it is empty, to carry on.
   {
     name: 'smelt and take the furnace along',
@@ -68,6 +84,7 @@ async function main() {
   let failed = 0;
   for (const c of CASES) {
     cmd(`clear ${name}`);
+    if (c.noTable) cmd(`setblock ${X + 2} ${Y + 1} ${Z} air`);
     await sleep(500);
     for (const [item, n] of c.give) cmd(`give ${name} ${item} ${n}`);
     await sleep(1000);
@@ -78,10 +95,17 @@ async function main() {
     } catch (err) {
       result = `threw: ${(err as Error).message}`;
     }
-    const ok = Object.entries(c.expect).every(([item, n]) => countItem(bot, item) >= n);
+    const threw = result.startsWith('threw: ');
+    const ok = Object.entries(c.expect).every(([item, n]) => countItem(bot, item) >= n) && (c.throws ? threw && c.throws.test(result) : !threw);
     if (!ok) failed++;
     const inv = bot.inventory.items().map((i) => `${i.count} ${i.name}`).join(', ');
     log.info(`${ok ? 'PASS' : 'FAIL'} ${c.name}: ${result} | inventory: ${inv}`);
+    if (c.noTable) {
+      // Take away a table the craft put down, and put the platform's back.
+      cmd(`fill ${X - 4} ${Y + 1} ${Z - 4} ${X + 4} ${Y + 4} ${Z + 4} air`);
+      cmd(`setblock ${X + 2} ${Y + 1} ${Z} crafting_table`);
+      await sleep(500);
+    }
   }
   cmd(`clear ${name}`);
   cmd(`fill ${X - 4} ${Y + 1} ${Z - 4} ${X + 4} ${Y + 4} ${Z + 4} air`);

@@ -569,7 +569,12 @@ function withinReach(bot: Bot, pos: Vec3): boolean {
   return bot.entity.position.offset(0, 1.62, 0).distanceTo(pos.offset(0.5, 0.5, 0.5)) <= 4.5;
 }
 
-async function ensureCraftingTable(ctx: SkillContext): Promise<Block> {
+/**
+ * A crafting table within reach: one nearby, the one in the inventory, or one made from 4 planks.
+ * `reservePlanks` are planks the recipe itself takes (a bed takes 3): a table made from them left
+ * a bot with 1 plank at the table and "Ingredients for brown_bed changed on the way".
+ */
+async function ensureCraftingTable(ctx: SkillContext, reservePlanks = 0): Promise<Block> {
   const { bot } = ctx;
   let skip = unreachableTables.get(bot);
   if (!skip) unreachableTables.set(bot, (skip = new Set()));
@@ -587,10 +592,17 @@ async function ensureCraftingTable(ctx: SkillContext): Promise<Block> {
     skip.add(known.toString());
   }
   if (have(ctx, 'crafting_table') === 0) {
-    if (have(ctx, 'planks') < 4 && have(ctx, 'log') > 0) await craftItem(ctx, 'planks', 4);
+    const need = 4 + reservePlanks;
+    for (let i = 0; i < 4 && have(ctx, 'planks') < need && have(ctx, 'log') > 0; i++) await craftItem(ctx, 'planks', 4);
     if (have(ctx, 'planks') < 4) {
       const why = known ? `the one at ${known} is out of reach and` : 'there is none nearby or in inventory, and';
       throw new SkillError(`This recipe needs a crafting table; ${why} there are no planks to make one (craft one from 4 planks).`);
+    }
+    if (have(ctx, 'planks') < need) {
+      throw new SkillError(
+        `This recipe needs a crafting table and ${reservePlanks} planks, and there is no table nearby: ${have(ctx, 'planks')} planks ` +
+          `make the table (4) but leave too few for the recipe. Need ${need - have(ctx, 'planks')} more planks: mine a log first.`,
+      );
     }
     await craftItem(ctx, 'crafting_table', 1);
   }
@@ -666,7 +678,9 @@ export async function craftItem(ctx: SkillContext, name: string, count = 1): Pro
   // A table only when every recipe there are ingredients for needs one.
   const needsTable = ready.every((r) => r.requiresTable);
 
-  const table = needsTable ? await ensureCraftingTable(ctx) : null;
+  // Planks the recipe takes, kept back from a table made on the way.
+  const planksIn = (r: RecipeLike) => r.delta.reduce((n, d) => (d.count < 0 && /_planks$/.test(mcData.items[d.id]?.name ?? '') ? n - d.count : n), 0);
+  const table = needsTable ? await ensureCraftingTable(ctx, planksIn(ready[0]!) * times) : null;
   const recipe = (bot.recipesFor(item.id, null, want, table ?? null) as unknown as RecipeLike[])[0];
   if (!recipe) {
     // Ingredients can change on the way to the table (used as scaffolding, dropped on death, ...).
