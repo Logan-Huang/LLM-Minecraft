@@ -2,7 +2,7 @@
 // stone pickaxe broken at y 60 with the trees at y 72.
 //
 //   npm run test:pit-out -- [--server-cmd server/cmd.txt] [--far]
-//     [--mode tower|punch|logs|ore|vein|lavafuel|down|pond|aquifer|lake]
+//     [--mode tower|punch|logs|ore|vein|lavafuel|down|pond|aquifer|lake|portal]
 //
 // tower: an open shaft one block wide, 8 deep, the bot at the bottom with 40 cobblestone and nothing
 //   else to build with. A player builds up out of it; the pathfinder kept cobblestone for tools only.
@@ -25,8 +25,11 @@
 //   blocks under it and 7 across, and a call to travel there. Recording 40, 114 blocks over its
 //   portal and 7 across, took 2½ minutes to get back to it through the rock.
 // pond: down, with the bot in a flooded shaft 6 deep under a pond 7 across and 2 deep on top of the
-//   lump, open to the sky. Recording 40, back from a death for its portal 120 blocks under such a pond
-//   (its old shaft, water poured in), spent four turns there: "No safe way down ... water" each time.
+//   lump, open to the sky. Recording 40, back from a death for its portal 120 blocks under a pond,
+//   spent four turns in the pond: "No safe way down ... water" each time.
+// portal: the same pocket with a lit nether portal south of it, its bottom row a block below the
+//   bot's feet, and a call to enterPortal. Recording 40, back by its portal from a death, stood by its
+//   middle row (the nearest portal block) for three and a half minutes: "Found no way there".
 // aquifer: the same pocket with a stone pickaxe and a bucket, a covered pocket of water in the stone
 //   two blocks east (x+3..4, feet and head high), and a call to fill the bucket. Recording 40's bot,
 //   in its mine by such a pocket, scooped through the rock at four sources: nothing happened.
@@ -35,7 +38,8 @@
 //   climbing out of its mine for a bow, found water every way up at y 55 and set the bow aside.
 // Passes if a walk to a spot on top gets there (logs: if a log is in the bag; ore: raw iron; vein:
 //   five raw iron, the lone ore left; lavafuel: an iron ingot and the bucket back; down: within 4
-//   blocks of the place, and pond too; aquifer: a water bucket; lake: at the lake's top, alive).
+//   blocks of the place, and pond too; aquifer: a water bucket; lake: at the lake's top, alive;
+//   portal: in the Nether).
 //
 // Builds a lump of stone in the sky at x/z 7600 (y 170 up).
 
@@ -52,7 +56,7 @@ import { gotoGoal } from '../../src/skills/helpers.js';
 import { mineBlock, smeltItem } from '../../src/skills/base.js';
 import { travelTo } from '../../src/skills/endgame.js';
 import { fillBucket } from '../../src/skills/advanced.js';
-import { climbUp } from '../../src/skills/progression.js';
+import { climbUp, enterPortal } from '../../src/skills/progression.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
 const { goals } = pathfinderPkg;
@@ -79,6 +83,7 @@ const lavafuel = values.mode === 'lavafuel';
 const pond = values.mode === 'pond';
 const down = values.mode === 'down' || pond;
 const lake = values.mode === 'lake';
+const portal = values.mode === 'portal';
 // down: the place to go, 60 blocks under the bot and 7 across, as the portal in recording 40 was
 // (114 under it there).
 const DOWN = [5, -60, 5];
@@ -135,6 +140,11 @@ async function main() {
     cmd(`fill ${C - R + 1} ${FEET + 4} ${C - R + 1} ${C + R - 1} ${FEET + 7} ${C + R - 1} water`);
     cmd(`fill ${C - R + 1} ${FEET + 8} ${C - R + 1} ${C + R - 1} ${FEET + 8} ${C + R - 1} air`);
   }
+  if (portal) {
+    // Obsidian 4 wide and 5 high across z = C+1, the inside (2 x 3) lit, its bottom row at FEET-1.
+    cmd(`fill ${C - 2} ${FEET - 2} ${C + 1} ${C + 1} ${FEET + 2} ${C + 1} obsidian`);
+    cmd(`fill ${C - 1} ${FEET - 1} ${C + 1} ${C} ${FEET + 1} ${C + 1} nether_portal[axis=x]`);
+  }
   if (aquifer) {
     cmd(`give ${name} stone_pickaxe 1`);
     cmd(`give ${name} bucket 1`);
@@ -145,7 +155,7 @@ async function main() {
   await Promise.race([moved, sleep(5000)]);
   await bot.waitForChunksToLoad();
   await sleep(2000);
-  const budget = tower ? 45_000 : ore || aquifer || vein || lavafuel || down || lake ? 55_000 : 150_000;
+  const budget = tower ? 45_000 : ore || aquifer || vein || lavafuel || down || lake || portal ? 55_000 : 150_000;
   const held = (n: string) => bot.inventory.items().filter((i) => i.name === n).reduce((k, i) => k + i.count, 0);
   const rawIron = () => bot.inventory.items().filter((i) => i.name === 'raw_iron').reduce((n, i) => n + i.count, 0);
   const logsHeld = () => bot.inventory.items().filter((i) => i.name.endsWith('_log')).reduce((n, i) => n + i.count, 0);
@@ -158,6 +168,7 @@ async function main() {
     else if (aquifer) result = await fillBucket(ctx, 'water');
     else if (vein) result = await mineBlock(ctx, 'iron', 2);
     else if (lake) result = await climbUp(ctx, FEET + 9);
+    else if (portal) result = await enterPortal(ctx);
     else if (lavafuel) result = await smeltItem(ctx, 'raw_iron', 'auto', 1);
     else if (down) {
       // Up to three calls of 55 s, as the agent calls again ("call travelTo again").
@@ -175,7 +186,7 @@ async function main() {
   // vein: all five, and not the one on its own.
   const otherLeft = bot.blockAt(new Vec3(C + OTHER[0]!, FEET + OTHER[1]!, C + OTHER[2]!))?.name === 'iron_ore';
   const there = bot.entity.position.distanceTo(new Vec3(C + DOWN[0]! + 0.5, FEET + DOWN[1]!, C + DOWN[2]! + 0.5));
-  const ok = lake ? p.y >= FEET + 7 && bot.health > 0 : down ? there <= 4 : logs ? logsHeld() > 0 : ore ? rawIron() > 0 : vein ? rawIron() === VEIN.length && otherLeft : lavafuel ? held('iron_ingot') === 1 && held('bucket') === 1 : aquifer ? held('water_bucket') > 0 : p.y >= TOP + 0.5;
+  const ok = portal ? /nether/.test(String(bot.game.dimension)) : lake ? p.y >= FEET + 7 && bot.health > 0 : down ? there <= 4 : logs ? logsHeld() > 0 : ore ? rawIron() > 0 : vein ? rawIron() === VEIN.length && otherLeft : lavafuel ? held('iron_ingot') === 1 && held('bucket') === 1 : aquifer ? held('water_bucket') > 0 : p.y >= TOP + 0.5;
   const left = bot.inventory.items().filter((i) => i.name === 'cobblestone').reduce((n, i) => n + i.count, 0);
   log.info(`${ok ? 'PASS' : 'FAIL'} pit-out ${values.mode}: ${result} | at ${p.floored()}, ${Math.round((Date.now() - t0) / 1000)} s${tower ? `, ${left} cobblestone left` : ''}${logs ? `, ${logsHeld()} log(s) held` : ''}${ore || vein ? `, ${rawIron()} raw iron` : ''}${vein ? `, the ore on its own ${otherLeft ? 'left' : 'mined'}` : ''}${aquifer ? `, ${held('water_bucket')} water bucket` : ''}${down ? `, ${there.toFixed(1)} blocks from the place` : ''}${lavafuel ? `, ${held('iron_ingot')} iron ingot, ${held('bucket')} empty bucket, ${held('lava_bucket')} lava bucket` : ''}`);
   // In two, under the 32768 blocks a fill may change.

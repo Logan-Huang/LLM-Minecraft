@@ -405,7 +405,7 @@ export async function toDryLand(ctx: SkillContext, radius = 48): Promise<string>
       // Down a column of water (a flooded shaft) the pathfinder finds no way out: up it first,
       // holding jump as a player swims up. Then to the bank: the pathfinder swims but won't climb out
       // onto one, so near it, push onto it as a player does, facing it, forward and jump. Recording
-      // 40, back for its portal down its old shaft with water poured in, spent four turns in it.
+      // 40, back for its portal 120 blocks under a pond, spent four turns in the pond.
       if (!low && !scrambled && inWater(bot) && timeLeft(ctx) > 6000) {
         scrambled = true;
         const from = bot.entity.position.floored();
@@ -1592,7 +1592,17 @@ export async function enterPortal(ctx: SkillContext): Promise<string> {
       bot.setControlState('forward', false);
     }
   } else {
-    await gotoGoal(ctx, new goals.GoalBlock(p.x, p.y, p.z), 20_000).catch((err) => {
+    // The feet go in the portal's bottom row: a cell higher up is one no player can stand in (its head
+    // would be in the frame, or it falls), and the pathfinder finds no way there. Recording 40, back
+    // from a death, stood by the middle row of its portal (the nearest portal block) for three and a
+    // half minutes, every try "Found no way there", then went off up to the surface.
+    const me = bot.entity.position;
+    const bottom = bot
+      .findBlocks({ matching: ids[0]!, maxDistance: 32, count: 64 })
+      .filter((q) => bot.blockAt(q.offset(0, -1, 0))?.type !== ids[0])
+      .sort((a, b) => a.offset(0.5, 0, 0.5).distanceTo(me) - b.offset(0.5, 0, 0.5).distanceTo(me))[0];
+    const q = bottom ?? p;
+    await gotoGoal(ctx, new goals.GoalBlock(q.x, q.y, q.z), 20_000).catch((err) => {
       // The pathfinder counts the portal as reached only when standing in it; being whisked away first is fine.
       if (String(bot.game.dimension) === from) throw err;
     });
