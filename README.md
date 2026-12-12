@@ -946,6 +946,12 @@ Two more cases make a bed with no crafting table nearby: with wood for both the 
 three planks it makes both; with wood for only one it keeps the wood and says to mine a log (a run
 made the table from the bed's planks and was left with one at the table).
 
+The last case makes four oak planks from a stack of eight logs with the other 35 slots full of dirt.
+Recording 41's bot, its bag full, failed so ("Crafting oak_planks produced nothing"): the planks had
+no slot to go to. The craft now makes a slot first, as the mining skills do. The case failed 2 of 2
+on the code before and passed 2 of 2 after; all 14 cases then passed. One case runs on its own with
+`npm run test:crafting -- --case "full bag"`.
+
 The sightings check builds a road 120 blocks long in the sky at z 5500 with three sheep held still at
 the far end, shows them to the bot, moves it to the near end and calls `goToSeen('wool')`.
 

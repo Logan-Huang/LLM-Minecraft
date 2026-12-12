@@ -18,7 +18,7 @@ import { inFurnace } from '../../src/skills/base.js';
 import { SkillRegistry } from '../../src/skills/registry.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
-const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' } } });
+const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' }, case: { type: 'string' } } });
 const cmdFile = path.resolve(values['server-cmd']!);
 if (!fs.existsSync(cmdFile)) {
   console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
@@ -113,6 +113,9 @@ const CASES: Array<{
     collectAfter: true,
     expect: { iron_ingot: 1, raw_iron: 2 },
   },
+  // A full bag: 8 logs in one slot and dirt in the other 35. The planks need a slot of their own
+  // (recording 41: "Crafting oak_planks produced nothing" with no slot free); junk makes one.
+  { name: 'full bag: planks from a stack of logs', give: [['oak_log', 8], ['dirt', 35 * 64]], craft: ['oak_planks', 4], expect: { oak_planks: 4 } },
 ];
 
 async function main() {
@@ -132,7 +135,8 @@ async function main() {
   const craft = skills.find((d) => d.name === 'craftItem')!;
   const smelt = skills.find((d) => d.name === 'smeltItem')!;
   let failed = 0;
-  for (const c of CASES) {
+  const cases = CASES.filter((c) => !values.case || c.name.includes(values.case));
+  for (const c of cases) {
     cmd(`clear ${name}`);
     if (c.noTable || c.farTable) cmd(`setblock ${X + 2} ${Y + 1} ${Z} air`);
     if (c.farTable) {
@@ -183,7 +187,7 @@ async function main() {
   cmd(`clear ${name}`);
   cmd(`fill ${X - 4} ${Y + 1} ${Z - 4} ${X + 4} ${Y + 4} ${Z + 4} air`);
   bot.quit();
-  log.info(failed ? `${failed} of ${CASES.length} crafting cases failed` : `PASS: all ${CASES.length} crafting cases`);
+  log.info(failed ? `${failed} of ${cases.length} crafting cases failed` : `PASS: all ${cases.length} crafting cases`);
   setTimeout(() => process.exit(failed ? 1 : 0), 300);
 }
 

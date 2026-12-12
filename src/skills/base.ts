@@ -887,9 +887,21 @@ export async function craftItem(ctx: SkillContext, name: string, count = 1): Pro
     // Ingredients can change on the way to the table (used as scaffolding, dropped on death, ...).
     throw new SkillError(`Ingredients for ${itemName} changed on the way to the crafting table: ${describeMissing(ctx, all, want) || 'unknown'}`);
   }
+  // A full bag: the shift-click that takes the result moves nothing, and the craft makes none
+  // (recording 41: oak planks from a stack of logs, no slot free, "produced nothing").
+  if (freeSlots(bot) === 0) {
+    const { makeRoom } = await import('./progression.js');
+    await makeRoom(ctx);
+  }
   checkAbort(ctx);
   const made = await abortable(ctx, craftRecipe(bot, recipe as unknown as CraftRecipe, times, table, ctx.signal, Boolean(mixed)));
-  if (made <= 0) throw new SkillError(`Crafting ${itemName} produced nothing (the server rejected the layout)`);
+  if (made <= 0) {
+    throw new SkillError(
+      freeSlots(bot) === 0
+        ? `Crafting ${itemName} produced nothing: no free slot in the bag for it, and nothing to drop as junk`
+        : `Crafting ${itemName} produced nothing (the server rejected the layout)`,
+    );
+  }
   if (table) await takeTableAlong(ctx, table);
   return `Crafted ${made} ${itemName} (now have ${countItem(bot, itemName)})`;
 }
