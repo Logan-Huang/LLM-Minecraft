@@ -945,8 +945,39 @@ function placedFurnaceNear(ctx: SkillContext, maxDist: number): Vec3 | undefined
   return best;
 }
 
-async function ensureFurnace(ctx: SkillContext): Promise<Block> {
+/**
+ * What the bot left cooking, by furnace: smelting runs 10 s an item, so 8 raw iron outlast one
+ * 60 s action. Without this the next turn counted none, mined 8 more and smelted them in a new
+ * furnace, again and again (run 17 spent 10 minutes on its armour so).
+ */
+const cooking = new Map<string, { pos: Vec3; dim: string; input: string; count: number }>();
+
+/** How many of `input` the bot left in a furnace within 96 blocks here (cooking or cooked, not yet taken). */
+export function inFurnace(ctx: SkillContext, input: string): number {
+  const name = resolveItemName(ctx, input);
+  const dim = String(ctx.bot.game?.dimension ?? '');
+  let n = 0;
+  for (const c of cooking.values()) if (c.input === name && c.dim === dim && c.pos.distanceTo(ctx.bot.entity.position) < 96) n += c.count;
+  return n;
+}
+
+/** The furnace with our `input` in it, nearest first, within 96 blocks. */
+function cookingFurnace(ctx: SkillContext, input: string): Vec3 | undefined {
+  const dim = String(ctx.bot.game?.dimension ?? '');
+  const me = ctx.bot.entity.position;
+  return [...cooking.values()]
+    .filter((c) => c.input === input && c.dim === dim && c.pos.distanceTo(me) < 96)
+    .sort((a, b) => a.pos.distanceTo(me) - b.pos.distanceTo(me))[0]?.pos;
+}
+
+async function ensureFurnace(ctx: SkillContext, prefer?: Vec3): Promise<Block> {
   const { bot } = ctx;
+  if (prefer) {
+    await goNear(ctx, prefer, 2).catch(() => {});
+    const b = bot.blockAt(prefer);
+    if (b?.name === 'furnace' && bot.entity.position.distanceTo(prefer.offset(0.5, 0.5, 0.5)) < 5) return b;
+    if (b && b.name !== 'furnace') cooking.delete(prefer.toString());
+  }
   let furnace = nearestBlock(ctx, ['furnace'], 32);
   // One it left behind further off (cooking while it went after more animals, as a player does):
   // walking back is quicker than mining 8 stone for another, and picks up what was left cooking
@@ -987,9 +1018,10 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
   if (want > 0 && have(ctx, inputName) < want) {
     throw new SkillError(`Need ${want} ${inputName} to smelt, have ${have(ctx, inputName)}`);
   }
-  const block = await ensureFurnace(ctx);
+  const block = await ensureFurnace(ctx, cookingFurnace(ctx, inputName));
   const furnace = await abortable(ctx, bot.openFurnace(block));
   let taken = 0;
+  let goal = want;
   let outputName = '';
   let outOfFuel = false;
   // From the furnace window's own copy of the inventory: bot.inventory lags while it is open (a
@@ -1016,7 +1048,13 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
         taken += got?.count ?? out.count;
       }
     };
+    // Only collecting: wait for what is still cooking in it, as long as the time allows. The window's
+    // slots come a moment after it opens: an empty read right away missed 3 raw iron cooking.
+    if (want === 0) {
+      for (let i = 0; i < 10 && !furnace.inputItem() && !furnace.outputItem(); i++) await sleepCtx(ctx, 100);
+    }
     await collect();
+    if (want === 0 && furnace.inputItem()?.type === inputItem.id) goal = taken + furnace.inputItem()!.count;
     if (want > 0) {
       const current = furnace.inputItem();
       if (current && current.type !== inputItem.id) await abortable(ctx, furnace.takeInput());
@@ -1037,7 +1075,7 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
       }
     }
     // Wait for output, leaving before the action deadline.
-    while (taken < want) {
+    while (taken < goal) {
       checkAbort(ctx);
       if (timeLeft(ctx) < 4000) break;
       const before = taken;
@@ -1053,6 +1091,9 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
     furnace.close();
   }
   const remaining = furnace.inputItem()?.count ?? 0;
+  const left = (furnace.inputItem()?.type === inputItem.id ? remaining : 0) + (furnace.outputItem()?.count ?? 0);
+  if (left > 0) cooking.set(block.position.toString(), { pos: block.position.clone(), dim: String(bot.game?.dimension ?? ''), input: inputName, count: left });
+  else cooking.delete(block.position.toString());
   // Done and empty: take the furnace along (it needs a pickaxe to drop), so the next meal or ingot
   // far from here doesn't need 8 more cobblestone.
   const hasPickaxe = bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'));
@@ -1377,6 +1418,14 @@ export const BASE_SKILLS: SkillDef[] = [
     keywords: ['explore', 'search', 'find', 'wander', 'look'],
     source: 'base',
     run: explore,
+  },
+  {
+    name: 'inFurnace',
+    signature: 'inFurnace(name)',
+    description: 'How many of an item you left in a furnace within 96 blocks to smelt (cooking or done, not yet taken): smeltItem(name, "auto", 0) goes back and collects them.',
+    keywords: ['furnace', 'smelt', 'cooking', 'collect'],
+    source: 'base',
+    run: inFurnace,
   },
   {
     name: 'countItem',

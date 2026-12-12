@@ -14,6 +14,7 @@ import { createAgentBot } from '../../src/bot/createBot.js';
 import { countItem } from '../../src/bot/inventory.js';
 import { loadConfig } from '../../src/config.js';
 import { log } from '../../src/log/logger.js';
+import { inFurnace } from '../../src/skills/base.js';
 import { SkillRegistry } from '../../src/skills/registry.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
@@ -37,6 +38,10 @@ const CASES: Array<{
   noTable?: boolean;
   /** The craft should fail with an error matching this (and still meet `expect`). */
   throws?: RegExp;
+  /** The action's time limit (default 60 s). */
+  limitMs?: number;
+  /** Then a second call, smeltItem(input, 'auto', 0), that goes back and collects what is left cooking. */
+  collectAfter?: boolean;
 }> = [
   // Two oak planks and a dark oak log: no third oak plank, so make a full set of dark oak planks.
   { name: 'mixed wood, no log of the short kind', give: [['oak_planks', 2], ['dark_oak_log', 1], ['stick', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1 } },
@@ -63,6 +68,16 @@ const CASES: Array<{
     smelt: ['raw_iron', 'auto', 2],
     expect: { iron_ingot: 2, furnace: 1 },
   },
+  // More than one action's time to smelt (10 s an ingot): the first call leaves some cooking, and
+  // inFurnace() counts them; collecting waits for them and takes the furnace along after.
+  {
+    name: 'smelt past the time limit, then collect',
+    give: [['furnace', 1], ['stone_pickaxe', 1], ['raw_iron', 4], ['coal', 1]],
+    smelt: ['raw_iron', 'auto', 4],
+    limitMs: 17_000,
+    collectAfter: true,
+    expect: { iron_ingot: 4, furnace: 1 },
+  },
 ];
 
 async function main() {
@@ -88,10 +103,16 @@ async function main() {
     await sleep(500);
     for (const [item, n] of c.give) cmd(`give ${name} ${item} ${n}`);
     await sleep(1000);
-    const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 60_000, log: () => {} };
+    const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + (c.limitMs ?? 60_000), log: () => {} };
     let result: string;
     try {
       result = String(c.smelt ? await smelt.run(ctx, ...c.smelt) : await craft.run(ctx, ...c.craft!));
+      if (c.collectAfter && c.smelt) {
+        const left = inFurnace(ctx, c.smelt[0]);
+        const ctx2: SkillContext = { ...ctx, deadline: Date.now() + 60_000 };
+        result += ` | ${left} left in the furnace | then: ${String(await smelt.run(ctx2, c.smelt[0], 'auto', 0))} | left now ${inFurnace(ctx2, c.smelt[0])}`;
+        if (left === 0 || inFurnace(ctx2, c.smelt[0]) !== 0) result = `threw: expected some left cooking after the first call and none after collecting: ${result}`;
+      }
     } catch (err) {
       result = `threw: ${(err as Error).message}`;
     }
