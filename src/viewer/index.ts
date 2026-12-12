@@ -7,7 +7,9 @@
 // Blocks added after 1.21.4 show up as stone (solid) or are hidden (non-solid).
 
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import minecraftData from 'minecraft-data';
@@ -114,6 +116,36 @@ export function createTranslator(fromVersion: string, toVersion: string): Transl
   };
 
   return { column, state };
+}
+
+/**
+ * prismarine-viewer's browser scripts were built when worlds began at y 0: the renderer meshes the
+ * sections from y 0 to 256 only, the worker finds the section to mesh as if each column began at
+ * y 0, and the mesher leaves out faces that look down below y 0. Since
+ * 1.18 the world runs from y -64 to 320, and recording 28 showed the bot in an empty blue sky
+ * everywhere below y 0: its diamonds, its obsidian and its portal at y -58. The chunk data down there
+ * reaches the browser (the bundled chunks keep their minY); these are the scripts with the bounds
+ * widened, served in place of the files. Each fix must match as often as expected, or the file is
+ * served as it is (a newer bundle may have changed).
+ */
+export function patchedViewerScript(file: 'index.js' | 'worker.js', source: string): { text: string; ok: boolean } {
+  const fixes: Array<[string, string, number]> =
+    file === 'index.js'
+      ? [['for(let i=0;i<256;i+=16)', 'for(let i=-64;i<320;i+=16)', 2]]
+      : [
+          ['if(g.position.y<0)continue', 'if(g.position.y<-64)continue', 1],
+          ['if(n.position.y<0)continue', 'if(n.position.y<-64)continue', 1],
+          // The section to queue and to mesh is looked up as if the column began at y 0: below 0 the
+          // index is negative and nothing is drawn (depth checks with only the fixes above showed sky).
+          ['i.sections[Math.floor(a/16)]', 'i.sections[Math.floor((a-(i.minY||0))/16)]', 1],
+          ['l.sections[Math.floor(n/16)]', 'l.sections[Math.floor((n-(l.minY||0))/16)]', 1],
+        ];
+  let text = source;
+  for (const [from, to, n] of fixes) {
+    if (text.split(from).length - 1 !== n) return { text: source, ok: false };
+    text = text.split(from).join(to);
+  }
+  return { text, ok: true };
 }
 
 export type ViewerCamera = 'orbit' | 'follow';
@@ -393,6 +425,12 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
     : bot.world;
 
   const app = express();
+  const pub = path.join(path.dirname(pvRequire.resolve('./package.json')), 'public');
+  for (const file of ['index.js', 'worker.js'] as const) {
+    const { text, ok } = patchedViewerScript(file, readFileSync(path.join(pub, file), 'utf8'));
+    if (!ok) log.warn(`Viewer: ${file} is not the build the depth fix knows; nothing below y 0 will show`);
+    else app.get(`/${file}`, (_req: unknown, res: any) => res.type('application/javascript').send(text));
+  }
   setupRoutes(app, '');
   const server = http.createServer(app);
   const io = new Server(server, { path: '/socket.io' });

@@ -147,3 +147,23 @@ test('inside a tree crown, the camera looks through the bot\'s eyes, and backs o
   assert.equal(cam.inside, false);
   assert.ok(r.eye.distanceTo(entity.position) > 2, 'behind the bot again');
 });
+
+test("the viewer's scripts are served with the world's full height (y -64 to 320), not 0 to 256", async () => {
+  const { patchedViewerScript } = await import('../../src/viewer/index.js');
+  const { readFileSync } = await import('node:fs');
+  const { createRequire } = await import('node:module');
+  const path = await import('node:path');
+  const pub = path.join(path.dirname(createRequire(import.meta.url).resolve('prismarine-viewer/package.json')), 'public');
+  const index = patchedViewerScript('index.js', readFileSync(path.join(pub, 'index.js'), 'utf8'));
+  assert.ok(index.ok, 'the installed index.js has the two section loops');
+  assert.equal(index.text.split('for(let i=-64;i<320;i+=16)').length - 1, 2);
+  assert.ok(!index.text.includes('i<256;i+=16'));
+  const worker = patchedViewerScript('worker.js', readFileSync(path.join(pub, 'worker.js'), 'utf8'));
+  assert.ok(worker.ok, 'the installed worker.js has the two face checks and the section lookup');
+  assert.ok(!/position\.y<0\)continue/.test(worker.text));
+  assert.ok(worker.text.includes('l.sections[Math.floor((n-(l.minY||0))/16)]'));
+  assert.ok(!/sections\[Math\.floor\([a-z]\/16\)\]/.test(worker.text), 'no section lookup that assumes y 0 is left');
+  // A bundle that changed: served as it is.
+  const other = patchedViewerScript('index.js', 'for(let j=0;j<256;j+=16){}');
+  assert.deepEqual(other, { text: 'for(let j=0;j<256;j+=16){}', ok: false });
+});
