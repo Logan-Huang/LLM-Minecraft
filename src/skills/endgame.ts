@@ -819,7 +819,18 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         // One out of reach (up a cliff, across lava): leave it after two tries, or at once if it
         // never turned on the bot (a calm one never comes, so waiting by it again gets nowhere).
         else misses.set(target.id, (misses.get(target.id) ?? 0) + (target.isValid && !angry(bot, target) ? 2 : 1));
+        const pearlsBefore = countItem(bot, 'ender_pearl');
+        if (/^Killed/.test(r)) {
+          // What dropped, and where: 1 pearl from 8 kills in two runs, against 4 expected.
+          await sleepCtx(ctx, 300);
+          const me = bot.entity.position;
+          const items = Object.values(bot.entities)
+            .filter((e) => e.name === 'item' && e.position.distanceTo(me) < 16)
+            .map((e) => `${(e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name ?? '?'} ${e.position.distanceTo(me).toFixed(1)} off (dy ${(e.position.y - me.y).toFixed(1)})`);
+          log.debug(`huntEndermen: kill at ${fmt(me)}; items within 16: ${items.join(', ') || 'none'}`);
+        }
         await pickUpNearby(ctx, 8, ['ender_pearl']);
+        if (/^Killed/.test(r)) log.debug(`huntEndermen: pearls ${pearlsBefore} → ${countItem(bot, 'ender_pearl')} after the pick-up`);
         continue;
       }
       // Some in range but none to get at from here (down below a ledge, say): go down to the nearest.
