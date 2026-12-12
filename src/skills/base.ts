@@ -766,7 +766,11 @@ const placedTables = new Set<string>();
  * and had 2 planks for the table its next pickaxe needed.
  */
 async function takeTableAlong(ctx: SkillContext, table: Block): Promise<void> {
-  if (have(ctx, 'log') * 4 + have(ctx, 'planks') >= 12) return;
+  // With an axe it comes up in a moment, so always, as a player keeps one in the bag: wood plenty now
+  // goes on sticks and fuel later. Recording 34, down a mine with the ingot for its bucket, had no
+  // table and no planks to make one, and no way up for wood.
+  const axe = ctx.bot.inventory.items().some((i) => i.name.endsWith('_axe'));
+  if (!axe && have(ctx, 'log') * 4 + have(ctx, 'planks') >= 12) return;
   await pickUpPlaced(ctx, table, 'crafting_table', placedTables);
 }
 

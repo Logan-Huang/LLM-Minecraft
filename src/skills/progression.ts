@@ -562,7 +562,23 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
     const filler = bot.inventory.items().find((i) => STEP_BLOCKS.test(i.name));
     const stepOk = standable(bot.blockAt(floor)) || (Boolean(filler) && passable(bot.blockAt(floor)) && !/lava|water/.test(nameAt(bot, floor)));
     if (unsafe || !stepOk) {
-      if (++turns >= 4) throw new SkillError(`No safe way up from ${fmt(feet)} (${unsafe?.why ?? 'nothing to step on'} every way). Tunnel a few blocks on and try again.`);
+      if (++turns >= 4) {
+        // Every way up shut here (water or lava over the next step): a few blocks aside and up from
+        // there, as a player does, rather than hand it back. Recording 34 was told to tunnel on, did
+        // not, and spent its last turns 60 blocks down with no wood, water every way up.
+        if (sidesteps < 3) {
+          sidesteps++;
+          turns = 0;
+          const r = await tunnel(ctx, dirName, 4).catch((err: Error) => {
+            checkAbort(ctx);
+            return err.message;
+          });
+          log.debug(`climbUp: ${unsafe?.why ?? 'nothing to step on'} every way at ${fmt(feet)}; tunnelled ${dirName}: ${r}`);
+          dirName = COMPASS_ORDER[(COMPASS_ORDER.indexOf(dirName) + 1) % 4]!;
+          continue;
+        }
+        throw new SkillError(`No safe way up from ${fmt(feet)} (${unsafe?.why ?? 'nothing to step on'} every way, and ${sidesteps} tunnels aside). Tunnel further on (8 blocks or more) and try again.`);
+      }
       dirName = COMPASS_ORDER[(COMPASS_ORDER.indexOf(dirName) + 1) % 4]!;
       continue;
     }
