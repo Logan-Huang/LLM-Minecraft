@@ -7,6 +7,8 @@ import { claim } from '../bot/claims.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { fightEntity } from './base.js';
+import { launcher } from './end.js';
+import { canSee } from '../reflex/senses.js';
 import { restUp } from './survival.js';
 import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { Vec3 } from 'vec3';
@@ -258,6 +260,13 @@ async function backOff(ctx: SkillContext, range: number): Promise<void> {
 const spawnerMisses = new WeakMap<object, Map<string, number>>();
 
 /**
+ * When the bot last fell back from a crowd of blazes, kept across calls: it holds the ground it fell
+ * back to, and only falls back again after a minute. Falling back each time it came near the
+ * spawner, then walking straight back in, a bot went to and fro for five minutes with 4 rods.
+ */
+const lastRetreat = new WeakMap<object, number>();
+
+/**
  * Fortress ground the bot has already been over looking for a spawner, kept across calls for 10
  * minutes: a bot that only ruled out the exact blocks it walked to went back and forth inside one
  * stretch of corridor 15 blocks long for minutes, and each new call started over.
@@ -304,7 +313,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   }
 
   async function blazeLoop(): Promise<string> {
-    let retreated = 0;
+    const retreatedAt = () => lastRetreat.get(bot) ?? 0;
     let restocked = 0;
     while (got() < want) {
       checkAbort(ctx);
@@ -320,12 +329,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // A crowd (two spawners, or blazes left to gather): a player falls back out of their range and
       // takes on the ones that follow one at a time, instead of standing in four volleys at once.
       const crowd = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 20).length;
-      if (crowd >= 4 && Date.now() - retreated > 12_000) {
+      if (crowd >= 4 && Date.now() - retreatedAt() > 60_000) {
         ctx.log(`${crowd} blazes within 20 blocks: falling back to take them one at a time`);
         release();
         await backOff(ctx, 24);
         release = claim(bot, 'mob:blaze');
-        retreated = Date.now();
+        lastRetreat.set(bot, Date.now());
         continue;
       }
       if (bot.health < 14) {
@@ -345,7 +354,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       if (Object.values(bot.entities).some((e) => e.name === 'item' && e.position.distanceTo(bot.entity.position) < 12)) {
         await pickUpNearby(ctx, 12, ['blaze_rod']).catch(() => {});
       }
-      const blaze = nearestBlaze(ctx, 24, fresh);
+      // With a bow (or snowballs), any one in sight up to 32 blocks off: fightEntity shoots it.
+      const l = launcher(ctx);
+      const shooter = Boolean(l && l.item !== 'egg');
+      const blaze = nearestBlaze(ctx, 24, fresh) ?? (shooter ? nearestBlaze(ctx, 32, (e) => fresh(e) && canSee(bot, e)) : undefined);
       if (blaze) {
         const d = Math.round(blaze.position.distanceTo(bot.entity.position));
         const r = await fightEntity(ctx, blaze, Math.min(20, (timeLeft(ctx) - 6000) / 1000));
@@ -354,6 +366,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // One hovering out of reach (over lava or a drop): leave it after two tries.
         else misses.set(blaze.id, (misses.get(blaze.id) ?? 0) + 1);
         await pickUpNearby(ctx, 8, ['blaze_rod']);
+        continue;
+      }
+      // Just fell back from a crowd: hold this ground a while and take on the ones that follow,
+      // rather than walk straight back into all of them.
+      if (Date.now() - retreatedAt() < 20_000) {
+        await sleepCtx(ctx, 400);
         continue;
       }
       const me = bot.entity.position;
