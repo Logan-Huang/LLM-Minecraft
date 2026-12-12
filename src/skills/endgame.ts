@@ -13,7 +13,8 @@ import { countItem } from '../bot/inventory.js';
 import { bestWeapon } from '../bot/gear.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { throwEnderEye, useItemOn, compass } from './advanced.js';
-import { fightEntity } from './base.js';
+import { fightEntity, segmentNear } from './base.js';
+import { zonesToAvoid } from '../bot/danger.js';
 import { restUp } from './survival.js';
 import { approach } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, withDrops } from './helpers.js';
@@ -68,6 +69,11 @@ const HEADINGS: Array<[number, number, string]> = [
 async function searchOn(ctx: SkillContext, blocks: number, seen: () => boolean): Promise<number> {
   const { bot } = ctx;
   let h = searchHeading.get(bot) ?? Math.floor(Math.random() * 4);
+  // Not towards a place to keep away from (a bastion's brutes, a warden's deep dark): the next way round.
+  const me = bot.entity.position;
+  const keepOff = zonesToAvoid(bot).filter((z) => z.always);
+  const blocked = (i: number) => keepOff.some((z) => segmentNear(me, HEADINGS[i]![0], HEADINGS[i]![1], blocks, z.pos, z.radius));
+  for (let i = 0; i < 4 && blocked(h); i++) h = (h + 1) % 4;
   let moved = 0;
   for (let tries = 0; tries < 4 && timeLeft(ctx) > 12_000; tries++) {
     const [dx, dz, name] = HEADINGS[h]!;

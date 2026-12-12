@@ -1146,6 +1146,10 @@ export async function flee(
   }
   const warden = first.find((t) => t.name === 'warden');
   if (warden) markAvoid(bot, warden.entity.position, 'a warden (the deep dark)');
+  // Piglin brutes guard their bastion and never leave it, gold or no gold: a player goes round. A
+  // bot hunting endermen ran from one, went back the same way and ran again, every 6 s.
+  const brute = first.find((t) => t.name === 'piglin_brute');
+  if (brute) markAvoid(bot, brute.entity.position, 'piglin brutes (a bastion: they never leave it)', 32);
   let hurt = false;
   let hurtAt = 0;
   const onHurt = (e: Entity) => {
