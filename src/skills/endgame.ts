@@ -89,6 +89,8 @@ async function searchOn(ctx: SkillContext, blocks: number, seen: () => boolean):
 
 /** Walks about a warped forest in a row with no enderman found, by bot (kept across turns). */
 const emptyWalks = new WeakMap<object, number>();
+/** Warped forests the bot found no way to (across turns), and when: tried again after 10 minutes. */
+const forestsOutOfReach = new WeakMap<object, Array<{ p: Vec3; at: number }>>();
 
 /** A spot of warped nylium 8 to 32 blocks off with room to stand, picked at random: somewhere new in the forest. */
 export function forestSpot(ctx: SkillContext, me: Vec3): Vec3 | undefined {
@@ -606,6 +608,9 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   const memory = memoryOf(bot);
   const misses = memory.misses;
   const range = () => (dimensionOf(bot) === 'the_nether' ? 40 : 30);
+  const outOfReach = (forestsOutOfReach.get(bot) ?? []).filter((f) => Date.now() - f.at < 10 * 60_000);
+  forestsOutOfReach.set(bot, outOfReach);
+  const noWayTo = { some: (ok: (p: Vec3) => boolean) => outOfReach.some((f) => ok(f.p)), push: (p: Vec3) => outOfReach.push({ p, at: Date.now() }) };
   // Not one already tried twice and left (out of reach), unless it is angry and close: then it is on
   // its way, and with the reflexes leaving endermen to this skill, one left out hit a bot from 20
   // health to 9 while it walked on towards another, and killed it.
@@ -781,11 +786,21 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         // Warped forests: blue-green ground, full of endermen.
         const me = bot.entity.position;
         const forest = bot
-          .findBlocks({ matching: blockIds(ctx, ['warped_nylium']), maxDistance: 128, count: 16 })
+          .findBlocks({ matching: blockIds(ctx, ['warped_nylium']), maxDistance: 128, count: 32 })
+          .filter((p) => !noWayTo.some((q) => q.distanceTo(p) < 24))
           .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
         if (forest && forest.distanceTo(me) > 12) {
           ctx.log(`making for the warped forest at ${fmt(forest)}, ${Math.round(forest.distanceTo(me))} blocks off`);
-          await walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(forest.x, forest.y + 1, forest.z, 4), Math.min(35_000, timeLeft(ctx) - 8000))).catch(() => {});
+          const from = me.clone();
+          await walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(forest.x, forest.y + 1, forest.z, 4), Math.min(35_000, timeLeft(ctx) - 8000))).catch((err) =>
+            log.debug(`to the warped forest at ${forest}: ${(err as Error).message}`),
+          );
+          // No way there from here (across the lava sea, or up a cliff): a player looks elsewhere. A
+          // bot set off for one 69 blocks off hundreds of times in 50 s, each walk ending at once.
+          if (!seen() && bot.entity.position.distanceTo(from) < 2) {
+            noWayTo.push(forest.clone());
+            ctx.log(`no way to the warped forest at ${fmt(forest)} from here: looking elsewhere`);
+          }
           continue;
         }
         if (forest && (emptyWalks.get(bot) ?? 0) < 12) {
