@@ -464,6 +464,9 @@ const REPLACEABLE = new Set([
   'dead_bush', 'bush', 'short_dry_grass', 'tall_dry_grass', 'leaf_litter', 'seagrass', 'tall_seagrass',
   'snow', 'vine', 'glow_lichen', 'resin_clump', 'crimson_roots', 'warped_roots', 'nether_sprouts',
   'hanging_roots', 'light', 'structure_void',
+  // A block goes into a fire cell as into air: a bot that would not put one there burned to death
+  // inside its walls, a fireball's fire in the window it was shutting.
+  'fire', 'soul_fire',
 ]);
 
 export function isPlaceableAt(block: Block | null): boolean {

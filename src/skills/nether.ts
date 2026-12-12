@@ -10,10 +10,10 @@ import { dimensionOf } from '../goals/curriculum.js';
 import { log } from '../log/logger.js';
 import { eat, fightEntity } from './base.js';
 import { launcher } from './end.js';
-import { canSee, isOnFire } from '../reflex/senses.js';
+import { canSee, feetCell, isOnFire } from '../reflex/senses.js';
 import { shelterOf } from '../reflex/index.js';
 import { restUp } from './survival.js';
-import { blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
+import { abortable, blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { Vec3 } from 'vec3';
 import { placeAt } from './base.js';
 import { COMPASS, COMPASS_ORDER, digAt, digSafety, digTowards, facing, fmt, heading, passable, pickUpNearby, stairStep, standable, tunnel } from './progression.js';
@@ -166,6 +166,80 @@ async function netherLeg(ctx: SkillContext, dirName: string, blocks: number, wan
   return moved.x * d.x + moved.z * d.z;
 }
 
+/**
+ * Down through open air, a block at a time, to feet at y `bottom`: a block put under the one the bot
+ * stands on (against its underside: the server does not ask to see the face), that one dug out, and a
+ * one-block drop onto the new one, as a player with blocks goes down where every side is a deep drop.
+ * Over rock it is a plain shaft. Stops at lava or water near the next cell, with nothing to place, or
+ * when a step does not take. Returns the blocks gone down. A bot on a ledge 35 blocks over a fortress,
+ * a deep drop every way, spent ten turns finding "no safe way down" from it.
+ */
+export async function buildDown(ctx: SkillContext, bottom: number, ms: number): Promise<number> {
+  const { bot } = ctx;
+  const end = Date.now() + ms;
+  const y0 = bot.entity.position.y;
+  const waitGround = async () => {
+    for (let t = 0; t < 30 && !bot.entity.onGround; t++) await sleepCtx(ctx, 50);
+  };
+  const wet = (p: Vec3) => {
+    for (const d of [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) {
+      const n = bot.blockAt(p.offset(d[0]!, d[1]!, d[2]!))?.name ?? '';
+      if (n === 'lava' || n === 'water' || n === 'bubble_column') return n;
+    }
+    return undefined;
+  };
+  let why = `down to y ${bottom}`;
+  while (bot.entity.position.y > bottom + 0.5) {
+    checkAbort(ctx);
+    if (Date.now() > end - 1500 || timeLeft(ctx) < 4000) {
+      why = 'out of time';
+      break;
+    }
+    await waitGround();
+    const feet = feetCell(bot);
+    const floor = feet.offset(0, -1, 0);
+    const under = floor.offset(0, -1, 0);
+    const fb = bot.blockAt(floor);
+    const safe = fb ? digSafety(bot, floor) : { ok: false, why: 'not loaded' };
+    const fluid = wet(under);
+    if (!fb || fb.boundingBox !== 'block' || !safe.ok || fluid) {
+      why = !fb || fb.boundingBox !== 'block' ? `not standing on a block at ${fmt(floor)} (${fb?.name ?? 'unloaded'})` : !safe.ok ? safe.why! : `${fluid} by ${fmt(under)}`;
+      break;
+    }
+    if (!standable(bot.blockAt(under))) {
+      if (!passable(bot.blockAt(under))) {
+        why = `${bot.blockAt(under)?.name} under ${fmt(floor)}`;
+        break;
+      }
+      const item = filler(ctx);
+      if (!item) {
+        why = 'no blocks to put under it';
+        break;
+      }
+      if (bot.heldItem?.name !== item.name) await abortable(ctx, bot.equip(item, 'hand'));
+      await abortable(ctx, bot.placeBlock(fb, new Vec3(0, -1, 0))).catch((err: Error) => {
+        checkAbort(ctx);
+        why = `the block under ${fmt(floor)} did not go in: ${err.message}`;
+      });
+      if (!standable(bot.blockAt(under))) {
+        if (!/did not go in/.test(why)) why = `the block under ${fmt(floor)} did not go in`;
+        break;
+      }
+    }
+    await abortable(ctx, bot.tool.equipForBlock(fb, {})).catch(() => {});
+    await abortable(ctx, bot.dig(fb, true));
+    // Still on the ground for a tick after the block goes: wait for the drop itself.
+    for (let t = 0; t < 30 && !(bot.entity.onGround && bot.entity.position.y < floor.y + 0.5); t++) await sleepCtx(ctx, 50);
+    if (bot.entity.position.y > floor.y + 0.5) {
+      why = `did not drop after digging ${fmt(floor)}`;
+      break;
+    }
+  }
+  const down = Math.max(0, Math.round(y0 - bot.entity.position.y));
+  log.debug(`buildDown: ${down} blocks down to ${fmt(bot.entity.position)}; stopped: ${why}`);
+  return down;
+}
+
 /** Get next to a far block by tunnelling (stepping up or down to its level on the way), then walk the last few blocks. */
 const OPPOSITE: Record<string, string> = { north: 'south', south: 'north', east: 'west', west: 'east' };
 
@@ -203,6 +277,11 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
         });
         if (bot.entity.position.distanceTo(target) <= 6) return true;
         if (bot.entity.position.y < yBefore - 1) continue;
+        // Standing on a floor over open air: build down to it.
+        const down = await buildDown(ctx, target.y + 1, Math.min(60_000, timeLeft(ctx) - 6000));
+        if (down) ctx.log(`built down ${down} blocks toward ${fmt(target)}`);
+        if (bot.entity.position.distanceTo(target) <= 6) return true;
+        if (down >= 2) continue;
       }
       // No way found: a staircase toward its level (each leg steps up to 8 blocks up or down), sideways
       // in turn, then try again from there.

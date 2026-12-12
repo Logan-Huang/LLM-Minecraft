@@ -20,7 +20,7 @@ import { placeAt } from '../skills/base.js';
 import { centre, digAt, digSafety } from '../skills/progression.js';
 import { countItem } from '../bot/inventory.js';
 import type { JunkHole } from '../bot/housekeeping.js';
-import { FALLS, gotoGoal } from '../skills/helpers.js';
+import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { launcher, shootMoving } from '../skills/end.js';
 import { canSee, feetCell, findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, seals, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
@@ -2354,7 +2354,37 @@ export async function shutWindow(c: ReflexCtx, s: Shelter): Promise<string> {
       s.window = undefined;
       return `Nothing to shut the window at ${at(w)} with.`;
     }
-    await placeAt(skillCtx(c, 3000), item, w);
+    // A blaze hovering in the window: hit it out of the way, as a player does, then the block. One
+    // that stayed in it kept the window open after a fight from the walls, a fireball left fire in
+    // the cell, and the bot, at 11 health, burned to death through it in 17 s with no reflex acting.
+    let hits = 0;
+    for (let i = 0; i < 6; i++) {
+      const mob = blockedByEntity(bot, w);
+      if (mob && mob !== bot.entity) {
+        const eye = bot.entity.position.offset(0, 1.62, 0);
+        const weapon = bestWeapon(bot);
+        if (eye.distanceTo(mob.position.offset(0, (mob.height || 1.8) / 2, 0)) <= 3.6) {
+          if (weapon && bot.heldItem?.name !== weapon.name) await guard(bot.equip(weapon, 'hand'), c.signal).catch(() => {});
+          await guard(bot.lookAt(mob.position.offset(0, (mob.height || 1.8) / 2, 0), true), c.signal);
+          bot.attack(mob);
+          hits++;
+        }
+        await waitUntil(c, () => !blockedByEntity(bot, w), 600);
+        continue;
+      }
+      try {
+        await placeAt(skillCtx(c, 3000), item, w);
+        break;
+      } catch (err) {
+        if (err instanceof ReflexAborted || i === 5) throw err;
+        await waitUntil(c, () => false, 250);
+      }
+    }
+    if (hits && bot.blockAt(w)?.boundingBox === 'block') {
+      s.window = undefined;
+      s.sealedAt = Date.now();
+      return `Hit a mob out of the window in the walls at ${at(w)} (${hits} hit${hits === 1 ? '' : 's'}) and shut it (${hp(bot)}).`;
+    }
   }
   if (bot.blockAt(w)?.boundingBox !== 'block') return `Could not shut the window at ${at(w)}.`;
   s.window = undefined;

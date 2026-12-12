@@ -1827,6 +1827,45 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     }
   },
 
+  async 'wall-in-fire-gap'(c) {
+    // A fireball's fire where a wall block was (the window of a fight from the walls, left open with a
+    // blaze in it): the bot would not put a block into fire ("occupied by fire") and burned to death
+    // through the gap. Walled in from three blazes, one wall cell is set to fire; mend-box must put a
+    // block back in it.
+    const y = P + 20;
+    const x = CX - 12;
+    const z = CZ - 12;
+    cmd(`fill ${x - 3} ${y} ${z - 3} ${x + 3} ${y} ${z + 3} nether_bricks`);
+    cmd(`give ${c.name} bow`);
+    cmd(`give ${c.name} arrow 32`);
+    cmd(`give ${c.name} netherrack 32`);
+    cmd(`effect give ${c.name} resistance 60 2 true`);
+    await sleep(700);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    await sleep(1000);
+    for (const [dx, dz] of [[7, 2], [-7, -2], [2, 8]]) cmd(`summon blaze ${x + dx} ${y + 3} ${z + dz}`);
+    try {
+      const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box' && !c.reflexes.busy, 25_000);
+      const sh = c.reflexes.sheltered;
+      const { seals } = await import('../../src/reflex/senses.js');
+      if (!walled || !sh) return { ok: false, detail: 'never walled in' };
+      // The upper wall cell on the side away from the first blaze (not the window side, if one is open).
+      const cell = [[-1, 0], [0, 1], [1, 0], [0, -1]].map(([dx, dz]) => sh.origin.offset(dx!, 1, dz!)).find((q) => !sh.window?.equals(q))!;
+      cmd(`setblock ${cell.x} ${cell.y} ${cell.z} fire`);
+      const lit = await waitFor(() => c.bot.blockAt(cell)?.name === 'fire', 3000);
+      const mended = await waitFor(() => seals(c.bot.blockAt(cell)), 15_000);
+      const notes = c.reflexes.history.filter((h) => ['hide', 'mend-box', 'shut-window'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+      return {
+        ok: lit && mended && c.host.deaths.length === 0,
+        detail: `${notes.slice(-2).join(' / ')} | fire at ${cell} ${lit ? 'seen' : 'never seen'}, now ${c.bot.blockAt(cell)?.name} | health ${c.bot.health}`,
+      };
+    } finally {
+      cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+      cmd(`fill ${x - 3} ${y} ${z - 3} ${x + 3} ${y + 4} ${z + 3} air`);
+    }
+  },
+
   async 'wall-in-on-soul-sand'(c) {
     // The soul sand valley: soul sand is 7/8 of a block high, so a bot on it stands inside its
     // floor's cell, and every shelter was planned a block too low ("box: not standing on a solid
