@@ -921,6 +921,32 @@ export function pickFuel(ctx: SkillContext, need = 0, items: Item[] = ctx.bot.in
   return usable.sort((a, b) => Number(covers(b)) - Number(covers(a)) || rank(a) - rank(b) || b.count - a.count)[0];
 }
 
+/**
+ * A log burns no longer than a plank, and makes four: with no coal to cover `need` items, cut the
+ * logs the fire needs into planks first, as a player does (a bot burnt 2 logs to cook 2 mutton, and
+ * later ran out of wood for sticks). Needs no table (2x2). Returns the logs cut.
+ */
+export async function planksForFuel(ctx: SkillContext, need: number): Promise<number> {
+  const logs = logsForFuel(ctx.bot.inventory.items(), need);
+  if (!logs) return 0;
+  try {
+    await craftItem(ctx, 'planks', logs * 4);
+    return logs;
+  } catch (err) {
+    checkAbort(ctx);
+    log.debug(`planksForFuel: ${(err as Error).message}`);
+    return 0;
+  }
+}
+
+/** How many logs to cut into planks so the coal and planks carried cook `need` items (0: enough already). */
+export function logsForFuel(items: Array<{ name: string; count: number }>, need: number): number {
+  const sum = (re: RegExp) => items.reduce((n, i) => (re.test(i.name) ? n + i.count * fuelValue(i.name) : n), 0);
+  const short = need - sum(/^(coal|charcoal|coal_block)$/) - sum(/_planks$/);
+  const logs = items.reduce((n, i) => (/_(log|stem)$/.test(i.name) && !i.name.startsWith('stripped_') ? n + i.count : n), 0);
+  return short <= 0 ? 0 : Math.min(logs, Math.ceil(short / 6));
+}
+
 /** Furnaces the bot put down itself: it carries them on once they are empty, as players do. */
 const placedFurnaces = new Set<string>();
 /** The dimension each furnace in placedFurnaces stands in. */
@@ -1018,6 +1044,7 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
   if (want > 0 && have(ctx, inputName) < want) {
     throw new SkillError(`Need ${want} ${inputName} to smelt, have ${have(ctx, inputName)}`);
   }
+  if (want > 0 && (!fuel || normalizeName(fuel) === 'auto')) await planksForFuel(ctx, want);
   const block = await ensureFurnace(ctx, cookingFurnace(ctx, inputName));
   const furnace = await abortable(ctx, bot.openFurnace(block));
   let taken = 0;

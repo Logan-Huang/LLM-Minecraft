@@ -150,6 +150,21 @@ test('fuel: the cheapest kind with enough in one stack for the batch', async () 
   assert.equal(pickFuel(ctxWith([['oak_planks', 2], ['oak_log', 1]]), 8)?.name, 'oak_planks');
 });
 
+test('fuel: logs cut into planks first, only as many as the batch needs', async () => {
+  const { logsForFuel } = await import('../../src/skills/base.js');
+  // Two mutton, two logs and nothing else: one log makes 4 planks, enough for 6.
+  assert.equal(logsForFuel([{ name: 'oak_log', count: 2 }], 2), 1);
+  // Eight raw iron: two logs (12 items' worth).
+  assert.equal(logsForFuel([{ name: 'spruce_log', count: 5 }], 8), 2);
+  // Coal or planks that cover it: none cut.
+  assert.equal(logsForFuel([{ name: 'oak_log', count: 2 }, { name: 'coal', count: 1 }], 8), 0);
+  assert.equal(logsForFuel([{ name: 'oak_log', count: 2 }, { name: 'oak_planks', count: 2 }], 3), 0);
+  // Planks a little short: the rest from one log.
+  assert.equal(logsForFuel([{ name: 'oak_log', count: 2 }, { name: 'oak_planks', count: 1 }], 3), 1);
+  // No logs: nothing to cut.
+  assert.equal(logsForFuel([{ name: 'stick', count: 4 }], 2), 0);
+});
+
 test('drowned at the bottom of a lake: the drops are fetched from the surface above', async () => {
   const { waterSurfaceAbove } = await import('../../src/bot/deathSpot.js');
   const { Vec3 } = require('vec3') as typeof import('vec3');
