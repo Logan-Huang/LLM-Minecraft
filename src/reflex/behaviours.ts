@@ -916,7 +916,7 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
       if (bot.heldItem?.type !== id) await guard(bot.equip(item, 'hand'), c.signal);
       await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
       let ok = false;
-      for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
         await waitUntil(c, () => bot.entity.onGround, 1500);
         bot.setControlState('jump', true);
         const high = await waitUntil(c, () => bot.entity.position.y >= cell.y + 1.05, 1000);
@@ -932,12 +932,19 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
           for (const m of pressed) bot.attack(m);
           await sleep(60, c.signal);
         }
+        const yAt = bot.entity.position.y;
+        let why = '';
         try {
           await guard(bot.placeBlock(below!, new Vec3(0, 1, 0)), c.signal);
         } catch (err) {
           if (err instanceof ReflexAborted) throw err;
+          why = (err as Error).message;
         }
         ok = Boolean(bot.blockAt(cell) && bot.blockAt(cell)!.boundingBox === 'block');
+        if (!ok) {
+          const inWay = pressedAll(bot, cell).map((m) => m.name).join(',') || 'none';
+          log.debug(`pillar: block ${i + 1} try ${attempt + 1} at ${at(cell)} failed: feet ${(yAt - cell.y).toFixed(2)} over the cell, hit ${pressed.length}, in the way now ${inWay}${why ? `, ${why}` : ''}`);
+        }
       }
       if (!ok) throw new Error(`could not place ${plan.item} at ${at(cell)} (a mob in the way?)`);
       placed++;
