@@ -1050,6 +1050,13 @@ export async function flee(
   // Running from three or more at once: somewhere to keep away from until geared.
   const hostile = first.filter((t) => t.kind !== 'avoid');
   if (hostile.reduce((n, t) => n + threatWeight(t), 0) >= 3) markDanger(bot, start, `swarmed by ${summarize(hostile.map((t) => t.name), 'a ')}`);
+  // An archer and nothing to fight it with: a player keeps away from it and gets wood and stone
+  // somewhere else until armed. A bot that respawned with nothing went back to the trees by one
+  // skeleton for 9 minutes: 111 turns, each stopped by it within a second or two.
+  const archer = first.find((t) => t.kind === 'ranged');
+  if (archer && first.every((t) => t.kind === 'ranged') && !bot.inventory.items().some((i) => /_(sword|axe)$/.test(i.name))) {
+    markDanger(bot, archer.entity.position, `shot at by a ${archer.name} with no weapon to fight it`);
+  }
   const warden = first.find((t) => t.name === 'warden');
   if (warden) markAvoid(bot, warden.entity.position, 'a warden (the deep dark)');
   let hurt = false;
@@ -1113,7 +1120,9 @@ export async function flee(
           (FIREBALLERS.has(x.name)
             ? x.visible && x.dist < SAFE_RANGED
             : x.kind === 'ranged'
-              ? x.attackedUs && x.visible && x.dist < SAFE_RANGED
+              ? // One that has not shot yet set the flee off at 6 blocks in sight: out to 10 at least,
+                // or the next step back towards it sets it off again ("got clear after 1 block").
+                x.visible && x.dist < (x.attackedUs ? SAFE_RANGED : 10)
               : // A warden's boom reaches 15 blocks through rock, and it follows: clear only once out of sensing.
                 x.name === 'warden' || x.dist < SAFE),
       );

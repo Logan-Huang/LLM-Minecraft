@@ -20,7 +20,7 @@ import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { ControlLock } from '../../src/agent/control.js';
 import { createAgentBot } from '../../src/bot/createBot.js';
-import { zonesToAvoid } from '../../src/bot/danger.js';
+import { dangerAt, zonesToAvoid } from '../../src/bot/danger.js';
 import { countItem } from '../../src/bot/inventory.js';
 import { loadConfig } from '../../src/config.js';
 import type { DeathRecord } from '../../src/goals/progress.js';
@@ -523,6 +523,32 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return {
       ok: runs.length >= 1 && runs.length <= 6 && instant <= 1 && fights.length === 0 && c.host.deaths.length === 0,
       detail: `${runs.length} flee runs (${instant} instant), ${fights.length} fights: ${runs.map((h) => h.note ?? h.error).join(' / ')} | skeleton at ${dist.toFixed(1)} | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
+  async 'skeleton-unarmed-close'(c) {
+    // Recording 27: respawned with nothing, the bot went back to the trees by one skeleton for 9
+    // minutes: 111 turns, each stopped by it. The skeleton, 6 blocks off in sight, set the flee off
+    // each time; the flee called itself clear after a block, out of the 6, and the next turn walked
+    // straight back. It should get out to 10 at least, and mark the place so its gathering goes
+    // elsewhere until armed. (No AI: a skeleton that is not shooting, as there, and a test about the
+    // decision, not about arrows.)
+    const t0 = Date.now();
+    cmd(`summon skeleton ${CX + 0.5} ${P + 1} ${CZ + 5.5} {NoAI:1b}`);
+    const sk = () => Object.values(c.bot.entities).find((e) => e.name === 'skeleton');
+    await waitFor(() => Boolean(sk()), 5000);
+    const at = sk()?.position.clone();
+    await waitFor(() => c.reflexes.history.some((h) => h.name === 'flee'), 8000);
+    await waitFor(() => !c.reflexes.busy, 15_000);
+    await sleep(1000);
+    const runs = c.reflexes.history.filter((h) => h.name === 'flee');
+    const dist = at ? at.distanceTo(c.bot.entity.position) : 0;
+    // Marked now (a zone left by an earlier scenario close by takes the mark, and keeps its centre).
+    const zone = at ? dangerAt(c.bot, at) : undefined;
+    const marked = Boolean(zone && zone.at >= t0 && /no weapon/.test(zone.why) && zonesToAvoid(c.bot).includes(zone));
+    return {
+      ok: runs.length >= 1 && dist >= 10 && marked,
+      detail: `${runs.length} flee runs: ${runs.map((h) => h.note ?? h.error).join(' / ')} | ${dist.toFixed(1)} from the skeleton | danger zone there: ${marked}`,
     };
   },
 
