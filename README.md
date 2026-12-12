@@ -1235,6 +1235,16 @@ one run that ended in three turns before a crowd had gathered, and died once, co
 blazes outside, and 4 of the runs reached the test's 15-minute limit before their tenth turn: a bot
 walled in within 16 blocks of the spawner keeps the spawner making blazes.
 
+So fighting from just out of the spawner's range was tried, and dropped as well. With two or more
+blazes out and the bot within 16 blocks of the spawner, `killBlazes` walked back to firm ground 17.5
+to 23 blocks from it, near its level, clear of lava and edges, with a clear line to the space over it,
+so that no more would come while it fought. In 7 runs of `open` it got 15 rods (9 and 5 in the best
+two) and died 3 times, against 14 rods and 2 deaths in 9 runs on the code without it; the walk out
+happened in only 4 of the 7 (it is not tried while the bot is walled in). A second
+version that also walked out of range before walling in got 5 rods and died 3 times in 6 runs:
+in this arena the spots out of range are near the corners of the floor, and a blaze knocked the bot
+off the edge there once, and magma cubes caught it there once.
+
 The fortress-trail check runs `findFortress('west')` for 150 s at the end of its own tunnel, as
 recording 40's bot was, blocked at the end of a tunnel through the Nether's rock: it turned back
 along it and went to and fro along one line 190 blocks long for four turns. In the Nether at y 60, at
