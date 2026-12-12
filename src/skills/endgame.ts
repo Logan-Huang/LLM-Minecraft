@@ -455,35 +455,54 @@ async function shoreUpRoof(ctx: SkillContext, nook: Nook): Promise<void> {
 }
 
 /**
+ * Roof cells over the bot's nook tunnel that are gone (an enderman took them) and can be filled now:
+ * none of them with anything standing in it (the server refuses the block there).
+ */
+function roofGaps(bot: Bot, nook: Nook): Vec3[] {
+  return [nook.mid, nook.end]
+    .map((t) => t.offset(0, 2, 0))
+    .filter((roof) => {
+      if (bot.blockAt(roof)?.boundingBox !== 'empty') return false;
+      return !Object.values(bot.entities).some((e) => {
+        if (e === bot.entity) return false;
+        const w = (e.width ?? 0.6) / 2;
+        const h = e.height ?? 1.8;
+        return e.position.x + w > roof.x && e.position.x - w < roof.x + 1 && e.position.z + w > roof.z && e.position.z - w < roof.z + 1 && e.position.y < roof.y + 1 && e.position.y + h > roof.y;
+      });
+    });
+}
+
+/** In its nook with a roof block over the tunnel gone, and room to put it back now? */
+export function nookRoofGap(bot: Bot): Vec3 | undefined {
+  const nook = nooks.get(bot);
+  return nook && inNook(bot) ? roofGaps(bot, nook)[0] : undefined;
+}
+
+/**
  * A roof block over the tunnel gone (an enderman took it): put one back at once, as a player plugs
  * the gap, before the enderman steps into the column it opened (three high then, its height) and
  * reaches the bot at the end. One took the roof over the tunnel's first block of a nook in a dirt
- * hill mid-fight and got in beside the bot (11 health to 7). Not where one already stands (the
- * server refuses the block), and in a block it cannot take where the bot has one.
+ * hill mid-fight and got in beside the bot (11 health to 7). In a block it cannot take where the bot
+ * has one. Returns what it put back, if anything.
  */
-async function plugRoof(ctx: SkillContext, nook: Nook): Promise<void> {
+export async function plugRoof(ctx: SkillContext, nook = nooks.get(ctx.bot)): Promise<string | undefined> {
   const { bot, mcData } = ctx;
-  for (const t of [nook.mid, nook.end]) {
-    const roof = t.offset(0, 2, 0);
-    if (bot.blockAt(roof)?.boundingBox !== 'empty') continue;
-    const inCell = Object.values(bot.entities).some((e) => {
-      if (e === bot.entity) return false;
-      const w = (e.width ?? 0.6) / 2;
-      const h = e.height ?? 1.8;
-      return e.position.x + w > roof.x && e.position.x - w < roof.x + 1 && e.position.z + w > roof.z && e.position.z - w < roof.z + 1 && e.position.y < roof.y + 1 && e.position.y + h > roof.y;
-    });
-    if (inCell) continue;
+  if (!nook) return undefined;
+  const done: string[] = [];
+  for (const roof of roofGaps(bot, nook)) {
     const item =
       coverItem(bot, mcData) ?? bot.inventory.items().find((i) => mcData.blocksByName[i.name]?.boundingBox === 'block' && !/sand$|gravel|concrete_powder/.test(i.name))?.name;
-    if (!item) return;
+    if (!item) break;
     try {
       await placeAt(ctx, item, roof);
       log.debug(`pit: roof over the tunnel at ${fmt(roof)} gone; put back with ${item}`);
+      done.push(`${item} at ${fmt(roof)}`);
     } catch (err) {
       checkAbort(ctx);
       log.debug(`pit: roof over the tunnel at ${fmt(roof)} gone; could not put it back: ${(err as Error).message}`);
     }
   }
+  return done.length ? done.join(', ') : undefined;
 }
 
 /**

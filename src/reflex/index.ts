@@ -56,7 +56,7 @@ import {
   type ReflexCtx,
   type Shelter,
 } from './behaviours.js';
-import { angry, digNook, fightFromPit, inNook, nookPlan, nookSpot, safeInNook } from '../skills/endgame.js';
+import { angry, digNook, fightFromPit, inNook, nookPlan, nookRoofGap, nookSpot, plugRoof, safeInNook } from '../skills/endgame.js';
 import type { SkillContext } from '../skills/types.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
@@ -1006,6 +1006,22 @@ export class Reflexes {
             return undefined;
           }
           return r.note;
+        },
+      },
+      {
+        // In its nook with a roof block over the tunnel gone (an enderman took it) and the enderman
+        // away for the moment (one looked at within 4 blocks teleports): put the block back before it
+        // comes again. A bot fought one that got in through such a gap, it teleported off, and three
+        // seconds later it was back through the same gap, and the bot died at the end of its nook.
+        name: 'mend-nook',
+        priority: 58,
+        urgent: true,
+        maxMs: 5000,
+        check: () => (nookRoofGap(bot) ? 'a roof block over the nook is gone' : undefined),
+        run: async (c) => {
+          const sc: SkillContext = { bot, mcData, signal: c.signal, deadline: Date.now() + 4500, log: () => {} };
+          const put = await plugRoof(sc);
+          return put ? `Put the nook's roof back (${put}).` : undefined;
         },
       },
       {
