@@ -108,10 +108,17 @@ export async function digAt(ctx: SkillContext, p: Vec3): Promise<void> {
     if (passable(b) && b.name !== 'scaffolding') return;
     const safe = digSafety(bot, p);
     if (!safe.ok) throw new SkillError(`Not digging ${b.name} at ${fmt(p)}: ${safe.why}`);
-    if (!bot.canDigBlock(b)) {
-      const eye = bot.entity.position.offset(0, 1.62, 0);
-      throw new SkillError(`${b.name} at ${fmt(p)} is out of reach (${eye.distanceTo(p.offset(0.5, 0.5, 0.5)).toFixed(1)} blocks)`);
+    // A step or two short (water from the mould pushed the bot back; recording 33 failed a turn on
+    // obsidian 5.1 blocks off): step up to it, as a player does, before calling it out of reach.
+    const eyeTo = () => bot.entity.position.offset(0, 1.62, 0).distanceTo(p.offset(0.5, 0.5, 0.5));
+    if (!bot.canDigBlock(b) && i === 0 && eyeTo() < 8) {
+      await gotoGoal(ctx, new goals.GoalNear(p.x, p.y, p.z, 2), 5000).catch((e: Error) => {
+        checkAbort(ctx);
+        log.debug(`digAt ${fmt(p)}: the step closer did not take: ${e.message}`);
+      });
+      continue;
     }
+    if (!bot.canDigBlock(b)) throw new SkillError(`${b.name} at ${fmt(p)} is out of reach (${eyeTo().toFixed(1)} blocks)`);
     try {
       await abortable(ctx, bot.tool.equipForBlock(b, {}));
     } catch {
