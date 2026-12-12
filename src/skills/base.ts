@@ -38,6 +38,8 @@ import { headUnderWater, readAir } from '../bot/water.js';
 import { isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
 import { dangerAt, dangerZones, geared } from '../bot/danger.js';
+import { canSee } from '../reflex/senses.js';
+import { launcher, shootMoving } from './end.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -1062,6 +1064,8 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   // gap): give up after a while instead of standing there for the whole fight.
   let closest = Infinity;
   let closedInAt = Date.now();
+  let lastShot = 0;
+  let shots = 0;
   try {
     while (Date.now() < until) {
       checkAbort(ctx);
@@ -1073,6 +1077,24 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
         // footing: hold this ground and let the mob come.
         if (bot.pvp.target) bot.pvp.forceStop();
         const reach = bot.entity.position.offset(0, 1.62, 0).distanceTo(target.position.offset(0, (target.height ?? 1) / 2, 0));
+        // Hovering out of sword reach (a blaze over the lava, a ghast): shoot it, as a player does,
+        // with a bow, or snowballs (eggs do nothing to either). In sight only: arrows lost in a wall.
+        const l = flyer && reach > 4.5 && reach < 30 && Date.now() - lastShot > 1200 ? launcher(ctx) : undefined;
+        if (l && l.item !== 'egg' && canSee(bot, target)) {
+          lastShot = Date.now();
+          shield.lower();
+          if (stepping) {
+            bot.pathfinder.setGoal(null);
+            stepping = false;
+          }
+          try {
+            if (await shootMoving(ctx, target, new Vec3(0, (target.height ?? 1) / 2, 0))) shots++;
+          } catch (err) {
+            if (ctx.signal.aborted) throw err;
+          }
+          await equipBest(ctx, 'weapon').catch(() => {});
+          continue;
+        }
         if (reach <= 3 || reach < closest - 0.5) {
           closest = Math.min(closest, reach);
           closedInAt = Date.now();
@@ -1108,7 +1130,8 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
     if (stepping) bot.pathfinder.setGoal(null);
   }
   const dead = !bot.entities[target.id] || !target.isValid;
-  if (!dead) return `Fought ${label} but it is still alive (health ${Math.round(bot.health)}/20, was ${Math.round(startHealth)})`;
+  const shot = shots ? `, ${shots} shot${shots === 1 ? '' : 's'}` : '';
+  if (!dead) return `Fought ${label} but it is still alive (health ${Math.round(bot.health)}/20, was ${Math.round(startHealth)}${shot})`;
   // Walk over the drops.
   await sleepCtx(ctx, 400);
   const drops = Object.values(bot.entities).filter((e) => e.name === 'item' && e.position.distanceTo(lastPos) < 6);
@@ -1120,7 +1143,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
       /* drop unreachable */
     }
   }
-  return `Killed ${label} (health ${Math.round(bot.health)}/20)`;
+  return `Killed ${label} (health ${Math.round(bot.health)}/20${shot})`;
 }
 
 // ---------------------------------------------------------------- small queries

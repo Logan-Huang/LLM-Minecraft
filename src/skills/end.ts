@@ -31,7 +31,7 @@ function entities(ctx: SkillContext, name: string): Entity[] {
 }
 
 /** What the bot can shoot or throw: a bow with arrows, else snowballs or eggs. */
-function launcher(ctx: SkillContext): { item: string; p: Projectile; charge: number } | undefined {
+export function launcher(ctx: SkillContext): { item: string; p: Projectile; charge: number } | undefined {
   const has = (n: string) => countItem(ctx.bot, n) > 0;
   if (has('bow') && (has('arrow') || has('spectral_arrow') || has('tipped_arrow'))) return { item: 'bow', p: ARROW, charge: 1100 };
   if (has('snowball')) return { item: 'snowball', p: SNOWBALL, charge: 0 };
