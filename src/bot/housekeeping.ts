@@ -49,7 +49,24 @@ export function freeSlots(bot: Bot): number {
 }
 
 /** Never worth carrying. */
-const ALWAYS_JUNK = new Set(['poisonous_potato', 'dead_bush', 'wheat_seeds', 'beetroot_seeds', 'pumpkin_seeds', 'melon_seeds', 'tall_grass', 'short_grass', 'fern']);
+const ALWAYS_JUNK = new Set([
+  'poisonous_potato',
+  'dead_bush',
+  'wheat_seeds',
+  'beetroot_seeds',
+  'pumpkin_seeds',
+  'melon_seeds',
+  'tall_grass',
+  'short_grass',
+  'fern',
+  // The ground cover of newer forests and deserts, picked up with every tree felled (recording 28's
+  // bag, full at the obsidian, held leaf litter and wildflowers).
+  'leaf_litter',
+  'short_dry_grass',
+  'tall_dry_grass',
+  'bush',
+  'firefly_bush',
+]);
 /** Worth some, not stacks of: how many to keep. */
 const KEEP: Record<string, number> = {
   dirt: 32,
@@ -66,6 +83,17 @@ const KEEP: Record<string, number> = {
   cobbled_deepslate: 64,
   cobblestone: 128,
   netherrack: 64,
+  // The nether skills build with these too (with netherrack); the rest only weighs the bag down.
+  blackstone: 32,
+  basalt: 32,
+  smooth_basalt: 0,
+  soul_sand: 0,
+  soul_soil: 0,
+  end_stone: 64,
+  pointed_dripstone: 0,
+  dripstone_block: 0,
+  mud: 0,
+  moss_block: 0,
   rotten_flesh: 8,
   spider_eye: 0,
   bone: 8,
@@ -75,7 +103,24 @@ const KEEP: Record<string, number> = {
   kelp: 0,
   seagrass: 0,
 };
-const isFlowerOrSapling = (n: string) => /_sapling$|^(dandelion|poppy|blue_orchid|allium|azure_bluet|\w+_tulip|oxeye_daisy|cornflower|lily_of_the_valley|torchflower)$/.test(n);
+const isFlowerOrSapling = (n: string) =>
+  /_sapling$|^(dandelion|poppy|blue_orchid|allium|azure_bluet|\w+_tulip|oxeye_daisy|cornflower|lily_of_the_valley|torchflower|wildflowers|pink_petals|cactus_flower|\w+_eyeblossom)$/.test(n);
+
+const TOOL_KINDS = ['pickaxe', 'axe', 'shovel', 'sword', 'hoe'];
+/**
+ * Wooden and golden tools with a better one of the kind in the bag: a player throws the wooden
+ * pickaxe away once there is an iron one. A stone tool is kept (the spare stone pickaxe is for the
+ * plain rock, so the iron one lasts for the ore).
+ */
+function supersededTools(names: Set<string>): Set<string> {
+  const out = new Set<string>();
+  for (const kind of TOOL_KINDS) {
+    const better = ['stone', 'iron', 'diamond', 'netherite'].some((t) => names.has(`${t}_${kind}`));
+    if (!better) continue;
+    for (const t of ['wooden', 'golden']) if (names.has(`${t}_${kind}`)) out.add(`${t}_${kind}`);
+  }
+  return out;
+}
 
 /** What to drop to make room: item name and how many. */
 export function junk(bot: Bot): Array<{ name: string; type: number; count: number }> {
@@ -86,8 +131,9 @@ export function junk(bot: Bot): Array<{ name: string; type: number; count: numbe
     totals.set(i.name, t);
   }
   const out: Array<{ name: string; type: number; count: number }> = [];
+  const superseded = supersededTools(new Set(totals.keys()));
   for (const [name, t] of totals) {
-    const keep = ALWAYS_JUNK.has(name) ? 0 : isFlowerOrSapling(name) ? (name.endsWith('_sapling') ? 4 : 0) : KEEP[name];
+    const keep = ALWAYS_JUNK.has(name) || superseded.has(name) ? 0 : isFlowerOrSapling(name) ? (name.endsWith('_sapling') ? 4 : 0) : KEEP[name];
     if (keep === undefined) continue;
     if (t.count > keep) out.push({ name, type: t.type, count: t.count - keep });
   }
@@ -160,6 +206,14 @@ export interface JunkHole {
 /** What `dropJunk` can call on: a hole dug beside the bot where there is no room to throw. */
 export interface DropOptions {
   hole?: () => Promise<JunkHole | undefined>;
+  /**
+   * With no lava, no hole and no room to throw: drop it on the floor along the most open way all the
+   * same, the pile noted for the pathfinder to keep off. For a bag with no free slot at all, where
+   * the next ore or obsidian mined would be left lying: in recording 28 the bot, deep in a tunnel by
+   * a lava lake, found no spot for a hole, kept its junk, and mined two turns of obsidian that it
+   * could not pick up.
+   */
+  pile?: boolean;
 }
 
 /** Yaws (mineflayer's: 0 looks towards -z) a toss can go along, behind the bot first. */
@@ -198,7 +252,7 @@ const key = (p: Vec3) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z
  * picked straight back up: into lava if a toss reaches some; else thrown along the most open way,
  * behind the bot if that is open; where there is no room to throw (a tunnel, a shaft), into a hole
  * dug beside the bot and covered over (`opts.hole`), as an item two blocks down is out of a player's
- * pickup reach. With none of those it keeps the junk. Where the stacks really landed is watched and
+ * pickup reach. With none of those it keeps the junk, unless `opts.pile`. Where the stacks really landed is watched and
  * noted for the pathfinder to keep off. In recording 25 the bot dropped the same 180 cobbled
  * deepslate twice in 9 s, and "50 into lava" three times in 34 s, picking each pile back up.
  */
@@ -238,7 +292,15 @@ export async function dropJunk(bot: Bot, want = 4, opts: DropOptions = {}): Prom
       // Out past the pickup reach, short of the first block; flat under a low ceiling.
       const dist = Math.min(open.run - 0.5, 4);
       aim = { yaw: open.yaw, pitch: Math.min(tossPitch(dist, 1.62).pitch, low ? 0 : 0.6) };
-    } else return dropped;
+    } else {
+      // At least 1.5 blocks out, past the pickup reach of a bot that stays where it is: nearer, it is
+      // picked straight back up two seconds later.
+      const longest = runs.sort((a, b) => b.run - a.run)[0];
+      if (!opts.pile || !longest || longest.run < 2) return dropped;
+      const dist = Math.min(longest.run - 0.5, 4);
+      aim = { yaw: longest.yaw, pitch: Math.min(tossPitch(dist, 1.62).pitch, 0) };
+      where = ' on the floor';
+    }
   }
   // The stacks as they leave: item entities that appear while tossing.
   const spawned = new Set<number>();

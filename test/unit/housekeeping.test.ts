@@ -116,3 +116,55 @@ test('dropJunk: on the ground, tossed behind the bot, and the pile noted for the
   assert.equal(cost({ position: new Vec3(0, 64, 3) }), 8);
   assert.equal(cost({ position: new Vec3(0, 64, -3) }), 0);
 });
+
+test('junk: wooden and golden tools once a better one of the kind is in the bag; the new ground cover', () => {
+  const bot = botWith([
+    ['wooden_pickaxe', 1],
+    ['stone_pickaxe', 1],
+    ['iron_pickaxe', 1],
+    ['wooden_sword', 1],
+    ['golden_axe', 1],
+    ['iron_axe', 1],
+    ['wooden_shovel', 1],
+    ['leaf_litter', 3],
+    ['wildflowers', 2],
+    ['soul_sand', 20],
+    ['basalt', 40],
+  ]);
+  const out = Object.fromEntries(junk(bot).map((j) => [j.name, j.count]));
+  // The stone pickaxe stays (the spare for plain rock); the wooden sword and shovel have nothing better.
+  assert.deepEqual(out, { soul_sand: 20, basalt: 8, wooden_pickaxe: 1, golden_axe: 1, leaf_litter: 3, wildflowers: 2 });
+});
+
+test('dropJunk in a dead-end tunnel: kept with no room to throw, dropped on the floor behind with pile', async () => {
+  // A dead end: the bot's own cells and two cells behind it (+z) open, rock all round and above.
+  const open = new Set(['0,64,0', '0,65,0', '0,64,1', '0,65,1', '0,64,2', '0,65,2']);
+  const make = () => {
+    const entity = { position: new Vec3(0.5, 64, 0.5), yaw: 0 };
+    const items = [{ name: 'cobbled_deepslate', count: 64 * 3, type: 1 }];
+    const tossed: number[] = [];
+    const bot = {
+      entity,
+      inventory: { items: () => items, slots: new Array(46).fill(null), inventoryStart: 9, inventoryEnd: 45 },
+      blockAt: (p: Vec3) => (open.has(`${p.x},${p.y},${p.z}`) ? { name: 'air', boundingBox: 'empty' } : { name: 'deepslate', boundingBox: 'block' }),
+      look: async (yaw: number) => {
+        entity.yaw = yaw;
+      },
+      toss: async (_type: number, _meta: null, count: number) => {
+        tossed.push(count);
+      },
+    } as unknown as Bot;
+    return { bot, tossed };
+  };
+  const a = make();
+  assert.deepEqual(await dropJunk(a.bot), []);
+  assert.deepEqual(a.tossed, []);
+  const b = make();
+  assert.deepEqual(await dropJunk(b.bot, 4, { pile: true }), ['128 cobbled_deepslate on the floor']);
+  assert.equal(Math.abs(Math.cos(b.bot.entity.yaw) + 1) < 1e-9, true, 'thrown along the open way behind (+z)');
+  // One cell open behind: a pile there would be in reach, picked straight back up. Kept.
+  open.delete('0,64,2');
+  open.delete('0,65,2');
+  const c = make();
+  assert.deepEqual(await dropJunk(c.bot, 4, { pile: true }), []);
+});

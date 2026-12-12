@@ -1099,7 +1099,7 @@ export class Reflexes {
         check: (s) => (!s.engaged.length && freeSlots(bot) <= 2 && junk(bot).length ? `inventory almost full (${freeSlots(bot)} free slots)` : undefined),
         run: async (c) => {
           const sc: SkillContext = { bot, mcData, signal: c.signal, deadline: Date.now() + 7000, log: (...a: unknown[]) => log.debug(`auto-drop: ${a.map(String).join(' ')}`) };
-          const dropped = await dropJunk(bot, 4, { hole: () => digJunkHole(sc) });
+          const dropped = await dropJunk(bot, 4, { hole: () => digJunkHole(sc), pile: freeSlots(bot) === 0 });
           if (!dropped.length) this.cooldown.set('auto-drop', Date.now() + 60_000);
           return dropped.length ? `Inventory almost full: dropped ${dropped.join(', ')}.` : undefined;
         },

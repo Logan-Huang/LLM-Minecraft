@@ -11,6 +11,7 @@ import type { Block } from 'prismarine-block';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { countItem } from '../bot/inventory.js';
+import { dropJunk, freeSlots } from '../bot/housekeeping.js';
 import { log } from '../log/logger.js';
 import { explore, mineBlock, placeAt } from './base.js';
 import { markAvoid, zonesToAvoid } from '../bot/danger.js';
@@ -71,6 +72,26 @@ export function digSafety(bot: Bot, p: Vec3): { ok: boolean; why?: string } {
     if ((n === 'water' || n === 'bubble_column') && d.y >= 0) return { ok: false, why: `water next to ${fmt(p)}` };
   }
   return { ok: true };
+}
+
+/**
+ * A free slot for what is about to be mined, if the bag has none: junk into lava, into a hole, or on
+ * the floor (the auto-drop reflex waits for a free moment; the obsidian two turns of mining could not
+ * pick up in recording 28 needed the slot before the dig). Returns what went.
+ */
+export async function makeRoom(ctx: SkillContext, item?: string): Promise<string[]> {
+  const { bot } = ctx;
+  if (freeSlots(bot) > 0) return [];
+  // Room on a stack of it already: nothing to do.
+  if (item && bot.inventory.items().some((i) => i.name === item && i.count < (i.stackSize ?? 64))) return [];
+  const { digJunkHole } = await import('../reflex/behaviours.js');
+  const dropped = await dropJunk(bot, 2, { hole: () => digJunkHole(ctx), pile: true }).catch((e: Error) => {
+    checkAbort(ctx);
+    log.debug(`makeRoom: ${e.message}`);
+    return [] as string[];
+  });
+  if (dropped.length) log.debug(`makeRoom: dropped ${dropped.join(', ')}`);
+  return dropped;
 }
 
 /**
@@ -1089,6 +1110,8 @@ export async function makeObsidian(ctx: SkillContext, n = 10): Promise<string> {
     if (!set) throw new SkillError(`The lava in the mould at ${fmt(m.cast)} did not set to obsidian (${nameAt(bot, m.cast)})`);
     await waitFor(ctx, () => !FLUIDS.has(nameAt(bot, m.notch)), 2000);
     const before = have();
+    const room = await makeRoom(ctx, 'obsidian');
+    if (room.length) notes.push(`made room: dropped ${room.join(', ')}`);
     await digAt(ctx, m.cast);
     // The block drops into the cup: step down into it to pick it up, then back out.
     await waitFor(ctx, () => have() > before, 500);

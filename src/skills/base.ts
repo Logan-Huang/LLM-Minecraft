@@ -9,6 +9,7 @@ import type { Item } from 'prismarine-item';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { countItem, normalizeName } from '../bot/inventory.js';
+import { freeSlots } from '../bot/housekeeping.js';
 import { log } from '../log/logger.js';
 import { craftRecipe, type CraftRecipe } from '../bot/crafting.js';
 import { ARMOR_SLOTS, ARMOR_TIERS, bestFood as bestFoodFor, bestOf, TIERS } from '../bot/gear.js';
@@ -467,6 +468,12 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       continue;
     }
     const before = got();
+    // A full bag: room first, or the ore stays on the ground (and collectBlock, with nowhere to put
+    // it, gives up with "There are no defined chest locations!": recording 28, 5 times in one turn).
+    if (freeSlots(bot) === 0) {
+      const { makeRoom } = await import('./progression.js');
+      await makeRoom(ctx, ctx.mcData.items[[...dropIds][0] ?? -1]?.name);
+    }
     // collectBlock walks without gotoGoal's air check: a block whose only open sides are under water
     // (the top of a shipwreck) would keep the bot down until the drowning reflex hauls it up.
     let outOfAir = false;

@@ -22,6 +22,7 @@ import { ControlLock } from '../../src/agent/control.js';
 import { createAgentBot } from '../../src/bot/createBot.js';
 import { dangerAt, zonesToAvoid } from '../../src/bot/danger.js';
 import { countItem } from '../../src/bot/inventory.js';
+import { freeSlots } from '../../src/bot/housekeeping.js';
 import { loadConfig } from '../../src/config.js';
 import type { DeathRecord } from '../../src/goals/progress.js';
 import { log } from '../../src/log/logger.js';
@@ -1157,6 +1158,35 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return {
       ok: full && dropped && Boolean(note?.note?.includes('into a covered hole')) && covered && back <= after + 4 && loose === 0,
       detail: `${note?.note ?? note?.error ?? 'no auto-drop'} | floor beside: ${floor.join(', ')} | cobblestone ${34 * 64}→${after}→${back} after walking the tunnel | loose stacks in the tunnel: ${loose}`,
+    };
+  },
+
+  async 'junk-no-hole'(c) {
+    // A full bag at the end of a dead-end tunnel three long over bedrock (recording 28's bot by a lava
+    // lake at y -55): no lava, no room to throw, no floor to dig a hole in. It used to keep the junk,
+    // and mined two turns of obsidian it could not pick up. Now it drops it on the floor down the
+    // tunnel, out of the pickup reach, and the room stays free.
+    const y = P - 6;
+    const z = CZ + 10;
+    cmd(`fill ${CX - 6} ${P - 12} ${z - 3} ${CX + 6} ${P - 4} ${z + 3} stone`);
+    cmd(`fill ${CX - 1} ${y - 2} ${z - 1} ${CX + 4} ${y - 1} ${z + 1} bedrock`);
+    cmd(`fill ${CX} ${y} ${z} ${CX + 3} ${y + 1} ${z} air`);
+    await sleep(500);
+    await tp(c, CX + 0.5, y, z + 0.5);
+    cmd(`give ${c.name} stone_pickaxe`);
+    for (let i = 0; i < 35; i++) cmd(`give ${c.name} cobblestone 64`);
+    const full = await waitFor(() => countItem(c.bot, 'cobblestone') >= 35 * 64, 5000);
+    const dropped = await waitFor(() => c.reflexes.history.some((h) => h.name === 'auto-drop'), 20_000);
+    await waitFor(() => !c.reflexes.busy, 8000);
+    const note = c.reflexes.history.find((h) => h.name === 'auto-drop');
+    const after = countItem(c.bot, 'cobblestone');
+    // Past the pickup delay: still out of reach, the room still free.
+    await sleep(4000);
+    const later = countItem(c.bot, 'cobblestone');
+    const free = freeSlots(c.bot);
+    return {
+      ok: full && dropped && Boolean(note?.note?.includes('on the floor')) && free >= 2 && later <= after,
+      detail: `${note?.note ?? note?.error ?? 'no auto-drop'} | cobblestone ${35 * 64}→${after}→${later} 4 s later | free slots ${free}`,
     };
   },
 
