@@ -1,6 +1,7 @@
 // The follow camera (steady, as in the timelapse) over made-up scenes, two pictures a second: how
 // many pictures are nothing but rock with the bot out of them, have the bot hidden behind rock or
-// out of the middle of the picture, and how often the camera jumps or turns sharply between two.
+// out of the middle of the picture, or are taken from inside the bot (the viewer draws it: from inside
+// its head the picture is the inside of its head), and how often the camera jumps or turns sharply.
 //   npx tsx scripts/camera-bench.ts [other checkout]   (another checkout: compare its camera code)
 import type { Bot } from 'mineflayer';
 import { createRequire } from 'node:module';
@@ -98,12 +99,12 @@ const firstFace = (w: any, from: Vec3, dir: Vec3, len: number) => {
   for (let s = 0.02; s < len; s += 0.02) { const solid = isRock(w.getBlock(from.plus(dir.scaled(s)).floored())); if (!solid) air = true; else if (air) return s; }
   return Infinity;
 };
-let tot = { frames: 0, filled: 0, hidden: 0, jumps: 0, turns: 0, off: 0 };
+let tot = { frames: 0, filled: 0, hidden: 0, jumps: 0, turns: 0, off: 0, inBot: 0, eyes: 0 };
 for (const sc of scenes) {
   const entity = { position: sc.path[0]!.clone(), yaw: 0, pitch: 0 };
   const cam = new FollowCamera({ entity, world: sc.world } as unknown as Bot, STEADY_CAMERA);
   for (let i = 0; i < 60; i++) cam.step(0.05);
-  let frames = 0, filled = 0, hidden = 0, jumps = 0, turns = 0, off = 0;
+  let frames = 0, filled = 0, hidden = 0, jumps = 0, turns = 0, off = 0, inBot = 0, eyes = 0;
   let last: any;
   const marks: string[] = [];
   sc.path.forEach((p, i) => {
@@ -123,6 +124,10 @@ for (const sc of scenes) {
     if (!botSeen && corners.every((c) => firstFace(sc.world, r.eye, c, 2.5) < 2.5)) { filled++; marks.push(`F@${(i * 0.05).toFixed(1)}`); }
     if (d > 0.3 && firstFace(sc.world, r.eye, toHead.scaled(1 / d), d - 0.3) < d - 0.3) { hidden++; marks.push(`H@${(i * 0.05).toFixed(1)}`); }
     if (d > 0.3 && Math.acos(Math.max(-1, Math.min(1, view(r).dot(toHead.scaled(1 / d))))) > 0.55) { off++; marks.push(`O@${(i * 0.05).toFixed(1)}`); }
+    // Looking from (or gliding to) the bot's eyes: no room for the camera round it.
+    if (cam.inside) { eyes++; marks.push(`E@${(i * 0.05).toFixed(1)}`); }
+    // Inside the bot's model (half a block wide, its head's corners 0.36 from its middle; 1.8 high).
+    if (Math.hypot(r.eye.x - p.x, r.eye.z - p.z) < 0.36 && r.eye.y > p.y && r.eye.y < p.y + 2) { inBot++; marks.push(`B@${(i * 0.05).toFixed(1)}`); }
     if (last) {
       if (r.eye.distanceTo(last.eye) > 3) { jumps++; marks.push(`J@${(i * 0.05).toFixed(1)}:${r.eye.distanceTo(last.eye).toFixed(1)}`); }
       const a = Math.acos(Math.max(-1, Math.min(1, view(r).dot(view(last)))));
@@ -130,7 +135,7 @@ for (const sc of scenes) {
     }
     last = r;
   });
-  tot = { frames: tot.frames + frames, filled: tot.filled + filled, hidden: tot.hidden + hidden, jumps: tot.jumps + jumps, turns: tot.turns + turns, off: tot.off + off };
-  console.log(`${sc.name.padEnd(10)} frames ${String(frames).padStart(4)}  face-filled ${String(filled).padStart(3)}  bot hidden ${String(hidden).padStart(3)}  jumps>3 ${String(jumps).padStart(3)}  turns>0.5rad ${String(turns).padStart(3)}  off-frame ${String(off).padStart(3)}  ${marks.slice(0, 14).join(' ')}`);
+  tot = { frames: tot.frames + frames, filled: tot.filled + filled, hidden: tot.hidden + hidden, jumps: tot.jumps + jumps, turns: tot.turns + turns, off: tot.off + off, inBot: tot.inBot + inBot, eyes: tot.eyes + eyes };
+  console.log(`${sc.name.padEnd(10)} frames ${String(frames).padStart(4)}  face-filled ${String(filled).padStart(3)}  bot hidden ${String(hidden).padStart(3)}  jumps>3 ${String(jumps).padStart(3)}  turns>0.5rad ${String(turns).padStart(3)}  off-frame ${String(off).padStart(3)}  in-bot ${String(inBot).padStart(3)}  eyes ${String(eyes).padStart(3)}  ${marks.slice(0, 14).join(' ')}`);
 }
-console.log(`TOTAL      frames ${tot.frames}  face-filled ${tot.filled}  bot hidden ${tot.hidden}  jumps>3 ${tot.jumps}  turns>0.5rad ${tot.turns}  off-frame ${tot.off}`);
+console.log(`TOTAL      frames ${tot.frames}  face-filled ${tot.filled}  bot hidden ${tot.hidden}  jumps>3 ${tot.jumps}  turns>0.5rad ${tot.turns}  off-frame ${tot.off}  in-bot ${tot.inBot}  eyes ${tot.eyes}`);

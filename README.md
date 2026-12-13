@@ -191,7 +191,21 @@ then hunted through a close birch and oak wood: with leaves on every side, the c
 one gap to another, and one picture was nothing but leaves.
 Recording 51 (70 minutes) reverses at 189 of its 8901 frame pairs (2.1%), the fewest of the
 recordings measured so far (48 to 50 had 2.6 to 4.0%). The pairs counted include the 141 slots
-where the timelapse repeated a picture that came late, which show no motion.
+where the timelapse repeated a picture that came late, which show no motion. Its sharpest burst
+(pictures 1477 to 1487, 10.5 minutes in) was the bot pillaring up a shaft it had dug and coming out
+beside a tree. The camera had followed it up in a cutaway from the rock; once the bot dug through
+the grass there was sky over it, so the camera could no longer be in the rock, every spot round it
+was a tenth of a block from the shaft's walls, and it went into the bot's eyes. The viewer draws
+the bot, so three pictures were the inside of its head and shirt, before the camera jumped out
+above. Now a bot with rock on three or four sides of the point looked at counts as underground too
+(the cutaway holds until it is out of the shaft), and the view from its eyes is taken from 0.4
+blocks in front of its face, clear of its head. A unit test plays the climb over: the code before
+gave six pictures from the eyes (the bot at y 61 to 63.5), now none, and none from inside the bot.
+On the camera bench's seven scenes, old against new: pictures of nothing but rock 10 and 11 (two
+more in a cave where the view from the eyes is now 0.4 blocks nearer the rock ahead, one fewer
+on the staircase), the bot hidden behind rock 10 and 8, jumps of more than 3 blocks 32 and 29,
+turns of more than 0.5 rad 8 and 8, the bot off the middle 79 and 78, pictures from the eyes 12
+and 12. The bench now counts those, and pictures from inside the bot (none in either).
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell

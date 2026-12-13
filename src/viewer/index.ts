@@ -415,7 +415,10 @@ export class FollowCamera {
       // follows where the bot goes), a little down, not where the bot's head points: digging through
       // leaves, it looks hard up, down and round from block to block, and recording 49's view from
       // its eyes in a swamp's trees jerked with its head from picture to picture.
-      const head = p.offset(0, 1.62, 0);
+      // Just in front of its face, not at its eyes: the viewer draws the bot, and from inside its
+      // head the picture was the inside of its head and shirt (recording 51). Far enough out that the
+      // head's corners miss it whichever way the bot faces, short of the next block.
+      const head = this.eyeAhead(p.offset(0, 1.62, 0));
       eye = cut ? (this.eye.snap(head), head) : this.eye.step(head, this.o.insideLag, this.o.insideLag, dt);
       this.dist = best.free;
       yaw = this.heading;
@@ -474,16 +477,47 @@ export class FollowCamera {
    * The spot to stand: behind the bot, else higher, else to either side, whichever has the most room
    * (leaves in the way). The current spot is kept unless it gets blocked, so the camera doesn't hop.
    */
-  /** Rock (a full cube that isn't see-through) in the 24 blocks straight over the point. */
+  /**
+   * Rock (a full cube that isn't see-through) in the 24 blocks straight over the point, or on three
+   * or four sides of it (a shaft open to the sky). Recording 51: the bot pillared up a shaft it dug,
+   * in a cutaway from the rock; once it had dug through the grass there was sky over it, the camera
+   * could no longer be in the rock, every spot round it was a tenth of a block from the shaft's
+   * walls, and it went into the bot's eyes (pictures of the inside of its head) for the last blocks.
+   */
   private rockOverhead(p: Vec3): boolean {
     const world = this.bot.world as any;
     if (typeof world.getBlock !== 'function') return false;
     try {
       for (let dy = 1; dy <= 24; dy++) if (isRock(world.getBlock(p.offset(0, dy, 0)))) return true;
+      const sides = [p.offset(1, 0, 0), p.offset(-1, 0, 0), p.offset(0, 0, 1), p.offset(0, 0, -1)];
+      if (sides.filter((q) => isRock(world.getBlock(q))).length >= 3) return true;
     } catch {
       /* not loaded */
     }
     return false;
+  }
+
+  /** `head` moved up to HEAD_CLEAR along the camera's heading, staying 0.1 short of a solid block. */
+  private eyeAhead(head: Vec3): Vec3 {
+    const dir = new Vec3(-Math.sin(this.heading), 0, -Math.cos(this.heading));
+    const world = this.bot.world as any;
+    let f = HEAD_CLEAR;
+    if (typeof world.getBlock === 'function') {
+      try {
+        const b = world.getBlock(head.plus(dir.scaled(HEAD_CLEAR)).floored());
+        if (b && b.boundingBox === 'block') {
+          // Out to the face of the bot's own cell along the heading, less 0.1.
+          const t = [head.x, head.z].map((v, i) => {
+            const d = i === 0 ? dir.x : dir.z;
+            return Math.abs(d) < 1e-6 ? Infinity : ((d > 0 ? Math.floor(v) + 1 : Math.floor(v)) - v) / d;
+          });
+          f = Math.max(0, Math.min(HEAD_CLEAR, Math.min(...t) - 0.1));
+        }
+      } catch {
+        /* not loaded */
+      }
+    }
+    return head.plus(dir.scaled(f));
   }
 
   /**
@@ -565,6 +599,8 @@ const LEASH = 1.5;
 const MAX_STRETCH = 1.4;
 /** How far down the camera looks from the bot's eyes (radians) when there is no room behind it. */
 const INSIDE_PITCH = -0.25;
+/** How far in front of the bot's eyes that view is taken from: past the corners of its head (half a block wide). */
+const HEAD_CLEAR = 0.4;
 
 const isRock = (b: { boundingBox?: string; transparent?: boolean } | null | undefined) => Boolean(b && b.boundingBox === 'block' && !b.transparent);
 

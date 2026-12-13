@@ -205,7 +205,8 @@ test('inside a tree crown, the camera looks from the bot\'s eyes the way it was 
   const cam = new FollowCamera(bot, STEADY_CAMERA);
   let r = cam.step(0.05);
   assert.equal(cam.inside, true);
-  assert.ok(near(r.eye.y, 64 + 1.62) && near(r.eye.x, 8.5) && near(r.yaw, 0), 'eye position, looking north as the camera was');
+  // Just in front of its face (0.4 north of its eyes; the leaves are a block off), not inside its head.
+  assert.ok(near(r.eye.y, 64 + 1.62) && near(r.eye.x, 8.5) && near(r.eye.z, 8.1) && near(r.yaw, 0), `eye position ${r.eye}, looking north as the camera was`);
   assert.ok(r.pitch < 0 && r.pitch > -0.5, `a little down, got ${r.pitch}`);
   // Digging its way through, the bot looks hard down, up and round from block to block (recording
   // 49's view from its eyes in a swamp's trees jerked with its head): the view stays put.
@@ -462,6 +463,49 @@ test('steady camera: as the bot drops into a shaft it has dug, no picture is all
     if (last && Math.acos(Math.max(-1, Math.min(1, v.dot(last)))) > 0.5) turns.push(`y ${p.y.toFixed(1)}`);
     last = v;
   });
+  assert.deepEqual(rock, [], 'pictures of nothing but rock, the bot at');
+  assert.deepEqual(turns, [], 'turns of more than 0.5 rad between pictures, the bot at');
+});
+
+test('steady camera: as the bot pillars up a shaft it digs and comes out by a tree, no picture is from its eyes or inside it', async () => {
+  // Recording 51: the bot pillared up from y 37 to the grass (a block a second), seen in a cutaway
+  // from the rock. Once it had dug through the grass there was sky over it, the camera could no
+  // longer be in the rock, every spot round it was a tenth of a block from the shaft's walls, and it
+  // went into the bot's eyes: five pictures of the inside of its head and shirt. Stone to y 59, dirt
+  // to 62, grass at 63; an oak beside the shaft's top; the shaft dug as the bot climbs; then it walks off.
+  const world = await realWorld([], 2);
+  const set = (x: number, y: number, z: number, name: string) => world.setBlockStateId(new Vec3(x, y, z), mcData.blocksByName[name].defaultState);
+  for (let x = -24; x <= 24; x++)
+    for (let z = -24; z <= 24; z++) for (let y = 30; y <= 63; y++) set(x, y, z, y <= 59 ? 'stone' : y <= 62 ? 'dirt' : 'grass_block');
+  for (let y = 64; y <= 69; y++) set(2, y, 0, 'oak_log');
+  for (let x = 0; x <= 4; x++) for (let z = -2; z <= 2; z++) for (let y = 67; y <= 70; y++) if (!(x === 2 && z === 0 && y <= 69)) set(x, y, z, 'oak_leaves');
+  for (let y = 37; y <= 38; y++) set(0, y, 0, 'air');
+  const entity = { position: new Vec3(0.5, 37, 0.5), yaw: 0, pitch: 0 };
+  const cam = new FollowCamera({ entity, world } as unknown as Bot, STEADY_CAMERA);
+  for (let i = 0; i < 100; i++) cam.step(0.05);
+  const way: Vec3[] = [];
+  for (let y = 37; y < 64; y++) for (let k = 0; k < 20; k++) way.push(new Vec3(0.5, y + k / 20, 0.5));
+  for (let x = 0.5; x > -19.5; x -= 4.3 * 0.05) way.push(new Vec3(x, 64, 0.5));
+  const eyes: string[] = [];
+  const inBot: string[] = [];
+  const rock: string[] = [];
+  const turns: string[] = [];
+  let last: Vec3 | undefined;
+  way.forEach((p, i) => {
+    if (Math.floor(p.y) + 2 <= 63) set(0, Math.floor(p.y) + 2, 0, 'air');
+    entity.position = p;
+    const r = cam.step(0.05);
+    if (i % 10) return;
+    const at = `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+    if (cam.inside) eyes.push(at);
+    if (Math.hypot(r.eye.x - p.x, r.eye.z - p.z) < 0.36 && r.eye.y > p.y && r.eye.y < p.y + 2) inBot.push(at);
+    if (allRock(world, r.eye, r.yaw, r.pitch, p.offset(0, 1.2, 0))) rock.push(at);
+    const v = new Vec3(-Math.sin(r.yaw) * Math.cos(r.pitch), Math.sin(r.pitch), -Math.cos(r.yaw) * Math.cos(r.pitch));
+    if (last && Math.acos(Math.max(-1, Math.min(1, v.dot(last)))) > 0.5) turns.push(at);
+    last = v;
+  });
+  assert.deepEqual(eyes, [], "pictures from the bot's eyes, the bot at");
+  assert.deepEqual(inBot, [], 'pictures from inside the bot, the bot at');
   assert.deepEqual(rock, [], 'pictures of nothing but rock, the bot at');
   assert.deepEqual(turns, [], 'turns of more than 0.5 rad between pictures, the bot at');
 });
