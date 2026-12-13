@@ -1,7 +1,7 @@
 // killBlazes at a blaze spawner against a real server, no LLM: how many rods a bot in iron gear with
 // a sword, a shield and a bow gets per turn, and what it costs in health.
 //
-//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below]
+//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar] [--sword]
 //
 // Builds, in the Nether at x/z 7000 (y 70), a nether-brick floor 31 x 31 with a spawner of blazes on
 // a pedestal in the middle, as in a fortress, open to the sky (the Nether's) on every side. The bot
@@ -40,6 +40,7 @@ const { values } = parseArgs({
     'server-cmd': { type: 'string', default: 'server/cmd.txt' },
     turns: { type: 'string', default: '10' },
     case: { type: 'string', default: 'open' },
+    sword: { type: 'boolean', default: false },
   },
 });
 const cmdFile = path.resolve(values['server-cmd']!);
@@ -55,6 +56,8 @@ const TURNS = Math.max(1, Number(values.turns) || 10);
 const ROOM = values.case === 'room';
 const BELOW = values.case === 'below';
 const PILLAR = values.case === 'pillar';
+// --sword: no bow or arrows, as a run's bot comes to a fortress when it found no string for one.
+const SWORD = Boolean(values.sword);
 
 function build(): void {
   inNether(`forceload add ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
@@ -131,7 +134,7 @@ async function main() {
   // No bow on the pillar: shot from the walls there, the rods fall into the drop (recording 53's
   // bot shot 5 blazes so and had none), and the crowd grows as it did there.
   for (const item of [
-    'iron_sword', 'shield', ...(PILLAR ? [] : ['bow', 'arrow 64']), 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots',
+    'iron_sword', 'shield', ...(PILLAR || SWORD ? [] : ['bow', 'arrow 64']), 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots',
     'cooked_beef 24', 'cobblestone 64', 'netherrack 64', 'iron_pickaxe',
   ]) cmd(`give ${name} ${item}`);
   const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
@@ -205,7 +208,7 @@ async function main() {
   const secs = Math.round((Date.now() - t0) / 1000);
   const away = spawnerAt();
   const ok = PILLAR ? deaths === 0 && away >= 16 : rods >= 7 && deaths === 0;
-  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}: ${rods} rods in ${turns.length} turns (${secs} s), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view`);
+  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : ''}: ${rods} rods in ${turns.length} turns (${secs} s), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view`);
   for (const n of host.interrupts) log.info(`  interrupt: ${n}`);
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
   inNether(`forceload remove ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
