@@ -153,6 +153,14 @@ correlation at 320x180), the view went one way and straight back, more than 4 pi
 30 of its 6728 frames; 19 of those were in the first three minutes the bot was stranded on its bridge
 in the Nether (frames 5958 to 6145), where the bot itself walked a block one way and back again and
 again and the camera went with it (the stranding is fixed: see findFortress).
+Since recording 48 the timelapse takes two pictures a second, played at ×30 (one a second at ×60
+before). Measured at 192x108, counting a frame pair as a reversal when the view goes one way 3 pixels
+or more and straight back 3 or more, recording 48's first hour reverses at 206 of its 7239 frame
+pairs (2.8%). Every second picture alone, as recordings up to 47 were shot, gives 225 of 3619 (6.2%),
+the same as recording 47's whole video (6.2%) and a little over recording 46's (5.2%). So the camera
+itself moves no more steadily than before. But each step from one frame to the next is half as
+long, and reversals come half as often per second of video (about 1.7 a second against 3.7). The
+ground differs from run to run (caves, fights, water), so these figures are rough.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell
