@@ -1878,6 +1878,43 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     }
   },
 
+  async 'flooded-shaft'(c) {
+    // Recording 57: it dug down to water it sensed and dropped into a cave full of it, its head up its
+    // own one-wide shaft in the cave's rock roof, 5 blocks under the tunnel it had dug down from. With
+    // no bank within 5 blocks over its feet, the reflex came up for air and stopped there ("no dry
+    // ground within 12 blocks"), 217 times in 25 minutes. Here: a cave 4 deep under a stone roof, a
+    // shaft one wide up through the roof, a tunnel off it at the top; the bot in the water under the
+    // shaft with cobblestone and a pickaxe, the reflexes on.
+    const x0 = CX + 26;
+    const y0 = P + 10;
+    const z0 = CZ + 20;
+    cmd(`fill ${x0 - 5} ${y0} ${z0 - 5} ${x0 + 5} ${y0 + 11} ${z0 + 5} stone`);
+    cmd(`fill ${x0 - 4} ${y0 + 1} ${z0 - 4} ${x0 + 4} ${y0 + 4} ${z0 + 4} water`);
+    cmd(`fill ${x0} ${y0 + 5} ${z0} ${x0} ${y0 + 10} ${z0} air`);
+    cmd(`fill ${x0} ${y0 + 9} ${z0 - 4} ${x0} ${y0 + 10} ${z0 - 1} air`);
+    cmd(`give ${c.name} iron_pickaxe`);
+    cmd(`give ${c.name} cobblestone 16`);
+    await sleep(700);
+    try {
+      const t0 = Date.now();
+      await tp(c, x0 + 0.5, y0 + 3, z0 + 0.5);
+      const wet = () => Boolean((c.bot.entity as unknown as { isInWater?: boolean }).isInWater);
+      const out = await waitFor(() => !wet() && c.bot.entity.onGround && c.bot.entity.position.y >= y0 + 8.5, 60_000);
+      const secs = ((Date.now() - t0) / 1000).toFixed(1);
+      await waitFor(() => !c.reflexes.busy, 20_000);
+      await sleep(1500); // a death is only recorded a moment after it happens
+      const p = c.bot.entity.position.clone();
+      const notes = c.reflexes.history.filter((h) => h.name === 'surface' || h.name === 'leave-water').map((h) => `${h.name}: ${h.note ?? h.error}`);
+      return {
+        ok: out && c.host.deaths.length === 0,
+        detail: `${out ? `out in ${secs}s` : 'still in'} at ${p.floored()}, health ${c.bot.health}, ${notes.length} water reflex run(s) | ${notes.at(-1) ?? 'none'}`,
+      };
+    } finally {
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+      cmd(`fill ${x0 - 5} ${y0} ${z0 - 5} ${x0 + 5} ${y0 + 11} ${z0 + 5} air`);
+    }
+  },
+
   async 'pool-drowned'(c) {
     // Recording 44 died so: up from a swim with half its air, in water whose banks stood 3 blocks
     // over it, it had its air back and spent 18 s trying to climb out while a drowned hit it from 16

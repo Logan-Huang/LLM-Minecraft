@@ -9,7 +9,7 @@ import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
-import { placeUnderFeet } from '../bot/aim.js';
+import { placeSnapped, placeUnderFeet } from '../bot/aim.js';
 import { breathAt, breathOver, outOfCloud } from '../bot/breath.js';
 import { bestFood, bestWeapon, mildBadFood } from '../bot/gear.js';
 import { lowerShield } from '../bot/halt.js';
@@ -18,7 +18,7 @@ import { lastBreath } from '../bot/water.js';
 import { log } from '../log/logger.js';
 import { isHostile } from '../bot/observe.js';
 import { placeAt } from '../skills/base.js';
-import { centre, digAt, digSafety, standable } from '../skills/progression.js';
+import { centre, digAt, digSafety, FILLER_BLOCKS, pillarStep, standable } from '../skills/progression.js';
 import { countItem } from '../bot/inventory.js';
 import type { JunkHole } from '../bot/housekeeping.js';
 import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
@@ -824,12 +824,153 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
       if (landed) break;
     }
   }
+  // No bank within 5 blocks over its feet: up a hole in the roof of a flooded cave, its walls rock all
+  // round. Recording 57 dug down to water it sensed, dropped into a cave full of it with its head in
+  // its own shaft, 5 blocks under the tunnel at the top, and came up for air 217 times in 25 minutes,
+  // "no dry ground within 12 blocks" each time, between dives for iron under the cave. A player climbs
+  // out of it, towards the dry ground further up (see digStepsOut and pillarOutOfWater). On a copy of
+  // that spot it is out in 6 s and dry from then on.
+  if (!landed && !dug && surfaced && wet() && !spots.length) {
+    const high = findSafeSpots(bot, 12, { dry: true, up: 10 }, 40).find((p) => !own(p));
+    if (high) {
+      try {
+        await breathe(c);
+        dug = true;
+        landed = await digStepsOut(c, high);
+        log.debug(`leave-water: steps dug towards ${at(high)}, higher up: ${landed ? 'out' : `not out, at ${bot.entity.position.floored()}`}`);
+        problem = landed ? '' : `, could not dig steps up towards the dry ground at ${at(high)}`;
+      } catch (err) {
+        if (err instanceof ReflexAborted || c.signal.aborted) throw err;
+        landed = !wet();
+        problem = `, could not dig steps up towards ${at(high)}: ${(err as Error).message}`;
+      }
+    }
+  }
+  // Still in the water: a full breath before the work goes on, as a player treads water till the bar
+  // is full. Recording 57 went back to its work on 5 or 6 of 20 air (213 times of 217), and the next
+  // dive was cut short a few seconds in.
+  if (!landed && surfaced && wet() && !c.signal.aborted) await breathe(c);
   const where = landed
-    ? `${dug ? 'dug steps out of the water up' : 'swam'} to dry ground at ${at(bot.entity.position)}`
+    ? `${dug ? 'climbed out of the water' : 'swam'} to dry ground at ${at(bot.entity.position)}`
     : surfaced
       ? `got back to the surface${problem}`
       : 'could not find air';
   return `${why} near ${at(start)}: ${where} (${hp(bot)}, air ${bot.oxygenLevel ?? 20}/20).`;
+}
+
+/**
+ * A block in the water at `p`, against the underside of the rock over it (a cave's ceiling, a lip of
+ * rock over a pool): a first step where there is no bank. That face is in sight only from under it,
+ * so the bot swims down until its eyes are below the ceiling, puts the block, and swims back up.
+ */
+async function blockUnderCeiling(c: ReflexCtx, p: Vec3): Promise<boolean> {
+  const { bot } = c;
+  const ceiling = bot.blockAt(p.offset(0, 1, 0));
+  const item = bot.inventory.items().find((i) => FILLER_BLOCKS.test(i.name));
+  if (!ceiling || !isSolidBlock(ceiling) || !item) return false;
+  if (isSolidBlock(bot.blockAt(p))) return true;
+  await guard(bot.equip(item, 'hand'), c.signal);
+  const under = () => bot.entity.position.y + 1.62 < p.y + 0.9;
+  let why = '';
+  try {
+    bot.setControlState('jump', false);
+    bot.setControlState('sneak', true);
+    const until = Date.now() + 4000;
+    while (Date.now() < until && !under()) await sleep(50, c.signal);
+    bot.setControlState('sneak', false);
+    if (!under()) why = 'did not get below the ceiling';
+    else {
+      await guard(bot.lookAt(p.offset(0.5, 1, 0.5), true), c.signal);
+      await guard(bot.placeBlock(ceiling, new Vec3(0, -1, 0)), c.signal).catch((err: Error) => {
+        if (c.signal.aborted) throw err;
+        why = err.message;
+      });
+    }
+  } finally {
+    bot.setControlState('sneak', false);
+    bot.setControlState('jump', true);
+  }
+  const placed = isSolidBlock(bot.blockAt(p));
+  log.debug(`leave-water: a step under the ceiling at ${at(p)}: ${placed ? `put down (${item.name})` : `not put down (${why || 'nothing there after'})`}`);
+  return placed;
+}
+
+/**
+ * Dry ground to step onto beside `from` (the cell the bot stands in), at its level or one up, not
+ * the way `back`: out of the water onto ground it can walk on.
+ */
+function dryStepBeside(bot: Bot, from: Vec3, feet: number, back?: Vec3): Vec3 | undefined {
+  const open = (q: Vec3) => isPassable(bot.blockAt(q)) && !isWater(bot.blockAt(q));
+  for (const up of [0, 1]) {
+    for (const d of [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)]) {
+      if (back && d.x === back.x && d.z === back.z) continue;
+      const cell = new Vec3(from.x + d.x, feet + up, from.z + d.z);
+      if (!open(cell) || !open(cell.offset(0, 1, 0)) || !isSolidBlock(bot.blockAt(cell.offset(0, -1, 0)))) continue;
+      if (up && !open(new Vec3(from.x, feet + 2, from.z))) continue;
+      if (lavaAround(bot, cell)) continue;
+      return cell;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Up out of the water in a hole with rock all round, as a player gets out of one: a block in the
+ * water beside them under the rock (blockUnderCeiling), a jump, a block under the feet against its
+ * side, and then up a block at a time (pillarStep) until there is dry ground beside to step onto.
+ * `step` is the water cell under the ceiling beside the bot, `top` the level of the water's top.
+ * True once out.
+ */
+async function pillarOutOfWater(c: ReflexCtx, step: Vec3, top: number): Promise<boolean> {
+  const { bot } = c;
+  const wet = () => Boolean((bot.entity as unknown as { isInWater?: boolean }).isInWater);
+  if (!(await blockUnderCeiling(c, step))) return false;
+  const p0 = bot.entity.position.floored();
+  const cell = new Vec3(p0.x, top, p0.z);
+  const ref = bot.blockAt(step);
+  const item = bot.inventory.items().find((i) => FILLER_BLOCKS.test(i.name));
+  if (!ref || !item) return false;
+  await guard(bot.equip(item, 'hand'), c.signal);
+  // At the top of a jump out of the water, the feet clear the top water block: the block goes in
+  // there, against the side of the step.
+  let placed = false;
+  for (let tries = 0; tries < 4 && !placed; tries++) {
+    try {
+      bot.setControlState('jump', true);
+      const until = Date.now() + 3000;
+      while (Date.now() < until && bot.entity.position.y < top + 1.05) await sleep(25, c.signal);
+      if (bot.entity.position.y >= top + 1.05) {
+        await guard(placeSnapped(bot as never, ref, cell.minus(step)), c.signal).catch((err: Error) => {
+          if (c.signal.aborted) throw err;
+          log.debug(`leave-water: the block under the feet at ${at(cell)} did not go in: ${err.message}`);
+        });
+      }
+    } finally {
+      bot.setControlState('jump', false);
+    }
+    placed = isSolidBlock(bot.blockAt(cell));
+    if (!placed && headInWater(bot) && (bot.oxygenLevel ?? 20) <= 10) await breathe(c);
+  }
+  log.debug(`leave-water: block under the feet at ${at(cell)} after a jump: ${placed ? 'in' : 'not in'}`);
+  if (!placed) return false;
+  for (let t = 0; t < 30 && !(bot.entity.onGround && !wet()); t++) await sleep(50, c.signal);
+  // Up a block at a time until there is dry ground beside to step off onto.
+  for (let i = 0; i < 8; i++) {
+    if (c.signal.aborted) throw new ReflexAborted(String(c.signal.reason));
+    const feet = bot.entity.position.floored();
+    const side = wet() ? undefined : dryStepBeside(bot, feet, feet.y);
+    if (side) {
+      const out = await scramble(c, side, steadyOn(bot, side), 3000);
+      log.debug(`leave-water: pillared up to y ${feet.y}, stepped off onto ${at(side)}: ${out ? 'out' : 'not out'}`);
+      if (out) return true;
+    }
+    const r = await pillarStep(skillCtx(c, 6000), feet, { open: true });
+    if (r !== 'up') {
+      log.debug(`leave-water: pillar step at ${at(feet)}: ${r}`);
+      return !wet() && bot.entity.onGround && i > 0;
+    }
+  }
+  return !wet() && bot.entity.onGround;
 }
 
 /**
@@ -849,11 +990,21 @@ async function digStepsOut(c: ReflexCtx, toward: Vec3): Promise<boolean> {
   while (isWater(bot.blockAt(cur.offset(0, 1, 0)))) cur = cur.offset(0, 1, 0);
   const top = cur.y;
   let wall = cur.plus(dir);
+  // The water going on under a rock ceiling (the head up a hole in the roof of a flooded cave, a lip
+  // of rock over a pool): no surface to swim along there, and no bank at the water line. The first
+  // step goes in the water under the ceiling: a block put there, against the ceiling's underside,
+  // and the rock over it dug out.
+  let roofed = false;
   for (let i = 0; i < 6 && isWater(bot.blockAt(wall)); i++) {
+    if (isSolidBlock(bot.blockAt(wall.offset(0, 1, 0)))) {
+      roofed = true;
+      break;
+    }
     cur = wall;
     wall = wall.plus(dir);
   }
-  if (!isSolidBlock(bot.blockAt(wall))) return false;
+  if (!roofed && !isSolidBlock(bot.blockAt(wall))) return false;
+  if (roofed && !bot.inventory.items().some((i) => FILLER_BLOCKS.test(i.name))) return false;
   // The breath: recording 37 came up for air (16 of 20), could not climb onto a bank 3 blocks over
   // its feet, and dug at it from the bottom of the water, where each block takes five times as long,
   // until it drowned. So it treads water while it digs (head out, breathing), and if the air runs
@@ -907,8 +1058,15 @@ async function digStepsOut(c: ReflexCtx, toward: Vec3): Promise<boolean> {
     }
   };
   try {
-    // Over to the bank, along the surface.
-    await climbTo(new Vec3(cur.x, top, cur.z), 3000).catch(() => false);
+    // Over to the bank, along the surface (from the bot's own column there is nothing to swim to).
+    const p0 = bot.entity.position.floored();
+    if (cur.x !== p0.x || cur.z !== p0.z) await climbTo(new Vec3(cur.x, top, cur.z), 3000).catch(() => false);
+    // The ceiling right beside the bot: up its own column, a block at a time (see pillarOutOfWater).
+    // Rock dug from the water comes away slowly (5 times as slow off the ground, and slower again
+    // with the eyes under water), and two blocks of it for the first step took longer than the 30 s
+    // the reflex has.
+    else if (roofed) return await pillarOutOfWater(c, wall, top);
+    if (roofed && !(await blockUnderCeiling(c, wall))) return false;
     // Feet on the bank at the water line: the bank's top block there is the first step.
     let feet = top + 1;
     let next = wall;
@@ -925,6 +1083,9 @@ async function digStepsOut(c: ReflexCtx, toward: Vec3): Promise<boolean> {
       // On dry ground with open ground ahead at this level: out.
       const ahead = next.plus(dir);
       if (!wet() && !isSolidBlock(bot.blockAt(new Vec3(ahead.x, feet, ahead.z))) && isPassable(bot.blockAt(new Vec3(ahead.x, feet + 1, ahead.z)))) return true;
+      // Or a way off the stair to one side (a tunnel the steps have come up beside): onto it.
+      const side = wet() ? undefined : dryStepBeside(bot, next, feet, dir.scaled(-1));
+      if (side && (await climbTo(side, 3000))) return true;
       next = ahead;
       feet += 1;
     }

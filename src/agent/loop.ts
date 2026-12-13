@@ -37,6 +37,27 @@ const FAILS_BEFORE_RETHINK = 3;
  * stopped by a reflex, each a model call (and its wait) for the same plan again.
  */
 const RESUMES_IN_A_ROW = 2;
+/**
+ * Times in a row the drowning reflex may haul the bot up out of the same work before that work counts
+ * as failing. A reflex stop says nothing about the approach as a rule (a zombie came by), but one
+ * that takes the bot under water further than a breath goes, time after time, is the approach:
+ * recording 57 went back to the same iron under a flooded cave 217 times in 25 minutes, each
+ * "carried on after the reflex" or planned the same again, as none of them counted.
+ */
+export const AIR_STOPS_BEFORE_RETHINK = 4;
+
+/** The air-stop streak after one more result (see AIR_STOPS_BEFORE_RETHINK), and the rethink it calls for. */
+export function airStreak(
+  prev: { subgoal: string; errors: string[] },
+  a: { subgoal: string; interrupted?: boolean; error?: string },
+): { streak: { subgoal: string; errors: string[] }; rethink?: { subgoal: string; errors: string[] } } {
+  const key = a.subgoal.trim().toLowerCase();
+  if (!a.interrupted) return { streak: { subgoal: '', errors: [] } };
+  if (!/Interrupted by reflex: running (out of|low on) air/.test(a.error ?? '')) return { streak: prev };
+  const errors = prev.subgoal === key ? [...prev.errors, a.error!] : [a.error!];
+  if (errors.length >= AIR_STOPS_BEFORE_RETHINK) return { streak: { subgoal: '', errors: [] }, rethink: { subgoal: a.subgoal, errors } };
+  return { streak: { subgoal: key, errors } };
+}
 
 export interface AgentDeps {
   bot: Bot;
@@ -72,6 +93,7 @@ export class Agent {
   private staleToldAt = 0;
   private events: Array<{ text: string; count: number }> = [];
   private failStreak = { subgoal: '', errors: [] as string[] };
+  private airStops = { subgoal: '', errors: [] as string[] };
   private idleStreak = { said: '', count: 0 };
   private rethink?: { subgoal: string; errors: string[] };
   /** The action a reflex broke into, to carry on with (see RESUMES_IN_A_ROW). */
@@ -217,6 +239,7 @@ export class Agent {
       st.milestoneIndex = done.at(-1)!.index + 1;
       st.subgoal = undefined;
       this.failStreak = { subgoal: '', errors: [] };
+      this.airStops = { subgoal: '', errors: [] };
       this.rethink = undefined;
       this.d.progress.save();
     }
@@ -367,6 +390,7 @@ export class Agent {
   private clearSubgoal(): void {
     this.state.subgoal = undefined;
     this.failStreak = { subgoal: '', errors: [] };
+    this.airStops = { subgoal: '', errors: [] };
     this.rethink = undefined;
   }
 
@@ -701,7 +725,14 @@ export class Agent {
    * mine and away from its furnace.
    */
   private reflect(a: ActionSummary, moved = 0, gained = false): void {
-    if (a.interrupted) return; // a reflex or a death stopped it: says nothing about the approach
+    const air = airStreak(this.airStops, a);
+    this.airStops = air.streak;
+    if (air.rethink) {
+      this.rethink = air.rethink;
+      this.failStreak = { subgoal: '', errors: [] };
+      return;
+    }
+    if (a.interrupted) return; // a reflex or a death stopped it: says nothing about the approach (but see airStreak)
     if (a.ok) {
       const idle = a.inventoryDelta === 'no change' && moved < 2;
       const said = `${a.subgoal.trim().toLowerCase()}|${a.returnValue ?? ''}`;

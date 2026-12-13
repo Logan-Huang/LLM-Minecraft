@@ -118,7 +118,15 @@ export async function placeUnderFeet(
   below: { position: { offset: (x: number, y: number, z: number) => unknown } },
   up: unknown,
 ): Promise<void> {
+  return placeSnapped(bot, below, up);
+}
+
+/**
+ * Place a block against `face` of `ref` with the look snapped there (see placeUnderFeet): for a block
+ * put mid-jump, as under the feet against the side of a block beside them.
+ */
+export async function placeSnapped(bot: { placeBlock: (ref: never, face: never) => Promise<void> }, ref: unknown, face: unknown): Promise<void> {
   const withOptions = (bot as unknown as { _placeBlockWithOptions?: (ref: unknown, face: unknown, o: object) => Promise<void> })._placeBlockWithOptions;
-  if (typeof withOptions === 'function') return withOptions.call(bot, below, up, { swingArm: 'right', forceLook: true });
-  return bot.placeBlock(below as never, up as never);
+  if (typeof withOptions === 'function') return withOptions.call(bot, ref, face, { swingArm: 'right', forceLook: true });
+  return bot.placeBlock(ref as never, face as never);
 }

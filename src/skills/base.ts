@@ -560,6 +560,14 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         const r = await digDown(ctx, block.position.y);
         log.debug(`mineBlock: ${block.name} ${below} blocks down: ${r}`);
       } catch (err) {
+        // Stopped under water short of air (the drowning reflex too): the way down is a dive, and
+        // that block and the rest of its vein are left be, as for a dive cut short at the block.
+        // Recording 57 was hauled up for air 217 times from the way down to iron under a flooded
+        // cave, and chose the same iron 216 times.
+        const air = readAir(bot);
+        if (headUnderWater(bot) && air >= 0 && air <= 12) {
+          for (const p of [block.position, ...positions.filter((q) => q.distanceTo(block.position) <= 6)]) dives.add(p.toString());
+        }
         checkAbort(ctx);
         log.debug(`mineBlock: digging down to ${block.name} failed: ${(err as Error).message}`);
       }
