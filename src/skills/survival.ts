@@ -29,6 +29,32 @@ function dropsNear(ctx: SkillContext, centre: { x: number; y: number; z: number 
     .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
 }
 
+const WATERY = new Set(['water', 'seagrass', 'tall_seagrass', 'kelp', 'kelp_plant', 'bubble_column']);
+
+/**
+ * Swim straight over to a drop bobbing on water close by, with raw controls, as a player does: the
+ * pathfinder plans no way onto the top of the water (a recovery check left an iron chestplate floating
+ * on a pond 2 deep: "no way after 8 places", twice). Up to `ms`, or until the drop is picked up.
+ */
+async function swimToDrop(ctx: SkillContext, id: number, ms: number): Promise<void> {
+  const { bot } = ctx;
+  const end = Date.now() + ms;
+  try {
+    while (Date.now() < end && bot.entities[id]) {
+      checkAbort(ctx);
+      const p = bot.entities[id]!.position;
+      const me = bot.entity.position;
+      const e = bot.entity as unknown as { isInWater?: boolean; isCollidedHorizontally?: boolean };
+      await bot.lookAt(p.offset(0, 0.2, 0), true);
+      bot.setControlState('forward', Math.hypot(p.x - me.x, p.z - me.z) > 0.3);
+      bot.setControlState('jump', e.isInWater ? p.y > me.y - 0.2 : p.y > me.y + 0.6 || Boolean(e.isCollidedHorizontally));
+      await sleepCtx(ctx, 50);
+    }
+  } finally {
+    bot.clearControlStates();
+  }
+}
+
 function gained(before: Record<string, number>, after: Record<string, number>): string {
   const parts = Object.entries(after)
     .map(([name, n]) => [name, n - (before[name] ?? 0)] as const)
@@ -52,6 +78,25 @@ const hasPickaxe = (bot: Bot) => bot.inventory.items().some((i) => i.name.endsWi
 function roofOver(bot: Bot, p: Vec3): boolean {
   for (let dy = 2; dy <= 30; dy++) if (bot.blockAt(p.offset(0, dy, 0).floored())?.boundingBox === 'block') return true;
   return false;
+}
+
+const TREE = /leaves|log$|wood$|stem$|hyphae$|mushroom_block|vine|roots|wart_block|shroomlight/;
+
+/**
+ * Is p well under the ground, with 4 or more blocks of ground over it (leaves, logs, roots and vines
+ * don't count)? Undefined where its column is not loaded. Recording 49's bot drowned in a swamp pool
+ * under a lip of mud, 11 blocks below where it came back to life: taken for a mine, the way back went
+ * along its trail, underground, and after 222 blocks dug its things despawned 36 blocks short.
+ */
+function buried(bot: Bot, p: Vec3): boolean | undefined {
+  if (!bot.blockAt(p.floored())) return undefined;
+  let ground = 0;
+  for (let dy = 1; dy <= 40 && ground < 4; dy++) {
+    const b = bot.blockAt(p.offset(0, dy, 0).floored());
+    if (!b) break;
+    if (b.boundingBox === 'block' && !TREE.test(b.name)) ground++;
+  }
+  return ground >= 4;
 }
 
 /**
@@ -151,23 +196,28 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   // Under rock or well below, with no pickaxe: one first, as a player knocks one together. Again
   // when it wears out on the way, as a wooden one can: a sealed run's broke digging back down its
   // stairs, 10 blocks from the gear, and the bot left everything as out of reach.
+  // Under the ground, or (where that can't be told yet) well below the bot or under a roof.
+  const underground = () => buried(bot, centre) ?? (Math.abs(bot.entity.position.y - centre.y) >= 8 || roofOver(bot, centre));
   let made = 0;
-  const rearm = async (): Promise<boolean> => {
+  const rearm = async (first = false): Promise<boolean> => {
     if (hasPickaxe(bot) || made >= 3 || timeLeft(ctx) < 20_000) return false;
-    if (!(bot.entity.position.y - centre.y >= 3 || roofOver(bot, centre))) return false;
+    // Before setting out, only for a spot under the ground: one in a pool at the foot of a hill
+    // needs none (recording 49 spent about 20 s on a wooden one first). Once a walk has failed, whenever
+    // the spot is below or roofed over.
+    if (first ? !underground() : !(bot.entity.position.y - centre.y >= 3 || roofOver(bot, centre))) return false;
     made++;
     log.debug(`recoverItems: ${await stopgapPickaxe(ctx)}`);
     // None to be had (no wood about): not again this call. A plain run spent 75 s on three tries.
     if (!hasPickaxe(bot)) made = 3;
     return hasPickaxe(bot);
   };
-  await rearm();
-  // Deep under the surface, or far below or above the bot: back the way it came, down its own
-  // stairs and tunnels, in short walks the pathfinder plans at once.
+  await rearm(true);
+  // Under the ground: back the way it came, down its own stairs and tunnels, in short walks the
+  // pathfinder plans at once. Not for a spot out in the open, however far below the bot.
   const trail = trailBefore(bot, spot.at, spot.dimension);
   const onTrail = trail.length >= 2 && trail.at(-1)!.distanceTo(spot.pos) <= 8;
   let traced = '';
-  if (onTrail && bot.entity.position.distanceTo(centre) > 4 && (Math.abs(bot.entity.position.y - centre.y) >= 8 || roofOver(bot, centre))) {
+  if (onTrail && bot.entity.position.distanceTo(centre) > 4 && underground()) {
     const route = routeBack(trail, bot.entity.position);
     let missed = 0;
     let done = 0;
@@ -242,8 +292,17 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
       if (timeLeft(ctx) < 5000) break;
       if (!bot.entities[d.id]) continue;
       await gotoGoal(ctx, new goals.GoalNear(d.position.x, d.position.y, d.position.z, 0.5), 6000).catch(() => {});
+      const at = bot.entities[d.id]?.position;
+      const wet = (q: Vec3) => WATERY.has(bot.blockAt(q.floored())?.name ?? '');
+      if (at && (wet(at) || wet(at.offset(0, -0.4, 0))) && at.distanceTo(bot.entity.position) < 8 && Math.abs(at.y - bot.entity.position.y) < 3) {
+        await swimToDrop(ctx, d.id, 4000);
+      }
       await sleepCtx(ctx, 150);
-      if (bot.entities[d.id] && !(await rearm())) misses.set(d.id, (misses.get(d.id) ?? 0) + 1);
+      if (bot.entities[d.id] && !(await rearm())) {
+        misses.set(d.id, (misses.get(d.id) ?? 0) + 1);
+        const q = bot.entities[d.id]!.position;
+        log.debug(`recoverItems: missed a drop at ${q.toString()} (in ${bot.blockAt(q.floored())?.name ?? '?'}), from ${bot.entity.position.toString()}`);
+      }
     }
     await sleepCtx(ctx, 400);
   }

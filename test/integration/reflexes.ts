@@ -1392,6 +1392,120 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     }
   },
 
+  async 'mud-overhang'(c) {
+    // Recording 49 drowned in a mangrove swamp just after filling its bucket. It stood in water 3 deep
+    // with air straight over it; the next row north was water under a 2-block lip of mud, with the
+    // banks on top of the lip 3 blocks over the water. Leave-water took the nearest of those banks,
+    // pushed in under the lip for it (no air there), and its breaths were jumps straight up into the
+    // mud: air 0, health 20 to 0 in 40 s. The one bank a block over the water lay 6 blocks south.
+    // Here, 20 blocks up: that pool in mud on a stone floor, and the bot dropped in where it stood.
+    const x0 = CX + 120;
+    const y0 = P + 20;
+    const z0 = CZ - 120;
+    cmd(`forceload add ${x0 - 4} ${z0 - 6} ${x0 + 10} ${z0 + 12}`);
+    cmd(`fill ${x0 - 4} ${y0 - 2} ${z0 - 6} ${x0 + 10} ${y0 + 10} ${z0 + 12} air`);
+    cmd(`fill ${x0 - 1} ${y0} ${z0 - 3} ${x0 + 7} ${y0} ${z0 + 9} stone`);
+    // Mud banks 3 over the water all round, the lip over the north row, and the low bank south.
+    cmd(`fill ${x0 - 1} ${y0 + 1} ${z0 - 3} ${x0 + 7} ${y0 + 5} ${z0 + 5} mud`);
+    cmd(`fill ${x0 - 1} ${y0 + 1} ${z0 + 6} ${x0 + 7} ${y0 + 4} ${z0 + 9} mud`);
+    cmd(`fill ${x0} ${y0 + 1} ${z0} ${x0 + 6} ${y0 + 3} ${z0 + 5} water`);
+    cmd(`fill ${x0} ${y0 + 4} ${z0} ${x0 + 6} ${y0 + 5} ${z0 + 5} air`);
+    cmd(`fill ${x0} ${y0 + 2} ${z0 - 1} ${x0 + 6} ${y0 + 3} ${z0 - 1} water`);
+    await sleep(1500);
+    let minAir = 20;
+    let low = c.bot.health;
+    const watch = setInterval(() => {
+      minAir = Math.min(minAir, readAir(c.bot));
+      low = Math.min(low, c.bot.health);
+    }, 100);
+    const wet = () => Boolean((c.bot.entity as unknown as { isInWater?: boolean }).isInWater);
+    const isOut = () => !wet() && c.bot.entity.onGround && c.host.deaths.length === 0;
+    try {
+      const started = Date.now();
+      await tp(c, x0 + 3.5, y0 + 2, z0 + 0.5);
+      const out = await waitFor(() => isOut() && !c.reflexes.busy, 90_000);
+      const secs = Math.round((Date.now() - started) / 1000);
+      await sleep(1500); // a death is only recorded a moment after it happens
+      const p = c.bot.entity.position.clone();
+      const notes = c.reflexes.history.filter((h) => h.name === 'leave-water' || h.name === 'surface').map((h) => `${h.name}: ${h.note ?? h.error}`);
+      const ok = out && c.host.deaths.length === 0 && low >= 18 && minAir >= 3;
+      return { ok, detail: `${out ? `out after ${secs} s` : 'still in the water'} at ${p.floored()} | health low ${low}, air low ${minAir}, deaths ${c.host.deaths.length} | ${notes.length} runs: ${notes.slice(-3).join(' / ').slice(0, 500)}` };
+    } finally {
+      clearInterval(watch);
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+      cmd(`fill ${x0 - 1} ${y0} ${z0 - 3} ${x0 + 7} ${y0 + 6} ${z0 + 9} air`);
+      cmd(`forceload remove ${x0 - 4} ${z0 - 6} ${x0 + 10} ${z0 + 12}`);
+    }
+  },
+
+  async 'swamp-lip'(c) {
+    // Recording 49's drowning spot itself: the blocks round (2199649, 61, -1800737) as seed 12345
+    // makes them, copied from a server that had never loaded them (fixtures/swamp-lip.json), in a
+    // stone shell as high as the banks (the pool goes on west in the world). A pool 4 to 5 deep in a
+    // mangrove swamp; the bot's column open to the sky, the row north of it water under a 2-block lip
+    // of mud. It is dropped in where recording 49's leave-water began, an iron pickaxe on it as then.
+    const fix = JSON.parse(fs.readFileSync(new URL('./fixtures/swamp-lip.json', import.meta.url), 'utf8')) as {
+      origin: [number, number, number];
+      palette: Record<string, string>;
+      layers: string[][];
+    };
+    const [ox, oy, oz] = fix.origin;
+    const X0 = CX - 150;
+    const Y0 = P + 10;
+    const Z0 = CZ + 150;
+    const sx = fix.layers[0]![0]!.length;
+    const sy = fix.layers.length;
+    const sz = fix.layers[0]!.length;
+    const at = (wx: number, wy: number, wz: number) => new Vec3(X0 + wx - ox, Y0 + wy - oy, Z0 + wz - oz);
+    cmd(`forceload add ${X0 - 4} ${Z0 - 4} ${X0 + sx + 4} ${Z0 + sz + 4}`);
+    cmd(`fill ${X0 - 4} ${Y0 - 2} ${Z0 - 4} ${X0 + sx + 4} ${Y0 + sy + 4} ${Z0 + sz + 4} air`);
+    cmd(`fill ${X0 - 1} ${Y0 - 1} ${Z0 - 1} ${X0 + sx} ${Y0 + 9} ${Z0 + sz} stone`);
+    // Row by row, runs of one block as one fill; water last, so nothing flows while it is built.
+    for (const pass of ['solid', 'water']) {
+      for (let y = 0; y < sy; y++)
+        for (let z = 0; z < sz; z++) {
+          const row = fix.layers[y]![z]!;
+          for (let x = 0; x < sx; ) {
+            let e = x;
+            while (e + 1 < sx && row[e + 1] === row[x]) e++;
+            const name = fix.palette[row[x]!]!;
+            if ((pass === 'water') === name.startsWith('water')) cmd(`fill ${X0 + x} ${Y0 + y} ${Z0 + z} ${X0 + e} ${Y0 + y} ${Z0 + z} ${name}`);
+            x = e + 1;
+          }
+        }
+      await sleep(1500);
+    }
+    let minAir = 20;
+    let low = c.bot.health;
+    const watch = setInterval(() => {
+      minAir = Math.min(minAir, readAir(c.bot));
+      low = Math.min(low, c.bot.health);
+    }, 100);
+    const wet = () => Boolean((c.bot.entity as unknown as { isInWater?: boolean }).isInWater);
+    const isOut = () => !wet() && c.bot.entity.onGround && c.host.deaths.length === 0;
+    try {
+      cmd(`give ${c.name} iron_pickaxe 1`);
+      await sleep(800);
+      const start = at(2199649, 61, -1800738);
+      const started = Date.now();
+      await tp(c, start.x + 0.5, start.y, start.z + 0.5);
+      const out = await waitFor(() => (isOut() && !c.reflexes.busy) || c.host.deaths.length > 0, 90_000);
+      const secs = Math.round((Date.now() - started) / 1000);
+      await sleep(1500); // a death is only recorded a moment after it happens
+      const p = c.bot.entity.position.clone();
+      const rel = `${Math.floor(p.x) - X0 + ox}, ${Math.floor(p.y) - Y0 + oy}, ${Math.floor(p.z) - Z0 + oz}`;
+      const notes = c.reflexes.history.filter((h) => h.name === 'leave-water' || h.name === 'surface').map((h) => `${h.name}: ${h.note ?? h.error}`);
+      const dead = c.host.deaths.length > 0;
+      const ok = out && !dead && isOut() && low >= 18 && minAir >= 3;
+      return { ok, detail: `${dead ? 'died' : isOut() ? `out after ${secs} s` : 'still in the water'} at (${rel}) in the world's terms | health low ${low}, air low ${minAir} | ${notes.length} runs: ${notes.slice(-3).join(' / ').slice(0, 500)}` };
+    } finally {
+      clearInterval(watch);
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+      cmd(`fill ${X0 - 1} ${Y0 - 1} ${Z0 - 1} ${X0 + sx} ${Y0 + sy} ${Z0 + sz} air`);
+      cmd(`forceload remove ${X0 - 4} ${Z0 - 4} ${X0 + sx + 4} ${Z0 + sz + 4}`);
+    }
+  },
+
   async 'flooded-cave'(c) {
     // A sealed room full of water with the only air 12 blocks off, through a gap in the ceiling at the
     // far end (a bot drowned in a flooded cave in a long run): it has to start for it early and swim

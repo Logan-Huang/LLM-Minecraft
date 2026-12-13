@@ -486,6 +486,11 @@ export function watchPlans(bot: Bot): { describe: () => string; stop: () => void
     moves = r.path?.length ?? 0;
   };
   bot.on('path_update', onPath as never);
+  // Why the pathfinder threw its path away and planned again, by reason: recording 49's bot stood 57 s
+  // in a mangrove swamp on an explore, 525 plans, and moved 1 block.
+  const resets = new Map<string, number>();
+  const onReset = (reason: string) => resets.set(reason, (resets.get(reason) ?? 0) + 1);
+  bot.on('path_reset', onReset as never);
   // What it was doing while the walk ran, and how far it got: read after a walk has been stopped,
   // the pathfinder always says "standing" (recording 46's notes read so on walks that had moved).
   const doingNow = () => {
@@ -502,11 +507,13 @@ export function watchPlans(bot: Bot): { describe: () => string; stop: () => void
   return {
     describe: () => {
       const moved = Math.max(far, bot.entity.position.distanceTo(start));
-      return `pathfinder: ${n ? `${n} plan${n === 1 ? '' : 's'}, the last ${status} with ${moves} moves` : 'no plan yet'}; ${doing}, ${moved < 1 ? 'had not moved' : `got ${Math.round(moved)} blocks from the start`}`;
+      const why = [...resets].sort((a, b) => b[1] - a[1]).map(([r, k]) => `${r.replace(/_/g, ' ')} ${k}`).join(', ');
+      return `pathfinder: ${n ? `${n} plan${n === 1 ? '' : 's'}, the last ${status} with ${moves} moves` : 'no plan yet'}${why ? ` (started over: ${why})` : ''}; ${doing}, ${moved < 1 ? 'had not moved' : `got ${Math.round(moved)} blocks from the start`}`;
     },
     stop: () => {
       clearInterval(look);
       bot.removeListener('path_update', onPath as never);
+      bot.removeListener('path_reset', onReset as never);
     },
   };
 }

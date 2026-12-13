@@ -1197,6 +1197,35 @@ digging, placing a block) and how far it got from where it set out.
 npm run test:bucket-pool
 ```
 
+Recording 49 filled its water bucket standing in a swamp pool and drowned in it 2 min 13 s later,
+19:05 into the run, losing its iron sword, pickaxe and chestplate, shield, water bucket and bed. It
+was under a lip of mud 2 blocks thick that lay right on the water, with no air under it. The
+leave-water reflex went for the nearest banks, the two over the lip, 4 blocks over the bot's feet:
+it scrambled at the lip's underside and dug steps into it, and got nowhere. The surface reflex
+came again and again and got it no further than under the lip; within 45 s its health was down to
+2. A low mud bank 8 blocks north, a block over the water, came third in the list and was never
+tried. Now banks at most 2 blocks over the water's top come first. A scramble at a bank stops
+once the head is under water with 8 air or less, and the bot comes up for air; coming up under a
+roof, it swims out from under it before it jumps for air. Mud and soul sand are 14/16 high: a bot
+standing on them now counts as out of the water, and the scramble no longer jumps there. Before, it
+kept jumping on the low bank, so it never counted as standing on it, and it went on to the next
+bank.
+
+The swamp-lip reflex scenario rebuilds the spot block for block (17 by 13 by 21 blocks, dumped from
+a server that had never loaded the area, so as the seed made it) inside a stone box in the sky. It
+gives the bot an iron pickaxe and puts it, idle, where it drowned. On the code before it drowned 3
+runs of 3, as in the recording ("surface took longer than 30s"). With the new bank order and the air
+guard it got out 6 runs of 6, after 28 to 30 s, its air never under 19: it was on the low mud bank
+within about 10 s, but was not counted as out and went on to try the other banks. With the mud
+fixes it was out in 12, 13 and 19 s, its air never under 20, 3 runs of 3. The mud-overhang
+scenario, a plainer pool with a mud lip 2 blocks deep, passed on the code before too (3 of 3, out
+by dug steps in 14 to 15 s) and passes after (12 to 13 s); it is kept as a check. The other 16
+water scenarios passed 16 of 16, twice.
+
+```bash
+npm run test:reflexes -- --only swamp-lip,mud-overhang
+```
+
 Recording 48 lost its water bucket casting obsidian: gravel fell into the cup between the lava and the
 water ("did not set to obsidian (gravel)"), and the water went under it. A cup is no longer dug under
 gravel or sand: nothing that falls may sit over the notch. The findMould unit test digs a pocket in
@@ -1310,6 +1339,42 @@ room was dark, and it now has a light in it.
 
 ```bash
 npm run test:recover -- --mode sealed
+```
+
+After drowning, recording 49's bot came back to life on higher ground, 11 blocks above the swamp
+pool's water. That far below, `recoverItems()` took the spot for a mine. It made a wooden pickaxe
+first (about 20 s), then went back along its trail, which led underground (earlier it had dug down
+for iron, to y 28), and dug its way through the rock. In 6 minutes (eight calls, three of them cut
+short by a skeleton) it dug 222 cobblestone and 20 gravel and got 64 blocks nearer; its things
+despawned 36 blocks short. The trail, and a pickaxe before setting out, are now only for a spot under the
+ground: 4 or more blocks of ground over it, not counting leaves, logs, roots or vines. Over the
+drowning spot there were 2, the mud lip. With `--mode valley` the check is recording 49's way back:
+a pond 2 deep at the foot of a hill 10 high (x 5880 to 5945, z 5925 to 5945), with the respawn on
+top. The bot goes down to the pond by a tunnel through the hill and is killed in the water. Then
+the tunnel is filled with stone, open stairs are cut down the hill's side, and three oak logs stand
+by the respawn. On the code before it failed 2 runs of 2 the same way: a wooden pickaxe, then
+digging along the filled tunnel, and after 87 s nothing back. After, it walked down the stairs,
+digging nothing, and was done in 12 to 20 s, 6 runs of 6.
+
+In the first two of those, items bobbing on the pond were left as out of reach: the pathfinder
+found no way onto the top of the water ("no way after 8 places"), and once that was the iron
+chestplate. Now a drop on water within 8 blocks is swum to with plain controls, as a player does.
+In the 4 runs since, all the gear came back each time, and every stack in 3. The plain and sealed
+modes, which go by the trail, still pass: plain 1 of 1, sealed 2 of 3. The miss was the known one
+above: the bot got 2 of the 3 logs, too few for a table and a pickaxe.
+
+```bash
+npm run test:recover -- --mode valley
+```
+
+The hill-walk check walks recording 49's way back over the real ground, its region files deleted
+first so that it is fresh from the seed. From where the bot came back to life to the pool, 120
+blocks in a line, it took 33 to 35 s and dug nothing, 4 runs of 4, with the pathfinder's cost for
+digging a block at 1 (its default) and at 3, 2 runs each. So the slow walk came from the trail, and
+the dig cost was left as it was.
+
+```bash
+npm run test:hill-walk -- --from 2199736,73,-1800663
 ```
 
 The Nether-gear check builds a glass platform with a lit portal in the Overworld sky at x/z 7000 and a

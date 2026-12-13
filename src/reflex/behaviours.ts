@@ -107,7 +107,10 @@ function steadyOn(bot: Bot, spot: Vec3): () => boolean {
       !(bot.entity as unknown as { isInWater?: boolean }).isInWater &&
       bot.entity.onGround &&
       p.y >= spot.y - 0.2 &&
-      standable(bot.blockAt(p.floored().offset(0, -1, 0)));
+      // The block under the feet: mud and soul sand are 14/16 high, so on them the feet are at 0.875
+      // and the block below the feet' cell is the one under the mud (recording 49's low bank was mud:
+      // out on it, the bot was counted still in and went on to the next bank).
+      standable(bot.blockAt(new Vec3(p.x, p.y - 0.2, p.z).floored()));
     if (!ok) {
       since = 0;
       return false;
@@ -117,19 +120,22 @@ function steadyOn(bot: Bot, spot: Vec3): () => boolean {
   };
 }
 
-async function scramble(c: ReflexCtx, target: Vec3, until: () => boolean, ms: number): Promise<boolean> {
+async function scramble(c: ReflexCtx, target: Vec3, until: () => boolean, ms: number, giveUp?: () => boolean): Promise<boolean> {
   const { bot } = c;
   const end = Date.now() + ms;
   try {
     while (Date.now() < end) {
       if (until()) return true;
+      if (giveUp?.()) return false;
       const pos = bot.entity.position;
       const e = bot.entity as unknown as { isInWater?: boolean; isInLava?: boolean; isCollidedHorizontally?: boolean };
       const wet = Boolean(e.isInWater);
       const over = Math.hypot(target.x + 0.5 - pos.x, target.z + 0.5 - pos.z) < 0.3;
       if (!over) await bot.lookAt(target.offset(0.5, 1.2, 0.5), true);
       bot.setControlState('forward', !over);
-      bot.setControlState('jump', wet || Boolean(e.isInLava) || target.y > pos.y + 0.1 || Boolean(e.isCollidedHorizontally));
+      // Up to 0.2 below the spot is on it: mud and soul sand leave the feet 0.125 low, and jumping on
+      // there keeps the bot off the ground, so it never counts as steady (recording 49's mud bank).
+      bot.setControlState('jump', wet || Boolean(e.isInLava) || target.y > pos.y + 0.2 || Boolean(e.isCollidedHorizontally));
       // Sprinting in water switches to the swimming pose, which can't climb out onto a bank.
       bot.setControlState('sprint', bot.food > 6 && !wet && !over);
       await sleep(50, c.signal);
@@ -735,10 +741,21 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
   // Not straight over the bot: a spot in its own column is the water surface it can't stand on.
   const own = (p: Vec3) => p.x === Math.floor(bot.entity.position.x) && p.z === Math.floor(bot.entity.position.z);
   // Banks up to 5 blocks over the bot's feet: it may have sunk to the bottom of a pool again by now.
-  const spots = findSafeSpots(bot, 12, { dry: true, up: 5 }, 12)
+  // First the ones it can climb onto from the water (the bank block at most one over the top of the
+  // water), then the rest, near to far: a bank higher than that takes steps dug into it. Recording
+  // 49's nearest banks stood on a lip of mud 3 blocks over the water, and it drowned under the lip
+  // pushing in for them; the bank a block over the water was 7 blocks off. Up to 40 looked at, as a
+  // ring of high banks close by would otherwise crowd the low one out of the list.
+  let top = bot.entity.position.floored();
+  while (isWater(bot.blockAt(top.offset(0, 1, 0)))) top = top.offset(0, 1, 0);
+  const climbable = (p: Vec3) => p.y <= top.y + 2;
+  const near = findSafeSpots(bot, 12, { dry: true, up: 5 }, 40)
     .filter((p) => !own(p))
-    .filter((p, i, all) => all.findIndex((q) => q.distanceTo(p) < 2) === i)
-    .slice(0, 3);
+    .filter((p, i, all) => all.findIndex((q) => q.distanceTo(p) < 2) === i);
+  const spots = [...near.filter(climbable), ...near.filter((p) => !climbable(p))].slice(0, 3);
+  // Pushing in at a bank costs breath where the bank overhangs the water: back up for air before it
+  // runs low, rather than at 0.
+  const shortOfAir = () => headInWater(bot) && (bot.oxygenLevel ?? 20) <= 8;
   let landed = false;
   let dug = false;
   let problem = spots.length ? '' : ', no dry ground within 12 blocks';
@@ -767,7 +784,8 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
         if (surfaced && headInWater(bot)) await breathe(c);
         log.debug(`leave-water: swam for ${at(spot)}, now at ${bot.entity.position.floored()} (air ${bot.oxygenLevel ?? 20}/20)`);
       }
-      landed = await scramble(c, spot, steadyOn(bot, spot), 5000);
+      landed = await scramble(c, spot, steadyOn(bot, spot), 5000, shortOfAir);
+      if (!landed && shortOfAir()) await breathe(c);
       log.debug(`leave-water: scramble onto ${at(spot)}: ${landed ? 'out' : `not out, at ${bot.entity.position.floored()}`} (air ${bot.oxygenLevel ?? 20}/20)`);
       if (landed) break;
       // The bank is too high to jump onto from the water (the pathfinder won't dig its way out of a
@@ -859,7 +877,7 @@ async function digStepsOut(c: ReflexCtx, toward: Vec3): Promise<boolean> {
     try {
       while (Date.now() < end) {
         const f = bot.entity.position;
-        if (Math.floor(f.x) === to.x && Math.floor(f.z) === to.z && f.y >= to.y - 0.05 && !wet()) return true;
+        if (Math.floor(f.x) === to.x && Math.floor(f.z) === to.z && f.y >= to.y - 0.2 && !wet()) return true;
         await bot.lookAt(to.offset(0.5, 1.2, 0.5), true);
         bot.setControlState('forward', true);
         bot.setControlState('jump', true);
@@ -929,6 +947,13 @@ export function treadWater(bot: Bot): () => void {
 async function breathe(c: ReflexCtx, ms = 6000): Promise<void> {
   const { bot } = c;
   const end = Date.now() + ms;
+  // Under a ledge (a lip of mud over the water, a cave roof), straight up is into the roof: swim the
+  // way to the nearest air first. Recording 49's breaths were jumps into the mud over its head, with
+  // open water a block away, and it drowned.
+  if (headInWater(bot) && roofedOver(bot)) {
+    const route = swimRoute(bot, 8);
+    if (route) await swimAlong(c, route, () => !headInWater(bot), Math.min(ms, 3000 + route.length * 800));
+  }
   bot.setControlState('jump', true);
   try {
     while (Date.now() < end && (headInWater(bot) || (bot.oxygenLevel ?? 20) < 19)) await sleep(100, c.signal);
