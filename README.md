@@ -185,6 +185,10 @@ to 10, turns of more than 0.5 rad between pictures from 34 to 8, and the bot hid
 9 to 10; jumps of the camera of more than 3 blocks between pictures went up, from 21 to 32, mostly
 in the caves, where it now goes to its spot rather than stopping behind a corner
 (`npx tsx scripts/camera-bench.ts [another checkout]` plays the scenes over).
+Recording 50 (77 minutes) reverses at 336 of its 9792 frame pairs (3.4%), under recording 49's
+4.0%. The most in any 100 pictures, 27, came about 3:20 to 3:55 into it, as it fought a creeper and
+then hunted through a close birch and oak wood: with leaves on every side, the camera swung from
+one gap to another, and one picture was nothing but leaves.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell
