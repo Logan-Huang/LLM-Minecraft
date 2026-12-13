@@ -19,6 +19,7 @@ import { abortable, abortableWithin, blockedByEntity, blockIds, checkAbort, FALL
 import { headUnderWater, readAir } from '../bot/water.js';
 import { cliffEdge, isFlyer, lavaNear, PvpWatch, riskyFooting, safeFooting, ShieldGuard, shotInSight, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
+import { eatHeld } from '../bot/eating.js';
 import { dangerAt, geared, zonesToAvoid } from '../bot/danger.js';
 import { launcher, shootMoving } from './end.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
@@ -980,7 +981,7 @@ async function takeTableAlong(ctx: SkillContext, table: Block): Promise<void> {
 async function pickUpPlaced(ctx: SkillContext, block: Block, name: string, placed: Set<string>): Promise<void> {
   const { bot } = ctx;
   const key = block.position.toString();
-  if (!placed.has(key) || timeLeft(ctx) < 8000) return;
+  if (!placed.has(key) || timeLeft(ctx) < 2500) return;
   const b = bot.blockAt(block.position);
   if (b?.name !== name || !withinReach(bot, block.position)) return;
   try {
@@ -988,6 +989,16 @@ async function pickUpPlaced(ctx: SkillContext, block: Block, name: string, place
   } catch {
     /* by hand */
   }
+  // Time for the dig and a second to pick the item up: a table takes 3.75 s by hand, under one with an
+  // axe. A flat 8 s left recording 57's table behind at the end of its iron pickaxe, 5 s before the
+  // deadline; 30 blocks down for the chestplate it had no table and no wood, and climbed out for logs.
+  let dig = 4000;
+  try {
+    dig = bot.digTime(b);
+  } catch {
+    /* the estimate above */
+  }
+  if (timeLeft(ctx) < dig + 1000) return;
   try {
     await abortable(ctx, bot.dig(b));
   } catch {
@@ -996,7 +1007,7 @@ async function pickUpPlaced(ctx: SkillContext, block: Block, name: string, place
   placed.delete(key);
   const before = have(ctx, name);
   const at = block.position.offset(0.5, 0.5, 0.5);
-  const end = Date.now() + 3000;
+  const end = Date.now() + Math.min(3000, timeLeft(ctx) - 300);
   while (Date.now() < end && have(ctx, name) <= before) {
     const drop = Object.values(bot.entities).find((e) => e.name === 'item' && e.position.distanceTo(at) < 3);
     if (drop) await gotoGoal(ctx, new goals.GoalNear(drop.position.x, drop.position.y, drop.position.z, 0.3), 2000).catch(() => {});
@@ -1565,7 +1576,8 @@ export async function eat(ctx: SkillContext): Promise<string> {
   if (!food) throw new SkillError('No edible food in inventory');
   await abortable(ctx, bot.equip(food, 'hand'));
   lowerShield(bot);
-  await abortable(ctx, bot.consume());
+  const ate = await eatHeld(bot, food, { sleep: (ms) => sleepCtx(ctx, ms), wrap: (p) => abortable(ctx, p) });
+  if (!ate) throw new SkillError(`Could not get a bite of ${food.name} down (food ${bot.food}/20)`);
   return `Ate ${food.name} (food now ${bot.food}/20)`;
 }
 

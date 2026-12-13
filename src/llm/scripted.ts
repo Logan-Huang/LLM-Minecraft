@@ -87,6 +87,13 @@ export const SCRIPT_SKILLS = {
     keywords: ['wooden', 'pickaxe', 'tool', 'wood'],
     code: `if (countItem('planks') < 5) await craftItem('planks', 8);\nif (countItem('stick') < 2) await craftItem('stick', 4);\nawait craftItem('wooden_pickaxe', 1);\nreturn 'wooden pickaxes: ' + countItem('wooden_pickaxe');`,
   },
+  craftStoneAxe: {
+    name: 'craftStoneAxe',
+    params: '',
+    description: 'Mine the cobblestone a stone axe needs (with any pickaxe), make sticks, and craft the stone axe.',
+    keywords: ['stone', 'axe', 'cobblestone', 'tool', 'wood'],
+    code: `const need = 3 - countItem('cobblestone') - countItem('cobbled_deepslate');\nif (need > 0) await mineBlock('stone', need);\nif (countItem('stick') < 2) await craftItem('stick', 4);\nawait craftItem('stone_axe', 1);\nreturn 'stone axes: ' + countItem('stone_axe');`,
+  },
   craftStonePickaxe: {
     name: 'craftStonePickaxe',
     params: '',
@@ -192,7 +199,11 @@ export const SCRIPT_SKILLS = {
     params: '',
     description: 'Craft and wear iron leggings (7 ingots) and iron boots (4 ingots), whichever are not worn or carried yet.',
     keywords: ['iron', 'armor', 'armour', 'leggings', 'boots'],
-    code: `for (const [piece, slot, n] of [['iron_leggings', 7, 7], ['iron_boots', 8, 4]]) {\n  if (bot.inventory.slots[slot]?.name === piece || countItem(piece) > 0) continue;\n  await getIronIngots(n);\n  await craftItem(piece, 1);\n}\nawait equipBest('armor');\nreturn 'armour: ' + [5, 6, 7, 8].map((s) => bot.inventory.slots[s]?.name ?? 'none').join(', ');`,
+    // The iron for both at once (one dig, one furnace load), and on running out of time the leggings
+    // made from what is smelted so far, so the work stays done: recording 56's three calls each dug for
+    // the leggings' 7 and ran out of time with iron still cooking, and it went to the Nether in a
+    // chestplate with 4 ingots and 3 raw iron in its bag.
+    code: `const want = [['iron_leggings', 7, 7], ['iron_boots', 8, 4]].filter(([piece, slot]) => !(bot.inventory.slots[slot]?.name === piece || countItem(piece) > 0));\nconst need = want.reduce((n, w) => n + w[2], 0);\ntry {\n  if (need > 0) await getIronIngots(need);\n} catch (e) {\n  for (const [piece, , n] of want) if (countItem('iron_ingot') >= n) await craftItem(piece, 1);\n  await equipBest('armor');\n  throw e;\n}\nfor (const [piece] of want) await craftItem(piece, 1);\nawait equipBest('armor');\nreturn 'armour: ' + [5, 6, 7, 8].map((s) => bot.inventory.slots[s]?.name ?? 'none').join(', ');`,
   },
   makeWaterBucket: {
     name: 'makeWaterBucket',
@@ -631,6 +642,23 @@ const demoRules: Script = (req, callIndex) => {
   ) {
     return viaSkill(req, 'A stone pickaxe for the plain rock, so the iron one lasts for the ore.', 'spare stone pickaxe', S.craftStonePickaxe, 'craftStonePickaxe()');
   }
+  // A stone axe once there is cobblestone and wood to spare, as a player makes one early: logs come off
+  // in a quarter of the time, and a crafting table put down comes back up in under a second, so it goes
+  // along even at the end of an action. Recording 57 crafted its iron pickaxe 5 s before the deadline,
+  // left the table (3.75 s to dig by hand), and 30 blocks down for the chestplate had no table and no
+  // wood, and climbed out for logs. Up to the water bucket, at the surface (down a mine the wood goes
+  // on sticks), not after a failure, and not again for a while once a try has failed.
+  const axeFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[stone axe\] FAILED/.test(l));
+  const tableOk = /\bcrafting_table x/.test(inventory) || sum(/_planks x(\d+)/g) + sum(/_(?:log|stem|wood) x(\d+)/g) * 4 >= 6;
+  if (
+    !lastFailure &&
+    ['furnace', 'food', 'torches', 'bed', 'iron_pickaxe', 'iron_armor', 'water_bucket'].includes(milestone) &&
+    inOverworld(req.prompt) && posY >= 50 && /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) &&
+    !/\b(?:wooden|stone|iron|golden|diamond|netherite)_axe x/.test(inventory) &&
+    cobble >= 3 && sticksCould >= 4 && tableOk && !axeFailed
+  ) {
+    return viaSkill(req, 'A stone axe: logs come off four times faster, and a crafting table put down comes back up in a moment.', 'stone axe', S.craftStoneAxe, 'craftStoneAxe()');
+  }
   // Arrows from the feathers and flint carried, as a player crafts them once there is a bow to shoot
   // them with, whatever the stage. Recording 44 went into the Nether with a bow, 2 arrows, 2 feathers
   // and 8 flint: after a death its bow-stage turns went to a sword and leggings, the stage was set
@@ -665,9 +693,18 @@ const demoRules: Script = (req, callIndex) => {
   // A call that ran out of time with iron gained is on its way, not stuck: once more straight on, as a
   // player keeps at it. Recording 43's first call mined 7 raw iron, ran out of time putting a furnace
   // down, and the iron went to the Nether unsmelted.
+  // So is one that stopped with iron in hand or still in the furnace ("iron ingots so far: 0 of 11 (raw
+  // iron 0, 6 more in the furnace)": 10 s an ingot outlasts one action). Recording 56 took each of its
+  // three for a failure, 10 actions apart, the last at 4 of 7 ingots with 3 more cooking, then went
+  // into the Nether with 4 ingots and 3 raw iron in its bag, and fought blazes in a chestplate and a gold
+  // helmet.
   const legsLines = recentActions.trim().split('\n').slice(-10).filter((l) => /\[leggings and boots\] FAILED/.test(l));
-  const legsGoing = (l: string) => /timed out/i.test(l) && /inventory:.*\+\d+ (?:raw_iron|iron_ingot|iron_leggings|iron_boots)\b/.test(l);
-  const legsFailed = legsLines.length >= 2 || legsLines.some((l) => !legsGoing(l));
+  const ironSoFar = (l: string) => {
+    const m = /iron ingots so far: (\d+) of \d+ \(raw iron (\d+), (\d+) more in the furnace\)/.exec(l);
+    return !!m && Number(m[1]) + Number(m[2]) + Number(m[3]) > 0;
+  };
+  const legsGoing = (l: string) => (/timed out/i.test(l) && /inventory:.*\+\d+ (?:raw_iron|iron_ingot|iron_leggings|iron_boots)\b/.test(l)) || ironSoFar(l);
+  const legsFailed = legsLines.filter((l) => !ironSoFar(l)).length >= 2 || legsLines.length >= 5 || legsLines.some((l) => !legsGoing(l));
   const lastLine = recentActions.trim().split('\n').at(-1) ?? '';
   const legsOnTheWay = /\[leggings and boots\] FAILED/.test(lastLine) && legsGoing(lastLine);
   const gear = `${inventory} ${equipped}`;

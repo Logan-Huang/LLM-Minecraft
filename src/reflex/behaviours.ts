@@ -13,6 +13,7 @@ import { placeUnderFeet } from '../bot/aim.js';
 import { breathAt, breathOver, outOfCloud } from '../bot/breath.js';
 import { bestFood, bestWeapon, mildBadFood } from '../bot/gear.js';
 import { lowerShield } from '../bot/halt.js';
+import { eatHeld } from '../bot/eating.js';
 import { lastBreath } from '../bot/water.js';
 import { log } from '../log/logger.js';
 import { isHostile } from '../bot/observe.js';
@@ -1784,11 +1785,9 @@ export async function eat(c: ReflexCtx, allowBad: boolean | 'mild'): Promise<str
   // A shield still up from a fight blocks eating.
   lowerShield(bot);
   await guard(bot.equip(food, 'hand'), c.signal);
+  let ate = false;
   try {
-    await guard(bot.consume(), c.signal);
-    // The food update can trail the end of eating: wait for it, or the next tick sees the old value
-    // and eats a second piece (one bot ate two steaks for one, "food 17 → 17").
-    for (let i = 0; i < 10 && bot.food === before && before < 20; i++) await sleep(50, c.signal);
+    ate = await eatHeld(bot, food, { sleep: (ms) => sleep(ms, c.signal), wrap: (p) => guard(p, c.signal) });
   } finally {
     // Put the tool back in hand so a half-finished job can carry on.
     if (prevHeld && prevHeld !== food.name) {
@@ -1796,6 +1795,7 @@ export async function eat(c: ReflexCtx, allowBad: boolean | 'mild'): Promise<str
       if (item) await bot.equip(item, 'hand').catch(() => {});
     }
   }
+  if (!ate) return `Could not get a bite of ${food.name} down (food ${bot.food}/20, ${hp(bot)}).`;
   return `Ate ${food.name} (food ${before} → ${bot.food}/20, ${hp(bot)}).`;
 }
 

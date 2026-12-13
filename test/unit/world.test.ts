@@ -310,6 +310,14 @@ test('the scripted provider makes iron leggings and boots before the Nether, aft
   assert.notEqual(casting.subgoal, 'leggings and boots');
   const portal = JSON.parse(demoScript(req(p('diamond_pickaxe x1, obsidian x10, iron_sword x1', 'iron_chestplate', '', 'nether_portal')), 8));
   assert.notEqual(portal.subgoal, 'leggings and boots');
+  // A call that stopped with iron cooking is on its way: straight on (recording 56 took three such for
+  // failures and went into the Nether in a chestplate). One that got no iron at all is not.
+  const recent = (err: string) =>
+    `# Recent actions (oldest first)\nTurn 54 [leggings and boots] FAILED in 57.0s → Error: ${err} | inventory: +19 cobbled_deepslate, -3 raw_iron\nLAST ACTION FAILED: Error: ${err}\n`;
+  const cooking = JSON.parse(demoScript(req(p('diamond_pickaxe x1, iron_sword x1', 'iron_chestplate', recent('iron ingots so far: 0 of 11 (raw iron 0, 6 more in the furnace)'), 'obsidian')), 8));
+  assert.equal(cooking.subgoal, 'leggings and boots');
+  const none = JSON.parse(demoScript(req(p('diamond_pickaxe x1, iron_sword x1', 'iron_chestplate', recent('iron ingots so far: 0 of 11 (raw iron 0, 0 more in the furnace)'), 'obsidian')), 8));
+  assert.notEqual(none.subgoal, 'leggings and boots');
 });
 
 test('the scripted provider makes an iron pickaxe, not another stone one, for ore that wants iron', () => {
@@ -424,6 +432,27 @@ test('the scripted provider keeps going back for dropped gear while it lasts', (
   // Given up on in recoverItems: not again.
   const gaveUp = `Turn 157 [recover items] FAILED in 0.1s → SkillError: The death spot (3100026, -26, 2200287) is 300 blocks away: too far to get there before the items despawn | inventory: no change\nLAST ACTION FAILED: SkillError: The death spot (3100026, -26, 2200287) is 300 blocks away: too far to get there before the items despawn`;
   assert.notEqual(JSON.parse(demoScript(req(p([gaveUp])), 8)).subgoal, 'recover items');
+});
+
+test('the scripted provider makes a stone axe early, as a player does', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (inv: string, o: { milestone?: string; dim?: string; failure?: string; recent?: string } = {}) =>
+    `[milestone:${o.milestone ?? 'food'}]\nPosition: x=10 y=70 z=10 (${o.dim ?? 'overworld'}, standing on grass_block)\nEquipped: hand=stone_pickaxe, offhand=empty, armor=none\nInventory (6 kinds): ${inv}\n` +
+    `${o.recent ? `# Recent actions (oldest first)\n${o.recent}\n` : ''}${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}\n# Your learned skills\nNone yet.`;
+  const subgoal = (inv: string, o?: Parameters<typeof p>[1]) => JSON.parse(demoScript(req(p(inv, o)), 8)).subgoal as string;
+  const kit = 'stone_pickaxe x1, stone_sword x1, furnace x1, cobblestone x12, crafting_table x1, oak_planks x6';
+  assert.equal(subgoal(kit), 'stone axe');
+  assert.match(JSON.parse(demoScript(req(p(kit)), 8)).code, /craftStoneAxe\(\)/);
+  // One carried already, no cobblestone, too little wood, no table nor planks for one, in the Nether,
+  // down a mine, after a failure, or with a try failed lately: no.
+  assert.notEqual(subgoal(`${kit}, stone_axe x1`), 'stone axe');
+  assert.notEqual(subgoal(kit.replace('cobblestone x12', 'cobblestone x1')), 'stone axe');
+  assert.notEqual(subgoal('stone_pickaxe x1, cobblestone x12, crafting_table x1, oak_planks x1'), 'stone axe');
+  assert.notEqual(subgoal('stone_pickaxe x1, cobblestone x12, stick x4'), 'stone axe');
+  assert.notEqual(subgoal(kit, { dim: 'the_nether', milestone: 'blaze_rods' }), 'stone axe');
+  assert.notEqual(JSON.parse(demoScript(req(p(kit).replace('y=70', 'y=30')), 8)).subgoal, 'stone axe');
+  assert.notEqual(subgoal(kit, { failure: 'SkillError: No stone within 48 blocks' }), 'stone axe');
+  assert.notEqual(subgoal(kit, { recent: 'Turn 9 [stone axe] FAILED in 3.0s → SkillError: no table | inventory: no change' }), 'stone axe');
 });
 
 test('the scripted provider keeps at the leggings and boots when a call runs out of time with iron gained', () => {

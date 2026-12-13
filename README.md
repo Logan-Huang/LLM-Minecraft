@@ -540,6 +540,15 @@ build on it; the unit tests check when it fires. A call that runs out of time wi
 or one of the two pieces gained is no failure for this rule: recording 43's call ran out of time with
 7 raw iron in hand, and the rule had stopped there.
 
+Nor is one that stopped with iron in hand or still in the furnace ("iron ingots so far: 0 of 11 (raw
+iron 0, 6 more in the furnace)"). Smelting takes 10 s an ingot, which outlasts one action. Recording 56
+counted each of its three such calls as a failure, 10 actions apart, the last at 4 of 7 ingots with 3
+more cooking. It went into the Nether with 4 ingots and 3 raw iron in its bag, and fought blazes in a
+chestplate and a gold helmet. Now up to four such calls in a row go on straight away, and two that ran
+out of time with nothing cooking still pause it. `makeIronLegsBoots` also now gets the iron for both
+pieces at once: one dig and one furnace load, not 7 and then 4. When it runs out of time, it makes
+the leggings from whatever is smelted, so that work is kept. This is checked by the unit tests.
+
 Food for the Nether: from the armour on, in the Overworld above y 50 and under the open sky, with less
 than 40 food points carried (a cooked beef is 8, bread 5) and an animal in sight within 32 blocks, the
 scripted provider hunts and cooks two first (`huntAndCook(2)`), but not while a try at it is among the
@@ -612,7 +621,7 @@ food, air, fire, liquids and nearby mobs, and starts the most urgent reflex whos
 | leave fire | feet or head in a fire block (fire on netherrack never goes out, and standing in it burns much faster than being alight; one bot stood in it eating until it died) | punches the fire, which puts it out, or else steps to the nearest spot next to it with no fire |
 | hot floor | on magma or a campfire for over a second while not walking a path (4 s while walking; 0.4 s at 8 health or less) | steps to the nearest floor that doesn't burn, with no lava beside it; eating waits meanwhile (a bot stood on magma eating, from 12 health to 0). Each burn lifts the bot off the block for a tick, so the count only starts over after 1.5 s off it: started over at every lift, it never got to its limit, and a bot burned to death on magma in 4 of 17 runs of the scenario |
 | put out fire | burning, out of lava | as above; with no bucket and no water within 10 blocks, it lets the fire burn out and tries again 5 s later |
-| eat | food 6 or less, or health 10 or less with food under 20; not with its head under water and air under 15 (recording 26 stopped to eat while drowning, and died 4 s later), nor up a pillar that a mob on foot has hit it on in the last 3 s since it was built or raised (then raise pillar or hit from pillar goes first: recording 45's bot ate twice up a pillar while a zombie hit it from 8 to dead; the pillar-cave scenario above tests this and the higher pillar together, not each on its own) | best safe food (rotten flesh and the like only when starving), then puts the tool back in hand. At health 10 or less with food under 18, where health does not come back at all, and nothing better, it eats rotten flesh or raw chicken (a hunger effect at worst), never a spider eye or a pufferfish (poison), as a player does in a pinch: recording 43's bot sat in a hole by a blaze spawner for 9 minutes, burning down from 9 health to 6, with food 17 and 2 rotten flesh in its bag. In the rotten-flesh-to-heal scenario (health 6, food 17, 2 rotten flesh and a spider eye) the code before ate nothing and was still at 6.0 health 20 s later; now it ate both pieces, food 17 to 20 each time, and was at 9.7 health 20 s later, the spider eye kept. In cover (walled in, dug in or up a pillar) it eats them up to 14 health, the 14 its walls wait for: recording 54's bot, walled in by blazes, ate a raw chicken at 7 health, healed to 10.4 as its food fell back to 17, and stood there 5 minutes with 6 more in its bag, twice. In the raw-chicken-in-walls scenario (walled in from three blazes at 10 or 11 health, food 17, 6 raw chicken) it was at 14 in 12 to 18 s, 4 of 4; the code before, 0 of 2: still at 13.0 two minutes after eating one at 10 health, and at 11.0 having eaten none |
+| eat | food 6 or less, or health 10 or less with food under 20; not with its head under water and air under 15 (recording 26 stopped to eat while drowning, and died 4 s later), nor up a pillar that a mob on foot has hit it on in the last 3 s since it was built or raised (then raise pillar or hit from pillar goes first: recording 45's bot ate twice up a pillar while a zombie hit it from 8 to dead; the pillar-cave scenario above tests this and the higher pillar together, not each on its own) | best safe food (rotten flesh and the like only when starving), then puts the tool back in hand. At health 10 or less with food under 18, where health does not come back at all, and nothing better, it eats rotten flesh or raw chicken (a hunger effect at worst), never a spider eye or a pufferfish (poison), as a player does in a pinch: recording 43's bot sat in a hole by a blaze spawner for 9 minutes, burning down from 9 health to 6, with food 17 and 2 rotten flesh in its bag. In the rotten-flesh-to-heal scenario (health 6, food 17, 2 rotten flesh and a spider eye) the code before ate nothing and was still at 6.0 health 20 s later; now it ate both pieces, food 17 to 20 each time, and was at 9.7 health 20 s later, the spider eye kept. In cover (walled in, dug in or up a pillar) it eats them up to 14 health, the 14 its walls wait for: recording 54's bot, walled in by blazes, ate a raw chicken at 7 health, healed to 10.4 as its food fell back to 17, and stood there 5 minutes with 6 more in its bag, twice. In the raw-chicken-in-walls scenario (walled in from three blazes at 10 or 11 health, food 17, 6 raw chicken) it was at 14 in 12 to 18 s, 4 of 4; the code before, 0 of 2: still at 13.0 two minutes after eating one at 10 health, and at 11.0 having eaten none. A bite that ends sooner than a bite can (1.2 s; one takes 1.6) with nothing eaten gets the food put back in hand and a second bite, and the debug log says what was in hand. In recording 56's blaze walls, 7 of 20 logged meals were such empty bites ("food 17 → 17", then "17 → 20" a second or two later). No food was lost, but the healing waited. Each came just as another job ended with a weapon or blocks in hand (an action, the walls fight, the hide). On a quiet test server, with no such job, eating went down 24 times in 24, the code before and now alike (see the eating check under Testing), so something else changes the hand there. The new log line is there to show what |
 | hit from pillar | on a hide pillar with a mob below in reach, or a spider that has climbed up to it | hits it with full-strength swings; it can't hit back (a spider can, but the bot stays up rather than come down into the rest). Up there with mobs about, the bot crouches, as a player does, so a hit's knock-back can't slide it off the edge; and a hit from a mob that can't climb (one jumping at it) is no reason to come down: only a flyer and the like up there ends the shelter. A mob out of reach from the middle of the top but not from its edge it leans out to, crouched, as a player does (four up over a wither skeleton that is the only way to reach it: its head is 2.87 under the crouched eyes from the edge, 3.2 from the middle), and it steps back to the middle afterwards, crouched all the way, even when another reflex cuts it short: a bot whose crouch was let go at the edge walked off its pillar, and another was knocked off it by a fireball. Nor does it fight or run from up there at mobs that can't get up to it (a test bot on top turned to fight a blaze with its bow, walked to a spot to shoot from, and stepped off the top) |
 | shoot from pillar | on a hide pillar with a bow or crossbow and arrows, nothing in sword reach (from the middle or the edge), and a wither skeleton (or piglin brute, or vindicator) within 16 blocks, or a blaze within 24 that shot at it in the last 6 s | shoots it, a shooting blaze first; one at the pillar's foot, hidden behind the pillar's top block, from the edge of the top, crouched, at its head, then back to the middle. Three wither skeletons stood round a test bot's pillar four high for a minute and a half, out of its sword's reach, and it came down to them at full health; it now also stays up while it has them to shoot |
 | shield on pillar | on a hide pillar, a shield in the off hand, and an archer in sight that shot at it in the last 4 s | faces the archer with the shield raised, as a player holds it, until hitting a mob below, eating or raising the pillar comes first (they rank above it). Against one skeleton shooting at a bot on its pillar for 25 s (no food, no healing; the zombies it was built against gone), the bot lived 4 times in 4 with the shield, losing 4.9, 2.5 and 4.5 health from 8 and none from 12, and was shot dead 4 times in 4 without one (three from 8, one from 12). In the horde scenario it went up once or not at all in each of 4 runs, the mobs below keeping the bot swinging, and made no clear difference there (health 30 s after reaching the top: mean 15.6, against 15.3) |
@@ -784,7 +793,15 @@ again, as players carry theirs: run 18 left its table with one log, made sticks 
 mine, and had 2 planks for the table its next pickaxe needed. Below y 50 or in the Nether it takes
 it along whatever wood it has: recording 42 put its table down by the lava to make a bucket, left it
 there with wood to spare, and 23 minutes later had no table and no planks for one, so its shovel,
-leggings and bow all waited on a climb for logs. `smeltItem` places a furnace from the inventory when none is within 32 blocks,
+leggings and bow all waited on a climb for logs. It picks the table up whenever the dig fits in the
+time left, plus a second to pick up the item: a table takes 3.75 s to dig by hand and under 1 s with an
+axe. It used to need a flat 8 s. Recording 57 crafted its iron pickaxe 5 s before the deadline and left
+its table. Then, 30 blocks down for the chestplate, it had no table and no wood, and climbed out for
+logs. That is also why the scripted provider now makes a stone axe early (`craftStoneAxe`), as a player
+does. It does this from the furnace milestone to the water bucket, at y 50 or higher, with 3
+cobblestone and wood for its sticks to spare, a table or the planks for one, and no failure just
+before. With the axe, logs come off in about a quarter of the time and a table in under a second. The
+unit tests check when the rule fires. `smeltItem` places a furnace from the inventory when none is within 32 blocks,
 and once the smelt is done and the furnace empty it picks a furnace it put down back up (with a pickaxe;
 without one a furnace drops nothing), as a player carries one on, so the next meal or ingot far away
 doesn't need 8 more cobblestone. It burns coal first, then wood (but never its only crafting table:
@@ -1994,6 +2011,22 @@ is every half second goes to the debug log.
 
 ```bash
 npm run test:bridge-up
+```
+
+The eating check puts a bot by day on a test server (Easy, so its food bar drops, with resistance V)
+with a sword in hand and cooked mutton in the hotbar or in the bag. It makes the bot hungry (food 14
+to 17) with the hunger effect, then has it eat one piece and put the sword back, as the eat reflex
+does, 6 rounds of each way and place. It passes if no meal is missed the new way (`eatHeld`).
+
+| Code | Meals that went down | Bites |
+| --- | --- | --- |
+| before (equip, then one `consume()`) | 12 of 12 (6 from the hotbar, 6 from the bag) | 12 |
+| now (`eatHeld`) | 12 of 12 | 12 |
+
+So on a quiet server the bite always goes down, and the change adds no bites there.
+
+```bash
+npm run test:eat-bite
 ```
 
 ### Timelapse
