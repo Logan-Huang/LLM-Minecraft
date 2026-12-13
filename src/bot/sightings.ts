@@ -5,6 +5,10 @@
 // Every 2 s the animals the server has sent (it sends those within its tracking range) are grouped
 // by kind into spots 24 blocks across. A spot the bot comes back to and finds empty is dropped, and
 // any spot is dropped after 20 minutes.
+//
+// Only animals in plain sight count, as for a player: the server sends them through rock too.
+// Recording 45's bot, down a mine, went back for chickens "seen" at y 6 and y -29 and found none,
+// then climbed 46 blocks after a cow on the surface 80 blocks over its head: four turns.
 
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
@@ -31,6 +35,33 @@ const GONE_WITHIN = 16;
 
 const lists = new WeakMap<Bot, Sighting[]>();
 
+type Shaped = { name: string; position: Vec3; shapes: number[][] };
+type Iter = { intersect: (shapes: number[][], pos: Vec3) => unknown };
+type Raycast = (from: Vec3, dir: Vec3, range: number, matcher?: (b: Shaped, it: Iter) => unknown) => unknown;
+
+/**
+ * Nothing solid between the bot's eyes and the animal's middle or head. Leaves and glass are seen
+ * through, as a player sees between the leaves. Exported for the tests.
+ */
+export function inPlainSight(bot: Bot, e: { position: Vec3; height?: number }): boolean {
+  const raycast = (bot.world as unknown as { raycast?: Raycast } | undefined)?.raycast;
+  if (typeof raycast !== 'function') return true;
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  const h = e.height ?? 1;
+  const solid = (b: Shaped, it: Iter) => !/leaves|glass|_pane$/.test(b.name) && !!it.intersect(b.shapes, b.position);
+  for (const f of [0.5, 0.9]) {
+    const target = e.position.offset(0, h * f, 0);
+    const dist = eye.distanceTo(target);
+    if (dist < 1.5) return true;
+    try {
+      if (!raycast.call(bot.world, eye, target.minus(eye).normalize(), dist, solid)) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function dimensionName(bot: Bot): string {
   return String((bot.game as { dimension?: string } | undefined)?.dimension ?? 'overworld').replace(/^minecraft:/, '');
 }
@@ -45,7 +76,7 @@ export function recordSightings(bot: Bot, now = Date.now()): void {
   const seen = Object.values(bot.entities).filter(
     (e) => e !== bot.entity && e.name !== undefined && SIGHTED_KINDS.includes(e.name) && e.position && e.isValid !== false,
   );
-  for (const e of seen) {
+  for (const e of seen.filter((o) => inPlainSight(bot, o))) {
     const kind = e.name!;
     const near = seen.filter((o) => o.name === kind && o.position.distanceTo(e.position) < SPOT).length;
     const spot = list.find((s) => s.kind === kind && s.dimension === dim && s.pos.distanceTo(e.position) < SPOT);

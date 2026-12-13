@@ -1373,16 +1373,18 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
     await collect();
     if (want === 0 && furnace.inputItem()?.type === inputItem.id) goal = taken + furnace.inputItem()!.count;
     if (want > 0) {
-      const current = furnace.inputItem();
-      if (current && current.type !== inputItem.id) await abortable(ctx, furnace.takeInput());
-      await abortable(ctx, furnace.putInput(inputItem.id, null, want));
-      // Fuel: count what is already burning or loaded, top up as needed.
+      // Fuel: count what is already burning or loaded, top up as needed. Looked at before anything
+      // goes in, as a player checks for coal first: recording 46's bot put 9 raw mutton in a furnace
+      // with nothing to burn, and left them there to go and mine coal.
       const loaded = furnace.fuelItem();
       const loadedUnits = loaded ? fuelValue(loaded.name) * loaded.count : 0;
       const neededUnits = Math.max(0, want - loadedUnits - (lit() ? 1 : 0));
-      if (neededUnits > 0) {
-        const fuelItem = chooseFuel(neededUnits);
-        if (!fuelItem) throw new SkillError(`No fuel (coal, charcoal, planks or logs) in inventory`);
+      const fuelItem = neededUnits > 0 ? chooseFuel(neededUnits) : undefined;
+      if (neededUnits > 0 && !fuelItem) throw new SkillError(`No fuel (coal, charcoal, planks or logs) in inventory; nothing put in the furnace`);
+      const current = furnace.inputItem();
+      if (current && current.type !== inputItem.id) await abortable(ctx, furnace.takeInput());
+      await abortable(ctx, furnace.putInput(inputItem.id, null, want));
+      if (neededUnits > 0 && fuelItem) {
         if (loaded && loaded.type !== fuelItem.type) {
           throw new SkillError(`Furnace fuel slot holds ${loaded.name}; cannot add ${fuelItem.name}`);
         }

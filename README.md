@@ -427,8 +427,11 @@ lists it with distances:
   `remember("iron", {x, y, z})` a position, `remember("plan", "text")` a note (up to 30 of each);
   `recall` and `forget` read and remove them.
 - **Animals seen lately** (`src/bot/sightings.ts`, kept in memory only): every 2 s the cows, pigs,
-  sheep, chickens, rabbits and goats in view are grouped into spots 24 blocks across, each with how
-  many were there and when. The prompt lists the nearest spot of each kind that is out of sight, and
+  sheep, chickens, rabbits and goats in plain sight are grouped into spots 24 blocks across, each
+  with how many were there and when. In plain sight means nothing solid between the bot's eyes and
+  the animal (leaves and glass are seen through): the server sends animals through rock as well, and
+  recording 45's bot, down a mine, spent four turns going back for chickens and a cow it could not
+  have seen, the cow on the surface 80 blocks over its head. The prompt lists the nearest spot of each kind that is out of sight, and
   `goToSeen(kind)` walks back to it, as a player heads back to the flock they passed. Hunting, the
   bed's wool and the arrows' feathers try that before exploring at random. A spot the bot comes back
   to and finds empty is dropped, and any spot after 20 minutes.
@@ -1044,8 +1047,18 @@ action also starts by closing a window the last one left open. The case failed 2
 before, with that same message, and passed 2 of 2 after: `npm run test:crafting -- --case "furnace
 left open"`.
 
+Recording 46's bot put 9 raw mutton in a furnace with nothing to burn and went off to mine coal; the
+mutton came back out only because its next smelt, of chicken, took them out first. `smeltItem` now
+looks for fuel before anything goes in. The case "nothing to burn: the meat stays in the bag" (a
+furnace and 9 raw mutton, no fuel) left the mutton in the furnace in 3 runs of 3 on the code before,
+and kept it in the bag in 3 of 3 after, with the other 16 cases passing.
+
 The sightings check builds a road 120 blocks long in the sky at z 5500 with three sheep held still at
-the far end, shows them to the bot, moves it to the near end and calls `goToSeen('wool')`.
+the far end, shows them to the bot, moves it to the near end and calls `goToSeen('wool')`. A cow shut
+in a stone box beside the road is sent by the server but can't be seen, and the check fails if the
+bot remembers it. On the code before the plain-sight rule the bot remembered it in 4 runs of 4; after
+it, in none of 4, and every run walked back to the sheep. (The first run on each server, before the
+check waited for the animals to load, saw nothing at all.)
 
 ```bash
 npm run test:sightings

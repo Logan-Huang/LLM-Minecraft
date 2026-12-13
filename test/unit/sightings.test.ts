@@ -74,3 +74,32 @@ test('a spot follows the animals as they wander, and is not dropped while they a
   assert.ok(nearestSighting(f.bot, ['cow']));
   assert.equal(describeSightings(f.bot, t0 + 20_000), '');
 });
+
+test('only animals in plain sight are remembered: not through rock, but through leaves (recording 45)', () => {
+  const f = fakeBot(new Vec3(0.5, 64, 0.5));
+  // A stone wall to the south (z 10), a wall of leaves to the east (x 10).
+  const blocks = new Map<string, string>();
+  for (let a = -3; a <= 3; a++) for (let y = 62; y <= 68; y++) {
+    blocks.set(`${a},${y},10`, 'stone');
+    blocks.set(`10,${y},${a}`, 'oak_leaves');
+  }
+  // A ray marched in short steps, standing in for the world's raycast (full blocks only).
+  (f.bot as unknown as { world: unknown }).world = {
+    raycast(from: Vec3, dir: Vec3, range: number, matcher: (b: unknown, it: unknown) => unknown) {
+      for (let t = 0; t <= range; t += 0.1) {
+        const p = from.plus(dir.scaled(t)).floored();
+        const name = blocks.get(`${p.x},${p.y},${p.z}`);
+        if (!name) continue;
+        const b = { name, position: p, shapes: [[0, 0, 0, 1, 1, 1]] };
+        if (matcher(b, { intersect: () => true })) return b;
+      }
+      return null;
+    },
+  };
+  f.add('cow', new Vec3(0.5, 64, 20.5)); // behind the stone
+  f.add('sheep', new Vec3(20.5, 64, 0.5)); // behind the leaves
+  f.add('pig', new Vec3(-20.5, 64, 0.5)); // in the open
+  recordSightings(f.bot, 1_000_000);
+  const kinds = sightings(f.bot).map((s) => s.kind).sort();
+  assert.deepEqual(kinds, ['pig', 'sheep']);
+});

@@ -118,6 +118,16 @@ const CASES: Array<{
     collectAfter: true,
     expect: { iron_ingot: 1, raw_iron: 2 },
   },
+  // Nothing to burn at all: the food stays in the bag, not shut in a cold furnace (recording 46 put 9
+  // raw mutton in one with no fuel and went off to mine coal).
+  {
+    name: 'nothing to burn: the meat stays in the bag',
+    give: [['furnace', 1], ['mutton', 9]],
+    smelt: ['mutton', 'auto', 9],
+    limitMs: 30_000,
+    throws: /No fuel/,
+    expect: { mutton: 9 },
+  },
   // A full bag: 8 logs in one slot and dirt in the other 35. The planks need a slot of their own
   // (recording 41: "Crafting oak_planks produced nothing" with no slot free); junk makes one.
   { name: 'full bag: planks from a stack of logs', give: [['oak_log', 8], ['dirt', 35 * 64]], craft: ['oak_planks', 4], expect: { oak_planks: 4 } },
