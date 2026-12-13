@@ -1253,6 +1253,43 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'fight-archer-out-of-reach'(c) {
+    // Side run 2: no armour, a stone sword, by a skeleton spawner, its skeleton 5 to 6 blocks off where
+    // the bot could not get at it. The bot stood 8 s with not one swing while the skeleton's arrows
+    // kept the fight going, from 14.5 health to 6. Here a skeleton penned on a 3x3 island in a lava
+    // moat 3 wide (out of sword reach from the bank; a post did not hold it: a mob after the bot jumps
+    // 5 blocks down) shoots the bot, which has a stone sword and no blocks to bridge with: give that
+    // fight up in about 5 s, not stand at the bank for 20.
+    cmd('time set day');
+    cmd(`give ${c.name} stone_sword`);
+    cmd(`effect give ${c.name} resistance 60 3 true`); // about the fight's length, not the low-health flee
+    cmd(`fill ${CX + 2} ${P} ${CZ - 4} ${CX + 10} ${P} ${CZ + 4} lava`);
+    cmd(`fill ${CX + 5} ${P} ${CZ - 1} ${CX + 7} ${P} ${CZ + 1} dirt`);
+    // Penned in the island's middle by a ring of fences, which it shoots over (it strafed into the lava).
+    cmd(`fill ${CX + 5} ${P + 1} ${CZ - 1} ${CX + 7} ${P + 1} ${CZ + 1} oak_fence`);
+    cmd(`setblock ${CX + 6} ${P + 1} ${CZ} air`);
+    await sleep(500);
+    // Summoned plain, then the helmet (no burning in the sun): one summoned with data gets no bow.
+    cmd(`summon skeleton ${CX + 6.5} ${P + 1} ${CZ + 0.5}`);
+    cmd(`item replace entity @e[type=skeleton,x=${CX},y=${P},z=${CZ},distance=..20,limit=1] armor.head with leather_helmet`);
+    await waitFor(() => Object.values(c.bot.entities).some((e) => e.name === 'skeleton'), 5000);
+    const h0 = c.bot.health;
+    // (A run goes into the history when it ends: the old code's fight ran out its 20 s.)
+    const fought = await waitFor(() => c.reflexes.history.some((h) => h.name === 'fight'), 35_000);
+    await waitFor(() => !c.reflexes.busy, 10_000);
+    const fights = c.reflexes.history.filter((h) => h.name === 'fight');
+    const sk = Object.values(c.bot.entities).find((e) => e.name === 'skeleton');
+    const onIsland = Boolean(sk && Math.abs(sk.position.x - (CX + 6.5)) <= 2 && Math.abs(sk.position.z - (CZ + 0.5)) <= 2);
+    cmd(`kill @e[type=skeleton,x=${CX},y=${P},z=${CZ},distance=..30]`);
+    cmd(`fill ${CX + 2} ${P} ${CZ - 4} ${CX + 10} ${P} ${CZ + 4} dirt`);
+    cmd(`fill ${CX + 2} ${P + 1} ${CZ - 4} ${CX + 10} ${P + 2} ${CZ + 4} air`);
+    const first = fights[0];
+    return {
+      ok: fought && Boolean(first) && first!.ms < 9000 && onIsland && c.host.deaths.length === 0,
+      detail: `${fights.map((h) => `fight (${h.reason}) ${(h.ms / 1000).toFixed(1)}s: ${h.note ?? h.error ?? 'gave up'}`).join(' / ') || 'no fight'}; skeleton on its island at the end: ${onIsland}; health ${Math.round(h0)} -> ${Math.round(c.bot.health)}`,
+    };
+  },
+
   async 'spider-daytime'(c) {
     cmd('time set noon');
     await sleep(500);

@@ -23,7 +23,7 @@ import { runSandboxed, type RunResult } from '../sandbox/runner.js';
 import type { SkillRegistry } from '../skills/registry.js';
 import { SkillLibrary } from '../skills/library.js';
 import { isNightTime } from '../skills/survival.js';
-import { describeSpawner, spawnersNear } from '../skills/spawners.js';
+import { describeSpawner, spawnerChoice, spawnersNear } from '../skills/spawners.js';
 import type { SkillContext } from '../skills/types.js';
 import { parseAction, type Action } from './parse.js';
 import { buildRetryPrompt, buildSystemPrompt, buildTurnPrompt } from './prompts.js';
@@ -880,7 +880,9 @@ export class Agent {
     const me = bot.entity.position;
     const crowd = Object.values(bot.entities).filter((e) => e !== bot.entity && isHostile(e, mcData) && e.position.distanceTo(me) < 10).length;
     const pickaxe = bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'));
-    if (pickaxe && t.breaks < 2 && bot.health >= 12 && crowd <= 3) {
+    const covered = Boolean(bot.inventory.slots[6]) || bot.inventory.items().some((i) => i.name === 'shield') || bot.inventory.slots[45]?.name === 'shield';
+    const choice = spawnerChoice({ pickaxe, health: bot.health, crowd, mob: sp.mob, covered, breaks: t.breaks, leaves: t.leaves });
+    if (choice?.act === 'break') {
       t.breaks++;
       return {
         thought: `A ${what}, ${Math.round(sp.dist)} blocks off: break it before going on, or it keeps sending ${sp.mob ?? 'mob'}s at me.`,
@@ -888,11 +890,10 @@ export class Agent {
         code: 'return await breakSpawner();',
       };
     }
-    if (t.leaves < 2) {
+    if (choice?.act === 'leave') {
       t.leaves++;
-      const why = !pickaxe ? 'no pickaxe' : bot.health < 12 ? `health ${Math.round(bot.health)}` : crowd > 3 ? `${crowd} mobs round it` : 'could not break it';
       return {
-        thought: `A ${what}, ${Math.round(sp.dist)} blocks off, and I can't break it now (${why}): keep away from it and work somewhere else.`,
+        thought: `A ${what}, ${Math.round(sp.dist)} blocks off, and I can't break it now (${choice.why}): keep away from it and work somewhere else.`,
         subgoal: 'leave the spawner',
         code: 'return await leaveSpawner();',
       };

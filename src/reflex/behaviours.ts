@@ -1493,6 +1493,9 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
 /** Mobs that hit hard up close, fought shield up rather than by mineflayer-pvp's swing-and-chase. */
 export const HARD_HITTERS = new Set(['wither_skeleton', 'piglin_brute', 'vindicator']);
 
+/** How long a fight with an archer (see ARCHERS) may get nowhere before the bot gives it up (ms; 8 s for others). */
+const ARCHER_STALL_MS = 5000;
+
 export async function fight(
   c: ReflexCtx,
   first: Threat,
@@ -1532,12 +1535,17 @@ export async function fight(
   // 7 to 10 kept that "progress" going for 20 s, from 20 health to 11, without one swing. Being close
   // to the target is not enough either: under a zombie up on a post, a skeleton's arrows kept the
   // fight with the zombie going for 18 to 20 s in three tries of four.
+  // Nor is an arrow from the target itself, shot from out of sword reach: side run 2's bot, with no
+  // armour, stood 8 s by a skeleton spawner with its skeleton 5 to 6 blocks off where it could not
+  // get at it, not one swing, the skeleton's arrows keeping the fight going, from 14.5 health to 6.
+  // Against an archer a fight that gets nowhere ends sooner too, after ARCHER_STALL_MS.
   let progress = Date.now();
   const distTo = (e: Entity) => e.position.distanceTo(bot.entity.position);
   let closest = distTo(target);
   const onHurt = (e: Entity, source?: Entity) => {
     const byUs = !source || source.id === bot.entity.id;
-    if ((targeted.has(e) && byUs) || (e === bot.entity && source && targeted.has(source))) progress = Date.now();
+    const shotFromAfar = Boolean(source && ARCHERS.has(source.name ?? '') && distTo(source) > 3.5);
+    if ((targeted.has(e) && byUs) || (e === bot.entity && source && targeted.has(source) && !shotFromAfar)) progress = Date.now();
   };
   bot.on('entityHurt', onHurt);
   let stepping = false;
@@ -1563,7 +1571,7 @@ export async function fight(
         closest = d;
         progress = Date.now();
       }
-      if (Date.now() - progress > 8000) {
+      if (Date.now() - progress > (ARCHERS.has(target.name ?? '') ? ARCHER_STALL_MS : 8000)) {
         outcome = 'could not get at it';
         stalled = target;
         break;

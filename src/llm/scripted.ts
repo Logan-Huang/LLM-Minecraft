@@ -308,6 +308,13 @@ export function rawMeatCarried(inventory: string): { name: string; count: number
 }
 
 /** Fuel smeltItem('auto') would burn: coal, charcoal, planks or logs (never blaze rods). */
+/** Cobblestone and its like (what a stone tool or furnace is made of) in an inventory line. */
+export function stoneCarried(inventory: string): number {
+  let n = 0;
+  for (const m of inventory.matchAll(/\b(?:cobblestone|cobbled_deepslate) x(\d+)/g)) n += Number(m[1]);
+  return n;
+}
+
 export function fuelCarried(inventory: string): boolean {
   return /\b(?:coal|charcoal|coal_block|[a-z_]+_planks|[a-z_]+_(?:log|stem)) x\d/.test(inventory);
 }
@@ -554,7 +561,7 @@ const demoRules: Script = (req, callIndex) => {
   // minutes); with 13 cobblestone, 3 sticks and a crafting table carried it went on without one for
   // 15 minutes, its walks there timing out where the way needed digging.
   const carried = (re: RegExp) => [...inventory.matchAll(re)].reduce((n, m) => n + Number(m[1]), 0);
-  const toolStone = carried(/\b(?:cobblestone|cobbled_deepslate|blackstone) x(\d+)/g);
+  const toolStone = carried(/\b(?:cobblestone|cobbled_deepslate) x(\d+)/g);
   const stickMakings = carried(/\bstick x(\d+)/g) + Math.floor(carried(/_planks x(\d+)/g) / 2) * 4;
   const pickCount = carried(/_pickaxe x(\d+)/g);
   const lastPickLeft = Number(/Wearing out: [^\n]*?_pickaxe \((\d+)\//.exec(req.prompt)?.[1] ?? Infinity);
@@ -848,14 +855,17 @@ const demoRules: Script = (req, callIndex) => {
       return viaSkill(req, 'Turn logs into planks, then make a crafting table.', 'craft crafting table', S.makeCraftingTable, 'makeCraftingTable()');
     case 'wooden_pickaxe':
       return viaSkill(req, 'Make sticks, then a wooden pickaxe at the crafting table.', 'craft wooden pickaxe', S.craftWoodenPickaxe, 'craftWoodenPickaxe()');
+    // Not with the stone in the bag already: side run 2's pickaxe broke digging down a shaft at y 12
+    // with 64 cobblestone or more on it, the travel before had timed out, and it went off to explore for
+    // stone, 50 blocks back up.
     case 'stone_pickaxe':
-      if (nothingNearby) return reply('No stone in range; explore.', 'find stone', `return await explore('random', 32);`);
+      if (nothingNearby && stoneCarried(inventory) < 3) return reply('No stone in range; explore.', 'find stone', `return await explore('random', 32);`);
       return viaSkill(req, 'Mine 3 stone with the wooden pickaxe, then craft a stone pickaxe.', 'craft stone pickaxe', S.craftStonePickaxe, 'craftStonePickaxe()');
     case 'stone_sword':
-      if (nothingNearby) return reply('No stone in range; explore.', 'find stone', `return await explore('random', 32);`);
+      if (nothingNearby && stoneCarried(inventory) < 2) return reply('No stone in range; explore.', 'find stone', `return await explore('random', 32);`);
       return viaSkill(req, 'A stone sword makes fights short.', 'craft stone sword', S.craftStoneSword, 'craftStoneSword()');
     case 'furnace':
-      if (nothingNearby) return reply('No stone in range; explore.', 'find stone', `return await explore('random', 32);`);
+      if (nothingNearby && stoneCarried(inventory) < 8) return reply('No stone in range; explore.', 'find stone', `return await explore('random', 32);`);
       return viaSkill(req, 'Mine cobblestone for a furnace.', 'craft furnace', S.makeFurnace, 'makeFurnace()');
     case 'food':
       // The animals in sight could not be got to (across water, up a cliff): look somewhere else.

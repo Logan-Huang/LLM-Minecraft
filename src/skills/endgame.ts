@@ -1264,7 +1264,10 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   }
   const p = bot.entity.position;
   const left = Math.round(Math.hypot(tx - p.x, tz - p.z));
-  return `Travelled ${Math.round(Math.hypot(p.x - start.x, p.z - start.z))} blocks towards (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}); ${left} left: call travelTo again`;
+  // Up and down too: side run 2's bot, 16 blocks across from its portal and 116 over it, dug down for
+  // eight turns told "Travelled 0 blocks ... 16 left" each time.
+  const upDown = (dy: number) => (Math.abs(dy) < 3 ? '' : ` and ${Math.abs(Math.round(dy))} ${dy > 0 ? 'up' : 'down'}`);
+  return `Travelled ${Math.round(Math.hypot(p.x - start.x, p.z - start.z))} blocks${upDown(p.y - start.y)} towards (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}); ${left}${upDown(ty - p.y)} left: call travelTo again`;
 }
 
 export const ENDGAME_SKILLS: SkillDef[] = [

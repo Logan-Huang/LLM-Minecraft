@@ -50,6 +50,22 @@ export function spawnersNear(bot: Bot, range = 20): SpawnerSeen[] {
     .sort((a, b) => a.dist - b.dist);
 }
 
+/**
+ * Break the spawner, keep away from it, or neither (tried both twice already): a pickaxe, 12 health or
+ * more and no more than 3 mobs round it to break it; and for a cage of archers (skeletons, strays,
+ * bogged; or a cage whose mob the server didn't say), a chestplate on or a shield, which stop their
+ * arrows. Side run 2's bot, just back from a death with nothing on, went for a skeleton spawner 20
+ * blocks off at full health with a stone sword: its skeletons shot it down to half a heart, and a
+ * player with no armour keeps away from one.
+ */
+export function spawnerChoice(o: { pickaxe: boolean; health: number; crowd: number; mob?: string; covered: boolean; breaks: number; leaves: number }): { act: 'break' | 'leave'; why?: string } | undefined {
+  const archers = !o.mob || /^(skeleton|stray|bogged|parched)$/.test(o.mob);
+  const why = !o.pickaxe ? 'no pickaxe' : o.health < 12 ? `health ${Math.round(o.health)}` : o.crowd > 3 ? `${o.crowd} mobs round it` : archers && !o.covered ? "no chestplate or shield against its skeletons' arrows" : undefined;
+  if (!why && o.breaks < 2) return { act: 'break' };
+  if (o.leaves < 2) return { act: 'leave', why: why ?? 'could not break it' };
+  return undefined;
+}
+
 export function describeSpawner(s: SpawnerSeen): string {
   return `${s.mob ? `${s.mob} ` : ''}spawner at ${fmt(s.pos)}`;
 }

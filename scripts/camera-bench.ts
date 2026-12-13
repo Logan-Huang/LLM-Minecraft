@@ -5,6 +5,7 @@
 // leaves, and how often the camera jumps, turns sharply, or turns one way and straight back.
 //   npx tsx scripts/camera-bench.ts [other checkout]   (another checkout: compare its camera code)
 //   MARKS=999 npx tsx scripts/camera-bench.ts          (every marked picture, not the first 14)
+//   SCENES=mine58,cave1 MODES=1 npx tsx scripts/camera-bench.ts   (only those scenes; print each change of the camera's way)
 import type { Bot } from 'mineflayer';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -115,7 +116,10 @@ for (const s of [1, 2, 3]) {
 // 9. The same in the nether fortress where recording 56's bot fought blazes (fortress56): 3 minutes
 // to and fro through its corridors and the basalt round them, digging where it had to; and (tour56)
 // 3 minutes from floor to floor of it, 20 to 50 blocks a leg, as killBlazes walks a fortress over.
-for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56']) {
+// 10. Recording 58's most back-and-forth stretch (mine58): 2 min 48 s of its own bot (feet from the
+// camera log) mining iron in a shallow cave under a hill, with the blocks as the server saved them
+// just after (dug out as the bot left them).
+for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());
@@ -143,7 +147,7 @@ const firstFace = (w: any, from: Vec3, dir: Vec3, len: number) => {
   return Infinity;
 };
 let tot = { frames: 0, filled: 0, hidden: 0, jumps: 0, turns: 0, off: 0, inBot: 0, eyes: 0, leafHid: 0, inLeaf: 0, wobble: 0 };
-for (const sc of scenes) {
+for (const sc of scenes.filter((x) => !process.env.SCENES || process.env.SCENES.split(',').includes(x.name))) {
   const entity = { position: sc.path[0]!.clone(), yaw: 0, pitch: 0 };
   const cam = new FollowCamera({ entity, world: sc.world } as unknown as Bot, STEADY_CAMERA);
   for (let i = 0; i < 60; i++) cam.step(0.05);
@@ -151,9 +155,11 @@ for (const sc of scenes) {
   let last: any;
   let lastTurn = 0;
   const marks: string[] = [];
+  let lastMode = '';
   sc.path.forEach((p, i) => {
     entity.position = p;
     const r = cam.step(0.05);
+    if (process.env.MODES && cam.mode() !== lastMode) console.log(`  ${(i * 0.05).toFixed(2)} ${(lastMode = cam.mode())}`);
     if (i % 10) return;
     frames++;
     const head = p.offset(0, 1.2, 0);
