@@ -38,6 +38,8 @@ import {
   rodToDashFor,
   sealCell,
   shutWindow,
+  strikeFromCover,
+  strikeTarget,
   eat,
   escapeLava,
   blockLava,
@@ -148,6 +150,25 @@ export function shelterOf(bot: Bot): Shelter | undefined {
   return over && inside ? sh : undefined;
 }
 
+/** Each bot's reflex layer, for the agent's code to ask it for camp walls (see campWalls). */
+const reflexesOf = new WeakMap<Bot, Reflexes>();
+
+/** How long walls put up by a blaze spawner stay up at most (see campWalls). */
+export const CAMP_MS = 8 * 60_000;
+
+/**
+ * The agent's code has the reflexes wall the bot in where it stands, beside a blaze spawner, with no
+ * bow: from in there the cover-strike reflex hits each blaze that comes within reach of the walls
+ * through a window opened at it, and the walls stay up while blazes are about (a camp), for up to
+ * CAMP_MS. Out in the open with only a sword, a test bot by a spawner ran from four blazes, walled in
+ * 14 blocks off, where none came within reach, and died there with no rods, 13 blazes about.
+ */
+export async function campWalls(bot: Bot, signal: AbortSignal): Promise<{ ok: boolean; note: string }> {
+  const r = reflexesOf.get(bot);
+  if (!r) return { ok: false, note: 'no reflexes to keep the walls' };
+  return r.campIn(signal);
+}
+
 /** Shelters the agent's code has taken over to leave its own way (see handOverShelter). */
 const givenUp = new WeakSet<Shelter>();
 
@@ -174,6 +195,20 @@ const coveredWalks = new WeakMap<Bot, number>();
 export function walkingCovered(bot: Bot, on: boolean): void {
   if (on) coveredWalks.set(bot, Date.now());
   else coveredWalks.delete(bot);
+}
+
+/** Bots whose code is walking to a spot beside a blaze spawner to wall in there (see walkingToCamp). */
+const campWalks = new WeakMap<Bot, number>();
+
+/**
+ * The agent's code walks a few blocks to a spot beside a blaze spawner and walls in there (see
+ * campWalls): the blazes are what it goes there for, so the fight, flee and hide reflexes leave the
+ * walk and the walls to it for up to 25 s while health is 10 or more. A sword-only stage bot was
+ * stopped a second into that walk by the flee reflex (three blazes), and walled in out in the open.
+ */
+export function walkingToCamp(bot: Bot, on: boolean): void {
+  if (on) campWalks.set(bot, Date.now());
+  else campWalks.delete(bot);
 }
 
 /** How long a skill that handles the dragon's breath itself gets to step out before the reflex does. */
@@ -250,6 +285,7 @@ export class Reflexes {
     opts: ReflexOptions = {},
   ) {
     this.enabled = opts.enabled !== false;
+    reflexesOf.set(bot, this);
     const base = bot.pathfinder.movements as unknown as Record<string, unknown>;
     const fm = Object.assign(Object.create(Object.getPrototypeOf(base) as object), base) as Record<string, unknown>;
     fm.canDig = false;
@@ -434,6 +470,8 @@ export class Reflexes {
     for (const [id, at] of this.shooters) if (at < old) this.shooters.delete(id);
   }
 
+  /** When the dig-out check last saw a ghast or blaze in range of perch walls (see perchShooterNear). */
+  private perchShooterAt = 0;
   /** When the dig-out check last saw an archer within 24 blocks (see archerNear there). */
   private archerSeenAt = 0;
   /** Wall cells mend-box stopped the agent's code over, and when (see mend-box). */
@@ -840,6 +878,41 @@ export class Reflexes {
       .sort((a, b) => a.dist - b.dist)[0];
   }
 
+  /** When a blaze was last within 24 blocks of camp walls (see campHolds). */
+  private campBlazeAt = 0;
+
+  /** Walls put up where the bot stands, for the agent's code (see campWalls). */
+  async campIn(signal: AbortSignal): Promise<{ ok: boolean; note: string }> {
+    const sh = this.shelter;
+    if (sh && this.inShelter()) {
+      if (sh.type !== 'box') return { ok: false, note: `already in a ${sh.type}` };
+      sh.camp = true;
+      sh.kind = 'emergency';
+      this.campBlazeAt = Date.now();
+      return { ok: true, note: `kept the walls at ${sh.origin.x}, ${sh.origin.y}, ${sh.origin.z} up as a camp` };
+    }
+    const r = await boxIn({ bot: this.bot, mcData: this.mcData, signal, fleeMovements: this.fleeMovements }, 'emergency');
+    if (!r.shelter) return { ok: false, note: r.note };
+    r.shelter.camp = true;
+    this.shelter = r.shelter;
+    this.campBlazeAt = Date.now();
+    return { ok: true, note: r.note };
+  }
+
+  /**
+   * Camp walls (see campWalls) still worth keeping up: under CAMP_MS old, and a blaze within 24 blocks
+   * now or in the last minute (one spawns 10 to 40 s after the last while the bot is near).
+   */
+  private campHolds(now: number): boolean {
+    const sh = this.shelter;
+    if (!sh?.camp || now - sh.since > CAMP_MS) return false;
+    // Nothing to eat in the Nether and hungry: health won't come back in there (see waitForCalm).
+    if (this.bot.food < 18 && !bestFood(this.bot, this.mcData) && !mildBadFood(this.bot, this.mcData)) return false;
+    const me = this.bot.entity.position;
+    if (Object.values(this.bot.entities).some((e) => e.name === 'blaze' && e.position.distanceTo(me) < 24)) this.campBlazeAt = now;
+    return now - this.campBlazeAt < 60_000;
+  }
+
   /** Four or more blazes within 20 blocks: a crowd, as `killBlazes` counts one. */
   private blazeCrowd(): boolean {
     const me = this.bot.entity.position;
@@ -900,7 +973,9 @@ export class Reflexes {
       // Walled or dug in from a crowd of blazes and healed to 16: 20 s, then the agent's code can
       // tunnel off through the rock (slipAway) before the reflexes open the shelter on them.
       const offAway = (this.shelter?.type === 'box' || this.shelter?.type === 'hole') && this.bot.health >= 16 && this.blazeCrowd();
-      hideEnd = hiding ? this.shelter!.since + (starving ? 30_000 : offAway ? 20_000 : this.bot.health < 14 ? 300_000 : 120_000) : 0;
+      hideEnd = hiding ? this.shelter!.since + (starving ? 30_000 : offAway && !this.shelter!.camp ? 20_000 : this.bot.health < 14 ? 300_000 : 120_000) : 0;
+      // Camp walls by a spawner (see campWalls): held while blazes come, the reflexes striking them.
+      if (hiding && !starving && this.campHolds(Date.now())) hideEnd = Math.max(hideEnd, Date.now() + 1000);
       const s = this.sense();
       // Low on health, or after the last few actions were all cut short, a mob still prowling in
       // sight comes straight back once code starts, and the reflex that follows wastes the model
@@ -920,9 +995,21 @@ export class Reflexes {
   }
 
   /** Fight or flee? undefined when nothing needs doing. */
+  /**
+   * The code is on its way to camp walls by a spawner, or putting them up, healthy enough: the walls
+   * are the answer to what is about, a wither skeleton by the spot as much as the blazes. A stage bot
+   * at its spot beside the spawner, about to wall in at 19 health, was turned to run by a wither
+   * skeleton that came within 6 blocks, and flipped between running and fighting among 16 blazes.
+   */
+  private campWalking(s: Sense): boolean {
+    const since = campWalks.get(this.bot);
+    return since !== undefined && s.now - since <= 25_000 && s.health - s.withering >= 10;
+  }
+
   private combatChoice(s: Sense): { action: 'fight' | 'flee'; why: string; target: Threat; load?: number } | undefined {
     const engaged = s.engaged;
     if (!engaged.length) return undefined;
+    if (this.campWalking(s)) return undefined;
     const nearest = engaged[0]!;
     const scary = engaged.find((t) => t.kind === 'explosive' || t.kind === 'avoid');
     const armed = this.bot.inventory.items().some((i) => /_(sword|axe)$/.test(i.name));
@@ -1170,6 +1257,7 @@ export class Reflexes {
           // Against several, or with health down, get out of their sight in a covered hole and heal.
           // A blaze in sight shoots from 20 blocks off: one that close counts, engaged or not.
           const flyers = s.threats.filter((t) => FIREBALLERS.has(t.name) && (t.engage || (t.visible && t.dist < 22)));
+          if (this.campWalking(s)) return undefined;
           // But one or two with one at arm's length: walling in shuts it in with the bot (a blaze 0.4
           // blocks off was inside the box, and the bot burned from 11 health to dead in 6 s). A player
           // kills it: four hits of a sword. The fight goes on.
@@ -1699,7 +1787,7 @@ export class Reflexes {
         maxMs: 5000,
         check: () => {
           const sh = this.shelter;
-          if (!sh?.window || sh.type !== 'box' || this.current?.reflex.name === 'cover-fight') return undefined;
+          if (!sh?.window || sh.type !== 'box' || ['cover-fight', 'cover-strike'].includes(this.current?.reflex.name ?? '')) return undefined;
           const p = bot.entity.position;
           if (Math.abs(p.x - (sh.origin.x + 0.5)) > 1 || Math.abs(p.z - (sh.origin.z + 0.5)) > 1 || p.y >= sh.cover.y) return undefined;
           return bot.blockAt(sh.window)?.boundingBox === 'block' ? undefined : 'a window in the shelter walls is open';
@@ -1759,7 +1847,7 @@ export class Reflexes {
         check: () => {
           const sh = this.shelter;
           // Not while the walls are being opened on purpose: a window to shoot from, or coming out.
-          if (sh?.type !== 'box' || sh.leaving || ['cover-fight', 'dig-out'].includes(this.current?.reflex.name ?? '')) return undefined;
+          if (sh?.type !== 'box' || sh.leaving || ['cover-fight', 'cover-strike', 'dig-out'].includes(this.current?.reflex.name ?? '')) return undefined;
           const p = bot.entity.position;
           if (Math.abs(p.x - (sh.origin.x + 0.5)) > 1 || Math.abs(p.z - (sh.origin.z + 0.5)) > 1 || p.y >= sh.cover.y) return undefined;
           const gap = this.boxGaps(sh)[0];
@@ -1862,6 +1950,32 @@ export class Reflexes {
         },
       },
       {
+        // No bow: from inside its walls, hit each blaze that comes within reach of them through a
+        // window opened at it, and shut it again (see strikeFromCover).
+        name: 'cover-strike',
+        priority: 30,
+        urgent: false,
+        maxMs: 70_000,
+        check: (s) => {
+          const sh = this.shelter;
+          if (!sh || s.paused || sh.kind !== 'emergency' || sh.type !== 'box' || !this.inShelter()) return undefined;
+          // With a bow and arrows, cover-fight shoots them, and hits the ones in reach too.
+          if (bot.inventory.items().some((i) => i.name === 'bow' || i.name === 'crossbow') && bot.inventory.items().some((i) => i.name === 'arrow')) return undefined;
+          if (!bestWeapon(bot) || s.health < 12 || (s.onFire && s.health < 14) || s.inLava || s.now - sh.since < 2000) return undefined;
+          if (this.threatsNow().some((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < 16)) return undefined;
+          const t = strikeTarget(bot, sh);
+          if (!t) return undefined;
+          return `a blaze ${t.e.position.distanceTo(bot.entity.position).toFixed(1)} blocks off, in reach of the walls (health ${Math.round(s.health)}/20): hitting it through a window`;
+        },
+        run: async (c) => {
+          const sh = this.shelter;
+          if (!sh) return undefined;
+          const note = await strikeFromCover(c, sh, 60_000, () => this.threatsNow().map((t) => t.entity));
+          if (/no blaze within/.test(note)) this.cooldown.set('cover-strike', Date.now() + 5000);
+          return note;
+        },
+      },
+      {
         name: 'dig-out',
         priority: 25,
         urgent: false,
@@ -1870,6 +1984,8 @@ export class Reflexes {
           const sh = this.shelter;
           if (!sh || s.paused) return undefined;
           if (sh.kind === 'pause') return 'pause is over';
+          // Camp walls by a spawner (see campWalls): up while blazes come, however healed.
+          if (sh.camp && this.campHolds(s.now)) return undefined;
           // Up a pillar in the Nether with a ghast or a blaze in sight of it: nothing up there stops a
           // fireball, and a fire on a pillar can't be stepped out of. Down, then into cover on the ground
           // (see run), unless mobs that hit are still at its foot. Recording 40's bot, up a pillar at 3
@@ -1906,7 +2022,12 @@ export class Reflexes {
           // again in their sight. A stage bot on a bridge one wide had its walls taken down at full
           // health 30 s after they went up, a ghast 23 blocks off; it was hit a second later and fell
           // 38 blocks into the lava.
-          if (sh.perch && s.now - sh.since < 180_000 && this.perchShooterNear()) return undefined;
+          // And not the moment the last one is past 64 blocks: recording 55's came down 4 to 27 s after
+          // they went up, five times in 3.5 minutes, a ghast hovering 41 to 64 blocks off; the hide put
+          // them up again each time it came back in, and the agent's turns got nowhere. Kept 20 s after
+          // one was last within range.
+          if (sh.perch && this.perchShooterNear()) this.perchShooterAt = s.now;
+          if (sh.perch && s.now - sh.since < 180_000 && s.now - this.perchShooterAt < 20_000) return undefined;
           const clear =
             !flyers &&
             this.threatsNow().every((t) => t.dist > 8 || t.kind === 'ranged' || t.kind === 'avoid') &&

@@ -5,8 +5,10 @@
 import type { Bot } from 'mineflayer';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Entity } from 'prismarine-entity';
+import { Vec3 } from 'vec3';
 import { countItem } from '../bot/inventory.js';
 import { log } from '../log/logger.js';
+import { inPlainSight } from '../bot/sightings.js';
 import { craftItem, equipBest, explore, fightEntity, mineBlock, placeAt } from './base.js';
 import { abortableWithin, checkAbort, gotoGoal, nearestBlock, sleepCtx, timeLeft } from './helpers.js';
 import { breakGravelOnce, pickUpNearby } from './progression.js';
@@ -24,12 +26,35 @@ function missesOf(bot: object): Map<number, number> {
 }
 
 /** The nearest of these mobs not already missed twice (one up a cliff or across water, say). */
-function nearestMob(ctx: SkillContext, names: string[], range: number): Entity | undefined {
+function nearestMob(ctx: SkillContext, names: string[], range: number, ok: (e: Entity) => boolean = () => true): Entity | undefined {
   const me = ctx.bot.entity.position;
   const misses = missesOf(ctx.bot);
   return Object.values(ctx.bot.entities)
-    .filter((e) => e.name !== undefined && names.includes(e.name) && e.position.distanceTo(me) <= range && (misses.get(e.id) ?? 0) < 2)
+    .filter((e) => e.name !== undefined && names.includes(e.name) && e.position.distanceTo(me) <= range && (misses.get(e.id) ?? 0) < 2 && ok(e))
     .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
+}
+
+/** Solid rock (not leaves) somewhere in the 40 blocks over a spot: a cave, or under an overhang. */
+export function roofedOver(bot: Bot, at: { x: number; y: number; z: number }): boolean {
+  const x = Math.floor(at.x);
+  const z = Math.floor(at.z);
+  for (let y = Math.floor(at.y) + 2; y <= Math.floor(at.y) + 40; y++) {
+    const b = bot.blockAt(new Vec3(x, y, z));
+    if (!b) return false;
+    if (b.boundingBox === 'block' && !/leaves|glass/.test(b.name)) return true;
+  }
+  return false;
+}
+
+/**
+ * A spider worth going after from where the bot is: in plain sight, or out under the sky as the bot
+ * is (behind a hill, say). Not one down in a cave under the bot on the surface: recording 55's bot,
+ * out for string at night, went after one, dug 24 blocks down, never reached it, and spent a turn
+ * climbing out of the night it had to hunt in.
+ */
+export function spiderToHunt(bot: Bot, e: Entity): boolean {
+  if (inPlainSight(bot, e)) return true;
+  return roofedOver(bot, bot.entity.position) || !roofedOver(bot, e.position);
 }
 
 /**
@@ -214,7 +239,7 @@ export async function getString(ctx: SkillContext, n = 3): Promise<string> {
         continue;
       }
     }
-    const spider = nearestMob(ctx, ['spider', 'cave_spider'], 40);
+    const spider = nearestMob(ctx, ['spider', 'cave_spider'], 40, (e) => spiderToHunt(bot, e));
     if (spider) {
       if (await huntOne(ctx, spider, ['string', 'spider_eye'])) spiders++;
       continue;

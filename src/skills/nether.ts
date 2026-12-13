@@ -12,7 +12,8 @@ import { log } from '../log/logger.js';
 import { eat, fightEntity } from './base.js';
 import { launcher } from './end.js';
 import { canSee, feetCell, isOnFire, seals } from '../reflex/senses.js';
-import { handOverShelter, shelterOf, walkingCovered } from '../reflex/index.js';
+import { CAMP_MS, campWalls, handOverShelter, shelterOf, walkingCovered, walkingToCamp } from '../reflex/index.js';
+import { boxPlan } from '../reflex/behaviours.js';
 import { restUp } from './survival.js';
 import { abortable, blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { Vec3 } from 'vec3';
@@ -993,6 +994,15 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       })
       .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
   };
+  /** The nearest fortress spawner within r blocks, crowds left by it or not: a camp is for crowds. */
+  const spawnerNear = (r: number): Vec3 | undefined => {
+    const me = bot.entity.position;
+    const avoid = zonesToAvoid(bot).filter((z) => z.always);
+    return bot
+      .findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: r, count: 4 })
+      .filter((p) => fortressSpawner(bot, fortressIds, p, avoid))
+      .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+  };
   // Fighting blazes is this skill's job: the fight and flee reflexes leave lone blazes to it (they
   // still step in at low health, for a creeper or a wither skeleton, or to dig in from a volley),
   // instead of stopping it each time one comes close, after which the next turn starts it over.
@@ -1057,7 +1067,95 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       const close = nearestBlaze(ctx, 14, (e) => fresh(e) && canSee(bot, e));
       if (close) return close;
     }
+    // With only a sword, one it can walk up to: over the floor and no higher than it reaches, within
+    // 12 blocks. A sword-only stage bot went after blazes 13 blocks off and more, over lava or high up,
+    // and could not get within reach of them, turn after turn.
+    if (!shooter) return nearestBlaze(ctx, 12, (e) => fresh(e) && near(e) && overGround(e) && e.position.y - here.y < 3.5 && e.position.y - here.y > -2.5);
     return nearestBlaze(ctx, 24, (e) => (offLevel ? inView(e) : fresh(e)) && near(e) && (!shooter || e.position.distanceTo(here) < 14 || overGround(e)));
+  }
+
+  /**
+   * A blaze worth stopping a walk for: with a bow, one in view within 20 blocks; with only a sword, one
+   * it would go and fight (see pickBlaze). A sword-only stage bot stopped its walk to the spawner for
+   * blazes it then left be, and went round that loop until its turn ran out.
+   */
+  function blazeToStopFor(): boolean {
+    return shoots() ? Boolean(nearestBlaze(ctx, 20, inView)) : Boolean(pickBlaze());
+  }
+
+  /** Something to shoot blazes with (not eggs, which only knock them about). */
+  function shoots(): boolean {
+    const l = launcher(ctx);
+    return Boolean(l && l.item !== 'egg');
+  }
+
+  /**
+   * A spot to wall in beside the spawner, two or three blocks from its cage and on its level: floor
+   * under it, room for the bot, and a box that can go up round it (see boxPlan). The nearest to the
+   * spawner's level first, then to the bot.
+   */
+  function campStand(sp: Vec3): Vec3 | undefined {
+    const me = bot.entity.position;
+    const out: Vec3[] = [];
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) < 2) continue;
+        for (let dy = -1; dy <= 1; dy++) {
+          const p = sp.offset(dx, dy, dz);
+          if (!standable(bot.blockAt(p.offset(0, -1, 0))) || !passable(bot.blockAt(p)) || !passable(bot.blockAt(p.offset(0, 1, 0)))) continue;
+          if (!boxPlan(bot, ctx.mcData, p).ok) continue;
+          out.push(p);
+        }
+      }
+    }
+    const score = (p: Vec3) => Math.abs(p.y - sp.y) * 4 + p.distanceTo(sp) + p.distanceTo(me) / 4;
+    return out.sort((a, b) => score(a) - score(b))[0];
+  }
+
+  /**
+   * No bow: wall in beside the spawner and let the reflexes hit the blazes that come within reach of
+   * the walls (see campWalls). The note to end the turn on, or undefined if no walls went up.
+   */
+  async function campBy(sp: Vec3, fromWalls = false): Promise<string | undefined> {
+    const stand = campStand(sp);
+    if (!stand) {
+      ctx.log(`no spot to wall in beside the spawner at ${fmt(sp)}`);
+      return undefined;
+    }
+    walkingToCamp(bot, true);
+    try {
+      return await campAt(sp, stand, fromWalls);
+    } finally {
+      walkingToCamp(bot, false);
+    }
+  }
+
+  async function campAt(sp: Vec3, stand: Vec3, fromWalls: boolean): Promise<string | undefined> {
+    if (!feetCell(bot).equals(stand)) {
+      ctx.log(`to ${fmt(stand)}, beside the spawner at ${fmt(sp)}, to wall in there${fromWalls ? ", out of the reflexes' walls" : ''}`);
+      if (fromWalls) {
+        // Out through the side facing it: the walls are this code's now (see handOverShelter).
+        handOverShelter(bot);
+        const f = feetCell(bot);
+        const dx = stand.x - f.x;
+        const dz = stand.z - f.z;
+        const side = Math.abs(dx) >= Math.abs(dz) ? new Vec3(Math.sign(dx), 0, 0) : new Vec3(0, 0, Math.sign(dz));
+        for (const p of [f.plus(side), f.plus(side).offset(0, 1, 0)]) await digAt(ctx, p).catch(() => {});
+      }
+      const h0 = bot.health;
+      await walkUntil(ctx, () => bot.health < Math.min(12, h0 - 4), (c) => gotoGoal(c, new goals.GoalBlock(stand.x, stand.y, stand.z), Math.min(15_000, timeLeft(ctx) - 8000))).catch(() => {});
+    }
+    const feet = feetCell(bot);
+    if (feet.distanceTo(sp) > 4.5 || !boxPlan(bot, ctx.mcData, feet).ok) {
+      ctx.log(`could not get to ${fmt(stand)} beside the spawner (at ${fmt(feet)})`);
+      return undefined;
+    }
+    const r = await campWalls(bot, ctx.signal);
+    if (!r.ok) {
+      ctx.log(`could not wall in by the spawner: ${r.note}`);
+      return undefined;
+    }
+    return `; walled in at ${fmt(feet)} beside the spawner at ${fmt(sp)} with no bow: the reflexes hit each blaze that comes within reach of the walls through a window opened at it, and keep the walls up while blazes come (${Math.round(CAMP_MS / 60_000)} minutes at most); call again to go on`;
   }
 
   /**
@@ -1117,10 +1215,17 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         note = '; stopped to stay within the time limit';
         break;
       }
+      // In camp walls by a spawner with no bow (see campBy): the reflexes do the fighting from them,
+      // between turns; nothing for this code to do in there.
+      const camp = shelterOf(bot);
+      if (camp?.camp && Date.now() - camp.since < CAMP_MS && !shoots()) {
+        note = `; in the walls at ${fmt(camp.origin)} by the spawner (health ${Math.round(bot.health)}/20): the reflexes hit each blaze that comes within reach of them through a window; call again to go on`;
+        break;
+      }
       // Blocks for walling in (10 to 13 a time) and bridging: from the rock, while no blaze is about.
       if (fillerCount(ctx) < 16 && Date.now() - restocked > 60_000 && !nearestBlaze(ctx, 24)) {
         restocked = Date.now();
-        await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), (c) => restockFiller(c, 40)).catch(() => {});
+        await walkUntil(ctx, () => blazeToStopFor(), (c) => restockFiller(c, 40)).catch(() => {});
       }
       // Walled in or down a covered hole by the reflexes and still hurt: heal there, as a player
       // does, rather than walk out (a bot at 6 health walked out of its walls into 16 blazes, dead).
@@ -1154,6 +1259,28 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         release = claim(bot, 'mob:blaze');
         note = `; on along the covered way out from the blazes at ${fmt(begun.from)}: ${way.steps} more steps (${way.why})${way.why === 'the time limit' ? ': call again to go on' : ''}`;
         break;
+      }
+      // The reflexes' walls close by the spawner, with no bow: kept as a camp (see campBy) rather
+      // than left by the rock, as the blazes there come within reach of them.
+      // Further off (blazes keep coming while the bot is within 16 blocks of the spawner, and those
+      // that lose sight of it hover 20 blocks off, out of reach): healed, over to the spawner and walls
+      // up beside it, rather than off through the rock as with a bow.
+      if (hidIn === 'box' && !shoots() && !shelterOf(bot)?.camp) {
+        const sp = spawnerNear(24);
+        if (sp && feetCell(bot).distanceTo(sp) <= 5) {
+          const r = await campWalls(bot, ctx.signal);
+          if (r.ok) {
+            note = `; kept the reflexes' walls at ${fmt(feetCell(bot))}, beside the spawner at ${fmt(sp)}, as a camp with no bow: the reflexes hit each blaze that comes within reach of them through a window; call again to go on`;
+            break;
+          }
+        } else if (sp && bot.health >= 16) {
+          const camped = await campBy(sp, true);
+          if (camped) {
+            note = camped;
+            break;
+          }
+          if (!shelterOf(bot)) continue;
+        }
       }
       if ((hidIn === 'box' || hidIn === 'hole') && crowdNow() >= 4 && bot.health >= 16) {
         const n0 = crowdNow();
@@ -1216,6 +1343,15 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // those that drift off no longer count against its cap, so hiding near it only grows the crowd
       // (a bot hid by one for four minutes; 4 blazes became 16, and they killed it). Leave it: they
       // despawn once the bot is 32 blocks or more off. Another spawner, or this one in a few minutes.
+      // No bow, by the spawner: into walls beside it (see campBy), not back from them in the open.
+      if (crowd >= 4 && !shoots()) {
+        const sp = spawnerNear(12);
+        const camped = sp && (await campBy(sp));
+        if (camped) {
+          note = camped;
+          break;
+        }
+      }
       if (crowd >= 4) await grabRodsNear(12);
       if (crowd >= 7) {
         const home = pickSpawner(32);
@@ -1360,12 +1496,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           const dy = Math.round(other.y + 1 - me.y);
           ctx.log(`no corridor at this level: to the fortress floor at ${fmt(other)}, ${Math.abs(dy)} blocks ${dy > 0 ? 'up' : 'down'}`);
           let reached = false;
-          await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), async (c) => {
+          await walkUntil(ctx, () => blazeToStopFor(), async (c) => {
             reached = await approach(c, other);
           }).catch(() => {});
           // Not reached, with no blaze to stop for: leave that floor and the ground round it, in this call
           // and the next ones, and try another part of the fortress.
-          if (!reached && !nearestBlaze(ctx, 20, inView)) floorMissesOf(bot).push({ p: other.clone(), at: Date.now() });
+          if (!reached && !blazeToStopFor()) floorMissesOf(bot).push({ p: other.clone(), at: Date.now() });
           if (!reached && !nearestBlaze(ctx, 20, fresh) && ++levelMisses >= 2) {
             note = `; could not reach the fortress floors ${dy > 0 ? 'above' : 'below'} (nearest at ${fmt(other)})`;
             break;
@@ -1376,22 +1512,32 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         const to = far[0]!;
         walked.push({ p: to.clone(), at: Date.now() });
         ctx.log(`no spawner in sight: on through the fortress to ${fmt(to)}`);
-        await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), (c) => gotoGoal(c, new goals.GoalNear(to.x, to.y + 1, to.z, 3), Math.min(30_000, timeLeft(ctx) - 8000))).catch(() => {});
+        await walkUntil(ctx, () => blazeToStopFor(), (c) => gotoGoal(c, new goals.GoalNear(to.x, to.y + 1, to.z, 3), Math.min(30_000, timeLeft(ctx) - 8000))).catch(() => {});
         continue;
       }
       // Close, and on its level: within 7 blocks but 5 or 6 under it, the bot could see few of the
       // blazes that spawned and waited there, out of the fight.
+      // No bow and close by on its level: straight to a spot beside it and walls up there (see campBy),
+      // the reflexes leaving the blazes on the way to it. Run from in the open by the flee reflex,
+      // three blazes or more about, a sword-only stage bot never got nearer than 10 blocks in 4 turns.
+      if (!shoots() && spawner.distanceTo(me) <= 24 && Math.abs(spawner.y + 1 - me.y) <= 4 && timeLeft(ctx) > 25_000) {
+        const camped = await campBy(spawner);
+        if (camped) {
+          note = camped;
+          break;
+        }
+      }
       if (spawner.distanceTo(me) > 7 || Math.abs(spawner.y + 1 - me.y) > 4) {
         ctx.log(`to the spawner at ${fmt(spawner)}, ${Math.round(spawner.distanceTo(me))} blocks off`);
         // Through the rock if it is far, the last blocks on foot; stay a few blocks off the cage.
         // Through the rock if it is far or well above or below (the pathfinder alone found no way up 11
         // blocks to one), the last blocks on foot.
         if (spawner.distanceTo(me) > 16 || Math.abs(spawner.y + 1 - me.y) > 4) {
-          await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), (c) => approach(c, spawner)).catch(() => {});
+          await walkUntil(ctx, () => blazeToStopFor(), (c) => approach(c, spawner)).catch(() => {});
         }
-        if (nearestBlaze(ctx, 20, inView)) continue;
-        await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 20, inView)), (c) => gotoGoal(c, new goals.GoalNear(spawner.x, spawner.y, spawner.z, 5), Math.min(20_000, timeLeft(ctx) - 8000))).catch(() => {});
-        if (nearestBlaze(ctx, 20, inView)) continue;
+        if (blazeToStopFor()) continue;
+        await walkUntil(ctx, () => blazeToStopFor(), (c) => gotoGoal(c, new goals.GoalNear(spawner.x, spawner.y, spawner.z, 5), Math.min(20_000, timeLeft(ctx) - 8000))).catch(() => {});
+        if (blazeToStopFor()) continue;
         // Blazes only spawn with a player within 16 blocks of the spawner.
         const left = bot.entity.position.distanceTo(spawner);
         if (left > 12) {
@@ -1413,6 +1559,13 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // (a bot that read that walked off to another spawner).
         note = `; reached the spawner at ${fmt(spawner)} with no time left to wait there: killBlazes() again waits by it`;
         break;
+      }
+      if (!shoots()) {
+        const camped = await campBy(spawner);
+        if (camped) {
+          note = camped;
+          break;
+        }
       }
       ctx.log(`waiting by the spawner at ${fmt(spawner)}`);
       const waitUntil = Date.now() + Math.min(40_000, timeLeft(ctx) - 8000);

@@ -58,7 +58,7 @@ test('scripted: night on the surface with no bed and no armour waits for morning
 function flatBot(timeOfDay: number, dimension = 'overworld') {
   const blockAt = (p: Vec3) =>
     p.y <= 63
-      ? { name: 'dirt', type: 1, boundingBox: 'block', diggable: true, position: p }
+      ? { name: 'dirt', type: 1, boundingBox: 'block', diggable: true, position: p, digTime: () => 750 }
       : { name: 'air', type: 0, boundingBox: 'empty', diggable: false, position: p };
   const bot = {
     time: { timeOfDay },

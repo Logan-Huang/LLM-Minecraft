@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import type { IndexedData } from 'minecraft-data';
-import { boxPlan, coverItem, coverOrder, pillarPlan } from '../../src/reflex/behaviours.js';
+import { boxPlan, coverItem, coverOrder, pillarPlan, shelterPlan } from '../../src/reflex/behaviours.js';
 
 /** A 3-wide nether-brick bridge along z at y 63 with nothing under it; `solid` adds blocks. */
 function bridgeBot(carried: Array<{ name: string; count: number }>, solid: Vec3[] = []) {
@@ -231,4 +231,17 @@ test('boxPlan: a fence in a wall cell (a fortress window) is to be broken and wa
   assert.ok(plan.ok, plan.ok ? '' : plan.why);
   assert.equal(plan.cells.length, 9, 'all nine cells, the fence one among them');
   assert.ok(plan.cells.some((p) => p.equals(fence)));
+});
+
+test('shelterPlan: dig times with the best tool carried, not the sword in hand (recording 55)', () => {
+  // Nether bricks all round: 10 s with a sword or bare hands, 0.4 s with the diamond pickaxe in the bag.
+  const PICK = 7;
+  const bricks = (p: Vec3) => ({ name: 'nether_bricks', type: 1, boundingBox: 'block', diggable: true, position: p, digTime: (tool: number | null) => (tool === PICK ? 400 : 10_000) });
+  const carried = (pick: boolean) => [{ name: 'iron_sword', type: 3, count: 1 }, { name: 'nether_bricks', type: 1, count: 40 }, ...(pick ? [{ name: 'diamond_pickaxe', type: PICK, count: 1 }] : [])];
+  const mcData = { blocks: { 1: { drops: [1] } }, items: { 1: { name: 'nether_bricks' } }, blocksByName: { nether_bricks: { boundingBox: 'block' } } } as unknown as IndexedData;
+  const make = (pick: boolean) =>
+    ({ blockAt: (p: Vec3) => (p.y < 64 ? bricks(p) : { name: 'air', boundingBox: 'empty', position: p }), digTime: () => 10_000, heldItem: { name: 'iron_sword', type: 3 }, inventory: { items: () => carried(pick) }, entity: { position: new Vec3(0.5, 64, 0.5) } }) as unknown as Bot;
+  assert.ok(shelterPlan(make(true), mcData, new Vec3(0, 64, 0)).ok);
+  const r = shelterPlan(make(false), mcData, new Vec3(0, 64, 0));
+  assert.ok(!r.ok && /too long to dig/.test(r.why));
 });

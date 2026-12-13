@@ -418,3 +418,17 @@ test('the spot to shoot from is not the one the bot stands on when its own eye s
   assert.ok(!spot!.equals(new Vec3(5, 64, 5)), `not the block it stands on (${spot})`);
   assert.equal(spot!.distanceTo(new Vec3(5, 64, 5)), 1, 'the next block over');
 });
+
+test('spiderToHunt: not one down in a cave under a bot on the surface; one behind a hill, yes (recording 55)', async () => {
+  const { spiderToHunt } = await import('../../src/skills/ranged.js');
+  // Ground up to y 63; a cave at y 40 to 42 under it. The view to every spider is blocked.
+  const blockAt = (p: Vec3) =>
+    p.y <= 63 && !(p.y >= 40 && p.y <= 42) ? { name: 'stone', boundingBox: 'block', position: p } : { name: 'air', boundingBox: 'empty', position: p };
+  const bot = (at: Vec3) => ({ entity: { position: at }, blockAt, world: { raycast: () => ({ name: 'stone' }) } }) as unknown as Bot;
+  const spider = (p: Vec3) => ({ name: 'spider', position: p, height: 0.9 }) as never;
+  const onTop = bot(new Vec3(0.5, 64, 0.5));
+  assert.equal(spiderToHunt(onTop, spider(new Vec3(8, 40, 8))), false, 'in the cave under the bot');
+  assert.equal(spiderToHunt(onTop, spider(new Vec3(20, 64, 20))), true, 'out on the ground, out of view');
+  // Down in the cave itself: the cave's spiders are fair game.
+  assert.equal(spiderToHunt(bot(new Vec3(0.5, 40, 0.5)), spider(new Vec3(8, 40, 8))), true);
+});

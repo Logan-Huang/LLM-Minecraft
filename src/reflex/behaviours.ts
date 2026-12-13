@@ -1811,6 +1811,11 @@ export interface Shelter {
   leaving?: boolean;
   /** Box: put up on a perch one block wide over a drop, against a ghast or blaze in sight. */
   perch?: boolean;
+  /**
+   * Box: put up beside a blaze spawner at the agent's code's asking (see campWalls), to hit the
+   * blazes that come within reach of it through windows: kept up while blazes are about.
+   */
+  camp?: boolean;
 }
 
 /** Mobs that climb walls: a pillar is no escape from them. */
@@ -1861,7 +1866,10 @@ export function shelterPlan(bot: Bot, mcData: IndexedData, feet: Vec3): { ok: tr
   for (const p of cells) {
     const b = bot.blockAt(p);
     if (!b || b.boundingBox !== 'block' || !b.diggable || b.name === 'bedrock') return { ok: false, why: `cannot dig ${b?.name ?? 'unloaded block'}` };
-    if (bot.digTime(b) > 6000) return { ok: false, why: `${b.name} takes too long to dig by hand` };
+    // With the best tool carried, not what is in hand: a bot fighting in a fortress at 6 health, a
+    // diamond pickaxe in its bag, had the hole turned down as nether bricks "take too long to dig"
+    // with the sword it held, and died there.
+    if (fastestDigMs(bot, b) > 6000) return { ok: false, why: `${b.name} takes too long to dig with anything carried` };
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const w = bot.blockAt(p.offset(dx, 0, dz));
       if (!w || isWater(w) || isLava(w)) return { ok: false, why: 'liquid next to the hole' };
@@ -2925,6 +2933,232 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
     bot.removeListener('entityDead', onDead);
   }
   return `Fought blazes and ghasts from ${where} through a window in them (${opened} opened, ${shots} shots): ${kills} killed; ${end} (${hp(bot)}).`;
+}
+
+/**
+ * A blaze in reach of a wall block of the shelter, seen through it with that block gone: the blaze
+ * and that block (the window already open first). With a sword alone, as a player in a box by a
+ * spawner hits the blazes that drift up to it through a gap, and closes it again.
+ */
+export function strikeTarget(bot: Bot, s: Shelter, open?: Vec3): { e: Entity; cell: Vec3 } | undefined {
+  if (s.type !== 'box') return undefined;
+  const me = bot.entity.position;
+  const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.isValid !== false && e.position.distanceTo(me) < 5 && reachTo(bot, e) <= STRIKE_REACH);
+  if (!blazes.length) return undefined;
+  const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  const cells = [...(open ? [open] : []), ...sides.map((d) => s.origin.plus(d).offset(0, 1, 0)), ...sides.map((d) => s.origin.plus(d))];
+  // The most hurt first, then the nearest: blazes about a spawner never despawn, and hits spread over a
+  // dozen of them killed none (a stage bot's 17 swings fell on 13 blazes in 5 minutes, no kill).
+  blazes.sort((a, b) => (mobHealth(bot, a) ?? 20) - (mobHealth(bot, b) ?? 20) || reachTo(bot, a) - reachTo(bot, b));
+  // Never the spawner's cage, when the walls stand against it.
+  const ok = cells.filter((p) => bot.blockAt(p)?.name !== 'spawner');
+  for (const e of blazes) for (const cell of ok) if (seesThrough(bot, e, cell)) return { e, cell };
+  return undefined;
+}
+
+/** A mob's health as the server shares it (its entity data), when known. */
+export function mobHealth(bot: Bot, e: Entity): number | undefined {
+  const keys = (bot.registry?.entitiesByName?.[e.name ?? ''] as { metadataKeys?: string[] } | undefined)?.metadataKeys;
+  const v = (e.metadata as unknown[] | undefined)?.[keys ? keys.indexOf('health') : 9];
+  return typeof v === 'number' ? v : undefined;
+}
+
+/** A sword's swing charged full (an iron or diamond sword: 1.6 a second, 12.5 ticks), with a margin. */
+const SWING_CHARGE_MS = 700;
+
+/** How far a blaze can be (eye to the nearest point of it) to be hit through a window: vanilla's 3, less a margin. */
+export const STRIKE_REACH = 2.9;
+
+/**
+ * With no bow: from inside walls, a window opened only at a blaze in reach through it, the blaze hit
+ * until it dies or drifts off, and the window shut again; then the next. Blazes that don't see the
+ * bot behind its walls don't shoot it, and those that spawn by a spawner the walls stand beside come
+ * within reach of them. In the open, a bot with only a sword ran from four blazes by a spawner, and
+ * walled in 14 blocks away, where none came near; it died there with no rods, 13 blazes about.
+ */
+export async function strikeFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, threats?: () => Entity[]): Promise<string> {
+  const { bot, mcData } = c;
+  if (s.type !== 'box') return `No windows in ${s.type === 'hole' ? 'a hole' : 'a pillar'}.`;
+  let win: Vec3 | undefined;
+  let opened = 0;
+  let swings = 0;
+  let crits = 0;
+  const shut = async () => {
+    const w = win;
+    win = undefined;
+    if (!w || bot.blockAt(w)?.boundingBox === 'block') return;
+    const item = coverItem(bot, mcData);
+    if (item) {
+      await placeAt(skillCtx(c, 3000), item, w).catch((err) => {
+        if (err instanceof ReflexAborted) throw err;
+      });
+    }
+    if (bot.blockAt(w)?.boundingBox === 'block') {
+      s.sealedAt = Date.now();
+      if (s.window?.equals(w)) s.window = undefined;
+    }
+  };
+  const open = async (cell: Vec3): Promise<boolean> => {
+    const side = new Vec3(cell.x - s.origin.x, 0, cell.z - s.origin.z);
+    if ([side, new Vec3(0, 1, 0), new Vec3(0, -1, 0)].some((d) => isLava(bot.blockAt(cell.plus(d))))) return false;
+    const b = bot.blockAt(cell);
+    if (b?.name === 'spawner') return false;
+    if (b && b.boundingBox === 'block') {
+      await guard(bot.tool.equipForBlock(b, {}), c.signal).catch((err) => {
+        if (err instanceof ReflexAborted) throw err;
+      });
+      await guard(bot.dig(b, true), c.signal).catch((err) => {
+        if (err instanceof ReflexAborted) throw err;
+      });
+    }
+    if (bot.blockAt(cell)?.boundingBox === 'block') return false;
+    win = cell;
+    s.window = cell;
+    opened++;
+    log.debug(`strike: opened ${at(cell)} (${cell.y > s.origin.y ? 'head' : 'feet'} height)`);
+    const sword = bestWeapon(bot);
+    if (sword && bot.heldItem?.name !== sword.name) {
+      await guard(bot.equip(sword, 'hand'), c.signal).catch(() => {});
+      swordAt = Date.now();
+    }
+    return true;
+  };
+  let kills = 0;
+  const onDead = (e: Entity) => {
+    if (e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 6) kills++;
+  };
+  bot.on('entityDead', onDead);
+  // Between swings, the shield up at the nearest blaze that sees in, as a player at a window does: a
+  // blaze hit is knocked out of reach and shoots in from there (a stage bot's hit took one from 2.0
+  // to 3.1, out of reach, and the window was shut after one swing, again and again).
+  const shield = new ShieldGuard(bot);
+  const start = Date.now();
+  let lastTarget = Date.now();
+  let lastNear = Date.now();
+  let lastHit = 0;
+  let swordAt = 0;
+  let end = '';
+  try {
+    while (Date.now() - start < maxMs) {
+      // Alight is no reason to shut it while health holds: the fire burns out as soon in the walls.
+      if (bot.health < 10 || (isOnFire(bot) && bot.health < 14)) {
+        shield.lower();
+        await shut();
+        end = `closed the window at ${hp(bot)}${isOnFire(bot) ? ', alight' : ''}`;
+        break;
+      }
+      const me = bot.entity.position;
+      const hostileNow = threats ? new Set(threats()) : undefined;
+      const walker = Object.values(bot.entities).find(
+        (e) => e !== bot.entity && (hostileNow ? hostileNow.has(e) : isHostile(e, mcData)) && !FIREBALLERS.has(e.name ?? '') && e.position.distanceTo(me) < 8,
+      );
+      if (walker) {
+        shield.lower();
+        await shut();
+        end = `closed the window: a ${walker.name} ${Math.round(walker.position.distanceTo(me))} blocks off`;
+        break;
+      }
+      if (Object.values(bot.entities).some((e) => e.name === 'blaze' && e.position.distanceTo(me) < 16)) lastNear = Date.now();
+      else if (Date.now() - lastNear > 10_000) {
+        end = 'no blaze within 16 blocks for 10 s';
+        break;
+      }
+      const t = strikeTarget(bot, s, win);
+      if (t) {
+        lastTarget = Date.now();
+        if (!win?.equals(t.cell)) {
+          await shut();
+          if (!(await open(t.cell))) {
+            await sleep(300, c.signal);
+            continue;
+          }
+        }
+        // The sword back in hand after the pickaxe (the window) or a block (shutting one): its swing
+        // charges up again from nothing, as the server counts it, and a hit before then is a fifth as
+        // hard (a stage bot's first hit through each new window took a blaze from 20 to 18.8).
+        const sword = bestWeapon(bot);
+        if (sword && bot.heldItem?.name !== sword.name) {
+          await guard(bot.equip(sword, 'hand'), c.signal).catch(() => {});
+          swordAt = Date.now();
+        }
+        const charged = Date.now() - Math.max(lastHit, swordAt) > SWING_CHARGE_MS;
+        if (charged && canSee(bot, t.e) && reachTo(bot, t.e) <= STRIKE_REACH) {
+          shield.lower();
+          await guard(bot.lookAt(t.e.position.offset(0, (t.e.height ?? 1.8) / 2, 0), true), c.signal);
+          const was = mobHealth(bot, t.e);
+          // Under the roof a jump bumps the head at once and the fall starts: a hit then is critical.
+          const roofed = bot.blockAt(s.origin.offset(0, 2, 0))?.boundingBox === 'block' && bot.entity.position.floored().equals(s.origin);
+          const crit = roofed && reachTo(bot, t.e) <= STRIKE_REACH - 0.15 && (await guard(jumpHit(bot, t.e), c.signal));
+          if (!crit) {
+            if (!canSee(bot, t.e) || reachTo(bot, t.e) > STRIKE_REACH) {
+              await sleep(100, c.signal);
+              continue;
+            }
+            bot.attack(t.e);
+          }
+          lastHit = Date.now();
+          swings++;
+          if (crit) crits++;
+          log.debug(`strike: swing ${swings}${crit ? ' (jump)' : ''} at blaze #${t.e.id} (health ${was ?? '?'}), reach ${reachTo(bot, t.e).toFixed(2)}, ${(t.e.position.y - me.y).toFixed(1)} up (${hp(bot)})`);
+          const hit = t.e;
+          setTimeout(() => log.debug(`strike: blaze #${hit.id} health ${was ?? '?'} → ${hit.isValid === false ? 'dead' : (mobHealth(bot, hit) ?? '?')}`), 400);
+        } else if (Date.now() - lastHit > 150) shield.raise(t.e);
+      } else if (win) {
+        // Knocked back just out of reach: it comes in again as often as not. Shield up at it for up
+        // to 4 s; none that close, or longer than that, shut the window before the others see in.
+        const back = Object.values(bot.entities)
+          .filter((e) => e.name === 'blaze' && reachTo(bot, e) <= 4.5 && canSee(bot, e))
+          .sort((a, b) => reachTo(bot, a) - reachTo(bot, b))[0];
+        if (back && Date.now() - lastTarget < 4000) shield.raise(back);
+        else if (Date.now() - lastTarget > 1500) {
+          const near = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(me) < 6).map((e) => reachTo(bot, e).toFixed(1));
+          log.debug(`strike: none in reach for ${((Date.now() - lastTarget) / 1000).toFixed(1)} s (blazes within 6 at reach ${near.join(', ') || '-'}): shutting ${at(win)}`);
+          shield.lower();
+          await shut();
+        }
+      }
+      await sleep(100, c.signal);
+    }
+    if (!end) end = `stopped after ${Math.round(maxMs / 1000)} s`;
+    shield.lower();
+    await shut();
+  } finally {
+    shield.lower();
+    bot.removeListener('entityDead', onDead);
+  }
+  return `Struck at blazes from ${`the walls at ${at(s.origin)}`} through a window opened at each in reach (${opened} opened, ${swings} swings, ${crits} of them jumping): ${kills} killed; ${end} (${hp(bot)}).`;
+}
+
+/**
+ * Jump and hit `e` as the fall starts (a critical hit, half as hard again: an iron sword's 6 is 9, three
+ * hits to a blaze, not four), as a player under a two-high roof does: the head bumps it at once, so
+ * the fall comes a tick after the jump. False when it never fell in reach (the caller hits plainly).
+ */
+export function jumpHit(bot: Bot, e: Entity): Promise<boolean> {
+  return new Promise((resolve) => {
+    let ticks = 0;
+    const me = bot.entity as unknown as { onGround: boolean; velocity: Vec3 };
+    const finish = (hit: boolean) => {
+      bot.removeListener('physicsTick', tick);
+      bot.setControlState('jump', false);
+      resolve(hit);
+    };
+    const tick = () => {
+      ticks++;
+      if (ticks >= 2) bot.setControlState('jump', false);
+      if (ticks >= 2 && !me.onGround && me.velocity.y < 0) {
+        bot.removeListener('physicsTick', tick);
+        // After this tick's position goes out (off the ground, falling): what the server judges by.
+        setImmediate(() => {
+          const ok = e.isValid !== false && reachTo(bot, e) <= STRIKE_REACH && canSee(bot, e);
+          if (ok) bot.attack(e);
+          finish(ok);
+        });
+      } else if (ticks > 10 || (ticks > 3 && me.onGround)) finish(false);
+    };
+    bot.setControlState('jump', true);
+    bot.on('physicsTick', tick);
+  });
 }
 
 /** Whether the bot's eye would see `e` (where canSee looks) with the wall block at `cell` gone. */

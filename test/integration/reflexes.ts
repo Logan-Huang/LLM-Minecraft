@@ -2217,44 +2217,21 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // blocks off, walked on along it). And walls on a perch stay up while the ghast is within 64 (a
     // stage bot's came down at full health 30 s in with a ghast 23 blocks off; it was hit a second
     // later and fell 38 blocks into the lava). A ghast without AI: it neither moves nor shoots.
-    const x = 7600;
-    const y = 100;
-    const z = 7600;
-    const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
-    nether(`forceload add ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
-    nether(`fill ${x - 24} ${y - 27} ${z - 24} ${x + 24} ${y - 27} ${z + 24} lava`);
-    for (let y0 = y - 26; y0 <= y + 12; y0 += 10) nether(`fill ${x - 24} ${y0} ${z - 24} ${x + 24} ${Math.min(y + 12, y0 + 9)} ${z + 24} air`);
-    nether(`fill ${x} ${y - 26} ${z} ${x} ${y - 1} ${z} netherrack`);
-    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
-    for (const item of ['iron_sword', 'shield', 'netherrack 64', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
-    for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
-      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
-    }
-    await sleep(500);
-    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
-    nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
-    await Promise.race([moved, sleep(5000)]);
-    await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
-    await c.bot.waitForChunksToLoad();
-    await sleep(1500);
-    let low = c.bot.entity.position.y;
-    const track = setInterval(() => (low = Math.min(low, c.bot.entity.position.y)), 50);
-    nether(`summon ghast ${x + 22} ${y + 8} ${z + 22} {NoAI:1b}`);
-    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 15_000);
-    const t0 = Date.now();
-    await sleep(45_000);
-    const stillUp = c.reflexes.sheltered?.type === 'box';
-    clearInterval(track);
-    const died = c.host.deaths.length > 0;
-    const perch = c.reflexes.history.some((h) => h.name === 'hide' && /perch/.test(h.reason));
-    const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 90)}`);
-    const h1 = c.bot.health;
-    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
-    nether(`forceload remove ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
-    return {
-      ok: walled && perch && stillUp && !died && low > y - 4,
-      detail: `${notes.slice(-6).join(' / ')} | walled ${walled} (for the perch ${perch}); walls up ${Math.round((Date.now() - t0) / 1000)} s later ${stillUp}; lowest ${(low - y).toFixed(1)} from the top; ${died ? 'died' : `health ${h1.toFixed(1)}`}`,
-    };
+    return towerGhast(c, [22, 8, 22]);
+  },
+
+  async 'tower-ghast-ahead'(c) {
+    // As tower-ghast, the ghast straight off one side of the perch (21 blocks off), as recording 55's
+    // was when its walls came and went five times in 3.5 minutes (that ghast hovered 41 to 64 blocks
+    // off, past the room this one has cleared).
+    return towerGhast(c, [0, 6, -20]);
+  },
+
+  async 'tower-ghast-gone'(c) {
+    // As tower-ghast, the ghast gone 8 s after the walls went up: they stay up 20 s after it was last
+    // in range, not just while it is. Recording 55's came down 4 to 27 s after they went up, five
+    // times in 3.5 minutes, a ghast hovering 41 to 64 blocks off, and went up again as it came back.
+    return towerGhast(c, [22, 8, 22], 8000);
   },
 
   async 'tower-ghast-bow'(c) {
@@ -3665,3 +3642,53 @@ main().catch((err) => {
   console.error(err);
   process.exit(1);
 });
+
+/** The tower of tower-blaze, a ghast without AI at `at` from its top: walls for the perch that stay up (see tower-ghast). */
+async function towerGhast(c: Ctx, at: [number, number, number], goneAfter?: number): Promise<Check> {
+  const x = 7600;
+  const y = 100;
+  const z = 7600;
+  const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+  nether(`forceload add ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
+  nether(`fill ${x - 24} ${y - 27} ${z - 24} ${x + 24} ${y - 27} ${z + 24} lava`);
+  for (let y0 = y - 26; y0 <= y + 12; y0 += 10) nether(`fill ${x - 24} ${y0} ${z - 24} ${x + 24} ${Math.min(y + 12, y0 + 9)} ${z + 24} air`);
+  nether(`fill ${x} ${y - 26} ${z} ${x} ${y - 1} ${z} netherrack`);
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+  for (const item of ['iron_sword', 'shield', 'netherrack 64', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await sleep(500);
+  const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
+  await Promise.race([moved, sleep(5000)]);
+  await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+  await c.bot.waitForChunksToLoad();
+  await sleep(1500);
+  let low = c.bot.entity.position.y;
+  const track = setInterval(() => (low = Math.min(low, c.bot.entity.position.y)), 50);
+  nether(`summon ghast ${x + at[0]} ${y + at[1]} ${z + at[2]} {NoAI:1b}`);
+  const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 15_000);
+  const t0 = Date.now();
+  if (goneAfter !== undefined) {
+    // The ghast gone (out of range, or killed) a while after the walls went up: they stay 20 s more.
+    await sleep(goneAfter);
+    nether(`kill @e[type=ghast,x=${x},y=${y},z=${z},distance=..60]`);
+    await sleep(12_000);
+  } else await sleep(45_000);
+  // Up, and not being taken down: dig-out keeps the shelter while it digs the 14 blocks out.
+  const sh = c.reflexes.sheltered;
+  const cells = sh ? [sh.cover, ...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => sh.origin.offset(dx!, 1, dz!))] : [];
+  const stillUp = sh?.type === 'box' && cells.every((p) => c.bot.blockAt(p)?.boundingBox === 'block');
+  clearInterval(track);
+  const died = c.host.deaths.length > 0;
+  const perch = c.reflexes.history.some((h) => h.name === 'hide' && /perch/.test(h.reason));
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 90)}`);
+  const h1 = c.bot.health;
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+  nether(`forceload remove ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
+  return {
+    ok: walled && perch && stillUp && !died && low > y - 4,
+    detail: `${notes.slice(-6).join(' / ')} | walled ${walled} (for the perch ${perch}); walls up ${Math.round((Date.now() - t0) / 1000)} s later ${stillUp}; lowest ${(low - y).toFixed(1)} from the top; ${died ? 'died' : `health ${h1.toFixed(1)}`}`,
+  };
+}
