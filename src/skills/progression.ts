@@ -1058,7 +1058,7 @@ export function spotBeside(bot: Bot): Vec3 | undefined {
  */
 export async function breakGravelOnce(ctx: SkillContext, fetch = true): Promise<boolean> {
   const { bot } = ctx;
-  const spot = await spotBesideOrMove(ctx);
+  const spot = (await spotBesideOrMove(ctx)) ?? (await digSpotBeside(ctx));
   if (!spot) throw new SkillError('No free spot next to the bot, or dry ground within 12 blocks, to place gravel on; explore to dry land');
   const held = () => countItem(bot, 'flint') + countItem(bot, 'gravel');
   const before = held();
@@ -1106,6 +1106,42 @@ export async function spotBesideOrMove(ctx: SkillContext): Promise<Vec3 | undefi
   await gotoGoal(ctx, new goals.GoalBlock(best.x, best.y, best.z), Math.min(15_000, timeLeft(ctx) - 4000)).catch(() => {});
   checkAbort(ctx);
   return spotBeside(bot);
+}
+
+/**
+ * Boxed in (down a shaft it dug, rock on every side): dig out one block beside the feet, as a player
+ * makes room, and set the gravel down in that. Only rock that is quick to dig, on firm ground, with
+ * nothing above it that would fall in, and no water or lava next to it. Recording 43, down a 1x1
+ * hole it had dug into a gravel bed, failed three turns in three seconds on "no free spot" and set
+ * the bow aside.
+ */
+export async function digSpotBeside(ctx: SkillContext): Promise<Vec3 | undefined> {
+  const { bot } = ctx;
+  const feet = bot.entity.position.floored();
+  // One dug out already (rock over it, so spotBeside passes it by): set the gravel down in that.
+  const roofed = (p: Vec3) => {
+    const above = nameAt(bot, p.offset(0, 1, 0));
+    return !refused(bot, p) && !occupied(bot, p) && AIRS.has(nameAt(bot, p)) && standable(bot.blockAt(p.offset(0, -1, 0))) && !FALLS.test(above) && !FLUIDS.has(above);
+  };
+  const dug = SIDES.map((d) => feet.plus(d)).find(roofed);
+  if (dug) return dug;
+  for (const d of SIDES) {
+    const p = feet.plus(d);
+    const b = bot.blockAt(p);
+    const above = nameAt(bot, p.offset(0, 1, 0));
+    if (!b || refused(bot, p) || occupied(bot, p) || b.boundingBox !== 'block' || FALLS.test(b.name) || FALLS.test(above) || FLUIDS.has(above)) continue;
+    if (!standable(bot.blockAt(p.offset(0, -1, 0))) || !digSafety(bot, p).ok) continue;
+    if (b.hardness === null || b.hardness === undefined || b.hardness > 3 || !bot.canDigBlock(b)) continue;
+    try {
+      await digAt(ctx, p);
+    } catch (err) {
+      checkAbort(ctx);
+      log.debug(`digSpotBeside ${fmt(p)}: ${(err as Error).message}`);
+      continue;
+    }
+    if (roofed(p)) return p;
+  }
+  return undefined;
 }
 
 /** Walk over item drops within `radius` blocks to pick them up. */

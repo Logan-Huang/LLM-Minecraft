@@ -791,6 +791,39 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return { ok: acted.length === 0, detail: acted.length ? `reacted: ${acted.map((h) => h.reason).join(', ')}` : 'left the neutral spider alone' };
   },
 
+  async 'spider-loot'(c) {
+    // A spider killed at night drops string; the bow needs 3. A player steps over for it. This spider
+    // holds 2 string it is sure to drop (drop chance 2), on top of the 0 to 2 a spider drops anyway.
+    // Most runs pick it all up where the bot stands; the code before left 2 of 4 lying in 1 of 4.
+    cmd(`give ${c.name} stone_sword`);
+    await sleep(500);
+    cmd(`summon spider ${CX + 5} ${P + 1} ${CZ} {equipment:{mainhand:{id:"minecraft:string",count:2}},drop_chances:{mainhand:2.0f}}`);
+    const spider = await waitFor(() => Object.values(c.bot.entities).some((e) => e.name === 'spider'), 5000);
+    const killed = spider && (await waitFor(() => c.reflexes.history.some((h) => h.name === 'fight' && /killed/.test(h.note ?? '')), 25_000));
+    const lying = () =>
+      Object.values(c.bot.entities)
+        .filter((e) => e.name === 'item' && e.position.distanceTo(c.bot.entity.position) < 12)
+        .reduce((n, e) => {
+          const it = (e as unknown as { getDroppedItem?: () => { name: string; count: number } | null }).getDroppedItem?.();
+          return n + (it?.name === 'string' ? it.count : 0);
+        }, 0);
+    let most = 0;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 10_000) {
+      most = Math.max(most, lying() + countItem(c.bot, 'string'));
+      if (!c.reflexes.busy && lying() === 0 && countItem(c.bot, 'string') > 0) break;
+      await sleep(250);
+    }
+    await waitFor(() => !c.reflexes.busy, 5000);
+    const note = c.reflexes.history.find((h) => h.name === 'fight')?.note ?? 'no fight';
+    const left = lying();
+    const have = countItem(c.bot, 'string');
+    return {
+      ok: killed && most >= 2 && left === 0 && have >= most,
+      detail: `${note} | string seen ${most}, in the bag ${have}, still lying ${left}`,
+    };
+  },
+
   async 'snack-when-idle'(c) {
     cmd(`give ${c.name} bread 8`);
     cmd(`effect give ${c.name} hunger 30 120`);

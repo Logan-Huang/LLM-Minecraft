@@ -29,6 +29,7 @@ import {
   CLIMBERS,
   digIn,
   digJunkHole,
+  lootAfterFight,
   digOut,
   fightFromCover,
   sealCell,
@@ -1125,6 +1126,8 @@ export class Reflexes {
             for (const e of r.targets) this.leaveAlone.set(e.id, Date.now() + 20_000);
             return undefined;
           }
+          // The string, feathers or pearls it dropped, where it is safe to step over for them.
+          if (r.killed) r.note += await lootAfterFight(c, r.targets, () => this.threatsNow()).catch(() => '');
           return r.note;
         },
       },

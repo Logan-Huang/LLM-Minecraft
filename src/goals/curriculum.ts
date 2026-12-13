@@ -65,8 +65,9 @@ export interface Milestone {
     putOffWhen?(c: CheckContext): boolean;
     putOffWhy?: string;
     /**
-     * What it would be set aside for lacking is carried: it gets three times the turns (they went on
-     * smelting, or on a detour) before it counts as stalled.
+     * What it would be set aside for lacking is carried, or on its way (night brings the spiders): it
+     * gets three times the turns (they went on smelting, on a detour, on waiting) before it counts as
+     * stalled.
      */
     inHand?(c: CheckContext): boolean;
   };
@@ -374,6 +375,14 @@ export const CURRICULUM: Milestone[] = [
       why: 'no chickens or spiders found',
       resumeText: 'chickens are in sight, or the eyes of ender are made, back in the Overworld',
       progress: (c) => (c.count('bow') ? 40 : 0) + c.count('arrow') + 4 * c.count('string') + c.count('flint') + c.count('feather') + c.count('snowball'),
+      // Spiders come out at dusk (13000) and roam until dawn: with no bow made yet, near dusk or at
+      // night in the Overworld it gets three times the turns, as a player waits for the night they
+      // need. Recording 43 set the bow aside at 10437 with no string, two minutes before dusk, and
+      // went into the Nether with only the sword.
+      inHand: (c) => {
+        const t = c.bot?.time?.timeOfDay;
+        return c.count('bow') === 0 && c.dimension === 'overworld' && typeof t === 'number' && t >= 10_000 && t < 23_000;
+      },
       resumeWhen: (c) => {
         if (c.dimension !== 'overworld') return false;
         if (c.count('ender_eye') >= 12) return true;

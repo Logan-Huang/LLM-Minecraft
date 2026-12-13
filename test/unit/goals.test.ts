@@ -265,6 +265,19 @@ test('the bow is not put off for a portal deep in a mine: it comes before the Ne
   assert.equal(bow.setAside?.afterTurns, 6);
 });
 
+test('the bow gets more turns near dusk and at night, while spiders are about or coming', () => {
+  // Recording 43 set it aside at 10437 with no string, two minutes before dusk.
+  const hold = M('bow_arrows').setAside!.inHand!;
+  const at = (t: number) => ({ bot: { time: { timeOfDay: t } } as never });
+  assert.equal(hold(ctx({}, [], at(10_437))), true, 'two minutes before dusk');
+  assert.equal(hold(ctx({}, [], at(18_000))), true, 'midnight');
+  assert.equal(hold(ctx({}, [], at(6_000))), false, 'noon: night is far off');
+  assert.equal(hold(ctx({}, [], at(23_500))), false, 'dawn');
+  assert.equal(hold(ctx({ bow: 1 }, [], at(18_000))), false, 'the bow is made: arrows need chickens, by day');
+  assert.equal(hold(ctx({}, [], { ...at(18_000), dimension: 'the_nether' })), false);
+  assert.equal(hold(ctx({})), false, 'no clock');
+});
+
 test('the gold helmet: worn gold counts; taken up only where gold ore is close, before the Nether', () => {
   const gold = M('gold_helmet');
   assert.equal(gold.check(ctx({ golden_helmet: 1 })), false, 'carried, not worn');

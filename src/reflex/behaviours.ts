@@ -23,7 +23,7 @@ import type { JunkHole } from '../bot/housekeeping.js';
 import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { launcher, shootMoving } from '../skills/end.js';
-import { canSee, feetCell, findSafeSpots, headInWater, isLava, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
+import { canSee, feetCell, findSafeSpots, headInWater, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
 
@@ -1019,6 +1019,73 @@ function clearBehind(bot: Bot, threat: Vec3): boolean {
  * three-block trigger), and when it hisses anyway, walk backwards out of its blast (it stands still
  * while it hisses, and gives up at seven blocks) and wait for it to come again. Four sword hits.
  */
+/** Drops worth stepping over for after a kill: string for the bow, feathers for arrows, arrows, pearls, rods. */
+export const LOOT = new Set(['string', 'feather', 'arrow', 'ender_pearl', 'blaze_rod']);
+
+/**
+ * After a fight with kills: the drops worth having (LOOT) lying where the mobs died, within 8 blocks
+ * and 3 up or down, picked up as a player steps over for them, while it stays safe to (health 12 or
+ * more, not alight, nothing that hits within 10 blocks, no blaze or ghast within 24) and not over
+ * lava or a drop. Nothing went back for drops before: one recorded run killed four spiders at the
+ * bow stage and still had 2 string when it ended, and in the spider-loot check the code before left
+ * 2 of 4 string lying in 1 of 4 runs. Says what it picked up, or nothing.
+ */
+export async function lootAfterFight(c: ReflexCtx, dead: Entity[], threats: () => Threat[]): Promise<string> {
+  const { bot } = c;
+  // The fight's own targets are left out: one just killed is still listed through its death animation.
+  const ids = new Set(dead.map((e) => e.id));
+  const safe = () =>
+    bot.health >= 12 &&
+    !isOnFire(bot) &&
+    threats().every((t) => ids.has(t.entity.id) || t.kind === 'avoid' || (t.dist > 10 && !(isFlyer(t.entity) && t.dist < 24)));
+  if (!dead.length || !safe()) {
+    if (dead.length) log.debug(`lootAfterFight: not safe to (health ${bot.health.toFixed(1)}, ${threats().filter((t) => !ids.has(t.entity.id)).length} other threat(s))`);
+    return '';
+  }
+  // The drops fall to the ground first. A mob just killed stays in bot.entities through its death
+  // animation (about a second), so it counts as dead once it is gone or no longer valid.
+  await sleep(700, c.signal);
+  const gone = (e: Entity) => !bot.entities[e.id] || (e as unknown as { isValid?: boolean }).isValid === false;
+  for (let t = 0; t < 8 && !dead.some(gone); t++) await sleep(100, c.signal);
+  const spots = dead.filter(gone).map((e) => e.position.clone());
+  if (!spots.length) {
+    log.debug(`lootAfterFight: no death spot (${dead.length} target(s) still listed)`);
+    return '';
+  }
+  const count = () => [...LOOT].reduce((n, name) => n + countItem(bot, name), 0);
+  const before = new Map([...LOOT].map((n) => [n, countItem(bot, n)]));
+  const tried = new Set<number>();
+  for (let i = 0; i < 4 && safe(); i++) {
+    const here = bot.entity.position;
+    const drop = Object.values(bot.entities)
+      .filter((e) => {
+        if (e.name !== 'item' || tried.has(e.id)) return false;
+        if (!spots.some((p) => Math.hypot(e.position.x - p.x, e.position.z - p.z) <= 3 && Math.abs(e.position.y - p.y) <= 3)) return false;
+        if (e.position.distanceTo(here) > 8 || Math.abs(e.position.y - here.y) > 3) return false;
+        const item = (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
+        return Boolean(item && LOOT.has(item.name));
+      })
+      .sort((a, b) => a.position.distanceTo(here) - b.position.distanceTo(here))[0];
+    if (!drop) {
+      if (i === 0) log.debug(`lootAfterFight: nothing worth it lying by ${spots.length} death spot(s)`);
+      break;
+    }
+    tried.add(drop.id);
+    // What it rests on: firm ground within 3 below, not lava.
+    let floor: Block | null = null;
+    for (let dy = 0; dy <= 3 && !floor; dy++) {
+      const b = bot.blockAt(drop.position.floored().offset(0, -dy, 0));
+      if (b && (b.name === 'lava' || b.boundingBox === 'block')) floor = b;
+    }
+    if (!floor || floor.name === 'lava') continue;
+    await gotoGoal(skillCtx(c, 6000), new goals.GoalNear(drop.position.x, floor.position.y + 1, drop.position.z, 1), 5000).catch(() => {});
+    await sleep(250, c.signal);
+  }
+  if (count() === [...before.values()].reduce((a, b) => a + b, 0)) return '';
+  const got = [...LOOT].map((n) => [n, countItem(bot, n) - (before.get(n) ?? 0)] as const).filter(([, d]) => d > 0);
+  return ` Picked up ${got.map(([n, d]) => `${d} ${n}`).join(', ')} where it fell.`;
+}
+
 export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note: string; killed: number; lost: number; targets: Entity[] }> {
   const { bot } = c;
   const weapon = bestWeapon(bot);
