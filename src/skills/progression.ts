@@ -1111,9 +1111,9 @@ export async function spotBesideOrMove(ctx: SkillContext): Promise<Vec3 | undefi
 /**
  * Boxed in (down a shaft it dug, rock on every side): dig out one block beside the feet, as a player
  * makes room, and set the gravel down in that. Only rock that is quick to dig, on firm ground, with
- * nothing above it that would fall in, and no water or lava next to it. Recording 43, down a 1x1
- * hole it had dug into a gravel bed, failed three turns in three seconds on "no free spot" and set
- * the bow aside.
+ * nothing above it that would fall in, and no water or lava next to it. Recordings 42 (just after
+ * its climb to the surface) and 43 (down a hole it had dug into a gravel bed) each failed three turns
+ * in three seconds on "no free spot" and set the bow aside.
  */
 export async function digSpotBeside(ctx: SkillContext): Promise<Vec3 | undefined> {
   const { bot } = ctx;

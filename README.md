@@ -1071,8 +1071,9 @@ with drops that land out of reach left and swept up later instead of walked to o
 the 90 s ran out).
 
 With `--shaft` the bot stands at the bottom of a 1x1 shaft 8 deep in solid stone with a stone
-pickaxe and a stone shovel, as recording 43's bot stood down a hole it had dug into a gravel bed and
-failed three turns in three seconds on "no free spot" before the bow was set aside. The code before
+pickaxe and a stone shovel. Recordings 42 and 43 both failed three turns in three seconds on "no
+free spot" at the bow stage (42 just after its climb to the surface, 43 down a hole it had dug into a
+gravel bed), and both set the bow aside straight after. The code before
 failed all 3 runs the same way. Now, with no free spot beside it and none within 12 blocks, it digs
 out one block beside its feet (rock that is quick to dig, on firm ground, nothing above it that
 would fall in, no water or lava next to it) and sets the gravel down in that: 3 of 3 runs passed,
