@@ -811,7 +811,11 @@ flint and steel, respawned in the Overworld at night, waited the night out, call
 7 minutes later ("Too late") and made a new stone pickaxe. Its first turn after that death was also
 planned a second after it, before the death note came (it died while the loop waited for calm), so it
 dug in for the night without being told where its gear lay; the loop now waits for the respawn and
-the note again when the bot dies during that wait.
+the note again when the bot dies during that wait. The walk to the portal waits for a pickaxe when the portal is
+more than 16 blocks below the bot and not in sight: recording 49 came back to life with nothing,
+about 130 blocks over its portal at y -54 at the foot of its mine, and in 7 of the 11 turns that
+followed travelTo got it no nearer ("Travelled 0 blocks"); a skeleton shot it in a cave on the way
+down. Now it makes a pickaxe first and digs down to the portal, as a player would.
 
 Mob spawners come first. Before each turn in the Overworld, a spawner within 20 blocks (a dungeon's
 zombie or skeleton cage, a mineshaft's cave spider one, a stronghold's silverfish one) takes the

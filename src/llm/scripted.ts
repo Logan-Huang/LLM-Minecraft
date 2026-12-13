@@ -434,8 +434,16 @@ const demoRules: Script = (req, callIndex) => {
   // pickaxe instead.
   const dimHere = dimensionOf(req.prompt) || 'overworld';
   const droppedAway = /# Items you dropped when you died\n- At [^\n]* in the (?:Nether|Overworld); you are in the/.test(req.prompt);
-  const portalHere = new RegExp(`^- nether portal \\(${dimHere}\\):`, 'm').test(req.prompt) || /Blocks within \d+: [^\n]*\bnether_portal\b/.test(req.prompt);
-  if (droppedAway && portalHere && !/no portal|Could not find a way to the death spot/i.test(lastFailure)) {
+  const portalSeen = /Blocks within \d+: [^\n]*\bnether_portal\b/.test(req.prompt);
+  const portalHere = new RegExp(`^- nether portal \\(${dimHere}\\):`, 'm').test(req.prompt) || portalSeen;
+  // But a portal far down a mine with no pickaxe to dig down to it: make one first, as a player
+  // would. Recording 49's bot came back to life 130 blocks over its portal at y -54 with nothing;
+  // travelTo got it no nearer in 7 of the 11 turns that followed, and a skeleton killed it in a cave
+  // on the way down.
+  const portalY = Number(new RegExp(`^- nether portal \\(${dimHere}\\): \\(-?\\d+, (-?\\d+), -?\\d+\\)`, 'm').exec(req.prompt)?.[1] ?? NaN);
+  const hereY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? NaN);
+  const portalDeep = !portalSeen && portalY < hereY - 16 && !/_pickaxe x/.test(inventory);
+  if (droppedAway && portalHere && !portalDeep && !/no portal|Could not find a way to the death spot/i.test(lastFailure)) {
     return reply(
       'My gear lies where I died, on the other side of the portal, and it does not age while I am away: back through the portal for it.',
       'recover items',

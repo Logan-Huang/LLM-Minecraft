@@ -364,16 +364,23 @@ test('the scripted provider goes back through the portal for gear dropped in the
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
   const dropped = '# Items you dropped when you died\n- At (162381, 56, 275079) in the Nether; you are in the Overworld, so they do not age until you are back near them (about 4 min left then). Go back through the portal; recoverItems() fetches them.';
   const places = '# Places you know (recall(name) gives {x, y, z, dimension})\n- nether portal (overworld): (1299341, -58, 2200380) in the Overworld, 220 blocks away';
-  const p = (extra: string, time = 6000) =>
-    `[milestone:stone_pickaxe]\nTime: day (${time}/24000)\nPosition: x=1299290 y=64 z=2200164 (overworld)\nEquipped: hand=none, offhand=none, armor=\nInventory (1 kinds): dirt x4\n\n${extra}\n\n# Your learned skills\nNone yet.`;
+  const p = (extra: string, time = 6000, bag = 'stone_pickaxe x1, dirt x4') =>
+    `[milestone:stone_pickaxe]\nTime: day (${time}/24000)\nPosition: x=1299290 y=64 z=2200164 (overworld)\nEquipped: hand=none, offhand=none, armor=\nInventory (2 kinds): ${bag}\n\n${extra}\n\n# Your learned skills\nNone yet.`;
   const back = JSON.parse(demoScript(req(p(`${dropped}\n\n${places}`)), 8));
   assert.equal(back.subgoal, 'recover items');
   assert.match(back.code, /recall\('nether portal \(overworld\)'\)/);
   assert.match(back.code, /return await recoverItems\(\)/);
   // No portal known this side: start over with wood, as before.
-  assert.equal(JSON.parse(demoScript(req(p(dropped)), 8)).subgoal, 'remake pickaxe');
+  assert.equal(JSON.parse(demoScript(req(p(dropped, 6000, 'dirt x4')), 8)).subgoal, 'remake pickaxe');
   // At night with no armour the night comes first: the items' clock stands still meanwhile.
   assert.equal(JSON.parse(demoScript(req(p(`${dropped}\n\n${places}`, 15000)), 8)).subgoal, 'wait out the night');
+  // The portal 122 blocks down and no pickaxe to dig to it (recording 49): a pickaxe first.
+  assert.match(JSON.parse(demoScript(req(p(`${dropped}\n\n${places}`, 6000, 'dirt x4')), 8)).subgoal, /pickaxe/);
+  // No pickaxe, but the portal near the bot's own level, or in sight: back for the gear.
+  const level = places.replace('(1299341, -58, 2200380)', '(1299341, 60, 2200380)');
+  assert.equal(JSON.parse(demoScript(req(p(`${dropped}\n\n${level}`, 6000, 'dirt x4')), 8)).subgoal, 'recover items');
+  const seen = `${places}\n\nBlocks within 16: stone, nether_portal, obsidian`;
+  assert.equal(JSON.parse(demoScript(req(p(`${dropped}\n\n${seen}`, 6000, 'dirt x4')), 8)).subgoal, 'recover items');
 });
 
 test('the scripted provider keeps going back for dropped gear while it lasts', () => {
