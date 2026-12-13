@@ -1210,6 +1210,8 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
     }
   }
 
+  const witherSkeletonWithin = (r: number) => Object.values(bot.entities).some((e) => e.name === 'wither_skeleton' && e.position.distanceTo(bot.entity.position) < r);
+
   async function blazeLoop(): Promise<string> {
     const retreatedAt = () => lastRetreat.get(bot) ?? 0;
     let restocked = 0;
@@ -1277,7 +1279,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
             note = `; kept the reflexes' walls at ${fmt(feetCell(bot))}, beside the spawner at ${fmt(sp)}, as a camp with no bow: the reflexes hit each blaze that comes within reach of them through a window; call again to go on`;
             break;
           }
-        } else if (sp && bot.health >= 16) {
+        } else if (sp && bot.health >= 16 && !witherSkeletonWithin(20)) {
+          // Not out past wither skeletons on the ground (that is slipAway's, below): a test bot,
+          // walled in by the reflexes 21 blocks off with 37 blazes and 2 wither skeletons about,
+          // walked out of its walls back to the spawner at 20 health and was dead in 14 s. With
+          // blazes alone the walk costs 3 or 4 health: another made it through 32 and then 34, and
+          // had 5 rods from its camp walls 24 minutes in.
           const camped = await campBy(sp, true);
           if (camped) {
             note = camped;

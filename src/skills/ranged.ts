@@ -11,7 +11,7 @@ import { log } from '../log/logger.js';
 import { inPlainSight } from '../bot/sightings.js';
 import { craftItem, equipBest, explore, fightEntity, mineBlock, placeAt } from './base.js';
 import { abortableWithin, checkAbort, gotoGoal, nearestBlock, sleepCtx, timeLeft } from './helpers.js';
-import { breakGravelOnce, pickUpNearby } from './progression.js';
+import { breakGravelOnce, fmt, pickUpNearby } from './progression.js';
 import { goToSeen } from './survival.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -226,6 +226,8 @@ export async function getString(ctx: SkillContext, n = 3): Promise<string> {
   let looked = 0;
   while (countItem(bot, 'string') < want && timeLeft(ctx) > 10_000) {
     checkAbort(ctx);
+    // Never round without letting the rest run (see feathers): a look that comes back at once.
+    await sleepCtx(ctx, 50);
     const web = nearestBlock(ctx, ['cobweb'], 24);
     if (web) {
       const p = web.position;
@@ -239,13 +241,22 @@ export async function getString(ctx: SkillContext, n = 3): Promise<string> {
         continue;
       }
     }
-    const spider = nearestMob(ctx, ['spider', 'cave_spider'], 40, (e) => spiderToHunt(bot, e));
+    // At night across the open ground, as far as the server says where mobs are (a player sees a
+    // spider's eyes a long way off in the dark), and on looking for as long as the action has time:
+    // recording 55's bot looked 40 blocks round and twice 40 blocks off at random each call, found no
+    // spider all night ("no spiders or cobwebs in sight", turn after turn), and set the bow aside the
+    // next day. test/integration/spiders.ts hunts through a night.
+    const night = !(bot.time.timeOfDay < 12_500 || bot.time.timeOfDay > 23_500);
+    const spider = nearestMob(ctx, ['spider', 'cave_spider'], night ? 64 : 40, (e) => spiderToHunt(bot, e));
     if (spider) {
+      log.debug(`getString: after the ${spider.name} at ${fmt(spider.position.floored())}, ${spider.position.distanceTo(bot.entity.position).toFixed(0)} blocks off`);
       if (await huntOne(ctx, spider, ['string', 'spider_eye'])) spiders++;
       continue;
     }
-    if (looked++ >= 2) break;
-    await explore(ctx, 'random', 40);
+    if (night ? timeLeft(ctx) < 20_000 : looked >= 2) break;
+    looked++;
+    log.debug(`getString: no spider in sight from ${fmt(bot.entity.position.floored())}: looking elsewhere`);
+    await explore(ctx, 'random', night ? 48 : 40);
   }
   const day = bot.time.timeOfDay < 12_500 || bot.time.timeOfDay > 23_500;
   const tip = countItem(bot, 'string') < want ? (day ? '; spiders come out at night (by day they are in caves and dark places)' : '; no spiders or cobwebs in sight') : '';
