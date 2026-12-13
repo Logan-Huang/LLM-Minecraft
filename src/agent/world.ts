@@ -13,7 +13,7 @@ import { dimensionOf } from '../goals/curriculum.js';
 import type { Place, ProgressStore } from '../goals/progress.js';
 import { log } from '../log/logger.js';
 import { describeSightings } from '../bot/sightings.js';
-import { deathSpot, itemTimeLeft, TICK_RANGE } from '../bot/deathSpot.js';
+import { deathSpot, itemTimeLeft, TICK_RANGE, worthFetching } from '../bot/deathSpot.js';
 
 const MAX_NOTES = 30;
 const MAX_MODEL_PLACES = 30;
@@ -204,7 +204,9 @@ export class WorldMemory {
         '# Items you dropped when you died\n' +
           (spot.dimension === dim
             ? `- At ${fmt(spot.pos)}${here ? `, ${Math.round(here.distanceTo(spot.pos))} blocks away` : ''}: about ${mins} min before they despawn (they age only while you are within about ${TICK_RANGE} blocks of them). recoverItems() walks back for them.`
-            : `- At ${fmt(spot.pos)} in the ${pretty(spot.dimension)}; you are in the ${pretty(dim)}, so they do not age until you are back near them (about ${mins} min left then). Go back through the portal; recoverItems() fetches them.`),
+            : worthFetching(spot.items)
+              ? `- At ${fmt(spot.pos)} in the ${pretty(spot.dimension)}; you are in the ${pretty(dim)}, so they do not age until you are back near them (about ${mins} min left then). Go back through the portal; recoverItems() fetches them.`
+              : `- At ${fmt(spot.pos)} in the ${pretty(spot.dimension)}: only common blocks and wood, not worth a trip back through the portal. Let them go.`),
       );
     }
     const places = Object.entries(this.st.places);

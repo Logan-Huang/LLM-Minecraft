@@ -5,7 +5,7 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import type { Vec3 } from 'vec3';
 import { inventoryCounts } from '../bot/inventory.js';
-import { clearDeathSpot, deathSpot, itemTimeLeft, setDeathSpot, waterSurfaceAbove, underRock } from '../bot/deathSpot.js';
+import { clearDeathSpot, deathSpot, itemTimeLeft, junk, setDeathSpot, waterSurfaceAbove, underRock, worthFetching } from '../bot/deathSpot.js';
 import { dangerAt, markAvoid, noteMobDeath } from '../bot/danger.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { swimRoute } from './senses.js';
@@ -163,17 +163,4 @@ export function mobDeath(cause: string, context = ''): boolean {
   return /\b(by|escape|escaping|fighting) [A-Z][a-z]/.test(cause) || /last hit by [a-z]/.test(context);
 }
 
-const JUNK = /^(dirt|coarse_dirt|cobblestone|cobbled_deepslate|stone|andesite|diorite|granite|tuff|calcite|gravel|sand|red_sand|netherrack|leaf_litter|short_grass|rotten_flesh|bone|string|arrow|stick|flint|gunpowder|spider_eye|feather|.*_leaves|.*_sapling|.*_seeds|.*_flower|dandelion|poppy|moss_block|mossy_cobblestone|clay_ball)$/;
-
-/** Common stuff a player wouldn't walk back for. */
-export function junk(name: string): boolean {
-  return JUNK.test(name);
-}
-
-/** What a fresh start makes in a minute: worth less than any gear left at an earlier death. */
-const STARTER = /^(wooden_\w+|\w+_planks|\w+_log|crafting_table|torch|dirt)$/;
-
-/** Anything in a bag worth walking back for, past common blocks and a fresh start's wood. */
-export function worthFetching(inv: Record<string, number>): boolean {
-  return Object.entries(inv).some(([n, c]) => c > 0 && !junk(n) && !STARTER.test(n));
-}
+export { junk, worthFetching };

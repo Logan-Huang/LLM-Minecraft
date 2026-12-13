@@ -66,4 +66,7 @@ test('deaths: what is worth the walk back', () => {
   assert.equal(worthFetching({ cobblestone: 64, dirt: 12, wooden_pickaxe: 1, oak_planks: 4, crafting_table: 1 }), false);
   assert.equal(worthFetching({ dirt: 3, iron_ingot: 1 }), true);
   assert.equal(worthFetching({ stone_pickaxe: 1 }), true);
+  // The Nether's common blocks are not worth it either (recording 50's second death); gold nuggets are.
+  assert.equal(worthFetching({ netherrack: 191, warped_wart_block: 5, magma_block: 4, quartz: 3, basalt: 8, blackstone: 4, crimson_stem: 2, cracked_polished_blackstone_bricks: 4 }), false);
+  assert.equal(worthFetching({ netherrack: 64, gold_nugget: 20 }), true);
 });

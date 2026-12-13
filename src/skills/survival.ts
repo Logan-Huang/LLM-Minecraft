@@ -3,7 +3,7 @@
 import type { Bot } from 'mineflayer';
 import type { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
-import { clearDeathSpot, deathSpot, itemTimeLeft, TICK_RANGE } from '../bot/deathSpot.js';
+import { clearDeathSpot, deathSpot, itemTimeLeft, TICK_RANGE, worthFetching } from '../bot/deathSpot.js';
 import { routeBack, trailBefore } from '../bot/trail.js';
 import { countItem, inventoryCounts } from '../bot/inventory.js';
 import { log } from '../log/logger.js';
@@ -170,6 +170,10 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
     throw new SkillError(`The items lie in a dangerous place (${den.why}): not going back there without a sword and armour. Left them.`);
   }
   const dim = dimensionOf(bot);
+  if (dim !== spot.dimension && !worthFetching(spot.items)) {
+    clearDeathSpot(bot);
+    throw new SkillError(`Nothing worth a trip back through the portal: only common blocks and wood lie there. Let them go.`);
+  }
   if (dim !== spot.dimension) {
     // Died in the Nether, respawned in the Overworld: their clock stands still until the bot is near
     // them again. Through the portal by it, as a player goes back for a diamond pickaxe.

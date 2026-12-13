@@ -36,7 +36,20 @@ test('recoverItems: a dangerous place and no gear: left before the portal; geare
   await assert.rejects(recoverItems(ctx(bare)), /without a sword and armour/);
   // With a sword and two pieces of armour it goes for them (here: looks for the portal).
   const ready = overworldBot(['iron_sword', 'iron_chestplate', 'iron_helmet']);
-  setDeathSpot(ready, { at: Date.now(), pos, dimension: 'the_nether', items: {} });
+  setDeathSpot(ready, { at: Date.now(), pos, dimension: 'the_nether', items: { diamond_pickaxe: 1 } });
   markDanger(ready, pos, 'blazes killed you there', 'the_nether');
   await assert.rejects(recoverItems(ctx(ready)), /looked for the portal/);
+});
+
+test('recoverItems: only common blocks the other side of the portal: let them go (recording 50, second death)', async () => {
+  const bot = overworldBot();
+  // What recording 50's bot had on it when a piglin shot it.
+  const items = { warped_wart_block: 5, magma_block: 4, oak_planks: 1, oak_log: 2, quartz: 3, leaf_litter: 3, gravel: 1, crafting_table: 1, netherrack: 191, cobblestone: 30, tuff: 5, cobbled_deepslate: 48 };
+  setDeathSpot(bot, { at: Date.now(), pos: new Vec3(-412693, 46, -274932), dimension: 'the_nether', items });
+  await assert.rejects(recoverItems(ctx(bot)), /Nothing worth a trip/);
+  assert.equal(deathSpot(bot), undefined);
+  // A stone pickaxe among them: through the portal for it.
+  const worth = overworldBot();
+  setDeathSpot(worth, { at: Date.now(), pos: new Vec3(-412693, 46, -274932), dimension: 'the_nether', items: { ...items, stone_pickaxe: 1 } });
+  await assert.rejects(recoverItems(ctx(worth)), /looked for the portal/);
 });
