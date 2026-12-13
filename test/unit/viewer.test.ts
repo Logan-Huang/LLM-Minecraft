@@ -12,10 +12,10 @@ const World = require('prismarine-world')(VERSION);
 const Chunk = require('prismarine-chunk')(VERSION);
 
 /** A real prismarine world (what bot.world is), 3x3 chunks of air around 0,0, with the given blocks. */
-async function realWorld(blocks: Array<[number, number, number, string]>) {
+async function realWorld(blocks: Array<[number, number, number, string]>, chunks = 1) {
   const world = new World(null);
-  for (let cx = -1; cx <= 1; cx++)
-    for (let cz = -1; cz <= 1; cz++) await world.setColumn(cx, cz, new Chunk({ minY: -64, worldHeight: 384 }));
+  for (let cx = -chunks; cx <= chunks; cx++)
+    for (let cz = -chunks; cz <= chunks; cz++) await world.setColumn(cx, cz, new Chunk({ minY: -64, worldHeight: 384 }));
   for (const [x, y, z, name] of blocks) await world.setBlockStateId(new Vec3(x, y, z), mcData.blocksByName[name].defaultState);
   return world.sync;
 }
@@ -255,7 +255,9 @@ test('steady camera: in a cave whose room behind the bot comes and goes each sec
   // Air pockets in the rock behind a bot walking a cave: 3.5 blocks of room one second, the full
   // distance the next. Stepped at 20 Hz, looked at once a second (the timelapse), as recording 36's
   // most back-and-forth stretch was.
-  const jumps = (steady: boolean) => {
+  // Looked at once a second, at any point of the second (the timelapse's pictures are not in step
+  // with the rock): the live camera, pulled in at once and easing out over the second, pumps at some.
+  const jumps = (steady: boolean, phase = 15) => {
     const room = { wallAt: 3.5 as number | undefined };
     const entity = { position: new Vec3(0.5, 64, 0.5), yaw: 0, pitch: -1.2 };
     const world = {
@@ -268,7 +270,7 @@ test('steady camera: in a cave whose room behind the bot comes and goes each sec
     for (let i = 1; i <= 20 * 20; i++) {
       room.wallAt = Math.floor(i / 20) % 2 === 0 ? 3.5 : undefined;
       const { eye } = cam.step(0.05);
-      if (i % 20 === 0) frames.push(eye.distanceTo(entity.position.offset(0, 1.2, 0)));
+      if (i % 20 === phase) frames.push(eye.distanceTo(entity.position.offset(0, 1.2, 0)));
     }
     let count = 0;
     for (let i = 1; i < frames.length; i++) if (Math.abs(frames[i]! - frames[i - 1]!) > 1) count++;
@@ -280,10 +282,81 @@ test('steady camera: in a cave whose room behind the bot comes and goes each sec
   };
   const plain = jumps(false);
   const steady = jumps(true);
-  assert.ok(plain.count >= 10, `the live camera pumps in and out (it is meant to follow closely), got ${plain.count} jumps`);
+  assert.ok(plain.count >= 9, `the live camera pumps in and out (it is meant to follow closely), got ${plain.count} jumps`);
   assert.equal(steady.count, 0, 'the steady camera does not jump by more than a block from one frame to the next');
+  for (let phase = 0; phase < 20; phase++) assert.equal(jumps(true, phase).count, 0, `nor looked at ${phase * 0.05} s into the second`);
   assert.ok(steady.after > 5, `once the room has stayed it is back out behind the bot, got ${steady.after.toFixed(1)}`);
   assert.equal(steady.inside, false);
+});
+
+/** Degrees between where the camera looks and the point `at`: 0 is the middle of the picture. */
+function offCentre(eye: Vec3, yaw: number, pitch: number, at: Vec3): number {
+  const view = new Vec3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+  const to = at.minus(eye).normalize();
+  return (Math.acos(Math.max(-1, Math.min(1, view.dot(to)))) * 180) / Math.PI;
+}
+
+// The steady camera glides; these three keep the bot in its picture all the same (recording 46: the
+// bot ran out of the picture from a creeper, and a hill's face filled it as the bot went under).
+
+test('steady camera: a bot falling down a shaft stays near the middle of the picture', () => {
+  const { bot, entity } = fakeBot(0);
+  const cam = new FollowCamera(bot, STEADY_CAMERA);
+  for (let i = 0; i < 60; i++) cam.step(0.05);
+  let worst = 0;
+  let v = 0;
+  for (let i = 1; i <= 80; i++) {
+    v = Math.min(40, v + 32 * 0.05);
+    entity.position = entity.position.offset(0, -v * 0.05, 0);
+    const { eye, yaw, pitch } = cam.step(0.05);
+    if (i % 10 === 0) worst = Math.max(worst, offCentre(eye, yaw, pitch, entity.position.offset(0, 0.9, 0)));
+  }
+  // Before the leash: 40 degrees, past the top of the picture (the viewer shows 37.5 up and down).
+  assert.ok(worst < 25, `at most 25 degrees off the middle, got ${worst.toFixed(0)}`);
+});
+
+test('steady camera: a bot running across the picture stays in it, and the camera does not trail far behind', () => {
+  const { bot, entity } = fakeBot(0);
+  const cam = new FollowCamera(bot, STEADY_CAMERA);
+  for (let i = 0; i < 60; i++) cam.step(0.05);
+  let worst = 0;
+  let furthest = 0;
+  // Sprinting east (+x) at 5.6 blocks a second, the camera to the south: across the picture.
+  for (let i = 1; i <= 160; i++) {
+    entity.position = entity.position.offset(5.6 * 0.05, 0, 0);
+    const { eye, yaw, pitch } = cam.step(0.05);
+    if (i % 20 === 0) {
+      worst = Math.max(worst, offCentre(eye, yaw, pitch, entity.position.offset(0, 0.9, 0)));
+      furthest = Math.max(furthest, eye.distanceTo(entity.position));
+    }
+  }
+  // Before: 31 degrees off the middle, and 20 blocks behind (its distance is 7.8).
+  assert.ok(worst < 20, `at most 20 degrees off the middle, got ${worst.toFixed(0)}`);
+  assert.ok(furthest < 11.5, `at most 11.5 blocks off, got ${furthest.toFixed(1)}`);
+});
+
+test('steady camera: a bot walking from the open into a tunnel in a hill is never hidden by the hill', async () => {
+  // A hill of rock (x -8..24, y 50..72, z -24..8) with a tunnel two high along z at x 8 from its face
+  // at z 8 in to z -20; grass in front of it. The bot walks in from z 24 to z -16.
+  const blocks: Array<[number, number, number, string]> = [];
+  for (let x = -8; x <= 24; x++)
+    for (let y = 50; y <= 72; y++) for (let z = -24; z <= 8; z++) if (!(x === 8 && (y === 64 || y === 65) && z >= -20)) blocks.push([x, y, z, 'stone']);
+  for (let x = -8; x <= 24; x++) for (let z = 9; z <= 30; z++) blocks.push([x, 63, z, 'grass_block']);
+  const world = await realWorld(blocks, 2);
+  const entity = { position: new Vec3(8.5, 64, 24.5), yaw: 0, pitch: 0 };
+  const cam = new FollowCamera({ entity, world } as unknown as Bot, STEADY_CAMERA);
+  for (let i = 0; i < 100; i++) cam.step(0.05);
+  const hidden: string[] = [];
+  for (let i = 1; i <= 20 * 14; i++) {
+    if (entity.position.z > -16) entity.position = entity.position.offset(0, 0, -4.3 * 0.05);
+    const { eye } = cam.step(0.05);
+    if (i % 20) continue;
+    const t = entity.position.offset(0, 1.2, 0);
+    const len = eye.distanceTo(t);
+    if (rockExit((q) => world.getBlock(q), t, eye.minus(t).scaled(1 / len), len) < len - 1e-6) hidden.push(`z ${entity.position.z.toFixed(0)}`);
+  }
+  // Before: hidden behind the hill's face at z 3 and z -1, the camera still out on the grass.
+  assert.deepEqual(hidden, []);
 });
 
 test("the viewer's scripts are served with the world's full height (y -64 to 320), not 0 to 256", async () => {

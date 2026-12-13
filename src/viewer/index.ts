@@ -356,6 +356,13 @@ export class FollowCamera {
       const inst = p.minus(this.lastPos).scaled(1 / dt);
       this.vel = this.vel.plus(inst.minus(this.vel).scaled(a));
       this.target.step(p.offset(0, 1.2, 0), this.o.targetLag, this.o.heightLag, dt);
+      // On a leash: however far the smoothing lags, the point looked at stays within LEASH of the
+      // bot. Without it a steady camera on a bot falling down a shaft had it 40 degrees off the
+      // middle of the picture, out of the top, and recording 46's bot ran out of the picture from
+      // a creeper.
+      const off = this.target.p.minus(p.offset(0, 1.2, 0));
+      const n = off.norm();
+      if (n > LEASH) this.target.p = p.offset(0, 1.2, 0).plus(off.scaled(LEASH / n));
     }
     this.lastPos = p;
 
@@ -403,6 +410,21 @@ export class FollowCamera {
       this.dist = cut ? best.free : this.dist + (goal - this.dist) * (1 - Math.exp(-dt / (goal < this.dist ? 0.08 : this.o.outLag)));
       const want = target.plus(best.dir.scaled(this.dist));
       eye = cut ? (this.eye.snap(want), want) : this.eye.step(want, this.o.eyeLag, this.o.eyeLag, dt);
+      // Where the gliding put it, not just where it is headed: no further than MAX_STRETCH times its
+      // distance from the bot, and never where the bot can't be seen from. The glide carried it out
+      // of the rock into the open (a bot walking into a hillside: the hill's face filled the
+      // picture), and 20 blocks behind a bot running in a straight line. Pulled in along its line.
+      const head = p.offset(0, 1.2, 0);
+      const back = eye.minus(head);
+      const len = back.norm();
+      if (len > 1e-3) {
+        const dir = back.scaled(1 / len);
+        const max = Math.min(len, Math.hypot(this.o.distance, this.o.height) * MAX_STRETCH, this.clearance(head, dir, len));
+        if (max < len - 0.05) {
+          eye = head.plus(dir.scaled(max));
+          this.eye.snap(eye);
+        }
+      }
       const look = target.minus(eye);
       yaw = Math.atan2(-look.x, -look.z);
       pitch = Math.atan2(look.y, Math.hypot(look.x, look.z));
@@ -435,6 +457,26 @@ export class FollowCamera {
       /* not loaded */
     }
     return false;
+  }
+
+  /**
+   * How far along `dir` from `from` the camera can be and still see it: short of leaves (and glass),
+   * and of rock: under rock not out of it into the air beyond, under the sky not into it.
+   */
+  private clearance(from: Vec3, dir: Vec3, len: number): number {
+    const world = this.bot.world as any;
+    let free = len;
+    try {
+      const hit = world.raycast(from, dir, len, hidesBot);
+      if (hit?.intersect) free = Math.max(this.o.minDist, hit.intersect.distanceTo(from) - 0.4);
+      if (typeof world.getBlock === 'function') {
+        const line = rockLine((q) => world.getBlock(q), from, dir, free);
+        free = Math.min(free, Math.max(this.o.minDist, this.under ? line.exit : line.entry));
+      }
+    } catch {
+      /* chunk not loaded */
+    }
+    return free;
   }
 
   private pickSpot(target: Vec3): { dir: Vec3; free: number } {
@@ -489,6 +531,11 @@ export class FollowCamera {
     return room[this.spot]!;
   }
 }
+
+/** Furthest the point the camera looks at lags behind the bot (blocks). */
+const LEASH = 1.5;
+/** Furthest the camera glides from the bot, as a multiple of its distance. */
+const MAX_STRETCH = 1.4;
 
 const isRock = (b: { boundingBox?: string; transparent?: boolean } | null | undefined) => Boolean(b && b.boundingBox === 'block' && !b.transparent);
 

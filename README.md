@@ -139,7 +139,16 @@ there has been room for 3 seconds, and only switches to or from the bot's eyes, 
 spot straight behind it, after 3 seconds; in a test where the room behind the bot is 3.5 blocks one
 second and the full distance the next, sampled once a second, the live camera's distance jumped by
 2.2 blocks at 19 of 19 frames and the steady one's at none, and it was back out 10 s after the
-room stayed. Measured on recording 41 (each picture's sideways shift from the one before, by phase
+room stayed. Gliding, though, the steady camera could leave the bot: recording 46's bot ran out of
+the picture from a creeper, and walking into a hillside it was hidden behind the hill's face while
+the camera was still out on the grass. Now, whatever the smoothing does, the point it looks at stays
+within 1.5 blocks of the bot, the camera stays within 1.4 times its distance, and where the glide has
+taken it somewhere the bot can't be seen from (out of the rock, behind leaves) it is pulled in along
+its line to where it can. In unit tests on the steady camera: a bot falling down a shaft was 40
+degrees off the middle of the picture at worst before (the picture shows 37.5 up and down) and 22
+after; a bot sprinting across the picture, 31 degrees off and 20 blocks off before, 18 and 11 after;
+a bot walking from the grass into a tunnel in a hill was hidden by the hill in 2 of 14 frames before
+and in none after. Measured on recording 41 (each picture's sideways shift from the one before, by phase
 correlation at 320x180), the view went one way and straight back, more than 4 pixels each time, at
 30 of its 6728 frames; 19 of those were in the first three minutes the bot was stranded on its bridge
 in the Nether (frames 5958 to 6145), where the bot itself walked a block one way and back again and
