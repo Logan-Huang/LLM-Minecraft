@@ -120,6 +120,24 @@ function steadyOn(bot: Bot, spot: Vec3): () => boolean {
   };
 }
 
+/**
+ * The controls scramble holds each tick, heading for the cell `target` from `pos`. Up to 0.2 below
+ * the spot is on it: mud and soul sand leave the feet 0.125 low, and jumping on there keeps the bot
+ * off the ground, so it never counts as steady (recording 49's mud bank).
+ */
+export function scrambleControls(pos: Vec3, target: Vec3, s: { wet: boolean; lava: boolean; collided: boolean }): { over: boolean; jump: boolean } {
+  const flat = Math.hypot(target.x + 0.5 - pos.x, target.z + 0.5 - pos.z);
+  // In lava, over the cell only near its centre: the bot is 0.6 wide, so 0.2 or more off the centre
+  // it still reaches into the cell beside it, and the lava there.
+  const over = flat < (s.lava ? 0.15 : 0.3);
+  // In lava with the way out a block or more below (a step down out of a flow): let go and sink onto
+  // it. The ender pearl stage's bot, jumping, floated 1.5 over its way out, 0.28 off its centre with
+  // lava in the next cell, and burned to death there in 5 s.
+  const sink = s.lava && target.y <= pos.y - 0.9 && flat < 0.5;
+  const jump = sink ? false : s.wet || s.lava || target.y > pos.y + 0.2 || s.collided;
+  return { over, jump };
+}
+
 async function scramble(c: ReflexCtx, target: Vec3, until: () => boolean, ms: number, giveUp?: () => boolean): Promise<boolean> {
   const { bot } = c;
   const end = Date.now() + ms;
@@ -130,12 +148,10 @@ async function scramble(c: ReflexCtx, target: Vec3, until: () => boolean, ms: nu
       const pos = bot.entity.position;
       const e = bot.entity as unknown as { isInWater?: boolean; isInLava?: boolean; isCollidedHorizontally?: boolean };
       const wet = Boolean(e.isInWater);
-      const over = Math.hypot(target.x + 0.5 - pos.x, target.z + 0.5 - pos.z) < 0.3;
+      const { over, jump } = scrambleControls(pos, target, { wet, lava: Boolean(e.isInLava), collided: Boolean(e.isCollidedHorizontally) });
       if (!over) await bot.lookAt(target.offset(0.5, 1.2, 0.5), true);
       bot.setControlState('forward', !over);
-      // Up to 0.2 below the spot is on it: mud and soul sand leave the feet 0.125 low, and jumping on
-      // there keeps the bot off the ground, so it never counts as steady (recording 49's mud bank).
-      bot.setControlState('jump', wet || Boolean(e.isInLava) || target.y > pos.y + 0.2 || Boolean(e.isCollidedHorizontally));
+      bot.setControlState('jump', jump);
       // Sprinting in water switches to the swimming pose, which can't climb out onto a bank.
       bot.setControlState('sprint', bot.food > 6 && !wet && !over);
       await sleep(50, c.signal);

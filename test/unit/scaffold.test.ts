@@ -13,3 +13,8 @@ test('cobblestone is built with only beyond what is kept for tools', () => {
   assert.ok(names(scaffoldIds(carrying([['cobbled_deepslate', 64]]), mc)).includes('cobbled_deepslate'));
   assert.ok(names(scaffoldIds(carrying([]), mc)).includes('dirt'));
 });
+
+test('the Nether\'s own rock and nether bricks are built with', () => {
+  const got = names(scaffoldIds(carrying([]), mc));
+  for (const n of ['netherrack', 'basalt', 'blackstone', 'nether_bricks']) assert.ok(got.includes(n), n);
+});

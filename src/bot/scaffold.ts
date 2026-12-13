@@ -2,7 +2,9 @@
 import type { Bot } from 'mineflayer';
 import type { IndexedData } from 'minecraft-data';
 
-const THROWAWAY = ['dirt', 'netherrack', 'andesite', 'diorite', 'granite', 'tuff'];
+// Basalt, blackstone and nether bricks too: recording 56's bot, out of netherrack at the edge of a
+// drop in the Nether with 63 nether bricks in its bag, stood still for minutes.
+const THROWAWAY = ['dirt', 'netherrack', 'andesite', 'diorite', 'granite', 'tuff', 'basalt', 'blackstone', 'nether_bricks'];
 /** Cobblestone kept back for a pickaxe, a furnace and some to spare; more than this is fair to build with. */
 const STONE_KEPT = 24;
 

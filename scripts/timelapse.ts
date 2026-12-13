@@ -402,7 +402,9 @@ async function teleport(bot: Bot, command: string): Promise<void> {
 async function main(): Promise<void> {
   if (!hasFfmpeg()) console.warn('ffmpeg not found: the frames will be kept and the encode command printed.');
   const dataDir = path.resolve(`data/timelapse-${stamp}-run`);
-  const env: NodeJS.ProcessEnv = { ...process.env, DATA_DIR: dataDir, MC_USERNAME: name, VIEWER_PORT: values['viewer-port'] };
+  // The camera's every step beside the frames (20 lines a second, about 11 MB an hour): which of its ways a shaky stretch came from.
+  const cameraLog = path.resolve(`data/timelapse-${stamp}-camera.jsonl`);
+  const env: NodeJS.ProcessEnv = { ...process.env, DATA_DIR: dataDir, MC_USERNAME: name, VIEWER_PORT: values['viewer-port'], VIEWER_CAMERA_LOG: cameraLog };
   if (values['skills-dir']) env.SKILLS_DIR = path.resolve(values['skills-dir']);
   else if (scripted) env.SKILLS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-agent-timelapse-skills-'));
   const argv = ['--provider', values.provider!, '--viewer', '--follow', '--steady-camera', '--fresh', '--max-turns', values['max-turns']!, '--until', values.until!];

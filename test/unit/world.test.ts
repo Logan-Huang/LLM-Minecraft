@@ -496,3 +496,16 @@ test('the scripted provider goes back through the portal for food when it runs o
   assert.notEqual(plan({ inv: kit, notes: false }).subgoal, 'back for food');
   assert.notEqual(plan({ inv: kit, dim: 'overworld' }).subgoal, 'back for food');
 });
+
+test('the scripted provider goes round a fortress whose floors it cannot get to, as killBlazes says', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  // Side run 1: killBlazes on the same floors out of reach, 276 times in 15 minutes.
+  const p = (extra: string) =>
+    `[milestone:blaze_rods]\nPosition: x=-413933.5 y=54 z=-362519.5 (the_nether, standing on basalt)\nHealth: 20/20  Food: 20/20  Saturation: 4.2\nTime: day (0/24000)\nEquipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate\nInventory (8 empty slots): basalt x40, cooked_beef x6, iron_pickaxe x1\nBlocks within 16: nether_bricks 400, basalt 5310\n${extra}\n# Your learned skills\nNone yet.`;
+  const err = "LAST ACTION FAILED: SkillError: No blaze spawner in the part of this fortress the bot can walk; the floors at (-413936, 72, -362517) are out of reach with no way down found: findFortress('<another direction>') to come at it from another side, or another fortress\n";
+  const ways = [0, 1, 2, 3].map((i) => JSON.parse(demoScript(req(p(err)), i)));
+  for (const w of ways) assert.equal(w.subgoal, 'round the fortress');
+  assert.deepEqual(ways.map((w) => /findFortress\('(\w+)'\)/.exec(w.code)?.[1]), ['north', 'east', 'south', 'west']);
+  // Without that failure: killBlazes, the fortress being in sight.
+  assert.match(JSON.parse(demoScript(req(p('')), 0)).code, /killBlazes/);
+});

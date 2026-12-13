@@ -567,7 +567,7 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
  * lava sea with 8 basalt: the Nether search counted them as blocks (so never walked back to rock for
  * more) and the tunnel would not lay them, so it turned back and forth there for six minutes.
  */
-export const FILLER_BLOCKS = /^(netherrack|cobblestone|cobbled_deepslate|dirt|blackstone|basalt|andesite|diorite|granite|tuff)$/;
+export const FILLER_BLOCKS = /^(netherrack|cobblestone|cobbled_deepslate|dirt|blackstone|basalt|nether_bricks|andesite|diorite|granite|tuff)$/;
 /** Blocks to stand on that a mine gives back as it is dug (stone gives cobblestone, and so on). */
 const STEP_BLOCKS = FILLER_BLOCKS;
 
@@ -764,9 +764,10 @@ export async function downFromTree(ctx: SkillContext): Promise<string> {
  * shaft of solid rock, with every side of the block overhead solid (nothing walks in, nothing to
  * fall off) or, at the top of a shaft open to the sky, every side of the one the feet go up into,
  * nothing over it that falls, and no lava or water beside it. 'no' if it is not the place
- * for it (nothing was done), 'failed' if the dig or the jump did not take.
+ * for it (nothing was done), 'failed' if the dig or the jump did not take. open: anywhere, walls or
+ * none round it (a pillar up in the open, as to a bridge overhead: see towerUp in nether.ts).
  */
-export async function pillarStep(ctx: SkillContext, feet: Vec3): Promise<'up' | 'no' | 'failed'> {
+export async function pillarStep(ctx: SkillContext, feet: Vec3, opts: { open?: boolean } = {}): Promise<'up' | 'no' | 'failed'> {
   const { bot } = ctx;
   const head = feet.offset(0, 2, 0);
   const below = bot.blockAt(feet.offset(0, -1, 0));
@@ -778,10 +779,10 @@ export async function pillarStep(ctx: SkillContext, feet: Vec3): Promise<'up' | 
   // The top of a shaft open to the sky: the last step up leaves the bot flush with the ground round
   // it (walls at its new feet), with nothing to fall off. Without it the climb started a staircase
   // into the wall a block lower (the mine-out test).
-  if (!walled(head) && !(walled(feet.offset(0, 1, 0)) && skyOver(bot, head))) return 'no';
-  if (!digSafety(bot, head).ok) return 'no';
+  if (!opts.open && !walled(head) && !(walled(feet.offset(0, 1, 0)) && skyOver(bot, head))) return 'no';
+  if (!passable(bot.blockAt(head)) && !digSafety(bot, head).ok) return 'no';
   try {
-    await digAt(ctx, head);
+    if (!passable(bot.blockAt(head))) await digAt(ctx, head);
   } catch (err) {
     checkAbort(ctx);
     log.debug(`pillarStep: could not dig ${fmt(head)}: ${(err as Error).message}`);

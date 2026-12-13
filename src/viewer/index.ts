@@ -7,7 +7,7 @@
 // Blocks added after 1.21.4 show up as stone (solid) or are hidden (non-solid).
 
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import fs, { readFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import type { Bot } from 'mineflayer';
@@ -178,6 +178,12 @@ export interface ViewerOptions {
   camera?: ViewerCamera;
   /** With the follow camera: the steadier settings for a timelapse (STEADY_CAMERA). */
   steady?: boolean;
+  /**
+   * With the follow camera: a file to append a JSON line to at every camera step (t: ms; bot: the
+   * bot's feet; eye, yaw, pitch: the camera; mode: which of its ways it was in). For finding which
+   * way of the camera's a shaky stretch of a timelapse came from, and for walks for the camera bench.
+   */
+  cameraLog?: string;
 }
 
 export interface FollowCameraOptions {
@@ -677,6 +683,18 @@ export class FollowCamera {
     return free;
   }
 
+  /**
+   * Which of its ways the camera took its last step in, for the camera log: eyes (from just in
+   * front of the bot's face), trail (on the bot's own way, in a wood) or spot N (one of the spots
+   * round it, 0 the plain one behind); with under (rock overhead), canopy (a wood's leaves) and
+   * pulled (pulled in towards the bot within the last PULL_GAP s: something came between them).
+   */
+  mode(): string {
+    const way = this.inside ? 'eyes' : this.trailGoal ? 'trail' : `spot${this.spot}`;
+    const flags = [this.under && 'under', this.canopy && 'canopy', this.clock - this.lastPulled <= PULL_GAP && 'pulled'].filter(Boolean);
+    return [way, ...flags].join(' ');
+  }
+
   private pickSpot(target: Vec3): { dir: Vec3; free: number } {
     const { distance: d, height: h } = this.o;
     // Under a wood's leaves every spot above the bot's head is in them (recording 52: crowns from 2
@@ -830,6 +848,11 @@ function hidesBot(block: any, iter: any): boolean {
   return true;
 }
 
+/** A position to 2 decimals, for the camera log. */
+function xyz(v: Vec3): [number, number, number] {
+  return [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)];
+}
+
 function wrapAngle(a: number): number {
   return Math.atan2(Math.sin(a), Math.cos(a));
 }
@@ -891,6 +914,7 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
       const p = bot.entity.position;
       socket.emit('position', { pos: { x: p.x, y: Math.max(p.y, 1), z: p.z } });
       const cam = new FollowCamera(bot, opts.steady ? STEADY_CAMERA : {});
+      const camLog = opts.cameraLog ? fs.createWriteStream(opts.cameraLog, { flags: 'a' }) : undefined;
       let last = Date.now();
       camTimer = setInterval(() => {
         if (!bot.entity) return;
@@ -898,7 +922,9 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
         const { eye, yaw, pitch } = cam.step((now - last) / 1000);
         last = now;
         socket.emit('position', { pos: eye.offset(0, -1.6, 0), yaw, pitch });
+        if (camLog) camLog.write(`${JSON.stringify({ t: now, dim: bot.game?.dimension, bot: xyz(bot.entity.position), eye: xyz(eye), yaw: +yaw.toFixed(3), pitch: +pitch.toFixed(3), mode: cam.mode() })}\n`);
       }, 50);
+      socket.on('disconnect', () => camLog?.end());
     }
     const handlers: Record<string, (...args: any[]) => void> = {
       move: sendPosition,

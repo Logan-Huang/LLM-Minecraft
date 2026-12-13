@@ -894,6 +894,13 @@ const demoRules: Script = (req, callIndex) => {
         ['getIronIngots'],
       );
     case 'blaze_rods':
+      // killBlazes walked this part of the fortress and found no spawner it can get to, and says to try
+      // another side: round it, a way each time. Side run 1's bot called killBlazes on the same floors
+      // out of its reach 276 times in 15 minutes.
+      if (/No blaze spawner in the part of this fortress|Walked this fortress over and found no blaze spawner/.test(lastFailure)) {
+        const way = ['north', 'east', 'south', 'west'][callIndex % 4];
+        return reply(`No blaze spawner I can get to in this part of the fortress: round it ${way}, then look again.`, 'round the fortress', `return await findFortress('${way}');`);
+      }
       return replyUsing(
         req,
         'Blaze rods: find a nether fortress, then fight blazes by a spawner.',

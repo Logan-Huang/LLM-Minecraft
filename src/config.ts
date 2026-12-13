@@ -25,6 +25,8 @@ export interface Config {
   viewerCamera: 'orbit' | 'follow';
   /** --steady-camera: with --follow, the steadier chase camera made for timelapses. */
   viewerSteady: boolean;
+  /** VIEWER_CAMERA_LOG: with --follow, a file to log the camera to (one JSON line a step; see startViewer). */
+  viewerCameraLog?: string;
   dataDir: string;
   skillsDir: string;
   /** --fresh: ignore saved progress and start over. */
@@ -126,6 +128,7 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env): Con
     viewerPort: num(env.VIEWER_PORT, 3007, 'VIEWER_PORT'),
     viewerCamera: values.follow ? 'follow' : 'orbit',
     viewerSteady: Boolean(values['steady-camera']),
+    viewerCameraLog: env.VIEWER_CAMERA_LOG ? path.resolve(env.VIEWER_CAMERA_LOG) : undefined,
     dataDir,
     skillsDir: path.resolve(env.SKILLS_DIR || './skills'),
     fresh: Boolean(values.fresh),

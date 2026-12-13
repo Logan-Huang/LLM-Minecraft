@@ -79,6 +79,13 @@ test('the follow camera swings round behind the direction of travel, easing in a
   assert.ok(near(yaw, Math.PI / 2, 0.1), `camera looks west, got ${yaw}`);
 });
 
+test('the camera log names the way the camera is in: the plain spot behind the bot in the open', () => {
+  const { bot } = fakeBot(0);
+  const cam = new FollowCamera(bot);
+  for (let i = 0; i < 10; i++) cam.step();
+  assert.equal(cam.mode(), 'spot0');
+});
+
 test('hops and steps do not shake the camera: its height moves far less than the bot\'s', () => {
   const { bot, entity } = fakeBot(0);
   const cam = new FollowCamera(bot);

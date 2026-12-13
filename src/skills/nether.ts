@@ -18,7 +18,7 @@ import { restUp } from './survival.js';
 import { abortable, blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { Vec3 } from 'vec3';
 import { placeAt } from './base.js';
-import { COMPASS, COMPASS_ORDER, FILLER_BLOCKS, digAt, digSafety, digTowards, facing, fmt, heading, passable, pickUpNearby, stairStep, standable, stepAhead, tunnel } from './progression.js';
+import { COMPASS, COMPASS_ORDER, FILLER_BLOCKS, digAt, digSafety, digTowards, facing, fmt, heading, passable, pickUpNearby, pillarStep, stairStep, standable, stepAhead, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -58,16 +58,21 @@ export function fillerCount(ctx: SkillContext): number {
     .reduce((n, i) => n + i.count, 0);
 }
 
+/** The Nether's rock that gives back a block to build with when dug (see FILLER_BLOCKS). */
+const NETHER_ROCK = ['netherrack', 'basalt', 'blackstone'];
+
 /**
- * Low on blocks to bridge with: dig netherrack out of the rock round about, as a player tops up
- * before going on over open lava. Only walls and ceiling, never the floor it stands or walks on (on
- * a bridge that is the bridge); when none is in reach it walks to the nearest rock it can get to.
- * Needs a pickaxe (netherrack dug by hand drops nothing). Returns how many blocks it has now.
+ * Low on blocks to bridge with: dig netherrack (or basalt, or blackstone) out of the rock round about,
+ * as a player tops up before going on over open lava. Only walls and ceiling, never the floor it
+ * stands or walks on (on a bridge that is the bridge); when none is in reach it walks to the nearest
+ * rock it can get to. Needs a pickaxe (netherrack dug by hand drops nothing). Returns how many blocks
+ * it has now. Side run 1's bot, out of blocks on a basalt island in a lava lake under a fortress
+ * bridge, with 5,310 basalt and 962 blackstone within 16 blocks, looked for netherrack only.
  */
 export async function restockFiller(ctx: SkillContext, want = 48): Promise<number> {
   const { bot } = ctx;
-  const id = ctx.mcData.blocksByName.netherrack?.id;
-  if (id === undefined || !bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'))) return fillerCount(ctx);
+  const ids = NETHER_ROCK.map((n) => ctx.mcData.blocksByName[n]?.id).filter((i): i is number => i !== undefined);
+  if (!ids.length || !bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'))) return fillerCount(ctx);
   // Where it found no rock it could get to a little while ago (out on a bridge over the lava sea):
   // not again from about here. Recording 33's bot spent two whole turns there, 54 s each, walking at
   // netherrack across the lava and back, with no time left to travel on.
@@ -81,7 +86,7 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
     const feet = bot.entity.position.floored();
     const eye = bot.entity.position.offset(0, 1.62, 0);
     const spots = bot
-      .findBlocks({ matching: id, maxDistance: 32, count: 300 })
+      .findBlocks({ matching: ids, maxDistance: 32, count: 300 })
       .filter((p) => p.y >= feet.y && digSafety(bot, p).ok)
       .sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet));
     if (!spots.length) break;
@@ -99,7 +104,7 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
       if (timeLeft(ctx) < 10_000) break;
       await digAt(ctx, p).catch(() => {});
     }
-    await pickUpNearby(ctx, 5, ['netherrack']).catch(() => {});
+    await pickUpNearby(ctx, 5, NETHER_ROCK).catch(() => {});
   }
   if (fillerCount(ctx) <= start) noRock.set(bot, { pos: here.clone(), at: Date.now() });
   else noRock.delete(bot);
@@ -112,8 +117,9 @@ const noRock = new WeakMap<object, { pos: Vec3; at: number }>();
 /**
  * The nearest place on foot with rock to dig for blocks: a search out over the cells the bot can
  * stand in (level, a step up, or a drop of up to 3 through open air), nearest first, for one with
- * `minRock` netherrack or more in the 5 x 5 round it at feet height and the two above (never the
- * floor). Returns the way there cell by cell, the bot's own first; undefined if none within
+ * `minRock` blocks or more of netherrack, basalt or blackstone in the 5 x 5 round it at feet height
+ * and the two above (never the floor). Returns the way there cell by cell, the bot's own first;
+ * undefined if none within
  * `maxCells`. Recording 41's bot, out of blocks on a perch 2 over the end of its own bridge across a
  * soul sand valley (111 blocks back to the rock), stood there 7½ minutes: the rock it could see was
  * across the air, and every way it tried meant bridging at its own height.
@@ -127,7 +133,7 @@ export function rockOnFoot(bot: Bot, maxCells = 3000, minRock = 6): Vec3[] | und
     let n = 0;
     for (let dx = -2; dx <= 2; dx++)
       for (let dz = -2; dz <= 2; dz++)
-        for (let dy = 0; dy <= 2; dy++) if (bot.blockAt(c.offset(dx, dy, dz))?.name === 'netherrack' && ++n >= minRock) return true;
+        for (let dy = 0; dy <= 2; dy++) if (NETHER_ROCK.includes(bot.blockAt(c.offset(dx, dy, dz))?.name ?? '') && ++n >= minRock) return true;
     return false;
   };
   const prev = new Map<string, Vec3 | undefined>([[key(start), undefined]]);
@@ -320,17 +326,61 @@ export async function buildDown(ctx: SkillContext, bottom: number, ms: number): 
 /** Get next to a far block by tunnelling (stepping up or down to its level on the way), then walk the last few blocks. */
 const OPPOSITE: Record<string, string> = { north: 'south', south: 'north', east: 'west', west: 'east' };
 
-export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean> {
+/**
+ * Straight up from where it stands to feet level y, a block under its feet each jump, digging what is
+ * over its head, as a player pillars up to a bridge or a ledge there is no walking to. Returns the
+ * blocks climbed. Side run 1's bot stood on a basalt island in a lava lake beside a fortress bridge's
+ * support, the bridge 18 blocks over it: every leg toward the bridge ran into lava, the pathfinder
+ * found no way up, and it gave up 30 of the bridge's floors, a second or so each.
+ */
+export async function towerUp(ctx: SkillContext, y: number, ms: number): Promise<number> {
+  const { bot } = ctx;
+  const y0 = Math.floor(bot.entity.position.y);
+  const until = Date.now() + ms;
+  let fails = 0;
+  while (Date.now() < until && Math.floor(bot.entity.position.y) < y && fails < 2) {
+    checkAbort(ctx);
+    if (!filler(ctx)) break;
+    const r = await pillarStep(ctx, bot.entity.position.floored(), { open: true });
+    if (r === 'no') break;
+    if (r === 'failed') fails++;
+  }
+  return Math.floor(bot.entity.position.y) - y0;
+}
+
+/**
+ * Near a block and up on its level, standing on it or beside it: never under it, nor in the floor it
+ * is part of. A plain GoalNear is met from below: in the bridge-up test the walk dug up through a
+ * bridge's support and into its floor, and stopped there, 2 blocks under the goal and inside the bridge.
+ */
+function standNear(target: Vec3, range: number) {
+  const g = new goals.GoalNear(target.x, target.y + 1, target.z, range);
+  const end = g.isEnd.bind(g);
+  g.isEnd = (node) => node.y >= target.y + 1 && end(node);
+  return g;
+}
+
+/**
+ * Get next to a far block. With `stand`, the block is a floor to stand on (a fortress corridor's):
+ * only being up on it counts, not being near it underneath.
+ */
+export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: boolean } = {}): Promise<boolean> {
   const { bot } = ctx;
   let stuck = 0;
   let detours = 0;
+  let towered = false;
+  const goal = (r: number) => (opts.stand ? standNear(target, r) : new goals.GoalNear(target.x, target.y + 1, target.z, r));
+  const level = () => bot.entity.onGround && bot.entity.position.y >= target.y + 0.9 && bot.entity.position.y <= target.y + 2.1;
+  const there = (r: number) => bot.entity.position.distanceTo(target) <= r && (!opts.stand || level());
   while (timeLeft(ctx) > 8000) {
     checkAbort(ctx);
     const me = bot.entity.position;
     if (Math.hypot(target.x - me.x, target.z - me.z) <= 6) {
       if (Math.abs(target.y - me.y) <= 4) {
-        await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 2), Math.min(15_000, timeLeft(ctx) - 4000)).catch(() => {});
-        return bot.entity.position.distanceTo(target) <= 5;
+        await gotoGoal(ctx, goal(2), Math.min(15_000, timeLeft(ctx) - 4000)).catch(() => {});
+        if (there(5)) return true;
+        // Under a floor to stand on (in its support, say), with no way up found: on to the pillar below.
+        if (!opts.stand || bot.entity.position.y >= target.y + 0.9) return false;
       }
       // Straight over it (or under it) in the rock: legs only go sideways, so let the pathfinder dig
       // its way down or up. A bot 26 blocks over a spawner went back and forth on the spot for 15 minutes.
@@ -341,8 +391,25 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
       // Not long: the pathfinder thinks with the bot standing still, maybe on a roof one block thick over
       // a cavern. A bot 22 blocks over a fortress floor stood 20 s on one while it thought; something
       // blew the block from under it and it fell 27 blocks. The staircase below goes on from there.
-      await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 3), Math.min(14_000, timeLeft(ctx) - 4000)).catch(() => {});
-      if (bot.entity.position.distanceTo(target) <= 6) return true;
+      await gotoGoal(ctx, goal(3), Math.min(14_000, timeLeft(ctx) - 4000)).catch(() => {});
+      if (there(6)) return true;
+      // Well under it with no way up found (a lava lake round the foot of a bridge's support): pillar
+      // straight up to its level and step across (see towerUp). Once a call: from a pillar that went
+      // nowhere, the staircase below. Under a floor to stand on, from 2 below (through the floor).
+      const rise = target.y + 1 - Math.floor(bot.entity.position.y);
+      if (rise >= (opts.stand ? 2 : 4) && !towered && bot.entity.onGround) {
+        towered = true;
+        if (fillerCount(ctx) < rise + 4) await restockFiller(ctx, rise + 8);
+        if (fillerCount(ctx) >= rise + 2) {
+          const up = await towerUp(ctx, target.y + 1, Math.min(60_000, timeLeft(ctx) - 8000));
+          if (up > 0) ctx.log(`pillared up ${up} blocks toward ${fmt(target)}`);
+          if (up >= 2) {
+            await gotoGoal(ctx, goal(2), Math.min(15_000, timeLeft(ctx) - 4000)).catch(() => {});
+            if (there(6)) return true;
+            continue;
+          }
+        }
+      }
       // Well over it with no way down found: dig down to it, a shaft where that is safe, else stairs,
       // as a player does. A bot 15 blocks straight over a fortress floor tried legs to the sides for
       // two turns, getting no lower, and gave the fortress up.
@@ -352,12 +419,12 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
           checkAbort(ctx);
           log.debug(`approach: digging down to ${fmt(target)}: ${(err as Error).message}`);
         });
-        if (bot.entity.position.distanceTo(target) <= 6) return true;
+        if (there(6)) return true;
         if (bot.entity.position.y < yBefore - 1) continue;
         // Standing on a floor over open air: build down to it.
         const down = await buildDown(ctx, target.y + 1, Math.min(60_000, timeLeft(ctx) - 6000));
         if (down) ctx.log(`built down ${down} blocks toward ${fmt(target)}`);
-        if (bot.entity.position.distanceTo(target) <= 6) return true;
+        if (there(6)) return true;
         if (down >= 2) continue;
       }
       // No way found: a staircase toward its level (each leg steps up to 8 blocks up or down), sideways
@@ -381,6 +448,21 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
       if (stuck === 2) {
         // Neither way works through the rock: let the pathfinder find a way over the open ground.
         await gotoGoal(ctx, new goals.GoalNear(target.x, target.y + 1, target.z, 3), Math.min(25_000, timeLeft(ctx) - 6000)).catch(() => {});
+        // Nor that, and it is well over the bot and not far: up to its level first (see towerUp); the
+        // legs bridge across from there.
+        const rise = target.y + 1 - Math.floor(bot.entity.position.y);
+        if (rise > 5 && left <= 14 && !towered && bot.entity.onGround && bot.entity.position.distanceTo(me) < 1) {
+          towered = true;
+          if (fillerCount(ctx) < rise + 16) await restockFiller(ctx, rise + 24);
+          if (fillerCount(ctx) >= rise + 8) {
+            const up = await towerUp(ctx, target.y + 1, Math.min(60_000, timeLeft(ctx) - 8000));
+            if (up > 0) ctx.log(`pillared up ${up} blocks toward ${fmt(target)}`);
+            if (up >= 2) {
+              stuck = 0;
+              continue;
+            }
+          }
+        }
       }
       // Both ways toward it shut (lava, a drop) and no way found: round it, as a player goes round a
       // lava lake, a few blocks to one side and then on toward it. A bot 43 blocks from a spawner gave
@@ -1512,7 +1594,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           ctx.log(`no corridor at this level: to the fortress floor at ${fmt(other)}, ${Math.abs(dy)} blocks ${dy > 0 ? 'up' : 'down'}`);
           let reached = false;
           await walkUntil(ctx, () => blazeToStopFor(), async (c) => {
-            reached = await approach(c, other);
+            reached = await approach(c, other, { stand: true });
           }).catch(() => {});
           // Not reached, with no blaze to stop for: leave that floor and the ground round it, in this call
           // and the next ones, and try another part of the fortress.

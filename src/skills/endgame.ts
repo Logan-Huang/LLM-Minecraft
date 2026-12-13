@@ -17,7 +17,7 @@ import { fightEntity, placeAt, segmentNear } from './base.js';
 import { coverItem, ENDER_HOLDABLE } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { restUp } from './survival.js';
-import { approach, fetchDrops } from './nether.js';
+import { approach, fetchDrops, fillerCount, restockFiller } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
 import { centre, climbUp, digAt, digDown, digSafety, digTowards, fmt, pickUpNearby, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
@@ -45,8 +45,18 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number)
     log.debug(`travel ${dx},${dz} from ${fmt(from)}: walk failed at ${fmt(bot.entity.position)}: ${(err as Error).message}`);
     if (timeLeft(ctx) > 10_000) {
       const dir = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north';
-      const r = await tunnel(ctx, dir, 12).catch((e: Error) => e.message);
+      let r = await tunnel(ctx, dir, 12).catch((e: Error) => e.message);
       log.debug(`travel: tunnel ${dir} 12: ${r}`);
+      // A gap ahead and no blocks to bridge it: dig some out of the rock round about, then on. Recording
+      // 56's bot, on its way back to its portal for food, stopped at a drop in its tunnel with no
+      // netherrack left, and called travelTo every 3 s for minutes, 0 blocks each time.
+      if (/stopped: a gap/.test(r) && fillerCount(ctx) < 8 && timeLeft(ctx) > 20_000) {
+        const had = fillerCount(ctx);
+        if ((await restockFiller(ctx, 32)) > had) {
+          r = await tunnel(ctx, dir, 12).catch((e: Error) => e.message);
+          log.debug(`travel: restocked blocks, tunnel ${dir} 12: ${r}`);
+        }
+      }
     }
   }
   const moved = bot.entity.position.minus(from);

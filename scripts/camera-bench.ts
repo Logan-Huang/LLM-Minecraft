@@ -112,7 +112,10 @@ for (const s of [1, 2, 3]) {
 // 8. The same in the Nether (basalt53): 3 minutes from where recording 53's bot went into a basalt
 // delta, where its pictures turned one way and straight back most, over the columns and, digging
 // where it had to, down into the caves under them.
-for (const name of ['wood52', 'wood53', 'basalt53']) {
+// 9. The same in the nether fortress where recording 56's bot fought blazes (fortress56): 3 minutes
+// to and fro through its corridors and the basalt round them, digging where it had to; and (tour56)
+// 3 minutes from floor to floor of it, 20 to 50 blocks a leg, as killBlazes walks a fortress over.
+for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());
