@@ -1283,7 +1283,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           // Not out past wither skeletons on the ground (that is slipAway's, below): a test bot,
           // walled in by the reflexes 21 blocks off with 37 blazes and 2 wither skeletons about,
           // walked out of its walls back to the spawner at 20 health and was dead in 14 s. With
-          // blazes alone the walk costs 3 or 4 health: another made it through 32 and then 34, and
+          // blazes alone the walk cost 2 to 4 health: another made it through 32 and then 34, and
           // had 5 rods from its camp walls 24 minutes in.
           const camped = await campBy(sp, true);
           if (camped) {
