@@ -9,7 +9,7 @@ import { formatDelta, gainedWorth, inventoryCounts, inventoryDelta } from '../bo
 import { haltBot } from '../bot/halt.js';
 import { ControlLock } from './control.js';
 import { buildSnapshot, isHostile } from '../bot/observe.js';
-import { advance, makeCheckContext, regearTarget, trackStall, type CheckContext, type Milestone, type StallTrack } from '../goals/curriculum.js';
+import { advance, makeCheckContext, regearTarget, trackStall, usesUpATurn, type CheckContext, type Milestone, type StallTrack } from '../goals/curriculum.js';
 import { WorldMemory } from './world.js';
 import type { ActionSummary, DeathRecord, ProgressState, ProgressStore, UsagePause } from '../goals/progress.js';
 import { LLMAuthError, UsageLimitError, type LLMProvider, type LLMRequest, type LLMResponse } from '../llm/types.js';
@@ -276,6 +276,13 @@ export class Agent {
     }
     // With what it needs carried, it gets three times the turns (smelting, a detour), not for ever:
     // a furnace that can't be fuelled would hold it there.
+    // A turn on something else (back for items after a death, sleep, a sword) uses up none of its
+    // turns; what it brought back still counts as progress.
+    if (this.stall?.id === pick.id && !usesUpATurn(pick.setAside, this.state.subgoal)) {
+      const rose = progress > this.stall.best;
+      this.stall = { ...this.stall, best: Math.max(this.stall.best, progress), sinceRise: rose ? 0 : this.stall.sinceRise };
+      return pick;
+    }
     const { track, stalled } = trackStall(this.stall, pick.id, progress, pick.setAside.afterTurns * (holding ? 3 : 1));
     this.stall = track;
     if (!stalled) return pick;

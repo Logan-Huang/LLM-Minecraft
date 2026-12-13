@@ -4,7 +4,7 @@ import minecraftData from 'minecraft-data';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { advance, CURRICULUM, curriculumUntil, customGoalMilestone, hasPickaxe, hasTool, parseItemTarget, regearTarget, trackStall, type CheckContext, type Milestone } from '../../src/goals/curriculum.js';
+import { advance, CURRICULUM, curriculumUntil, customGoalMilestone, hasPickaxe, hasTool, parseItemTarget, regearTarget, trackStall, usesUpATurn, type CheckContext, type Milestone } from '../../src/goals/curriculum.js';
 import { ProgressStore } from '../../src/goals/progress.js';
 import { buildTurnPrompt } from '../../src/agent/prompts.js';
 import { BASE_SKILLS } from '../../src/skills/base.js';
@@ -276,6 +276,21 @@ test('the bow gets more turns near dusk and at night, while spiders are about or
   assert.equal(hold(ctx({ bow: 1 }, [], at(18_000))), false, 'the bow is made: arrows need chickens, by day');
   assert.equal(hold(ctx({}, [], { ...at(18_000), dimension: 'the_nether' })), false);
   assert.equal(hold(ctx({})), false, 'no clock');
+});
+
+test('a turn on something else uses up none of a set-aside milestone\'s turns', () => {
+  // Recording 44: the bow set aside "after 11 turns", 4 of them on the bow.
+  const bow = M('bow_arrows').setAside!;
+  for (const g of ['bow and arrows', 'climb to the surface', 'tunnel on', 'explore', 'get string from spiders', 'hunt chickens for feathers']) assert.equal(usesUpATurn(bow, g), true, g);
+  for (const g of ['recover items', 'sleep', 'iron sword', 'leggings and boots', 'craft stone sword']) assert.equal(usesUpATurn(bow, g), false, g);
+  assert.equal(usesUpATurn(bow, undefined), true, 'the first turn on it');
+  const gold = M('gold_helmet').setAside!;
+  assert.equal(usesUpATurn(gold, 'gold helmet'), true);
+  assert.equal(usesUpATurn(gold, 'leggings and boots'), false);
+  assert.equal(usesUpATurn(gold, 'collect logs'), false);
+  const bed = M('bed').setAside!;
+  assert.equal(usesUpATurn(bed, 'make a bed'), true);
+  assert.equal(usesUpATurn(bed, 'recover items'), false);
 });
 
 test('the gold helmet: worn gold counts; taken up only where gold ore is close, before the Nether', () => {

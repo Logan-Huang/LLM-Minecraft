@@ -357,6 +357,12 @@ from where it started. On the test server, with every sheep killed as it came, t
 after 3 turns in two runs out of two; with 2 wool given after that, the next turn went back to it and
 made it.
 
+Only turns on the milestone's own work use up its turns: a turn on something else (going back for
+items after a death, a night's sleep, a sword, leggings) does not, though what it brings back still
+counts as progress, and searching ("explore") always counts. Recording 44 had the bow set aside
+"after 11 turns without progress", only 4 of them on the bow: the rest went on getting its things
+back after a death, a night's sleep, a sword and leggings. Checked by the unit tests only so far.
+
 The iron sword is part of `makeIronArmor`, but the `iron_armor` milestone is done with the chestplate
 and the shield, so a call that ran out of iron or time before the sword left it out: recording 40 went
 into the Nether with a stone sword. Between the armour and the Nether, after a step that went well

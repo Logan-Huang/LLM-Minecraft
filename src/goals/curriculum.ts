@@ -61,6 +61,12 @@ export interface Milestone {
     resumeText: string;
     progress(c: CheckContext): number;
     resumeWhen(c: CheckContext): boolean;
+    /**
+     * Subgoals that are work on it. A turn on anything else (going back for items after a death,
+     * sleeping, a sword, leggings) does not use up its turns: the world has not yet been found
+     * wanting. Searching ("explore") always counts. Without it every turn counts.
+     */
+    work?: RegExp;
     /** Put off at once, without the turns, when this holds as the milestone comes up (`putOffWhy` says why). */
     putOffWhen?(c: CheckContext): boolean;
     putOffWhy?: string;
@@ -92,6 +98,17 @@ export function trackStall(track: StallTrack | undefined, id: string, progress: 
   const rose = progress > track.best;
   const next = { id, turns: track.turns + 1, best: Math.max(track.best, progress), sinceRise: rose ? 0 : track.sinceRise + 1 };
   return { track: next, stalled: next.sinceRise >= window && next.turns - 1 >= afterTurns };
+}
+
+/**
+ * Does the turn just done (its subgoal) use up a turn of `aside`? Recording 44's bot had the bow
+ * stage set aside "after 11 turns without progress", 4 of them on the bow: the rest went on getting
+ * its things back after a death, a night's sleep, a sword and leggings. Recording 42's gold helmet
+ * went so after 4 turns on leggings and a climb for wood.
+ */
+export function usesUpATurn(aside: NonNullable<Milestone['setAside']>, subgoal: string | undefined): boolean {
+  if (!aside.work || !subgoal) return true;
+  return aside.work.test(subgoal) || /explor|look (?:for|around)|search/i.test(subgoal);
 }
 
 /** The most wool of one colour carried. */
@@ -253,6 +270,7 @@ export const CURRICULUM: Milestone[] = [
     setAside: {
       afterTurns: 3,
       why: 'no sheep found',
+      work: /\bbed\b|wool|sheep|shear/i,
       resumeText: 'sheep are in sight or 3 wool of one colour are carried',
       progress: (c) => woolOfOneColour(c),
       resumeWhen: (c) => {
@@ -343,6 +361,7 @@ export const CURRICULUM: Milestone[] = [
     setAside: {
       afterTurns: 4,
       why: 'no gold ore within reach',
+      work: /gold|helmet/i,
       resumeText: 'gold ore is in sight, before the Nether',
       // Smelting is progress (an ingot counts twice a raw one). Recording 42's bot came to it with 6
       // raw gold, spent 4 turns on iron leggings and a climb for wood, and it was set aside for "no gold
@@ -373,6 +392,9 @@ export const CURRICULUM: Milestone[] = [
     setAside: {
       afterTurns: 6,
       why: 'no chickens or spiders found',
+      // The climb up for it and the tunnel round a blocked climb are its own (the planner sends the
+      // bot up for the bow's makings).
+      work: /\bbow\b|arrow|string|spider|feather|chicken|flint|gravel|cobweb|snow|surface|tunnel/i,
       resumeText: 'chickens are in sight, or the eyes of ender are made, back in the Overworld',
       progress: (c) => (c.count('bow') ? 40 : 0) + c.count('arrow') + 4 * c.count('string') + c.count('flint') + c.count('feather') + c.count('snowball'),
       // Spiders come out at dusk (13000) and roam until dawn: with no bow made yet, near dusk or at
