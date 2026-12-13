@@ -95,8 +95,11 @@ test('pillarPlan: high enough to stand over the heads of the mobs, counting from
     return r.ok ? r.plan.height : r.why;
   };
   assert.equal(h([]), 3);
-  assert.equal(h([zombie]), 3);
-  assert.equal(h([wither(64)]), 3);
+  // The rim block beside the bot is ground a block up that a walker steps onto (recording 45's
+  // zombie walked up onto the floor round a pillar built in a dip, and hit the bot on top of three):
+  // three over that ground, wherever the mobs stand now.
+  assert.equal(h([zombie]), 4);
+  assert.equal(h([wither(64)]), 4);
   // In a hole one deep with wither skeletons round the rim: one more.
   assert.equal(h([wither(64), wither(65)]), 4);
   const plan = pillarPlan(bot, mcData, feet, [wither(65)]);
@@ -136,9 +139,29 @@ test('pillarPlan: against an enderman, over the ground beside the pillar too (it
   const roofed = bridgeBot([{ name: 'netherrack', count: 10 }], [new Vec3(0, 69, 0)]);
   const r = pillarPlan(roofed.bot, roofed.mcData, feet, [enderman]);
   assert.ok(r.ok && r.plan.height === 3, JSON.stringify(r));
-  // The same step means nothing to a zombie that is not on it.
+  // A zombie walks up onto the same step: three over it, four in all.
   const z = pillarPlan(step.bot, step.mcData, feet, [{ position: new Vec3(0.5, 64, 2.5), height: 1.95 }]);
-  assert.ok(z.ok && z.plan.height === 3, JSON.stringify(z));
+  assert.ok(z.ok && z.plan.height === 4, JSON.stringify(z));
+});
+
+test('pillarPlan: in a dip under a low roof, no pillar against zombies (recording 45)', () => {
+  // Recording 45: feet at 64 in a dip, the floor beside it a block up on two sides, the roof 5 over
+  // the feet. It built three, and a zombie on that floor hit it on top with a jump, from 8 to dead.
+  const feet = new Vec3(0, 64, 0);
+  const floor = [-1, 0, 1].flatMap((x) => [new Vec3(x, 64, -1)]).concat([new Vec3(-1, 64, 0), new Vec3(-1, 64, 1)]);
+  const roof = [-1, 0, 1].flatMap((x) => [-1, 0, 1].map((z) => new Vec3(x, 69, z)));
+  const zombie = { position: new Vec3(2.5, 64, 2.5), height: 1.95 };
+  const dip = bridgeBot([{ name: 'cobblestone', count: 64 }], [...floor, ...roof]);
+  const r = pillarPlan(dip.bot, dip.mcData, feet, [zombie]);
+  assert.ok(!r.ok && /no headroom/.test(r.why), JSON.stringify(r));
+  // With the roof a block higher: four, out of its reach.
+  const high = bridgeBot([{ name: 'cobblestone', count: 64 }], [...floor, ...roof.map((p) => p.offset(0, 1, 0))]);
+  const h = pillarPlan(high.bot, high.mcData, feet, [zombie]);
+  assert.ok(h.ok && h.plan.height === 4, JSON.stringify(h));
+  // The same dip with no roof and the floor level: three, as before.
+  const flat = bridgeBot([{ name: 'cobblestone', count: 64 }]);
+  const f = pillarPlan(flat.bot, flat.mcData, feet, [zombie]);
+  assert.ok(f.ok && f.plan.height === 3, JSON.stringify(f));
 });
 
 test('coverItem: dirt first, but not with an enderman about, which takes it out of a wall', () => {

@@ -455,8 +455,12 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       stoppedEarly = ' (stopped early to stay within the time limit)';
       break;
     }
+    // The 64 nearest past those given up on: findBlocks counts those too, so with 64 nearest given up
+    // (stone on the sea bed, too deep to dive for) it found the same 64 again and never looked past
+    // them. Recording 45's bot, by the sea in a desert after a death, was told "no stone within 48
+    // blocks" four turns running with stone under the sand round it.
     let positions = bot
-      .findBlocks({ matching: ids, maxDistance: 48, count: 64 })
+      .findBlocks({ matching: ids, maxDistance: 48, count: Math.min(2048, 64 + failed.size) })
       .filter((p) => !failed.has(p.toString()));
     if (inVein) {
       positions = veinNext(positions, mined, bot.entity.position);

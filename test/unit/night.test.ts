@@ -283,3 +283,14 @@ test('scripted: a bow with feathers and flint carried crafts the arrows first, w
   assert.doesNotMatch(at('blaze_rods', `${kit}, bow x1, arrow x64, feather x2, flint x8`), /craftItem\('arrow'/);
   assert.doesNotMatch(at('blaze_rods', `${kit}, bow x1, feather x2, flint x8`, 'Something went wrong'), /craftItem\('arrow'/);
 });
+
+test('scripted: told to try explore() at a stage with no rule for it, it explores (recording 45, the food stage)', () => {
+  const failure = 'SkillError: No stone within 48 blocks that the bot could reach (64 more deep under water, too far down to dive for). Try explore() first. | no change';
+  const food = (p: string) => p.replace('[milestone:iron_pickaxe]', '[milestone:food]');
+  assert.equal(code(food(prompt({ tick: 6000, failure, inventory: 'oak_planks x4, dirt x3' }))), "return await explore('random', 48);");
+  // Down a mine it is not sent up and away by this rule.
+  assert.notEqual(code(food(prompt({ tick: 6000, failure, y: 20, inventory: 'oak_planks x4, dirt x3' }))), "return await explore('random', 48);");
+  // Nor with no such failure.
+  assert.notEqual(code(food(prompt({ tick: 6000, inventory: 'oak_planks x4, dirt x3' }))), "return await explore('random', 48);");
+});
+

@@ -186,6 +186,138 @@ async function endermanPressed(c: Ctx, pinMs: number): Promise<{ ok: boolean; de
   };
 }
 
+/**
+ * Recording 45's cave round the spot where it built its last pillar, y -36 to -29 from its world
+ * (deepslate and tuff as stone, the three pillar blocks taken out; the block it stood on, at -35,
+ * left in). Rows run north to south, each west to east, the spot in the middle. A floor a block over
+ * its feet to the north and west, a pit to the east, the roof five over its feet, and one block
+ * hanging in the air diagonally south-west, a step two up from its feet.
+ */
+const CAVE45: string[][] = [
+  ['#########', '#########', '#########', '#########', '#####....', '###......', '###......', '###......', '#########'],
+  ['#########', '#########', '#########', '#########', '#####....', '#.#......', '.........', '.........', '#..#.####'],
+  ['#########', '#########', '#########', '#########', '####....#', '.........', '.........', '.......##', '...#.####'],
+  ['........#', '........#', '.........', '#........', '##.......', '...#..###', '......###', '.....####', '...######'],
+  ['.........', '.........', '.........', '.........', '#........', '#....##..', '.....####', '.....####', '......###'],
+  ['.........', '.........', '.........', '.........', '#........', '#....##..', '#....####', '......###', '.#.....##'],
+  ['........#', '........#', '.........', '#........', '##.......', '##...####', '##...####', '##....###', '##.....##'],
+  ['#......##', '#......##', '##....###', '###..####', '#########', '#########', '##..#####', '##...####', '##....###'],
+];
+
+/** Build CAVE45 with its middle at (x, z), y -36 at `y0`. */
+function buildCave45(x: number, y0: number, z: number): void {
+  cmd(`fill ${x - 4} ${y0} ${z - 4} ${x + 4} ${y0 + CAVE45.length - 1} ${z + 4} stone`);
+  CAVE45.forEach((rows, dy) =>
+    rows.forEach((row, i) => {
+      for (const m of row.matchAll(/\.+/g)) {
+        const a = x - 4 + m.index!;
+        cmd(`fill ${a} ${y0 + dy} ${z - 4 + i} ${a + m[0].length - 1} ${y0 + dy} ${z - 4 + i} air`);
+      }
+    }),
+  );
+}
+
+/**
+ * Recording 45's death, in its own cave (see CAVE45): health 10 after a run that did not get it
+ * clear, an iron sword, an iron chestplate and a shield, cobblestone, two cooked beef, zombies
+ * coming over the floor a block above its feet. It built three up where it stood, with no room
+ * over its head for a fourth; a zombie on the hanging block a step below the top hit it there while
+ * it ate, from 8 to dead. Up there it has to be out of reach, or able to build out of reach after
+ * the first hit (one jumping from the floor beside a pillar of three can just reach its top).
+ */
+async function pillarCave(c: Ctx): Promise<Check> {
+  const x = CX + 20;
+  const z = CZ - 20;
+  // Built from y P + 1 (the cave's -36), so its feet, at -34, are at P + 3.
+  const base = P + 3;
+  buildCave45(x, P + 1, z);
+  // An empty stomach (no healing, and on Easy hunger stops at 10 health), then the gear.
+  cmd(`effect give ${c.name} hunger 8 255 true`);
+  await waitFor(() => c.bot.food === 0, 12_000);
+  cmd(`damage ${c.name} 10 minecraft:generic`);
+  await waitFor(() => c.bot.health <= 10.5, 3000);
+  cmd(`give ${c.name} iron_sword`);
+  cmd(`give ${c.name} cobblestone 64`);
+  cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+  cmd(`item replace entity ${c.name} weapon.offhand with shield`);
+  await waitFor(() => countItem(c.bot, 'cobblestone') === 64 && countItem(c.bot, 'iron_sword') === 1, 3000);
+  await tp(c, x + 0.5, base, z + 0.5);
+  await sleep(500);
+  // Just ran, and did not get clear (as recording 45's bot had, from four mobs).
+  (c.reflexes as unknown as { lastFlee?: { at: number; safe: boolean } }).lastFlee = { at: Date.now(), safe: false };
+  // On the floor a block over its feet, to the north, where recording 45's zombies came from.
+  cmd(`summon zombie ${x + 0.5} ${base + 1} ${z - 2.5} {IsBaby:0b}`);
+  cmd(`summon zombie ${x - 1.5} ${base + 1} ${z - 1.5} {IsBaby:0b}`);
+  // Two beef: from an empty stomach that is 16, short of the 18 health comes back at.
+  cmd(`give ${c.name} cooked_beef 2`);
+  const h0 = c.bot.health;
+  let topHits = 0;
+  let topLost = 0;
+  let last = c.bot.health;
+  let highest = c.bot.entity.position.y;
+  const watch = setInterval(() => {
+    const y = c.bot.entity.position.y;
+    highest = Math.max(highest, y);
+    if (c.bot.health < last - 0.01 && y >= base + 2.9) {
+      topHits++;
+      topLost += last - c.bot.health;
+    }
+    last = c.bot.health;
+  }, 50);
+  const zombies = () => Object.values(c.bot.entities).filter((e) => e.name === 'zombie' && e.position.distanceTo(c.bot.entity.position) < 20);
+  await waitFor(() => zombies().length === 2, 5000);
+  await waitFor(() => c.host.deaths.length > 0 || c.bot.health <= 0 || zombies().length === 0, 40_000);
+  clearInterval(watch);
+  await waitFor(() => !c.reflexes.busy, 5000);
+  const left = zombies().length;
+  const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+  const pillar = c.reflexes.history.find((h) => h.name === 'hide' && /pillar/.test(h.note ?? ''));
+  const notes = c.reflexes.history.filter((h) => ['hide', 'fight', 'flee', 'raise-pillar', 'hit-from-pillar', 'eat'].includes(h.name) && (h.note ?? h.error)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+  cmd(`kill @e[type=zombie,x=${x},y=${P},z=${z},distance=..30]`);
+  return {
+    ok: alive && topHits <= 1,
+    detail: `${notes.join(' / ')} | ${pillar ? 'pillar' : 'no pillar'}, highest feet ${(highest - base).toFixed(1)} over where it stood, ${topHits} hits up there (${topLost.toFixed(1)} health) | health ${h0}→${alive ? c.bot.health.toFixed(1) : 'dead'}, ${left} zombies left`,
+  };
+}
+
+/** See the creeper-shield scenarios. */
+async function creeperShield(c: Ctx, tunnel: boolean): Promise<Check> {
+  const x = CX - 20;
+  const z = CZ + 20;
+  if (tunnel) {
+    // A stone block 9 long along x, a corridor 1 wide and 2 high through it, closed at the west end.
+    cmd(`fill ${x - 1} ${P + 1} ${z - 1} ${x + 8} ${P + 3} ${z + 1} stone`);
+    cmd(`fill ${x} ${P + 1} ${z} ${x + 8} ${P + 2} ${z} air`);
+  }
+  cmd(`give ${c.name} iron_sword`);
+  cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+  cmd(`item replace entity ${c.name} weapon.offhand with shield`);
+  await waitFor(() => countItem(c.bot, 'iron_sword') === 1 && c.bot.inventory.slots[45]?.name === 'shield', 3000);
+  await tp(c, x + 0.5, P + 1, z + 0.5);
+  await sleep(500);
+  const before = new Set(Object.values(c.bot.entities).map((e) => e.id));
+  // In the tunnel's mouth, or 8 blocks off in the open.
+  cmd(`summon creeper ${x + 8.5} ${P + 1} ${z + 0.5}`);
+  const creeperGone = () => !Object.values(c.bot.entities).some((e) => e.name === 'creeper' && !before.has(e.id));
+  const seen = await waitFor(() => !creeperGone(), 5000);
+  let low = c.bot.health;
+  const watch = setInterval(() => (low = Math.min(low, c.bot.health)), 50);
+  await waitFor(() => creeperGone() || c.host.deaths.length > 0, 40_000);
+  await sleep(1500);
+  clearInterval(watch);
+  await waitFor(() => !c.reflexes.busy, 5000);
+  const fights = c.reflexes.history.filter((h) => h.name === 'fight');
+  const fled = c.reflexes.history.filter((h) => h.name === 'flee').length;
+  const killed = fights.some((h) => h.note?.startsWith('Killed a creeper'));
+  const blocked = fights.some((h) => /against the raised shield/.test(h.note ?? ''));
+  const alive = c.host.deaths.length === 0 && c.bot.health > 0;
+  cmd(`kill @e[type=creeper,x=${x},y=${P},z=${z},distance=..40]`);
+  return {
+    ok: seen && alive && creeperGone() && (killed || blocked) && fled === 0 && low >= 14,
+    detail: `${seen ? '' : 'creeper never seen | '}${fights.map((h) => h.note ?? h.error).join(' / ') || 'no fight'} | ${fled} flee runs${fled ? `: ${c.reflexes.history.filter((h) => h.name === 'flee').map((h) => h.note ?? h.error).join(' / ')}` : ''} | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
+  };
+}
+
 async function seaCliff(c: Ctx, busy: boolean): Promise<{ ok: boolean; detail: string }> {
   // Real terrain (seed 12345): the blaze-stage bot respawned at sea with nothing but clay, swam to
   // the cliffs at (77, 62, -85) and came up under a stone overhang: one block of air over the
@@ -595,6 +727,20 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
       detail: `${seen ? '' : 'creeper never seen | '}${fights.map((h) => h.note ?? h.error).join(' / ') || 'no fight'} | ${fled} flee runs | health ${c.bot.health}`,
     };
   },
+
+  async 'creeper-shield'(c) {
+    // One piece of iron and a shield (recording 45's gear), full health, a creeper coming in the open:
+    // fight it as a player does rather than run (that bot ran 21, 30 and 24 blocks through a cave
+    // from one, into four more mobs, and died 51 s after the first run).
+    return creeperShield(c, false);
+  },
+
+  async 'creeper-shield-tunnel'(c) {
+    // The same at the end of a dead-end tunnel two high: no room to back out of its blast, so the
+    // shield goes up towards it and takes the blast.
+    return creeperShield(c, true);
+  },
+
 
   async 'creeper-stalker'(c) {
     // No armour, a stone sword, full health: it runs at first, and fights the creeper once it has
@@ -1449,6 +1595,10 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
       ok: up && top >= P + 3.9 && safe && down && c.bot.entity.position.y < P + 1.5 && countItem(c.bot, 'dirt') >= 6,
       detail: `${notes.join(' / ')} | top y=${top.toFixed(1)} | health ${h0}→${c.bot.health} | back y=${c.bot.entity.position.y.toFixed(1)}, dirt ${countItem(c.bot, 'dirt')}`,
     };
+  },
+
+  async 'pillar-cave'(c) {
+    return pillarCave(c);
   },
 
   async 'pillar-ghast'(c) {

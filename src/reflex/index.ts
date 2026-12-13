@@ -228,6 +228,12 @@ export class Reflexes {
     });
     this.fall.setEnabled(this.enabled);
 
+    // A mob just killed lies about for its death animation (about a second) before it goes: mark it so
+    // the senses don't count it (in the reflex tests the bot killed a creeper with its sword, then ran
+    // 5 blocks from the dying body).
+    bot.on('entityDead', (e: Entity) => {
+      if (e !== bot.entity) (e as Entity & { dying?: number }).dying = Date.now();
+    });
     bot.on('entityHurt', (e: Entity, source?: Entity) => {
       if (e === bot.entity && source && source !== bot.entity) {
         this.attackers.set(source.id, Date.now());
@@ -1134,7 +1140,8 @@ export class Reflexes {
           if (!r.killed && r.lost === 0) {
             // Couldn't get at it (across water, up a cliff) and it isn't hurting us: stop chasing it.
             for (const e of r.targets) this.leaveAlone.set(e.id, Date.now() + 20_000);
-            return undefined;
+            // A creeper that went off against the shield is worth a word all the same.
+            return ch.target.name === 'creeper' ? r.note : undefined;
           }
           // The string, feathers or pearls it dropped, where it is safe to step over for them.
           if (r.killed) r.note += await lootAfterFight(c, r.targets, () => this.threatsNow()).catch(() => '');
@@ -1265,6 +1272,10 @@ export class Reflexes {
           // walled in by a blaze spawner at 7 health and food 17 (too low to heal) sat there 4½
           // minutes without eating, a blaze by the wall counted as a fight; fed, it healed in 10 s.
           if ((s.engaged.length && this.shelter?.type !== 'pillar' && !this.inShelter()) || s.food >= 20 || burningUnderfoot()) return undefined;
+          // Not while a mob below is hitting it up there (one jumping at a pillar it can just reach, with
+          // no room to build higher): hit back from the top first (hit-from-pillar). Recording 45's bot
+          // ate twice on a pillar three high under a cave roof while a zombie hit it from 8 to dead.
+          if (s.engaged.length && this.onPillar() && this.meleeHitWithin(3000, Math.max(this.shelter!.since, this.pillarRaisedAt), (n) => !REACH_UP.has(n))) return undefined;
           // Under water with the air going: out first (a bot ate at 10 health, its air nearly gone in a
           // flooded pocket, and drowned straight after).
           if (s.headInWater && s.oxygen < 15) return undefined;

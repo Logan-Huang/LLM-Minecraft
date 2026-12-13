@@ -44,6 +44,12 @@ test('canDuelCreeper: armed, in iron, healthy, and it is the only one after the 
   assert.equal(canDuelCreeper(geared, t, [t], 20), true);
   assert.equal(canDuelCreeper(geared, t, [t], 14), false, 'hurt');
   assert.equal(canDuelCreeper(botWith({ 6: 'iron_chestplate' }, ['iron_sword']), t, [t], 20), false, 'one piece of iron');
+  // A shield takes the whole blast when raised towards it: recording 45's bot, in one piece of iron
+  // with a shield, ran from a creeper three times through a cave instead, into four more mobs.
+  const shielded = botWith({ 6: 'iron_chestplate', 45: 'shield' }, ['iron_sword']);
+  assert.equal(canDuelCreeper(shielded, t, [t], 20), true, 'a shield');
+  assert.equal(canDuelCreeper(shielded, t, [t], 15), false, 'a shield, hurt');
+  assert.equal(canDuelCreeper(botWith({ 45: 'shield' }, ['stone_sword']), t, [t], 16), true, 'a shield and no armour');
   assert.equal(canDuelCreeper(botWith(IRON, ['wooden_sword']), t, [t], 20), false, 'wooden sword');
   const other = { ...creeper({}, 9), entity: { ...t.entity, id: 8 } as Entity };
   assert.equal(canDuelCreeper(geared, t, [t, other], 20), false, 'two creepers');

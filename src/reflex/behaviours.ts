@@ -23,7 +23,7 @@ import type { JunkHole } from '../bot/housekeeping.js';
 import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { launcher, shootMoving } from '../skills/end.js';
-import { canSee, feetCell, findSafeSpots, headInWater, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
+import { canSee, feetCell, findSafeSpots, headInWater, isDying, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
 
@@ -982,15 +982,18 @@ export function goodArmour(bot: Bot): number {
 
 /**
  * Take this creeper on, as a geared player does, rather than run? Only one creeper and nothing else
- * after the bot; a sword, iron or better on three slots, health 16 or more; not a charged one, nor one
- * already hissing close by; not by lava or a drop (the duel walks backwards). Running from each one
- * cost a bot in full iron a minute of a cave in six runs back and forth.
+ * after the bot; a sword, iron or better on three slots (or a shield, which takes the whole blast when
+ * raised towards it), health 16 or more; not a charged one, nor one already hissing close by; not by
+ * lava or a drop (the duel walks backwards). Running from each one cost a bot in full iron a minute of
+ * a cave in six runs back and forth, and recording 45's bot, in an iron chestplate with a shield and
+ * an iron sword at full health, ran from one 21 blocks, then 30, then 24 through a cave, into a spider,
+ * a zombie and two skeletons, and was dead 51 s after the first run.
  */
 export function canDuelCreeper(bot: Bot, t: Threat, engaged: Threat[], health: number, ongoing = false, stalked = false): boolean {
   if (t.name !== 'creeper' || engaged.some((o) => o.entity !== t.entity)) return false;
   // Without the armour only one that has followed the bot through three runs, and from full health:
   // on Easy a blast a block off takes about 17.5, and the duel keeps it further off than that.
-  const armoured = goodArmour(bot) >= 3;
+  const armoured = goodArmour(bot) >= 3 || bot.inventory.slots[45]?.name === 'shield';
   if (!armoured && !stalked) return false;
   if (health < (ongoing ? 12 : armoured ? 16 : 18)) return false;
   if (!bot.inventory.items().some((i) => /^(stone|iron|diamond|netherite)_sword$/.test(i.name))) return false;
@@ -1014,11 +1017,6 @@ function clearBehind(bot: Bot, threat: Vec3): boolean {
   return true;
 }
 
-/**
- * Fight a creeper as a player does: hit it as it walks into reach (the knock-back puts it out of its
- * three-block trigger), and when it hisses anyway, walk backwards out of its blast (it stands still
- * while it hisses, and gives up at seven blocks) and wait for it to come again. Four sword hits.
- */
 /** Drops worth stepping over for after a kill: string for the bow, feathers for arrows, arrows, pearls, rods. */
 export const LOOT = new Set(['string', 'feather', 'arrow', 'ender_pearl', 'blaze_rod']);
 
@@ -1086,6 +1084,12 @@ export async function lootAfterFight(c: ReflexCtx, dead: Entity[], threats: () =
   return ` Picked up ${got.map(([n, d]) => `${d} ${n}`).join(', ')} where it fell.`;
 }
 
+/**
+ * Fight a creeper as a player does: hit it as it walks into reach (the knock-back puts it out of its
+ * three-block trigger), and when it hisses anyway, walk backwards out of its blast (it stands still
+ * while it hisses, and gives up at seven blocks) and wait for it to come again. Four sword hits.
+ * With a shield and no room to back away, it raises the shield at the creeper and lets it go off.
+ */
 export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note: string; killed: number; lost: number; targets: Entity[] }> {
   const { bot } = c;
   const weapon = bestWeapon(bot);
@@ -1103,6 +1107,19 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
   let lastSwing = 0;
   let outcome = 'time ran out';
   let backing = false;
+  // No room to back out of its blast (a cave wall, a drop behind): a shield raised towards it takes
+  // the whole blast, where walking backwards into the wall took most of it.
+  const shield = new ShieldGuard(bot);
+  const shielded = () => bot.inventory.slots[45]?.name === 'shield';
+  let blocking = false;
+  let blocked = 0;
+  const block = () => {
+    bot.setControlState('back', false);
+    backing = false;
+    shield.raise(creeper);
+    if (!blocking) blocked++;
+    blocking = true;
+  };
   let moved = { at: Date.now(), pos: bot.entity.position.clone() };
   let lastNear = Date.now();
   const end = Date.now() + 15_000;
@@ -1124,6 +1141,16 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
         break;
       }
       const { swelling } = creeperState(bot, creeper);
+      if (blocking) {
+        // Behind the shield until the blast, or until it calms down (it gives up past 7 blocks).
+        if (swelling && d < 9) {
+          shield.raise(creeper);
+          lastNear = Date.now();
+          continue;
+        }
+        shield.lower();
+        blocking = false;
+      }
       await bot.lookAt(creeper.position.offset(0, 0.9, 0), true).catch(() => {});
       let back = false;
       if (swelling) back = d < 7.5;
@@ -1141,8 +1168,16 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
         break;
       }
       if (back && !clearBehind(bot, creeper.position)) {
-        outcome = 'cornered';
-        break;
+        // Only the step back between swings: stand and swing again (at the end of a dead-end tunnel
+        // the duel stopped as "cornered" here, and the run that followed took the blast).
+        if (!swelling) back = false;
+        else if (shielded()) {
+          block();
+          continue;
+        } else {
+          outcome = 'cornered';
+          break;
+        }
       }
       if (back !== backing) {
         bot.setControlState('back', back);
@@ -1152,13 +1187,22 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
       if (backing) {
         if (me.distanceTo(moved.pos) > 0.3) moved = { at: Date.now(), pos: me.clone() };
         else if (Date.now() - moved.at > 500) {
-          outcome = 'cornered';
-          break;
+          if (!swelling) {
+            bot.setControlState('back', false);
+            backing = false;
+          } else if (shielded()) {
+            block();
+            continue;
+          } else {
+            outcome = 'cornered';
+            break;
+          }
         }
       }
     }
   } finally {
     bot.setControlState('back', false);
+    shield.lower();
     bot.off('entityDead', onDead);
   }
   const lost = Math.max(0, Math.round(start - bot.health));
@@ -1166,8 +1210,8 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
   const how = killed
     ? `Killed a creeper with ${hits} sword hits, knocking it back and stepping out of its blast`
     : outcome === 'gone'
-      ? `A creeper went off ${lost ? `(lost ${lost} health)` : 'out of reach'} after ${hits} hits`
-      : `Stopped fighting a creeper (${outcome}) after ${hits} hits`;
+      ? `A creeper went off ${blocking ? `against the raised shield (lost ${lost} health)` : lost ? `(lost ${lost} health)` : 'out of reach'} after ${hits} hits`
+      : `Stopped fighting a creeper (${outcome}) after ${hits} hits${blocked ? `, the shield raised ${blocked} times` : ''}`;
   return { note: `${how} (health ${Math.round(bot.health)}/20).`, killed, lost, targets: [creeper] };
 }
 
@@ -1185,7 +1229,9 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
   const shield = bot.inventory.items().find((i) => i.name === 'shield');
   if (shield && bot.inventory.slots[45]?.name !== 'shield') await guard(bot.equip(shield, 'off-hand'), c.signal).catch(() => {});
   const startHealth = bot.health;
-  const alive = (e: Entity) => Boolean(bot.entities[e.id]) && (e as unknown as { isValid?: boolean }).isValid !== false;
+  // A mob in its death animation is dead already: the senses leave it out, so the fight ends with
+  // it still listed, and it has to count as killed.
+  const alive = (e: Entity) => Boolean(bot.entities[e.id]) && (e as unknown as { isValid?: boolean }).isValid !== false && !isDying(e);
   let target = first.entity;
   const targeted = new Set<Entity>([target]);
   // On a bridge or beside lava one knock-back ends it all: step onto firm ground first and let the
@@ -1777,14 +1823,15 @@ export function pillarPlan(
   // Blocks up until the bot's feet are over the highest mob's head, counted from what it stands on:
   // a wither skeleton caught mid-jump made a 4-block pillar, too high to hit the pair from, and they
   // stood under it until the test gave up.
-  const need = Math.max(2, ...mobs.map((m) => Math.ceil(standingY(bot, m.position) + (m.height ?? 1.95) - feet.y - 1e-6)), besideNeed(bot, feet, mobs));
+  const beside = besideNeed(bot, feet, mobs);
+  const need = Math.max(2, ...mobs.map((m) => Math.ceil(standingY(bot, m.position) + (m.height ?? 1.95) - feet.y - 1e-6)), beside.need);
   if (need > 5) return { ok: false, why: `the mobs stand too high over the bot for a pillar (${need} blocks)` };
   // An enderman (2.9 tall) reaches the top of a pillar three high with a jump, and takes netherrack
   // or dirt from up to 3 blocks over its feet: against one, five high at once where there is room.
   // Built to three, the raise-pillar reflex added the rest only after a hit up there, and a bot that
   // got to the top at 2 health died of that hit, twice in four runs.
   const tall = mobs.some((m) => (m.height ?? 0) > 2.5);
-  const enough = Math.max(3, need);
+  const enough = Math.max(3, need, beside.enough);
   const want = Math.max(enough, tall ? 5 : 0);
   // Not blocks an enderman takes out from under the bot, with one about, while there are others.
   const held = (n: string) => (tall && ENDER_HOLDABLE.test(n) ? 1 : 0);
@@ -1808,13 +1855,20 @@ export function pillarPlan(
  * An enderman (three tall) does not stay where it stands: it teleports onto any ground beside the
  * pillar with room for it. A bot in a warped forest built three blocks up from a dip, with a block a
  * step higher beside it; an enderman 1.3 blocks off (most likely on that block) reached it on top
- * and killed it. So the pillar clears the highest ground in the eight cells round it as well (mobs
- * that walk are taken as they stand; a hit from one that steps up is the raise-pillar reflex's).
+ * and killed it. So the pillar clears the highest ground in the eight cells round it as well.
+ *
+ * Mobs that walk get there too, a step at a time: recording 45's bot built three up in a dip in a
+ * cave, the floor round it a block higher, and a zombie that walked up onto that floor hit it on top
+ * with a jump (its attack box does not grow upwards, but its jump lifts it 1.25), from 8 health to
+ * dead while it ate. So a walker's pillar is as high over that ground as it would be over flat
+ * ground: `need` over its head, `enough` with room for its jumps.
  */
-function besideNeed(bot: Bot, feet: Vec3, mobs: Array<{ height?: number }>): number {
-  const tall = Math.max(0, ...mobs.map((m) => m.height ?? 0));
-  if (tall <= 2.5) return 0;
+function besideNeed(bot: Bot, feet: Vec3, mobs: Array<{ height?: number }>): { need: number; enough: number } {
+  if (!mobs.length) return { need: 0, enough: 0 };
+  const tall = Math.max(...mobs.map((m) => m.height ?? 1.95));
+  const ender = tall > 2.5;
   let need = 0;
+  let enough = 0;
   for (let dx = -1; dx <= 1; dx++) {
     for (let dz = -1; dz <= 1; dz++) {
       if (!dx && !dz) continue;
@@ -1822,17 +1876,19 @@ function besideNeed(bot: Bot, feet: Vec3, mobs: Array<{ height?: number }>): num
       for (let dy = 4; dy >= -1; dy--) {
         const g = feet.offset(dx, dy - 1, dz);
         if (!isStandable(bot.blockAt(g))) continue;
-        const room = Math.ceil(tall);
+        const room = Math.ceil(tall - 1e-6);
         let clear = true;
         for (let k = 1; k <= room && clear; k++) clear = isPassable(bot.blockAt(g.offset(0, k, 0)));
         if (clear) {
           need = Math.max(need, Math.ceil(dy + tall - 1e-6));
+          // Over flat ground three clear a zombie with its jumps (and a wither skeleton, just).
+          enough = Math.max(enough, ender ? Math.ceil(dy + tall - 1e-6) : dy + Math.max(3, Math.ceil(tall - 1e-6)));
           break;
         }
       }
     }
   }
-  return need;
+  return { need, enough };
 }
 
 function rank(name: string): number {
@@ -2050,7 +2106,7 @@ export async function hitFromAbove(c: ReflexCtx, targets: (reach: number) => Thr
     bot.attack(t.entity);
     await sleep(cooldown, c.signal);
   }
-  const killed = [...hit].filter(([id]) => !bot.entities[id] || !bot.entities[id]!.isValid).map(([, n]) => n);
+  const killed = [...hit].filter(([id]) => !bot.entities[id] || !bot.entities[id]!.isValid || isDying(bot.entities[id])).map(([, n]) => n);
   if (!killed.length) return {};
   return { note: `From the pillar, killed ${count(killed)} that could not hit back (${hp(bot)}).` };
 }

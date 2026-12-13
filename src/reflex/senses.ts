@@ -201,6 +201,12 @@ export function classify(name: string): ThreatKind {
   return 'melee';
 }
 
+/** Killed and only lying there for its death animation (about a second): marked on 'entityDead' by
+ * the reflex controller. mineflayer keeps it in bot.entities until the server removes it. */
+export function isDying(e: Entity | undefined): boolean {
+  return Boolean(e && (e as Entity & { dying?: number }).dying);
+}
+
 export function senseThreats(bot: Bot, mcData: IndexedData, attackers: Map<number, number>, now: number): Threat[] {
   const me = bot.entity.position;
   const out: Threat[] = [];
@@ -210,6 +216,7 @@ export function senseThreats(bot: Bot, mcData: IndexedData, attackers: Map<numbe
   const bow = items.some((i) => i.name === 'bow') && items.some((i) => /arrow$/.test(i.name));
   for (const e of Object.values(bot.entities)) {
     if (e === bot.entity || !e.position || !e.name) continue;
+    if (isDying(e)) continue;
     const name = e.name;
     if (IGNORE.has(name)) continue;
     const dist = e.position.distanceTo(me);

@@ -641,6 +641,14 @@ const demoRules: Script = (req, callIndex) => {
     return reply('Nothing of what I need in range: go and look somewhere new.', 'explore', `return await explore('random', 48);`);
   }
 
+  // Sent to look elsewhere ("Try explore() first") at a stage with no rule of its own for what is
+  // missing: go and look, as a model reading that would. Recording 45's bot, starting again by the
+  // sea after a death, went from "hunt and cook" (no furnace, and no cobblestone for one) to "craft
+  // furnace" (no stone within 48 blocks) and back, turn after turn, without moving.
+  if (/Try explore\(\) first/.test(lastFailure) && /\(overworld/.test(req.prompt) && posY >= 45) {
+    return reply('Nothing of what I need in range: go and look somewhere new.', 'explore', `return await explore('random', 48);`);
+  }
+
   switch (milestone) {
     case 'wood':
       if (nothingNearby) return reply('No trees nearby, so explore.', 'find trees', `return await explore('random', 48);`);
