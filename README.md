@@ -206,6 +206,29 @@ more in a cave where the view from the eyes is now 0.4 blocks nearer the rock ah
 on the staircase), the bot hidden behind rock 10 and 8, jumps of more than 3 blocks 32 and 29,
 turns of more than 0.5 rad 8 and 8, the bot off the middle 79 and 78, pictures from the eyes 12
 and 12. The bench now counts those, and pictures from inside the bot (none in either).
+Recording 52 (66 minutes) reverses at 350 of its 8513 frame pairs (4.1%), and 142 of them came in
+6 minutes, pictures 2600 to 3302 (21.7 to 27.5 minutes in), as the bot hunted chickens in an oak and
+birch wood whose crowns began 2 blocks over its feet. Every spot over its head was in the leaves; it
+wound round trunk after trunk and turned back again and again, and the camera, lagging 4 blocks off,
+ended up beside it or ahead of it behind a trunk, hopped from spot to spot, and went into its eyes.
+To play that over, a test bot walked for 3 minutes through the same wood on a test server (the same
+seed, so the same trees), and its feet at every tick and the blocks round its way are a bench scene
+(`scripts/bench/wood52.json.gz`). Under such leaves the camera now keeps to the bot's own trail:
+where its feet were, at head height, 3.5 to 6.5 blocks from it (else 2 to 8), with a clear line to
+it; of those, the one both near the camera and near 4.5 blocks from the bot. The way it walked is clear of trunks and has
+room under the leaves. It glides there with a short lag and no faster than 6 blocks a second (3
+between two pictures), so where the old camera pulled in to the first trunk or leaf on its line,
+it no longer jumps. Walking on, the bot keeps the camera behind it; turning back towards it, the
+camera backs off along the way the bot came by. On wood52, old against new: jumps of more than 3
+blocks 41 and 0, pictures from the eyes 67 and 0, the bot off the middle 146 and 52, turns of more
+than 0.5 rad 52 and 35, back-and-forth turns 65 and 31. The cost is the bot behind a trunk more
+often, in 22 pictures of 361 against 6, and leaves between in 36 against 13 (a trunk passes between
+as the camera follows; the old camera jumped round it). A second walk, through the oaks where
+recording 53 began (`wood53`, not used to choose the settings), gave much the same: jumps 18 and 1,
+from the eyes 30 and 0, off the middle 54 and 34, back and forth 38 and 25, behind a trunk 2 and 13,
+turns 7 and 14. The other seven scenes are as they were. A unit test walks a bot round a made-up wood
+with leaves 2 blocks over it: the old camera looked from its eyes in all 26 pictures; now none, the
+camera never in a block or over the leaves, and never more than 3 blocks from one picture to the next.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell

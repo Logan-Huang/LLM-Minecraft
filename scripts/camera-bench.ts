@@ -1,8 +1,10 @@
-// The follow camera (steady, as in the timelapse) over made-up scenes, two pictures a second: how
-// many pictures are nothing but rock with the bot out of them, have the bot hidden behind rock or
-// out of the middle of the picture, or are taken from inside the bot (the viewer draws it: from inside
-// its head the picture is the inside of its head), and how often the camera jumps or turns sharply.
+// The follow camera (steady, as in the timelapse) over made-up scenes and two walks recorded in woods,
+// two pictures a second: how many pictures are nothing but rock with the bot out of them, have the
+// bot hidden behind rock or leaves or out of the middle of the picture, or are taken from inside the
+// bot (the viewer draws it: from inside its head the picture is the inside of its head) or from inside
+// leaves, and how often the camera jumps, turns sharply, or turns one way and straight back.
 //   npx tsx scripts/camera-bench.ts [other checkout]   (another checkout: compare its camera code)
+//   MARKS=999 npx tsx scripts/camera-bench.ts          (every marked picture, not the first 14)
 import type { Bot } from 'mineflayer';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -22,6 +24,17 @@ async function mkWorld(solid: (x: number, y: number, z: number) => boolean, box:
   for (let cx = -chunks; cx <= chunks; cx++) for (let cz = -chunks; cz <= chunks; cz++) await world.setColumn(cx, cz, new Chunk({ minY: -64, worldHeight: 384 }));
   const [x0, y0, z0, x1, y1, z1] = box;
   for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) if (solid(x, y, z)) await world.setBlockStateId(new Vec3(x, y, z), ROCK);
+  return world.sync;
+}
+/** A world from a function giving each cell's block state (0 for air). */
+async function mkWorldOf(state: (x: number, y: number, z: number) => number, box: [number, number, number, number, number, number], chunks = 3) {
+  const world = new World(null);
+  for (let cx = -chunks; cx <= chunks; cx++) for (let cz = -chunks; cz <= chunks; cz++) await world.setColumn(cx, cz, new Chunk({ minY: -64, worldHeight: 384 }));
+  const [x0, y0, z0, x1, y1, z1] = box;
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+    const st = state(x, y, z);
+    if (st) await world.setBlockStateId(new Vec3(x, y, z), st);
+  }
   return world.sync;
 }
 let seed = 7;
@@ -91,7 +104,31 @@ for (const s of [1, 2, 3]) {
   for (let x = -30; x <= 30; x++) { const z = Math.round(6 * Math.sin(x / 9)); pts.push(new Vec3(x + 0.5, h(x, z), z + 0.5)); }
   scenes.push({ name: 'hills', world, path: lerpPath(pts, 4) });
 }
+// 6. Recording 52's worst stretch, hunting chickens in a wood of oak and birch: a test bot walked for
+// 3 minutes through that wood on a test server
+// (the same seed, so the same trees), its feet saved at every tick with the blocks round its path
+// (scripts/bench/wood52.json.gz). Moved near 0, 0.
+// 7. The same for the oaks where recording 53 began (wood53), a walk the wood camera was not tuned on.
+for (const name of ['wood52', 'wood53']) {
+  const { gunzipSync } = await import('node:zlib');
+  const { readFileSync } = await import('node:fs');
+  const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());
+  const [x0, y0, z0, x1, y1, z1] = d.box as number[];
+  const ox = Math.floor((x0! + x1!) / 2), oz = Math.floor((z0! + z1!) / 2);
+  const ny = y1! - y0! + 1, nz = z1! - z0! + 1;
+  const ids: number[] = d.palette.map((n: string) => mcData.blocksByName[n]?.defaultState ?? 0); // newer plants: air
+  const cells = new Uint16Array((x1! - x0! + 1) * ny * nz);
+  let at = 0;
+  for (let i = 0; i < d.runs.length; i += 2) cells.fill(ids[d.runs[i]]!, at, (at += d.runs[i + 1]));
+  const world = await mkWorldOf((x, y, z) => {
+    const ix = x + ox - x0!, iy = y - y0!, iz = z + oz - z0!;
+    return ix < 0 || iy < 0 || iz < 0 || ix > x1! - x0! || iy >= ny || iz >= nz ? 0 : cells[(ix * ny + iy) * nz + iz]!;
+  }, [x0! - ox, y0!, z0! - oz, x1! - ox, y1!, z1! - oz], 4);
+  scenes.push({ name, world, path: d.path.map(([x, y, z]: number[]) => new Vec3(x! - ox, y!, z! - oz)) });
+}
+const isLeaves = (b: any) => Boolean(b && b.boundingBox === 'block' && b.transparent);
 const isRock = (b: any) => Boolean(b && b.boundingBox === 'block' && !b.transparent);
+const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const view = (r: any) => new Vec3(-Math.sin(r.yaw) * Math.cos(r.pitch), Math.sin(r.pitch), -Math.cos(r.yaw) * Math.cos(r.pitch));
 // The first face drawn along a ray: from inside rock, the rock's own faces are culled until the ray is out in air.
 const firstFace = (w: any, from: Vec3, dir: Vec3, len: number) => {
@@ -99,13 +136,14 @@ const firstFace = (w: any, from: Vec3, dir: Vec3, len: number) => {
   for (let s = 0.02; s < len; s += 0.02) { const solid = isRock(w.getBlock(from.plus(dir.scaled(s)).floored())); if (!solid) air = true; else if (air) return s; }
   return Infinity;
 };
-let tot = { frames: 0, filled: 0, hidden: 0, jumps: 0, turns: 0, off: 0, inBot: 0, eyes: 0 };
+let tot = { frames: 0, filled: 0, hidden: 0, jumps: 0, turns: 0, off: 0, inBot: 0, eyes: 0, leafHid: 0, inLeaf: 0, wobble: 0 };
 for (const sc of scenes) {
   const entity = { position: sc.path[0]!.clone(), yaw: 0, pitch: 0 };
   const cam = new FollowCamera({ entity, world: sc.world } as unknown as Bot, STEADY_CAMERA);
   for (let i = 0; i < 60; i++) cam.step(0.05);
-  let frames = 0, filled = 0, hidden = 0, jumps = 0, turns = 0, off = 0, inBot = 0, eyes = 0;
+  let frames = 0, filled = 0, hidden = 0, jumps = 0, turns = 0, off = 0, inBot = 0, eyes = 0, leafHid = 0, inLeaf = 0, wobble = 0;
   let last: any;
+  let lastTurn = 0;
   const marks: string[] = [];
   sc.path.forEach((p, i) => {
     entity.position = p;
@@ -128,14 +166,26 @@ for (const sc of scenes) {
     if (cam.inside) { eyes++; marks.push(`E@${(i * 0.05).toFixed(1)}`); }
     // Inside the bot's model (half a block wide, its head's corners 0.36 from its middle; 1.8 high).
     if (Math.hypot(r.eye.x - p.x, r.eye.z - p.z) < 0.36 && r.eye.y > p.y && r.eye.y < p.y + 2) { inBot++; marks.push(`B@${(i * 0.05).toFixed(1)}`); }
+    // Leaves between the camera and the bot (the viewer draws them: the bot behind a screen of
+    // leaves), or round the camera itself (a picture of leaves close up).
+    if (d > 0.3) {
+      for (let t = 0.3; t < d - 0.3; t += 0.1) if (isLeaves(sc.world.getBlock(r.eye.plus(toHead.scaled(t / d)).floored()))) { leafHid++; marks.push(`L@${(i * 0.05).toFixed(1)}`); break; }
+    }
+    if (isLeaves(sc.world.getBlock(r.eye.floored()))) { inLeaf++; marks.push(`I@${(i * 0.05).toFixed(1)}`); }
     if (last) {
+      // The view turning one way and then straight back between pictures (each turn over 1.7
+      // degrees, about 3 of 192 pixels across, as in shake.py's reversals).
+      const turn = wrapPi(r.yaw - last.yaw);
+      if (Math.abs(turn) > 0.03 && Math.abs(lastTurn) > 0.03 && Math.sign(turn) !== Math.sign(lastTurn)) { wobble++; marks.push(`W@${(i * 0.05).toFixed(1)}`); }
+      lastTurn = turn;
       if (r.eye.distanceTo(last.eye) > 3) { jumps++; marks.push(`J@${(i * 0.05).toFixed(1)}:${r.eye.distanceTo(last.eye).toFixed(1)}`); }
       const a = Math.acos(Math.max(-1, Math.min(1, view(r).dot(view(last)))));
       if (a > 0.5) { turns++; marks.push(`T@${(i * 0.05).toFixed(1)}:${a.toFixed(2)}`); }
     }
     last = r;
   });
-  tot = { frames: tot.frames + frames, filled: tot.filled + filled, hidden: tot.hidden + hidden, jumps: tot.jumps + jumps, turns: tot.turns + turns, off: tot.off + off, inBot: tot.inBot + inBot, eyes: tot.eyes + eyes };
-  console.log(`${sc.name.padEnd(10)} frames ${String(frames).padStart(4)}  face-filled ${String(filled).padStart(3)}  bot hidden ${String(hidden).padStart(3)}  jumps>3 ${String(jumps).padStart(3)}  turns>0.5rad ${String(turns).padStart(3)}  off-frame ${String(off).padStart(3)}  in-bot ${String(inBot).padStart(3)}  eyes ${String(eyes).padStart(3)}  ${marks.slice(0, 14).join(' ')}`);
+  tot = { frames: tot.frames + frames, filled: tot.filled + filled, hidden: tot.hidden + hidden, jumps: tot.jumps + jumps, turns: tot.turns + turns, off: tot.off + off, inBot: tot.inBot + inBot, eyes: tot.eyes + eyes, leafHid: tot.leafHid + leafHid, inLeaf: tot.inLeaf + inLeaf, wobble: tot.wobble + wobble };
+  const n3 = (v: number) => String(v).padStart(3);
+  console.log(`${sc.name.padEnd(10)} frames ${String(frames).padStart(4)}  face-filled ${n3(filled)}  bot hidden ${n3(hidden)}  jumps>3 ${n3(jumps)}  turns>0.5rad ${n3(turns)}  off-frame ${n3(off)}  in-bot ${n3(inBot)}  eyes ${n3(eyes)}  leaf-hidden ${n3(leafHid)}  in-leaves ${n3(inLeaf)}  wobble ${n3(wobble)}  ${marks.slice(0, Number(process.env.MARKS ?? 14)).join(' ')}`);
 }
-console.log(`TOTAL      frames ${tot.frames}  face-filled ${tot.filled}  bot hidden ${tot.hidden}  jumps>3 ${tot.jumps}  turns>0.5rad ${tot.turns}  off-frame ${tot.off}  in-bot ${tot.inBot}  eyes ${tot.eyes}`);
+console.log(`TOTAL      frames ${tot.frames}  face-filled ${tot.filled}  bot hidden ${tot.hidden}  jumps>3 ${tot.jumps}  turns>0.5rad ${tot.turns}  off-frame ${tot.off}  in-bot ${tot.inBot}  eyes ${tot.eyes}  leaf-hidden ${tot.leafHid}  in-leaves ${tot.inLeaf}  wobble ${tot.wobble}`);

@@ -273,12 +273,21 @@ export function smoothDamp(cur: number, target: number, vel: number, smoothTime:
 class DampedVec {
   v = new Vec3(0, 0, 0);
   constructor(public p: Vec3) {}
-  step(goal: Vec3, lagXZ: number, lagY: number, dt: number): Vec3 {
+  /** Damped towards the goal; no faster than maxSpeed blocks a second, if given. */
+  step(goal: Vec3, lagXZ: number, lagY: number, dt: number, maxSpeed = Infinity): Vec3 {
     const [x, vx] = smoothDamp(this.p.x, goal.x, this.v.x, lagXZ, dt);
     const [y, vy] = smoothDamp(this.p.y, goal.y, this.v.y, lagY, dt);
     const [z, vz] = smoothDamp(this.p.z, goal.z, this.v.z, lagXZ, dt);
-    this.p = new Vec3(x, y, z);
-    this.v = new Vec3(vx, vy, vz);
+    let next = new Vec3(x, y, z);
+    let v = new Vec3(vx, vy, vz);
+    const move = next.minus(this.p);
+    const len = move.norm();
+    if (len > maxSpeed * dt) {
+      next = this.p.plus(move.scaled((maxSpeed * dt) / len));
+      if (v.norm() > maxSpeed) v = v.scaled(maxSpeed / v.norm());
+    }
+    this.p = next;
+    this.v = v;
     return this.p;
   }
   snap(p: Vec3): void {
@@ -318,6 +327,17 @@ export class FollowCamera {
   /** Rock over the bot's head (a mine, a cave): the camera may go into the rock for a cutaway. */
   private under = false;
   private underSince = -Infinity;
+  /**
+   * Under a wood's leaves (not rock): the camera keeps low, at head height behind the bot, where
+   * the room is. Switched on after a second of leaves over the bot, off after 2 modeHolds without.
+   */
+  private canopy = false;
+  private canopyAsk = 0;
+  /** Where the bot's feet have been, a point every quarter block (the last 60 blocks of its way). */
+  private trail: Vec3[] = [];
+  /** The point of the trail the camera is making for in a wood, and when one last did (see trailSpot). */
+  private trailGoal?: Vec3;
+  private trailSeen = -Infinity;
   /** Since when the room behind the bot has been more than the camera's distance (see outHold). */
   private roomySince = 0;
   private spotSince = 0;
@@ -380,6 +400,17 @@ export class FollowCamera {
       }
     }
     this.lastPos = p;
+    if (cut) {
+      this.trail = [];
+      this.trailGoal = undefined;
+    }
+    const lastT = this.trail[this.trail.length - 1];
+    if (!lastT || lastT.distanceTo(p) >= 0.25) {
+      this.trail.push(p.clone());
+      if (this.trail.length > 240) {
+        this.trail.shift();
+      }
+    }
 
     // Swing round behind the direction of travel: an eased turn, faster the further it has to go,
     // never faster than maxTurnRate, and slowing to a stop when the bot stops.
@@ -400,8 +431,21 @@ export class FollowCamera {
       this.under = under;
       this.underSince = this.clock;
     }
+    // Under a wood's leaves, or out of it (see canopy). Each held a while: at the wood's edge the
+    // leaves over the bot come and go from step to step.
+    const leafy = !this.under && this.leafCover(p) >= (this.canopy ? 3 : 6);
+    if (leafy === this.canopy) this.canopyAsk = this.clock;
+    else if (cut || this.clock - this.canopyAsk >= (leafy ? Math.min(1, this.o.modeHold) : 2 * this.o.modeHold)) {
+      this.canopy = leafy;
+      this.canopyAsk = this.clock;
+      this.spot = 0;
+      this.spotSince = this.clock;
+    }
     const best = this.pickSpot(target);
-    const tight = this.inside ? best.free < 3 : best.free < 1.8;
+    // In a wood, from the bot's own way (see trailSpot); else from a spot round it.
+    const trailEye = this.canopy && !cut ? this.trailSpot(p) : undefined;
+    if (!trailEye) this.trailGoal = undefined;
+    const tight = trailEye ? false : this.inside ? best.free < 3 : best.free < 1.8;
     if (tight !== this.inside && (cut || this.clock - this.modeSince > this.o.modeHold)) {
       this.inside = tight;
       this.modeSince = this.clock;
@@ -424,13 +468,21 @@ export class FollowCamera {
       yaw = this.heading;
       pitch = INSIDE_PITCH;
     } else {
-      // Pull in fast (the bot must not be hidden for long), ease back out slowly, and only once the
-      // room has been there for outHold seconds.
-      if (best.free < this.dist + 0.05) this.roomySince = this.clock;
-      const goal = best.free < this.dist || this.clock - this.roomySince >= this.o.outHold ? best.free : this.dist;
-      this.dist = cut ? best.free : this.dist + (goal - this.dist) * (1 - Math.exp(-dt / (goal < this.dist ? 0.08 : this.o.outLag)));
-      const want = target.plus(best.dir.scaled(this.dist));
-      eye = cut ? (this.eye.snap(want), want) : this.eye.step(want, this.o.eyeLag, this.o.eyeLag, dt);
+      let want: Vec3;
+      if (trailEye) {
+        want = trailEye;
+        this.dist = trailEye.distanceTo(target);
+        this.roomySince = this.clock;
+        eye = this.eye.step(want, TRAIL_GLIDE, this.o.eyeLag, dt, TRAIL_SPEED);
+      } else {
+        // Pull in fast (the bot must not be hidden for long), ease back out slowly, and only once the
+        // room has been there for outHold seconds.
+        if (best.free < this.dist + 0.05) this.roomySince = this.clock;
+        const goal = best.free < this.dist || this.clock - this.roomySince >= this.o.outHold ? best.free : this.dist;
+        this.dist = cut ? best.free : this.dist + (goal - this.dist) * (1 - Math.exp(-dt / (goal < this.dist ? 0.08 : this.o.outLag)));
+        want = target.plus(best.dir.scaled(this.dist));
+        eye = cut ? (this.eye.snap(want), want) : this.eye.step(want, this.o.eyeLag, this.o.eyeLag, dt);
+      }
       // Where the gliding put it, not just where it is headed: no further than MAX_STRETCH times its
       // distance from the bot, and never where the bot can't be seen from. The glide carried it out
       // of the rock into the open (a bot walking into a hillside: the hill's face filled the
@@ -440,7 +492,10 @@ export class FollowCamera {
       const len = back.norm();
       if (len > 1e-3) {
         const dir = back.scaled(1 / len);
-        const max = Math.min(len, Math.hypot(this.o.distance, this.o.height) * MAX_STRETCH, this.clearance(head, dir, len));
+        // On the trail its spot was checked clear, and it glides there at no more than a run: pulled in
+        // to the first leaf or trunk on its line instead, it jumped 3 to 9 blocks at a time.
+        const stretch = Math.hypot(this.o.distance, this.o.height) * MAX_STRETCH;
+        const max = Math.min(len, stretch, trailEye ? len : this.clearance(head, dir, len));
         if (max < len - 0.05) {
           eye = head.plus(dir.scaled(max));
           // Pulled in no closer than minDist, it can end up behind the very corner that blocked it (a
@@ -448,7 +503,7 @@ export class FollowCamera {
           // behind the roof's edge, a tenth of a block from its face). Then to the spot instead, whose
           // line from the bot was checked.
           const near = eye.distanceTo(head);
-          if (this.clearance(head, dir, near, 0) < near - 0.45) eye = want;
+          if (!trailEye && this.clearance(head, dir, near, 0) < near - 0.45) eye = want;
           this.eye.snap(eye);
         }
       }
@@ -497,6 +552,72 @@ export class FollowCamera {
     return false;
   }
 
+  /**
+   * In a wood, a spot on the bot's own way: where its feet were, TRAIL_MIN to TRAIL_MAX blocks from
+   * it now, at head height, with nothing (leaves, a trunk) between. The way it walked is clear of
+   * trunks and has room under the leaves, which no spot set round the bot has for sure: recording
+   * 52's bot, hunting chickens in a wood, wound round trunk after trunk and turned back again and
+   * again, and the camera, lagging 4 blocks off, ended up beside it or ahead of it, behind a trunk,
+   * and jumped. Of the points with a clear line to the bot, the one nearest the camera and nearest
+   * TRAIL_DIST from the bot, so it moves along the way rather than hop: following a bot that walks
+   * on, it keeps behind it; when the bot turns back towards it, it backs off along the way the bot
+   * came by. With none, closer in or further off; with none at all, the last one for TRAIL_HOLD
+   * seconds (a trunk between for a moment) before the spots round the bot take over.
+   */
+  private trailSpot(p: Vec3): Vec3 | undefined {
+    const head = p.offset(0, 1.2, 0);
+    const clear = (e: Vec3): boolean => {
+      const v = e.minus(head);
+      const len = v.norm();
+      return len > 1e-3 && this.clearance(head, v.scaled(1 / len), len, 0) >= len - 0.05;
+    };
+    const had = this.trailGoal;
+    // Nearest the camera and about TRAIL_DIST from the bot; failing that, closer in or further off.
+    for (const [lo, hi] of [[TRAIL_MIN, TRAIL_MAX], [TRAIL_NEAR, TRAIL_FAR]] as const) {
+      const near: Array<[number, Vec3]> = [];
+      for (const q of this.trail) {
+        const e = q.offset(0, TRAIL_EYE, 0);
+        const h = Math.hypot(e.x - p.x, e.z - p.z);
+        if (h < lo || h > hi || Math.abs(q.y - p.y) > 2.5) continue;
+        near.push([e.distanceTo(this.eye.p) + 2 * Math.abs(h - TRAIL_DIST), e]);
+      }
+      near.sort((a, b) => a[0] - b[0]);
+      for (const [, e] of near.slice(0, 40)) {
+        if (!clear(e)) continue;
+        this.trailGoal = e;
+        this.trailSeen = this.clock;
+        return e;
+      }
+    }
+    if (had && this.clock - this.trailSeen < TRAIL_HOLD) return had;
+    return undefined;
+  }
+
+  /**
+   * How many of 25 columns round the bot (every other block out to 4 each way) have leaves 2 to 6
+   * blocks over its feet: a wood's crowns over it. Recording 52's wood had its leaves from 2 blocks
+   * over the bot's feet, and over a quarter of those columns or more for most of its walk.
+   */
+  private leafCover(feet: Vec3): number {
+    const world = this.bot.world as any;
+    if (typeof world.getBlock !== 'function') return 0;
+    let n = 0;
+    try {
+      for (const a of [-4, -2, 0, 2, 4])
+        for (const b of [-4, -2, 0, 2, 4])
+          for (let dy = 2; dy <= 6; dy++) {
+            const bl = world.getBlock(feet.offset(a, dy, b));
+            if (bl && bl.boundingBox === 'block' && bl.transparent) {
+              n++;
+              break;
+            }
+          }
+    } catch {
+      /* not loaded */
+    }
+    return n;
+  }
+
   /** `head` moved up to HEAD_CLEAR along the camera's heading, staying 0.1 short of a solid block. */
   private eyeAhead(head: Vec3): Vec3 {
     const dir = new Vec3(-Math.sin(this.heading), 0, -Math.cos(this.heading));
@@ -542,13 +663,25 @@ export class FollowCamera {
 
   private pickSpot(target: Vec3): { dir: Vec3; free: number } {
     const { distance: d, height: h } = this.o;
-    const spots: Array<[number, number, number]> = [
-      [0, d, h],
-      [0, d * 0.75, h * 1.8],
-      [Math.PI / 2, d * 0.8, h * 1.4],
-      [-Math.PI / 2, d * 0.8, h * 1.4],
-      [0, d * 0.3, h * 2.4],
-    ];
+    // Under a wood's leaves every spot above the bot's head is in them (recording 52: crowns from 2
+    // blocks over its feet, and the camera hopped from one spot to another and into its eyes, 4.1%
+    // of its pictures turning one way and straight back). There the spots are low, at head height
+    // behind it and to the sides, under the leaves, as a player's own camera behind them would be.
+    const spots: Array<[number, number, number]> = this.canopy
+      ? [
+          [0, d * 0.6, 0.45],
+          [Math.PI / 6, d * 0.55, 0.6],
+          [-Math.PI / 6, d * 0.55, 0.6],
+          [Math.PI / 2.4, d * 0.5, 0.6],
+          [-Math.PI / 2.4, d * 0.5, 0.6],
+        ]
+      : [
+          [0, d, h],
+          [0, d * 0.75, h * 1.8],
+          [Math.PI / 2, d * 0.8, h * 1.4],
+          [-Math.PI / 2, d * 0.8, h * 1.4],
+          [0, d * 0.3, h * 2.4],
+        ];
     const room = spots.map(([turn, dd, hh]) => {
       const a = this.heading + turn;
       const want = new Vec3(Math.sin(a) * dd, hh, Math.cos(a) * dd);
@@ -593,6 +726,22 @@ export class FollowCamera {
   }
 }
 
+/** In a wood, how far from the bot the camera stands on its way (blocks), at what height over that way's feet, and how slowly it glides (s). */
+/**
+ * The camera in a wood (see trailSpot): on the bot's trail TRAIL_MIN to TRAIL_MAX blocks from it,
+ * best TRAIL_DIST (else TRAIL_NEAR to TRAIL_FAR), TRAIL_EYE over where its feet were; the last spot
+ * kept TRAIL_HOLD seconds when none is clear; gliding there with a lag of TRAIL_GLIDE seconds and no
+ * faster than TRAIL_SPEED blocks a second (3 blocks between two pictures of a timelapse at most).
+ */
+const TRAIL_MIN = 3.5;
+const TRAIL_MAX = 6.5;
+const TRAIL_NEAR = 2;
+const TRAIL_FAR = 8;
+const TRAIL_DIST = 4.5;
+const TRAIL_EYE = 1.5;
+const TRAIL_HOLD = 1;
+const TRAIL_GLIDE = 0.35;
+const TRAIL_SPEED = 6;
 /** Furthest the point the camera looks at lags behind the bot (blocks). */
 const LEASH = 1.5;
 /** Furthest the camera glides from the bot, as a multiple of its distance. */

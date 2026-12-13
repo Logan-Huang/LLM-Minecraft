@@ -353,6 +353,58 @@ test('steady camera: a bot running across the picture stays in it, and the camer
   assert.ok(furthest < 11.5, `at most 11.5 blocks off, got ${furthest.toFixed(1)}`);
 });
 
+test('steady camera: under a wood\'s leaves 2 blocks over the bot it follows on the bot\'s own way, under them, without a jump or a look from its eyes', async () => {
+  // Recording 52: hunting chickens in a wood whose crowns began 2 blocks over its feet, the bot wound
+  // round trunk after trunk and turned back; every spot over its head was in the leaves, and the
+  // camera hopped from spot to spot and into its eyes (the old camera: from its eyes in all 26
+  // pictures of this walk). Leaves at 66 and 67 over a floor at 63, trunks beside the way.
+  const blocks: Array<[number, number, number, string]> = [];
+  for (let x = -14; x <= 30; x++)
+    for (let z = -14; z <= 30; z++) blocks.push([x, 63, z, 'grass_block'], [x, 66, z, 'oak_leaves'], [x, 67, z, 'oak_leaves']);
+  const trunks = [[10, 17], [6, 14], [11, 11], [13, 5], [7, 6], [4, 4], [2, 11], [4, 21], [11, 21], [9, 9]];
+  for (const [x, z] of trunks) blocks.push([x!, 64, z!, 'oak_log'], [x!, 65, z!, 'oak_log']);
+  const world = await realWorld(blocks);
+  // Up the middle, round a loop, back down the way it came (towards the camera), and off to one side.
+  const ways = [[8.5, 22.5], [8.5, 12.5], [12.5, 8.5], [8.5, 3.5], [3.5, 8.5], [8.5, 12.5], [8.5, 22.5], [2.5, 17.5]];
+  const path: Vec3[] = [];
+  for (let i = 1; i < ways.length; i++) {
+    const [ax, az] = ways[i - 1]!;
+    const [bx, bz] = ways[i]!;
+    const n = Math.ceil(Math.hypot(bx! - ax!, bz! - az!) / (4.3 / 20));
+    for (let k = 0; k < n; k++) path.push(new Vec3(ax! + ((bx! - ax!) * k) / n, 64, az! + ((bz! - az!) * k) / n));
+  }
+  const entity = { position: path[0]!.clone(), yaw: 0, pitch: 0 };
+  const cam = new FollowCamera({ entity, world } as unknown as Bot, STEADY_CAMERA);
+  for (let i = 0; i < 40; i++) cam.step(0.05);
+  let last: Vec3 | undefined;
+  let worstJump = 0;
+  let hidden = 0;
+  let pictures = 0;
+  path.forEach((p, i) => {
+    entity.position = p;
+    const { eye } = cam.step(0.05);
+    if (i % 10) return; // two pictures a second, as the timelapse takes them
+    pictures++;
+    assert.equal(cam.inside, false, `not from its eyes at ${i * 0.05} s`);
+    assert.ok(eye.y < 66, `under the leaves at ${i * 0.05} s (eye at ${eye})`);
+    assert.equal(world.getBlock(eye.floored())?.boundingBox, 'empty', `not in a leaf or a trunk at ${i * 0.05} s (eye at ${eye})`);
+    const head = p.offset(0, 1.2, 0);
+    const v = head.minus(eye);
+    const d = v.norm();
+    for (let t = 0.3; t < d - 0.3; t += 0.1) {
+      if (world.getBlock(eye.plus(v.scaled(t / d)).floored())?.boundingBox === 'block') {
+        hidden++;
+        break;
+      }
+    }
+    if (last) worstJump = Math.max(worstJump, eye.distanceTo(last));
+    last = eye;
+  });
+  assert.ok(worstJump <= 3, `at most 3 blocks from one picture to the next, got ${worstJump.toFixed(1)}`);
+  // A trunk passes between now and then (3 of 26 pictures when written).
+  assert.ok(hidden <= 5, `the bot behind a trunk in at most 5 of ${pictures} pictures, got ${hidden}`);
+});
+
 test('steady camera: a bot walking from the open into a tunnel in a hill is never hidden by the hill', async () => {
   // A hill of rock (x -8..24, y 50..72, z -24..8) with a tunnel two high along z at x 8 from its face
   // at z 8 in to z -20; grass in front of it. The bot walks in from z 24 to z -16.
