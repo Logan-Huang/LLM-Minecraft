@@ -383,6 +383,27 @@ test('the scripted provider goes back through the portal for gear dropped in the
   assert.equal(JSON.parse(demoScript(req(p(`${dropped}\n\n${seen}`, 6000, 'dirt x4')), 8)).subgoal, 'recover items');
 });
 
+test('the scripted provider makes a stone pickaxe from what it carries when the last one wears out', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  // Recording 49 at turn 146, in a Nether fortress after its third pickaxe broke.
+  const bag146 = 'netherrack x75, cobbled_deepslate x63, arrow x32, cobblestone x13, gravel x11, cooked_chicken x6, stick x3, stone_shovel x1, water_bucket x1, stone_sword x1, bow x1, iron_sword x1, crafting_table x1, shield x1';
+  const p = (bag: string, extra = '') =>
+    `[milestone:blaze_rods]\nPosition: x=274941.5 y=76 z=-224924.7 (the_nether, standing on netherrack)\nHealth: 20/20  Food: 20/20  Saturation: 4.2\nTime: day (0/24000)\nEquipped: hand=crafting_table, offhand=shield, armor=golden_helmet iron_chestplate iron_leggings iron_boots\nInventory (4 empty slots): ${bag}\n${extra}\n# Your learned skills\nNone yet.`;
+  const made = JSON.parse(demoScript(req(p(bag146)), 8));
+  assert.equal(made.subgoal, 'remake pickaxe');
+  assert.match(made.code, /craftItem\('stone_pickaxe', 1\)/);
+  // The last one nearly gone: a spare now. Plenty left, or another pickaxe carried: on with the stage.
+  const worn = (left: number) => `Wearing out: diamond_pickaxe (${left}/1561 uses left); make another before it breaks\n`;
+  assert.equal(JSON.parse(demoScript(req(p(`${bag146}, diamond_pickaxe x1`, worn(12))), 8)).subgoal, 'spare pickaxe');
+  assert.doesNotMatch(JSON.parse(demoScript(req(p(`${bag146}, diamond_pickaxe x1`, worn(43))), 8)).subgoal, /pickaxe/);
+  assert.doesNotMatch(JSON.parse(demoScript(req(p(`${bag146}, diamond_pickaxe x1, iron_pickaxe x1`, worn(12))), 8)).subgoal, /pickaxe/);
+  // Nothing to make one with: not this rule.
+  assert.notEqual(JSON.parse(demoScript(req(p(bag146.replace('stick x3, ', ''))), 8)).subgoal, 'remake pickaxe');
+  // Tried and failed lately: not again at once.
+  const failed = `# Recent actions (oldest first)\nTurn 146 [remake pickaxe] FAILED in 0.4s → SkillError: no crafting table | inventory: no change\n`;
+  assert.notEqual(JSON.parse(demoScript(req(p(bag146, failed)), 8)).subgoal, 'remake pickaxe');
+});
+
 test('the scripted provider keeps going back for dropped gear while it lasts', () => {
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
   const dropped = "# Items you dropped when you died\n- At (3100026, -26, 2200287), 88 blocks away: about 3 min before they despawn (they age only while you are within about 128 blocks of them). recoverItems() walks back for them.";

@@ -497,6 +497,27 @@ const demoRules: Script = (req, callIndex) => {
   // one, not one more stone one. Recording 40, back from a death, went for gold for a helmet and
   // crafted five more stone pickaxes in under five minutes, each "drops nothing without the right tool (e.g.
   // iron_pickaxe)", then set the helmet aside.
+  // No pickaxe left, or the last one nearly worn out, with the makings of a stone one in the bag:
+  // make it now, wherever the bot is, as a player would. Recording 49's three pickaxes wore out one
+  // after another as it dug round a Nether fortress (the diamond one after some 1,300 blocks in 42
+  // minutes); with 13 cobblestone, 3 sticks and a crafting table carried it went on without one for
+  // 15 minutes, its walks there timing out where the way needed digging.
+  const carried = (re: RegExp) => [...inventory.matchAll(re)].reduce((n, m) => n + Number(m[1]), 0);
+  const toolStone = carried(/\b(?:cobblestone|cobbled_deepslate|blackstone) x(\d+)/g);
+  const stickMakings = carried(/\bstick x(\d+)/g) + Math.floor(carried(/_planks x(\d+)/g) / 2) * 4;
+  const pickCount = carried(/_pickaxe x(\d+)/g);
+  const lastPickLeft = Number(/Wearing out: [^\n]*?_pickaxe \((\d+)\//.exec(req.prompt)?.[1] ?? Infinity);
+  const pickFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[(?:remake|spare) pickaxe\] FAILED/.test(l));
+  if (
+    !['wooden_pickaxe', 'stone_pickaxe'].includes(milestone) && inventory !== '' && (pickCount === 0 || (pickCount === 1 && lastPickLeft <= 20)) &&
+    toolStone >= 3 && stickMakings >= 2 && !pickFailed
+  ) {
+    return reply(
+      pickCount ? 'My last pickaxe is nearly worn out, and I carry the makings of a stone one: make a spare now.' : 'My pickaxe is worn out, and I carry the makings of a stone one: make it now.',
+      pickCount ? 'spare pickaxe' : 'remake pickaxe',
+      [`if (countItem('stick') < 2) await craftItem('stick', 4);`, `return await craftItem('stone_pickaxe', 1);`].join('\n'),
+    );
+  }
   const wantPick = /without the right tool \(e\.g\. (\w+)_pickaxe\)/i.exec(lastFailure)?.[1];
   if (wantPick === 'iron' && /\bstone_pickaxe x/.test(inventory) && !/\b(?:iron|diamond|netherite)_pickaxe x/.test(inventory)) {
     return viaSkill(req, 'This ore needs an iron pickaxe, and a stone one is all I have: mine and smelt iron for one.', 'iron pickaxe', S.makeIronPickaxe, 'makeIronPickaxe()');
