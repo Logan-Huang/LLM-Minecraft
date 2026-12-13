@@ -437,9 +437,9 @@ const demoRules: Script = (req, callIndex) => {
   const portalSeen = /Blocks within \d+: [^\n]*\bnether_portal\b/.test(req.prompt);
   const portalHere = new RegExp(`^- nether portal \\(${dimHere}\\):`, 'm').test(req.prompt) || portalSeen;
   // But a portal far down a mine with no pickaxe to dig down to it: make one first, as a player
-  // would. Recording 49's bot came back to life 130 blocks over its portal at y -54 with nothing;
-  // travelTo got it no nearer in 7 of the 11 turns that followed, and a skeleton killed it in a cave
-  // on the way down.
+  // would. Recording 49's bot came back to life 130 blocks over its portal at y -54 with nothing
+  // and dug toward it by hand, travelTo reporting "Travelled 0 blocks" in 7 of 11 turns, until a
+  // skeleton shot it in a cave at y 30.
   const portalY = Number(new RegExp(`^- nether portal \\(${dimHere}\\): \\(-?\\d+, (-?\\d+), -?\\d+\\)`, 'm').exec(req.prompt)?.[1] ?? NaN);
   const hereY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? NaN);
   const portalDeep = !portalSeen && portalY < hereY - 16 && !/_pickaxe x/.test(inventory);

@@ -813,9 +813,9 @@ planned a second after it, before the death note came (it died while the loop wa
 dug in for the night without being told where its gear lay; the loop now waits for the respawn and
 the note again when the bot dies during that wait. The walk to the portal waits for a pickaxe when the portal is
 more than 16 blocks below the bot and not in sight: recording 49 came back to life with nothing,
-about 130 blocks over its portal at y -54 at the foot of its mine, and in 7 of the 11 turns that
-followed travelTo got it no nearer ("Travelled 0 blocks"); a skeleton shot it in a cave on the way
-down. Now it makes a pickaxe first and digs down to the portal, as a player would.
+about 130 blocks over its portal at y -54 at the foot of its mine, waited out the night and dug
+toward it by hand, travelTo reporting "Travelled 0 blocks" in 7 of the next 11 turns, until a
+skeleton shot it in a cave at y 30. Now it makes a pickaxe first, as a player would.
 
 Mob spawners come first. Before each turn in the Overworld, a spawner within 20 blocks (a dungeon's
 zombie or skeleton cage, a mineshaft's cave spider one, a stronghold's silverfish one) takes the
