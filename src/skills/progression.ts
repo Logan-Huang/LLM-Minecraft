@@ -617,6 +617,11 @@ export function dugIn(bot: Pick<Bot, 'blockAt' | 'entity'>): { top: number; dept
     return { top: feet.y + highest + 1, depth: highest + 1 };
   }
   if (over > 0) return undefined;
+  // Standing in a tree is not standing in a hole, though the leaves over it are a place to step out
+  // on under the sky: the spider check's bot, on a giant jungle tree's branch at y 116 under its
+  // canopy, was "7 blocks down in the ground" and climbed up on top of the leaves, where no walk
+  // led down again.
+  if (WOOD.test(at(0, -1, 0)?.name ?? '')) return undefined;
   // Open overhead: a shaft, if the first place beside it to step out on under the sky is 3 or more up.
   for (let dy = 0; dy <= 32; dy++) {
     for (const d of SIDES) {
@@ -627,6 +632,129 @@ export function dugIn(bot: Pick<Bot, 'blockAt' | 'entity'>): { top: number; dept
     }
   }
   return undefined;
+}
+
+const LOG = /_log$|_wood$|_stem$|_hyphae$/;
+/** Tree blocks a bot stands on: logs and leaves, not vines. */
+const TREE_SOLID = /_log$|_wood$|_stem$|_hyphae$|_leaves$|mushroom_block$/;
+
+/**
+ * High up in a tree: standing on leaves or logs (or vines) with the ground, the first block under the
+ * feet that is neither tree nor air, `height` blocks or more down. The pathfinder drops 3 blocks at
+ * most and does not climb vines, so from the top of a giant jungle tree, or its canopy, no walk
+ * leads down. `ground`: the level of the ground's top face.
+ */
+export function upATree(bot: Pick<Bot, 'blockAt' | 'entity'>, height = 8): { ground: number; height: number } | undefined {
+  const feet = bot.entity.position.floored();
+  const under = bot.blockAt(feet.offset(0, -1, 0));
+  if (!under || !WOOD.test(under.name)) return undefined;
+  for (let dy = 2; dy <= 64; dy++) {
+    const b = bot.blockAt(feet.offset(0, -dy, 0));
+    if (!b) return undefined;
+    if (b.boundingBox === 'empty' && !FLUIDS.has(b.name)) continue;
+    if (WOOD.test(b.name)) continue;
+    const ground = feet.y - dy + 1;
+    return feet.y - ground >= height ? { ground, height: feet.y - ground } : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * A column of logs within `r` blocks that goes down unbroken to the ground (a trunk, not a branch),
+ * its top a place to stand (two passable or leaf blocks over it) no higher than the feet. Nearest
+ * first, the bot's own column before any.
+ */
+export function trunkColumns(bot: Pick<Bot, 'blockAt' | 'entity'>, r = 8): Vec3[] {
+  const feet = bot.entity.position.floored();
+  const out: { top: Vec3; d: number }[] = [];
+  const open = (b: Block | null) => passable(b) || /_leaves$|^vine$/.test(b?.name ?? '');
+  for (let dx = -r; dx <= r; dx++) {
+    for (let dz = -r; dz <= r; dz++) {
+      // The highest log at or under the feet in this column with room to stand on it: level with the
+      // bot's floor, logs over it will do too (dug into from the side, as off a branch beside the
+      // trunk); further down, nothing but air, leaves or vines over it.
+      let top: Vec3 | undefined;
+      for (let dy = -1; dy >= -24; dy--) {
+        const p = feet.offset(dx, dy, dz);
+        const b = bot.blockAt(p);
+        if (!b) break;
+        const room = (q: Block | null) => open(q) || (dy === -1 && LOG.test(q?.name ?? ''));
+        if (LOG.test(b.name) && room(bot.blockAt(p.offset(0, 1, 0))) && room(bot.blockAt(p.offset(0, 2, 0)))) {
+          top = p;
+          break;
+        }
+      }
+      if (!top) continue;
+      // Logs all the way down, then ground (leaves on the way will do: each is a drop of one too).
+      let ok = false;
+      for (let y = top.y - 1; y >= top.y - 64; y--) {
+        const b = bot.blockAt(new Vec3(top.x, y, top.z));
+        if (!b) break;
+        if (TREE_SOLID.test(b.name)) continue;
+        ok = standable(b) && !WOOD.test(b.name);
+        break;
+      }
+      if (ok) out.push({ top, d: Math.hypot(dx, dz) + (feet.y - 1 - top.y) * 0.5 });
+    }
+  }
+  return out.sort((a, b) => a.d - b.d).map((o) => o.top);
+}
+
+/**
+ * Down out of a tall tree as a player gets down one: onto the top of the trunk and dig straight down
+ * it, a log at a time, dropping one block each (they are wood to keep, too). The spider check's bot
+ * twice got up on a giant jungle tree, once climbing on top of its canopy, and spent three calls
+ * there "looking elsewhere" from the same spot; another time it walked off at 19 blocks and lived on 4
+ * health, and once it died of the fall.
+ */
+export async function downFromTree(ctx: SkillContext): Promise<string> {
+  const { bot } = ctx;
+  const up = upATree(bot, 6);
+  if (!up) return 'Not up a tree';
+  const y0 = Math.floor(bot.entity.position.y);
+  let column: Vec3 | undefined;
+  for (const top of trunkColumns(bot).slice(0, 4)) {
+    const feet = bot.entity.position.floored();
+    if (feet.x === top.x && feet.z === top.z && feet.y === top.y + 1) {
+      column = top;
+      break;
+    }
+    try {
+      await gotoGoal(ctx, new goals.GoalBlock(top.x, top.y + 1, top.z), 15_000, { noClimb: true });
+    } catch (err) {
+      checkAbort(ctx);
+      log.debug(`downFromTree: no way onto the trunk at ${fmt(top)}: ${(err as Error).message}`);
+      continue;
+    }
+    const at = bot.entity.position.floored();
+    if (at.x === top.x && at.z === top.z && at.y === top.y + 1) {
+      column = top;
+      break;
+    }
+  }
+  if (!column) return `Up a tree ${up.height} blocks over the ground at ${fmt(bot.entity.position.floored())}, and no way onto a trunk to dig down`;
+  let dug = 0;
+  while (timeLeft(ctx) > 6000) {
+    checkAbort(ctx);
+    const feet = bot.entity.position.floored();
+    const under = feet.offset(0, -1, 0);
+    const b = bot.blockAt(under);
+    if (!b || !TREE_SOLID.test(b.name)) break;
+    // A drop of one, onto the next log, or onto the ground under the last.
+    try {
+      await digAt(ctx, under);
+    } catch (err) {
+      checkAbort(ctx);
+      log.debug(`downFromTree: dig at ${fmt(under)}: ${(err as Error).message}`);
+      break;
+    }
+    dug++;
+    const until = Date.now() + 2000;
+    while (Date.now() < until && !(bot.entity.onGround && bot.entity.position.y < feet.y - 0.5)) await sleepCtx(ctx, 50);
+  }
+  const now = bot.entity.position.floored();
+  const left = upATree(bot, 4);
+  return `${left ? 'Partway down' : 'Down'} out of the tree: dug down the trunk from y ${y0} to y ${now.y} (${dug} log${dug === 1 ? '' : 's'})${left ? `, still ${left.height} blocks over the ground` : ''}`;
 }
 
 /**

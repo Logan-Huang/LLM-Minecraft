@@ -356,6 +356,51 @@ async function outOfTheGround(ctx: SkillContext, goal: Goal): Promise<void> {
   if (bot.entity.position.y - y0 < 2) climbFailedAt.set(bot, Date.now());
 }
 
+const climbingDown = new WeakSet<Bot>();
+const treeFailedAt = new WeakMap<Bot, number>();
+
+/**
+ * High up in a tree (see upATree), with somewhere to go that is off it: down the trunk first (see
+ * downFromTree), as a player climbs down before walking off. The pathfinder drops 3 blocks at most and
+ * does not climb vines, so from a giant jungle tree's canopy it finds no way, or walks off a branch.
+ */
+async function downOutOfTree(ctx: SkillContext, goal: Goal): Promise<void> {
+  const { bot } = ctx;
+  if (climbingDown.has(bot) || Date.now() - (treeFailedAt.get(bot) ?? 0) < 60_000 || timeLeft(ctx) < 20_000) return;
+  const { upATree, downFromTree, trunkColumns } = await import('./progression.js');
+  // 8 or more up; or 4 or more, standing in the shaft of a trunk dug partway down (a call or two ago).
+  const feet = bot.entity.position.floored();
+  const inShaft = () => trunkColumns(bot, 0).some((t) => t.x === feet.x && t.z === feet.z && t.y === feet.y - 1);
+  const up = upATree(bot) ?? (upATree(bot, 4) && inShaft() ? upATree(bot, 4) : undefined);
+  if (!up) return;
+  const to = goalPoint(bot, goal);
+  if (!to) return;
+  const me = bot.entity.position;
+  const g = goal as { y?: unknown };
+  // Up in the same tree (a log to chop over the head, the next branch): no.
+  if (typeof g.y === 'number' && to.y > up.ground + 3 && Math.hypot(to.x - me.x, to.z - me.z) < 8) return;
+  climbingDown.add(bot);
+  const y0 = me.y;
+  let r: string;
+  try {
+    r = await downFromTree(ctx).catch((err: Error) => {
+      checkAbort(ctx);
+      return `could not get down: ${err.message}`;
+    });
+    log.debug(`gotoGoal: up a tree ${up.height} blocks over the ground on the way to (${Math.round(to.x)}, ${Math.round(to.y)}, ${Math.round(to.z)}); down first: ${r}`);
+  } finally {
+    climbingDown.delete(bot);
+  }
+  if (y0 - bot.entity.position.y < 2) {
+    treeFailedAt.set(bot, Date.now());
+    return;
+  }
+  // Partway down the trunk when the time ran short (a log takes 3 s by hand): stop here, in the shaft,
+  // for the next call to dig on. Walking on with what time is left, the pathfinder built back up out
+  // of the shaft to the leaves, and the next call started over from the top.
+  if (upATree(bot, 4)) throw new SkillError(`${r}; call again to dig on down`);
+}
+
 /**
  * Walk to a pathfinder goal. Stops 3 s before the action's deadline (SkillError) if not there yet,
  * and stops and swims up if the route runs under water and the bot is running out of air.
@@ -372,6 +417,7 @@ export async function gotoGoal(
 ): Promise<void> {
   checkAbort(ctx);
   const { bot } = ctx;
+  if (!opts.forAir && !opts.noClimb) await downOutOfTree(ctx, goal);
   if (!opts.forAir && !opts.noClimb) await outOfTheGround(ctx, goal);
   const started = Date.now();
   const barred0 = slowDigsBarred(bot);

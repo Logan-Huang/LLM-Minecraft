@@ -59,3 +59,41 @@ test('skyOver: out under the sky, not under rock; trees do not count', async () 
   // Down the shaft: open all the way up.
   assert.equal(skyOver(bot as never, new Vec3(8, 30, 8)), true);
 });
+
+/** A giant jungle tree: a 2x2 trunk at x 7-8, z 7-8 from the ground (y 41) to y 70, a canopy of leaves at y 66 to 68, a branch at y 62. */
+function jungleTree(): Array<[number, number, number, string]> {
+  const out: Array<[number, number, number, string]> = [];
+  for (let x = 3; x <= 12; x++) for (let z = 3; z <= 12; z++) for (let y = 66; y <= 68; y++) out.push([x, y, z, 'jungle_leaves']);
+  for (const [x, z] of [[7, 7], [7, 8], [8, 7], [8, 8]]) for (let y = 41; y <= 70; y++) out.push([x!, y, z!, 'jungle_log']);
+  out.push([9, 62, 8, 'jungle_log'], [10, 62, 8, 'jungle_log']);
+  return out;
+}
+
+test('upATree: high in a tree, not on the ground or a small tree; dugIn: a tree is not a hole', async () => {
+  const { upATree, dugIn } = await import('../../src/skills/progression.js');
+  const at = await ground([...jungleTree(), [2, 41, 2, 'oak_log'], [2, 42, 2, 'oak_log'], [2, 43, 2, 'oak_log'], [2, 44, 2, 'oak_leaves']]);
+  // On top of the canopy, 28 over the ground.
+  assert.deepEqual(upATree(at(new Vec3(4, 69, 4)) as never), { ground: 41, height: 28 });
+  assert.equal(dugIn(at(new Vec3(4, 69, 4)) as never), undefined);
+  // On the branch under the canopy: the leaves over it are no way out of a hole.
+  assert.deepEqual(upATree(at(new Vec3(10, 63, 8)) as never), { ground: 41, height: 22 });
+  assert.equal(dugIn(at(new Vec3(10, 63, 8)) as never), undefined);
+  // On the ground, or on top of a small tree 4 up.
+  assert.equal(upATree(at(new Vec3(5, 41, 5)) as never), undefined);
+  assert.equal(upATree(at(new Vec3(2, 45, 2)) as never), undefined);
+  assert.deepEqual(upATree(at(new Vec3(2, 45, 2)) as never, 4), { ground: 41, height: 4 });
+});
+
+test('trunkColumns: the trunk down to the ground, not the branch; nearest first', async () => {
+  const { trunkColumns } = await import('../../src/skills/progression.js');
+  const at = await ground(jungleTree());
+  // From the canopy top: the trunk's four columns, level with the leaves the bot stands on.
+  const fromTop = trunkColumns(at(new Vec3(4, 69, 4)) as never);
+  assert.deepEqual(fromTop.map((p) => `${p.x},${p.y},${p.z}`).sort(), ['7,68,7', '7,68,8', '8,68,7', '8,68,8']);
+  assert.equal(`${fromTop[0]!.x},${fromTop[0]!.z}`, '7,7');
+  // From the branch: the trunk beside it, dug into from the side; the branch itself goes nowhere.
+  const fromBranch = trunkColumns(at(new Vec3(10, 63, 8)) as never);
+  assert.ok(fromBranch.length >= 2);
+  assert.ok(fromBranch.every((p) => p.y === 62 && (p.x === 7 || p.x === 8)));
+  assert.equal(`${fromBranch[0]!.x},${fromBranch[0]!.z}`, '8,8');
+});
