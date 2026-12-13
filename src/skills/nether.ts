@@ -17,7 +17,7 @@ import { restUp } from './survival.js';
 import { abortable, blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { Vec3 } from 'vec3';
 import { placeAt } from './base.js';
-import { COMPASS, COMPASS_ORDER, digAt, digSafety, digTowards, facing, fmt, heading, passable, pickUpNearby, stairStep, standable, tunnel } from './progression.js';
+import { COMPASS, COMPASS_ORDER, FILLER_BLOCKS, digAt, digSafety, digTowards, facing, fmt, heading, passable, pickUpNearby, stairStep, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -43,7 +43,7 @@ function fortressInSight(ctx: SkillContext, range = 128) {
     .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
 }
 
-const FILLER = /^(netherrack|cobblestone|cobbled_deepslate|dirt|blackstone|basalt|andesite|diorite|granite|tuff)$/;
+const FILLER = FILLER_BLOCKS;
 
 /** Throwaway blocks to stand on or bridge with. */
 function filler(ctx: SkillContext) {

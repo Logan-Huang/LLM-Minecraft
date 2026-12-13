@@ -544,8 +544,15 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
   return `${pre}Dug down from y ${start.y} to y ${end.y} at ${fmt(end)} (${shaft} straight down, ${stairs} stair steps)${wetNote}${note}`;
 }
 
+/**
+ * Throwaway blocks to bridge, step and stand on: the one list for every skill that counts them or
+ * places them. Two lists that differed by basalt left recording 50's bot out on its bridge over the
+ * lava sea with 8 basalt: the Nether search counted them as blocks (so never walked back to rock for
+ * more) and the tunnel would not lay them, so it turned back and forth there for six minutes.
+ */
+export const FILLER_BLOCKS = /^(netherrack|cobblestone|cobbled_deepslate|dirt|blackstone|basalt|andesite|diorite|granite|tuff)$/;
 /** Blocks to stand on that a mine gives back as it is dug (stone gives cobblestone, and so on). */
-const STEP_BLOCKS = /^(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|blackstone)$/;
+const STEP_BLOCKS = FILLER_BLOCKS;
 
 /** A side the bot could walk out of its cell on: room for feet and head, and a floor under them. */
 function canStepOut(bot: Bot, feet: Vec3): boolean {
@@ -959,7 +966,7 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
       // A gap, or water level with the floor (a hole in the ice of a frozen lake, an underground
       // pool): a block put down makes the floor, as a player bridges it.
       if (fall.depth > 0 || FLUIDS.has(fall.onto)) {
-        const filler = bot.inventory.items().find((i) => /^(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|blackstone)$/.test(i.name));
+        const filler = bot.inventory.items().find((i) => FILLER_BLOCKS.test(i.name));
         if (!filler || fall.onto === 'lava' || nameAt(bot, floor) === 'lava') {
           note = ` (stopped: ${fall.onto === 'lava' ? 'lava' : fall.depth === 0 ? 'water' : 'a gap'} ahead at ${fmt(floor)})`;
           break;

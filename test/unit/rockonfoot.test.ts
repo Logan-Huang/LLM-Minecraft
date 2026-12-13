@@ -69,3 +69,9 @@ test('rockOnFoot: no drop of more than 3, and a step up needs head room', () => 
   put(step, 'netherrack', 0, 0, 66, 66, 0, 0);
   assert.equal(rockOnFoot(worldBot(new Vec3(0.5, 64, 0.5), step)), undefined, 'no head room for the step');
 });
+
+test('one list of bridging blocks: basalt counts and is laid (recording 50 stuck on its bridge with 8 basalt)', async () => {
+  const { FILLER_BLOCKS } = await import('../../src/skills/progression.js');
+  for (const n of ['netherrack', 'cobblestone', 'cobbled_deepslate', 'basalt', 'blackstone', 'dirt']) assert.ok(FILLER_BLOCKS.test(n), n);
+  for (const n of ['obsidian', 'crafting_table', 'gravel', 'sand', 'oak_planks']) assert.equal(FILLER_BLOCKS.test(n), false, n);
+});
