@@ -725,7 +725,7 @@ async function lakeOverhang(c: Ctx, drowned: boolean): Promise<Check> {
   }
 }
 
-async function slipCase(c: Ctx, hole: boolean): Promise<Check> {
+async function slipCase(c: Ctx, hole: boolean, via: 'slipAway' | 'explore' = 'slipAway'): Promise<Check> {
   // Walled in by a crowd of blazes (no AI) on a fortress floor against a face of netherrack, or dug
   // in from them into netherrack, healed: the blaze code tunnels off into the rock away from them,
   // the way in closed behind it. A stage bot came out of its walls, then out of a hole, to 7 blazes
@@ -765,7 +765,12 @@ async function slipCase(c: Ctx, hole: boolean): Promise<Check> {
   const ac = new AbortController();
   void action.interrupted.then(() => ac.abort());
   try {
-    went = await slipAway(ctx(ac.signal, 60_000), 16);
+    if (via === 'explore') {
+      // The rethink's stand-in ("move on"): side run 2's bot walked out of its hole into 13 blazes.
+      const r = await explore(ctx(ac.signal, 60_000), 'random', 32);
+      log.info(`  explore: ${r}`);
+      went = Number(/Tunnelled (\d+)/.exec(r)?.[1] ?? 0);
+    } else went = await slipAway(ctx(ac.signal, 60_000), 16);
   } catch (e) {
     err = (e as Error).message;
   } finally {
@@ -3082,6 +3087,11 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
 
   async 'slip-away-hole'(c) {
     return slipCase(c, true);
+  },
+
+  async 'slip-away-explore'(c) {
+    // As slip-away-hole, but the code that runs is explore('random', 32), the rethink's "move on".
+    return slipCase(c, true, 'explore');
   },
 
   async 'blaze-pair-close'(c) {

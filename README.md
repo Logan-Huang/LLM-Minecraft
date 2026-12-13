@@ -767,7 +767,24 @@ keeps a trail of where it has been, and heads the way whose end point is furthes
 its heading unless that got stuck, so a hunt for animals covers new ground instead of walking back
 and forth over the same hills. Out at sea (water every way) it heads for the least water within 128
 blocks and leaves the trail out: weighed against new ground, the shore the bot swam out from always
-lost, and one bot swam on out for 380 blocks.
+lost, and one bot swam on out for 380 blocks. From the reflexes' hole or walls with four or more
+blazes and wither skeletons within 20 blocks, `explore` goes off through the rock first, as
+`killBlazes` does (see `slipAway`), and stops there; with no rock to tunnel into, it stays in. Side
+run 2's bot, dug in at full health by a spawner, was sent to explore by a rethink, climbed out of its
+hole among as many as 13 blazes, burned, ran into lava and died. The rethink came after three
+`killBlazes` turns that each failed at once: the code called a helper before declaring a constant the
+helper used (fixed; a unit test now looks through the source for that pattern). In the
+`slip-away-explore` scenario (dug in from 5 blazes in netherrack) the bot tunnelled 24 blocks off
+with the way in closed behind it; the code before climbed out of the hole among the blazes, and the
+reflexes dug it in again.
+
+A snow layer has no collision shape, so no ray stops on it: the walk to a spot it could be seen from
+never ended, and `mineBlock('snow')` dug none. Side run 2's bot, in snow country with no chickens
+about, went for 67 snow layers over 12 bow turns (14 minutes) and dug none, then set the bow aside.
+Now it walks up beside the layer and digs it, and leaves snow on the trees' crowns alone. In the snow
+check (`npm run test:snow`: snow layers on a grass floor, three more on a leaf crown nearer the bot,
+a stone shovel) it dug 8 of 8 for 8 snowballs, in 7.6 s and 7.4 s, and left the snow on the leaves;
+the code before dug none.
 
 The skills try to fail usefully rather than hang. They stop a few seconds before the 60-second limit
 and say how far they got. `mineBlock` counts what actually reaches the inventory, prefers blocks

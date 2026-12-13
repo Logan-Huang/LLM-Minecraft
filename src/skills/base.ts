@@ -230,6 +230,28 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
   // a way, flooded caves included (a bot set off from a mine at y 42 and drowned in one 27 blocks on,
   // with no air in reach). Go back up first, as a player leaves a mine to look somewhere else.
   let pre = '';
+  // In the reflexes' hole or walls with a crowd of blazes and wither skeletons about (the Nether's):
+  // somewhere new is off through the rock (slipAway), not out among them. Side run 2's bot, dug in at
+  // full health by a spawner, was sent to explore, climbed out of its hole among as many as 13 blazes,
+  // burned, ran into lava and died.
+  {
+    const { shelterOf } = await import('../reflex/index.js');
+    const { netherCrowd } = await import('../reflex/senses.js');
+    const kind = shelterOf(bot)?.type;
+    const crowd = kind === 'hole' || kind === 'box' ? netherCrowd(bot) : 0;
+    if (crowd >= 4) {
+      const { slipAway } = await import('./nether.js');
+      const went = await slipAway(ctx).catch((err) => {
+        checkAbort(ctx);
+        log.debug(`explore: slipAway: ${(err as Error).message}`);
+        return 0;
+      });
+      if (went > 0) return `Tunnelled ${went} blocks off through the rock, away from the ${crowd} blazes and wither skeletons round the reflexes' ${kind}; call explore again to go on`;
+      // No rock to tunnel into: out there is among them. Stay in for now.
+      await sleepCtx(ctx, Math.min(15_000, Math.max(0, timeLeft(ctx) - 3000)));
+      return `Stayed in the reflexes' ${kind}: ${netherCrowd(bot)} blazes and wither skeletons about and no rock to tunnel off through; call again later`;
+    }
+  }
   if (undergroundIn(bot)) {
     const { climbUp } = await import('./progression.js');
     try {
@@ -522,6 +544,9 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
     const me = bot.entity.position;
     const scored = positions
       .filter((p) => {
+        // A snow layer on a tree's crown: a player does not climb trees for snow.
+        const b = bot.blockAt(p);
+        if (b && !b.shapes.length && /_leaves$/.test(bot.blockAt(p.offset(0, -1, 0))?.name ?? '')) return false;
         if (!dives.has(p.toString()) && waterAbove(ctx, p) < 4) return true;
         deep.add(p.toString());
         return false;
@@ -647,10 +672,30 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
           break;
         }
       }
-      const look = new GoalMineAt(block.position, bot.world as never);
-      if (!look.isEnd(bot.entity.position.floored() as never)) await gotoGoal(ctx, look, Math.min(budget, timeLeft(ctx) - 4000));
-      if (outOfAir) throw new SkillError('out of air');
-      await collect(Math.max(3000, Math.min(20_000, timeLeft(ctx) - 3000)));
+      if (!block.shapes.length) {
+        // Nothing to collide with (a snow layer): no ray stops on it, so a look-at goal never ends and
+        // collectBlock never digs it; the pathfinder searched until it gave up. Side run 2's bot, in
+        // snow country with no chickens about, went for snow layers 5 at a time for 12 turns and dug
+        // none. A player steps up to it, looks down at it and digs it, and the snowball drops at its feet.
+        const p = block.position;
+        if (bot.entity.position.distanceTo(p.offset(0.5, 0, 0.5)) > 1.8) await gotoGoal(ctx, new goals.GoalNear(p.x, p.y, p.z, 1), Math.min(budget, timeLeft(ctx) - 4000));
+        if (outOfAir) throw new SkillError('out of air');
+        if (bot.entity.position.distanceTo(p.offset(0.5, 0, 0.5)) > 4) throw new SkillError(`Could not get to the ${block.name} at ${p}`);
+        await abortable(ctx, bot.tool.equipForBlock(block, {})).catch(() => {});
+        await abortableWithin(ctx, bot.dig(block, true, new Vec3(0, 1, 0)), 5000, `Digging the ${block.name} at ${p}`, () => bot.stopDigging());
+        await sleepCtx(ctx, 300);
+        // The drop lands in the cell dug: step into it (it is open now) to pick it up.
+        const me = bot.entity.position;
+        if (Math.hypot(me.x - p.x - 0.5, me.z - p.z - 0.5) > 0.8 && bot.blockAt(p)?.type !== block.type) {
+          await gotoGoal(ctx, new goals.GoalNear(p.x + 0.5, p.y, p.z + 0.5, 0.3), 4000).catch(() => checkAbort(ctx));
+          await sleepCtx(ctx, 300);
+        }
+      } else {
+        const look = new GoalMineAt(block.position, bot.world as never);
+        if (!look.isEnd(bot.entity.position.floored() as never)) await gotoGoal(ctx, look, Math.min(budget, timeLeft(ctx) - 4000));
+        if (outOfAir) throw new SkillError('out of air');
+        await collect(Math.max(3000, Math.min(20_000, timeLeft(ctx) - 3000)));
+      }
       if (got() <= before && bot.blockAt(block.position)?.type === block.type) {
         throw new SkillError(`Could not reach the ${block.name} at ${block.position}: it would not break from ${bot.entity.position.floored()}`);
       }

@@ -1106,6 +1106,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       return d.p;
     });
   const overGround = (e: Entity) => overGroundAt(ctx, e.position);
+  // Declared before blazeLoop() is called below: a const declared after that call is not there yet
+  // when blazeLoop uses it. Side run 2's bot, walled in 21 blocks from a spawner at full health with
+  // no bow, failed three turns at once on that, was sent to "move on" and climbed out among as many as 13 blazes.
+  const witherSkeletonWithin = (r: number) => Object.values(bot.entities).some((e) => e.name === 'wither_skeleton' && e.position.distanceTo(bot.entity.position) < r);
   const onDead = (e: Entity) => {
     if (e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 48) {
       const p = e.position.clone();
@@ -1291,8 +1295,6 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       await walkUntil(ctx, hurt, (c) => fetchDrops(c, rod.position.clone(), ['blaze_rod'], 1.5)).catch(() => {});
     }
   }
-
-  const witherSkeletonWithin = (r: number) => Object.values(bot.entities).some((e) => e.name === 'wither_skeleton' && e.position.distanceTo(bot.entity.position) < r);
 
   async function blazeLoop(): Promise<string> {
     const retreatedAt = () => lastRetreat.get(bot) ?? 0;
