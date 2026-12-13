@@ -381,13 +381,6 @@ const demoRules: Script = (req, callIndex) => {
   const bedHere = /_bed x/.test(inventory) || /Blocks within \d+: [^\n]*_bed\b/.test(req.prompt);
   // No room for the bed here lately: walk on with the work and try again somewhere else later.
   const bedRefused = recentActions.trim().split('\n').slice(-3).some((l) => /Could not place the bed/.test(l));
-  // Not while the bow waits on string: the night is when the spiders are out, as a player short of
-  // string stays up for them.
-  const stringHeld = Number(/\bstring x(\d+)/.exec(inventory)?.[1] ?? 0);
-  const nightForString = milestone === 'bow_arrows' && !/\bbow x/.test(inventory) && stringHeld < 3;
-  if (tick >= 12542 && tick <= 23400 && bedHere && !nightForString && inOverworld(req.prompt) && !bedRefused && !/Could not sleep|getting into bed/.test(lastFailure)) {
-    return reply('Night has fallen and I have a bed: sleep through it instead of fighting in the dark.', 'sleep', `return await sleepInBed();`);
-  }
   // Night on the surface with no bed and no armour: dig in and wait for morning, as a player does on
   // the first nights, rather than hunt or chop in the dark (run 12 died twice in one night that way).
   // Down a mine it is dark anyway: work on. Not when the last try found nowhere to dig in, or the
@@ -399,6 +392,23 @@ const demoRules: Script = (req, callIndex) => {
   const goodWeapon = /(?:stone|copper|iron|diamond|netherite)_(?:sword|axe)\b/.test(`${inventory} ${equipped}`);
   // Up top: y 55 or more and not shut off from the sky (in a mountain at y 58 it is a mine).
   const surfaceY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64) >= 55 && !/^Position: [^\n]*, under rock\)/m.test(req.prompt);
+  // Not while the bow waits on string: the night is when the spiders are out, as a player short of
+  // string stays up for them. Nor, up top in armour with a good sword, while the bow is still to make
+  // (or was set aside) and string is short: a turn after spiders instead of sleep. Recording 54 slept
+  // through its first night in iron armour with 2 string, worked on the bow by day, set it aside
+  // with no spider found, and went into the Nether with only a sword: 12 blazes round its walls at a
+  // spawner, and none shot.
+  const stringHeld = Number(/\bstring x(\d+)/.exec(inventory)?.[1] ?? 0);
+  const bowWanted = !/\bbow x/.test(inventory) && stringHeld < 3;
+  const noSpiders = recentActions.trim().split('\n').slice(-3).filter((l) => /String: \d+\/\d+ \(killed 0 spiders, cut 0/.test(l)).length;
+  const upForSpiders = bowWanted && surfaceY && armour >= 3 && goodWeapon && noSpiders < 3 && milestone !== 'bow_arrows';
+  const nightForString = bowWanted && (milestone === 'bow_arrows' || upForSpiders);
+  if (tick >= 13000 && tick <= 22800 && upForSpiders && inOverworld(req.prompt)) {
+    return reply('Night up top, and the bow still wants string: the spiders are out now, so after them rather than sleep.', 'spiders for string', `return await getString(3);`);
+  }
+  if (tick >= 12542 && tick <= 23400 && bedHere && !nightForString && inOverworld(req.prompt) && !bedRefused && !/Could not sleep|getting into bed/.test(lastFailure)) {
+    return reply('Night has fallen and I have a bed: sleep through it instead of fighting in the dark.', 'sleep', `return await sleepInBed();`);
+  }
   const restCutShort = /Waited out the night[^\n]*(could not dig in|came out of the shelter)/.test(since) || recentActions.trim().split('\n').slice(-4).filter((l) => /Stopping for the night/.test(l)).length >= 2;
   const night = tick >= 13000 && tick <= 22800 && inOverworld(req.prompt) && !bedHere && surfaceY && !(armour >= 2 && goodWeapon);
   // The work is underground anyway (iron, diamonds), with a pickaxe and wood for sticks: spend the

@@ -2745,12 +2745,33 @@ function reachTo(bot: Bot, e: Entity): number {
 }
 
 /**
+ * How far off a ghast is shot at from a window in the walls (fightFromCover): a big, slow target.
+ */
+export const GHAST_SHOT = 48;
+
+/** A blaze within 24 blocks or a ghast within GHAST_SHOT: what fightFromCover shoots at. */
+export function coverTargets(bot: Bot): Entity[] {
+  const me = bot.entity.position;
+  return Object.values(bot.entities).filter((e) => {
+    const d = e.position.distanceTo(me);
+    return (e.name === 'blaze' && d < 24) || (e.name === 'ghast' && d < GHAST_SHOT);
+  });
+}
+
+/**
  * Healed inside its walls with blazes still about: fight them from there, as a player does from a
  * bunker. A blaze that loses sight of its target does not come after it (it closes in only in the
  * moment it loses sight), so they hover where they were; an opened roof drew none of four in 60 s.
- * Instead one wall block at eye height comes out on the side facing the nearest blaze, a window: the
- * bot shoots through it, and only the blazes in that quarter can shoot back. Under 12 health the
- * window closes again; at the end too, so the walls stand for the reflexes to take down as usual.
+ * Instead one wall block comes out, a window: the one with a clear line from the eye to the nearest
+ * blaze or ghast (or, with none, the one on the side facing it). The bot shoots through it, and only
+ * what is in view of it can shoot back. Under 12 health the window closes again; at the end too, so
+ * the walls stand for the reflexes to take down as usual.
+ * A ghast too: walls on a perch one block wide stay up while one is within 64 blocks, and recording
+ * 54's bot, on a bridge over the drop with a ghast 19 to 32 blocks off, waited in them 2 minutes at
+ * full health, went on one block when its next turn came, was walled in again, and so on three
+ * times (6 minutes, 3 blocks). In the tower-ghast-bow stage the bot shot the ghast down (or struck
+ * its fireball back through the window: see FireballGuard) in 4 runs of 4; with the window on the
+ * side facing the ghast, in 2 of 6.
  */
 export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, threats?: () => Entity[]): Promise<string> {
   const { bot, mcData } = c;
@@ -2775,8 +2796,8 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
       if (s.window?.equals(w)) s.window = undefined;
     }
   };
-  const open = async (side: Vec3): Promise<boolean> => {
-    const cell = feet.plus(side).offset(0, 1, 0);
+  const open = async (cell: Vec3): Promise<boolean> => {
+    const side = new Vec3(cell.x - feet.x, 0, cell.z - feet.z);
     // Lava outside it comes in through the window.
     if ([side, new Vec3(0, 1, 0), new Vec3(0, -1, 0)].some((d) => isLava(bot.blockAt(cell.plus(d))))) return false;
     const b = bot.blockAt(cell);
@@ -2796,7 +2817,7 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
   };
   let kills = 0;
   const onDead = (e: Entity) => {
-    if (e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 32) kills++;
+    if (FIREBALLERS.has(e.name ?? '') && e.position.distanceTo(bot.entity.position) < GHAST_SHOT + 8) kills++;
   };
   bot.on('entityDead', onDead);
   const start = Date.now();
@@ -2804,6 +2825,8 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
   let lastInView = Date.now();
   let lastHit = 0;
   let lastShot = 0;
+  let lastSaid = 0;
+  let why = '';
   let shots = 0;
   let movedAt = 0;
   let end = '';
@@ -2829,16 +2852,22 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
         end = `closed the window: a ${walker.name} ${Math.round(walker.position.distanceTo(me))} blocks off`;
         break;
       }
-      const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(me) < 24);
+      const blazes = coverTargets(bot);
       if (blazes.length) lastNear = Date.now();
       else if (Date.now() - lastNear > 8000) {
-        end = 'no blaze within 24 blocks for 8 s';
+        end = `no blaze within 24 blocks or ghast within ${GHAST_SHOT} for 8 s`;
         break;
       }
       const inView = blazes.filter((e) => canSee(bot, e));
+      if (Date.now() - lastSaid > 3000) {
+        lastSaid = Date.now();
+        log.debug(`cover-fight: window ${win ? `${at(win)} (${why})` : 'none'}; ${blazes.map((e) => { const v = e.position.minus(me); return `${e.name} ${v.x.toFixed(0)},${v.y.toFixed(0)},${v.z.toFixed(0)}${inView.includes(e) ? ' seen' : ''}`; }).join('; ') || 'nothing near'}`);
+      }
+      // A ghast floats about out of view and back again: twice as long for one as for a blaze.
+      const blind = blazes.every((e) => e.name === 'ghast') ? 30_000 : 15_000;
       if (inView.length) lastInView = Date.now();
-      else if (Date.now() - lastInView > 15_000) {
-        end = 'no blaze in view from the window for 15 s';
+      else if (Date.now() - lastInView > blind) {
+        end = `no blaze or ghast in view from the window for ${blind / 1000} s`;
         break;
       }
       const close = inView.filter((e) => reachTo(bot, e) <= 2.9)[0];
@@ -2851,17 +2880,28 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
           lastHit = Date.now();
         }
       } else {
-        // The window on the side facing the nearest blaze (moved at most every 4 s).
-        const target = blazes.sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
-        if (target && (!win || !inView.length) && Date.now() - movedAt > 4000) {
-          const dx = target.position.x - (feet.x + 0.5);
-          const dz = target.position.z - (feet.z + 0.5);
-          const best = [...sides].sort((a, b) => b.x * dx + b.z * dz - (a.x * dx + a.z * dz));
-          const want = best[0]!;
-          if (!win || !win.equals(feet.plus(want).offset(0, 1, 0))) {
+        // The window that would see the nearest blaze or ghast: a wall block at eye height, or at the
+        // feet for one far below, with a line from the eye through it to the mob and nothing else in
+        // the way (moved at most every 3 s). With none, the window on the side facing the nearest.
+        // Facing alone was not enough for a ghast: one 20 blocks off and 10 up or down is out of the
+        // view from that window while it floats about, and a stage bot opened three windows on one
+        // and shot none before giving up.
+        const near = [...blazes].sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
+        if (near.length && (!win || !inView.length) && Date.now() - movedAt > 3000) {
+          const cells = [...sides.map((d) => feet.plus(d).offset(0, 1, 0)), ...sides.map((d) => feet.plus(d))];
+          let pick: Vec3 | undefined;
+          for (const t of near) if ((pick = cells.find((cell) => seesThrough(bot, t, cell)))) break;
+          why = pick ? 'line' : win ? why : 'facing';
+          if (!pick && !win) {
+            const dx = near[0]!.position.x - (feet.x + 0.5);
+            const dz = near[0]!.position.z - (feet.z + 0.5);
+            pick = feet.plus([...sides].sort((a, b) => b.x * dx + b.z * dz - (a.x * dx + a.z * dz))[0]!).offset(0, 1, 0);
+          }
+          if (pick && !win?.equals(pick)) {
             movedAt = Date.now();
             await shut();
-            for (const side of best.slice(0, 2)) if (await open(side)) break;
+            // The time out of view counts from the window open (cutting one by hand takes seconds).
+            if (await open(pick)) lastInView = Date.now();
           }
         }
         const shoot = inView.sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
@@ -2884,7 +2924,22 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
   } finally {
     bot.removeListener('entityDead', onDead);
   }
-  return `Fought blazes from ${where} through a window in them (${opened} opened, ${shots} shots): ${kills} killed; ${end} (${hp(bot)}).`;
+  return `Fought blazes and ghasts from ${where} through a window in them (${opened} opened, ${shots} shots): ${kills} killed; ${end} (${hp(bot)}).`;
+}
+
+/** Whether the bot's eye would see `e` (where canSee looks) with the wall block at `cell` gone. */
+function seesThrough(bot: Bot, e: Entity, cell: Vec3): boolean {
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  const target = e.position.offset(0, (e.height ?? 1.8) * 0.8, 0);
+  const dist = eye.distanceTo(target);
+  type Iter = { intersect: (shapes: unknown, at: Vec3) => unknown };
+  const world = bot.world as unknown as { raycast: (from: Vec3, dir: Vec3, range: number, match: (b: Block, it: Iter) => boolean) => Block | null };
+  try {
+    // With a matcher, the ray stops at the first block it says yes to (air too): the shapes are its job.
+    return !world.raycast(eye, target.minus(eye).normalize(), dist, (b, it) => !b.position.equals(cell) && Boolean(it.intersect(b.shapes, b.position)));
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -33,6 +33,7 @@ import {
   lootAfterFight,
   digOut,
   fightFromCover,
+  coverTargets,
   rodSortie,
   rodToDashFor,
   sealCell,
@@ -74,6 +75,7 @@ import { angry, digNook, fightFromPit, inNook, nookPlan, nookRoofGap, nookSpot, 
 import type { SkillContext } from '../skills/types.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
+import { FireballGuard } from '../bot/deflect.js';
 import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
@@ -197,6 +199,8 @@ export class Reflexes {
   private pillarRaisedAt = 0;
   /** Whether crouchOnPillar holds sneak down. */
   private crouching = false;
+  /** Strikes ghast fireballs back at the ghast. */
+  readonly fireballs: FireballGuard;
   /** Mobs whose arrows or fireballs were aimed at the bot, hit or miss (when the last one was shot). */
   private readonly shooters = new Map<number, number>();
   private readonly leaveAlone = new Map<number, number>();
@@ -269,6 +273,9 @@ export class Reflexes {
       log: (t) => log.reflex(t),
     });
     this.fall.setEnabled(this.enabled);
+    // A ghast's fireball coming at the bot: struck back at the ghast (see FireballGuard).
+    this.fireballs = new FireballGuard(bot, (t) => log.debug(t));
+    this.fireballs.enabled = this.enabled;
 
     // A mob just killed lies about for its death animation (about a second) before it goes: mark it so
     // the senses don't count it (in the reflex tests the bot killed a creeper with its sword, then ran
@@ -1829,10 +1836,14 @@ export class Reflexes {
           if (!bot.inventory.items().some((i) => i.name === 'bow' || i.name === 'crossbow') || !bot.inventory.items().some((i) => i.name === 'arrow')) return undefined;
           if (s.health < 16 || s.onFire || s.inLava || s.now - sh.since < 3000) return undefined;
           const threats = this.threatsNow();
-          const blazes = threats.filter((t) => t.name === 'blaze' && t.dist < 24).length;
-          // Only blazes: anything on the ground walks up to the window and hits through it.
-          if (!blazes || threats.some((t) => t.name !== 'blaze' && t.kind !== 'avoid' && t.dist < 16)) return undefined;
-          return `healed (${Math.round(s.health)}/20) with ${blazes} blaze${blazes === 1 ? '' : 's'} about: shooting from a window in the walls`;
+          // Blazes and ghasts (see coverTargets) only: anything on the ground walks up to the window and
+          // hits through it.
+          const targets = coverTargets(bot);
+          if (!targets.length || threats.some((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < 16)) return undefined;
+          const blazes = targets.filter((e) => e.name === 'blaze').length;
+          const ghasts = targets.length - blazes;
+          const what = [blazes ? `${blazes} blaze${blazes === 1 ? '' : 's'}` : '', ghasts ? `${ghasts} ghast${ghasts === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+          return `healed (${Math.round(s.health)}/20) with ${what} about: shooting from a window in the walls`;
         },
         run: async (c) => {
           const sh = this.shelter;
@@ -1841,7 +1852,7 @@ export class Reflexes {
           // Closed to heal: a few seconds before opening up again. None in view from it: let the
           // walls come down as usual rather than open windows again at once.
           if (/closed the window/.test(note)) this.cooldown.set('cover-fight', Date.now() + 5000);
-          if (/no blaze in view|No windows/.test(note)) this.cooldown.set('cover-fight', Date.now() + 120_000);
+          if (/no blaze or ghast in view|No windows/.test(note)) this.cooldown.set('cover-fight', Date.now() + 120_000);
           return note;
         },
       },

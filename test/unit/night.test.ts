@@ -86,8 +86,22 @@ test('scripted: no sleeping while the bow waits on string; the night is when the
   // The string is there, or the bow made: sleep as before.
   assert.equal(bow(`${kit}, string x3`), 'return await sleepInBed();');
   assert.equal(bow(`${kit}, bow x1, arrow x10`), 'return await sleepInBed();');
-  // Another milestone: sleep as before.
-  assert.equal(code(prompt({ tick: 15000, armour: 'iron_chestplate', inventory: kit })), 'return await sleepInBed();');
+  // Another milestone before the bow, in armour with a good sword up top: a turn after spiders
+  // rather than sleep (recording 54 slept through its night with 2 string and never made the bow).
+  const other = (inv: string, o: { y?: number; rock?: boolean; since?: string; armour?: string } = {}) =>
+    code(prompt({ tick: 15000, armour: o.armour ?? 'iron_chestplate', inventory: inv, y: o.y, rock: o.rock, since: o.since }));
+  assert.equal(other(kit), 'return await getString(3);');
+  assert.equal(other(`${kit}, string x2`), 'return await getString(3);');
+  // The string there, or the bow made: sleep as before.
+  assert.equal(other(`${kit}, string x3`), 'return await sleepInBed();');
+  assert.equal(other(`${kit}, bow x1, arrow x40`), 'return await sleepInBed();');
+  // Down a mine, or in less than three pieces of armour: sleep as before.
+  assert.equal(other(kit, { y: 20 }), 'return await sleepInBed();');
+  assert.equal(other('white_bed x1, iron_sword x1, stone_pickaxe x1', { armour: 'iron_chestplate' }), 'return await sleepInBed();');
+  // Three looks round with no spider found: sleep after all.
+  const none = 'Turn 9 [spiders for string] OK in 31.0s → String: 2/3 (killed 0 spiders, cut 0 cobwebs); no spiders or cobwebs in sight | inventory: no change';
+  const p3 = prompt({ tick: 15000, armour: 'iron_chestplate', inventory: kit }).replace('# Observation', `# Recent actions\n${none}\n${none}\n${none}\n\n# Observation`);
+  assert.equal(code(p3), 'return await sleepInBed();');
 });
 
 test('waitOutNight: asks the loop to rest at night, refuses by day or with nowhere to dig', async () => {
