@@ -281,7 +281,38 @@ async function pillarCave(c: Ctx): Promise<Check> {
 }
 
 /** See the creeper-shield scenarios. */
-async function creeperShield(c: Ctx, tunnel: boolean): Promise<Check> {
+/**
+ * A creeper that stands off 5.5 blocks away and never comes (no AI: held up the way recording 45's
+ * was, by whatever it was). The bot, in a chestplate with a shield and an iron sword, should walk up
+ * to it and kill it, not stand there until the duel runs out and then go on running from it.
+ */
+async function creeperHoldsBack(c: Ctx): Promise<Check> {
+  const x = CX - 20;
+  const z = CZ - 20;
+  cmd(`give ${c.name} iron_sword`);
+  cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+  cmd(`item replace entity ${c.name} weapon.offhand with shield`);
+  await waitFor(() => countItem(c.bot, 'iron_sword') === 1 && c.bot.inventory.slots[45]?.name === 'shield', 3000);
+  await tp(c, x + 0.5, P + 1, z + 0.5);
+  await sleep(500);
+  const before = new Set(Object.values(c.bot.entities).map((e) => e.id));
+  cmd(`summon creeper ${x + 6} ${P + 1} ${z + 0.5} {NoAI:1b}`);
+  const creeperGone = () => !Object.values(c.bot.entities).some((e) => e.name === 'creeper' && !before.has(e.id));
+  const seen = await waitFor(() => !creeperGone(), 5000);
+  await waitFor(() => creeperGone() || c.host.deaths.length > 0, 30_000);
+  await sleep(1500);
+  await waitFor(() => !c.reflexes.busy, 5000);
+  const fights = c.reflexes.history.filter((h) => h.name === 'fight');
+  const fled = c.reflexes.history.filter((h) => h.name === 'flee').length;
+  const killed = fights.some((h) => h.note?.startsWith('Killed a creeper'));
+  cmd(`kill @e[type=creeper,x=${x},y=${P},z=${z},distance=..40]`);
+  return {
+    ok: seen && killed && fled === 0,
+    detail: `${seen ? '' : 'creeper never seen | '}${fights.map((h) => h.note ?? h.error).join(' / ') || 'no fight'} | ${fled} flee runs | health ${c.bot.health.toFixed(1)}`,
+  };
+}
+
+async function creeperShield(c: Ctx, tunnel: boolean, bare = false): Promise<Check> {
   const x = CX - 20;
   const z = CZ + 20;
   if (tunnel) {
@@ -289,10 +320,16 @@ async function creeperShield(c: Ctx, tunnel: boolean): Promise<Check> {
     cmd(`fill ${x - 1} ${P + 1} ${z - 1} ${x + 8} ${P + 3} ${z + 1} stone`);
     cmd(`fill ${x} ${P + 1} ${z} ${x + 8} ${P + 2} ${z} air`);
   }
-  cmd(`give ${c.name} iron_sword`);
-  cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
-  cmd(`item replace entity ${c.name} weapon.offhand with shield`);
-  await waitFor(() => countItem(c.bot, 'iron_sword') === 1 && c.bot.inventory.slots[45]?.name === 'shield', 3000);
+  if (bare) {
+    // Recording 45 after its death: a stone sword, no armour, no shield, in a mine.
+    cmd(`give ${c.name} stone_sword`);
+    await waitFor(() => countItem(c.bot, 'stone_sword') === 1, 3000);
+  } else {
+    cmd(`give ${c.name} iron_sword`);
+    cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+    cmd(`item replace entity ${c.name} weapon.offhand with shield`);
+    await waitFor(() => countItem(c.bot, 'iron_sword') === 1 && c.bot.inventory.slots[45]?.name === 'shield', 3000);
+  }
   await tp(c, x + 0.5, P + 1, z + 0.5);
   await sleep(500);
   const before = new Set(Object.values(c.bot.entities).map((e) => e.id));
@@ -313,7 +350,9 @@ async function creeperShield(c: Ctx, tunnel: boolean): Promise<Check> {
   const alive = c.host.deaths.length === 0 && c.bot.health > 0;
   cmd(`kill @e[type=creeper,x=${x},y=${P},z=${z},distance=..40]`);
   return {
-    ok: seen && alive && creeperGone() && (killed || blocked) && fled === 0 && low >= 14,
+    // Bare, in a dead end, a blast close by takes 9 to 15 (none of it blocked): a kill, or one that
+    // went off 5 or more blocks off, leaves 14 or more.
+    ok: seen && alive && creeperGone() && (bare ? low >= 14 : (killed || blocked) && fled === 0 && low >= 14),
     detail: `${seen ? '' : 'creeper never seen | '}${fights.map((h) => h.note ?? h.error).join(' / ') || 'no fight'} | ${fled} flee runs${fled ? `: ${c.reflexes.history.filter((h) => h.name === 'flee').map((h) => h.note ?? h.error).join(' / ')}` : ''} | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
   };
 }
@@ -740,7 +779,16 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // shield goes up towards it and takes the blast.
     return creeperShield(c, true);
   },
-
+  async 'creeper-holds-back'(c) {
+    return creeperHoldsBack(c);
+  },
+  async 'creeper-tunnel-bare'(c) {
+    // Recording 45's bot after its death, mining deepslate with a stone sword and nothing else: it
+    // ran from a creeper 11 times in 2 minutes, a duel ended within 2 s (the log doesn't say why;
+    // most likely no room behind it), and the last run ended in the blast 1.7 blocks off (20 to 7).
+    // Its mine isn't known: a dead end is the case where there is nowhere to run.
+    return creeperShield(c, true, true);
+  },
 
   async 'creeper-stalker'(c) {
     // No armour, a stone sword, full health: it runs at first, and fights the creeper once it has

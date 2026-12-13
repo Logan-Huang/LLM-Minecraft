@@ -1002,19 +1002,60 @@ export function canDuelCreeper(bot: Bot, t: Threat, engaged: Threat[], health: n
   return ongoing || !riskyFooting(bot);
 }
 
-/** Can the bot walk backwards from `threat` here: open feet and head cells behind, with a floor? */
-function clearBehind(bot: Bot, threat: Vec3): boolean {
+/** Two steps along (vx, vz) from the bot: open at feet and head, with ground under and no lava. */
+function clearAlong(bot: Bot, vx: number, vz: number): boolean {
   const me = bot.entity.position;
-  const dx = me.x - threat.x;
-  const dz = me.z - threat.z;
-  const len = Math.hypot(dx, dz) || 1;
+  const len = Math.hypot(vx, vz) || 1;
   for (const step of [0.8, 1.6]) {
-    const p = new Vec3(me.x + (dx / len) * step, me.y, me.z + (dz / len) * step).floored();
+    const p = new Vec3(me.x + (vx / len) * step, me.y, me.z + (vz / len) * step).floored();
     if (!isPassable(bot.blockAt(p)) || !isPassable(bot.blockAt(p.offset(0, 1, 0)))) return false;
     const floor = [1, 2].some((d) => isStandable(bot.blockAt(p.offset(0, -d, 0))));
     if (!floor || isLava(bot.blockAt(p.offset(0, -1, 0)))) return false;
   }
   return true;
+}
+
+/**
+ * A lone creeper coming at a bot with a sword, and no way out but past it: no step back, at an angle
+ * or to either side (the end of a mine tunnel, the corner of a pit). The duel then stands and
+ * knocks it back with each swing, whatever the armour or health: a run there only digs at the wall
+ * or goes past it, and recording 45's bot, mining with a stone sword after its death, ran from a
+ * creeper 11 times in 2 minutes and the last run ended in its blast 1.7 blocks off (20 to 7). Not a
+ * charged one.
+ */
+export function shutInWithCreeper(bot: Bot, t: Threat, engaged: Threat[]): boolean {
+  if (t.name !== 'creeper' || t.dist > 7 || engaged.some((o) => o.entity !== t.entity)) return false;
+  if (!bot.inventory.items().some((i) => /_(sword|axe)$/.test(i.name))) return false;
+  if (creeperState(bot, t.entity).charged || stepAway(bot, t.entity.position)) return false;
+  const me = bot.entity.position;
+  const len = Math.hypot(me.x - t.entity.position.x, me.z - t.entity.position.z) || 1;
+  const ax = (me.x - t.entity.position.x) / len;
+  const az = (me.z - t.entity.position.z) / len;
+  return !clearAlong(bot, -az, ax) && !clearAlong(bot, az, -ax);
+}
+
+/** Control states for a step away from a threat while looking at it. */
+export type StepAway = { back: boolean; left: boolean; right: boolean };
+
+/**
+ * Which way to step away from a creeper while facing it: straight back, or back and to one side
+ * where a wall or a drop is straight behind (a player backs off at an angle along a tunnel bend or
+ * round a tree), as long as two steps that way are clear and have ground. Undefined where every
+ * way back is shut (the end of a dead-end tunnel, a corner of a pit).
+ */
+export function stepAway(bot: Bot, threat: Vec3): StepAway | undefined {
+  const me = bot.entity.position;
+  const len = Math.hypot(me.x - threat.x, me.z - threat.z) || 1;
+  const ax = (me.x - threat.x) / len;
+  const az = (me.z - threat.z) / len;
+  // Facing the threat (-ax, -az): its left is (-az, ax), its right (az, -ax) (x east, z south;
+  // prismarine-physics strafes 'right' to the right of the look).
+  const ways: [StepAway, number, number][] = [
+    [{ back: true, left: false, right: false }, ax, az],
+    [{ back: true, left: true, right: false }, ax - az, az + ax],
+    [{ back: true, left: false, right: true }, ax + az, az - ax],
+  ];
+  return ways.find(([, vx, vz]) => clearAlong(bot, vx, vz))?.[0];
 }
 
 /** Drops worth stepping over for after a kill: string for the bow, feathers for arrows, arrows, pearls, rods. */
@@ -1106,7 +1147,16 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
   let hits = 0;
   let lastSwing = 0;
   let outcome = 'time ran out';
-  let backing = false;
+  // The way it is stepping back (straight, or at an angle past a wall), if it is.
+  let backing: StepAway | undefined;
+  const steer = (w: StepAway | undefined) => {
+    for (const k of ['back', 'left', 'right'] as const) bot.setControlState(k, Boolean(w?.[k]));
+    backing = w;
+  };
+  // Shut in with nowhere to step back to and no shield: stand and knock it back with each swing
+  // (a blast 4 or 5 blocks off takes a few health; a run past it in a dead end took 13).
+  let standUntil = 0;
+  let stood = 0;
   // No room to back out of its blast (a cave wall, a drop behind): a shield raised towards it takes
   // the whole blast, where walking backwards into the wall took most of it.
   const shield = new ShieldGuard(bot);
@@ -1114,14 +1164,26 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
   let blocking = false;
   let blocked = 0;
   const block = () => {
-    bot.setControlState('back', false);
-    backing = false;
+    steer(undefined);
     shield.raise(creeper);
     if (!blocking) blocked++;
     blocking = true;
   };
   let moved = { at: Date.now(), pos: bot.entity.position.clone() };
   let lastNear = Date.now();
+  // One that stops coming (held up by something, or it lost the bot) is walked up to and hit, as a
+  // player does: recording 45's duel stood 15 s with a creeper 6 blocks off and never swung.
+  let closest = Infinity;
+  let closerAt = Date.now();
+  let walking = false;
+  let walks = 0;
+  const walk = (on: boolean) => {
+    if (on === walking) return;
+    bot.setControlState('forward', on);
+    walking = on;
+    if (on) walks++;
+    closerAt = Date.now();
+  };
   const end = Date.now() + 15_000;
   try {
     while (Date.now() < end) {
@@ -1152,22 +1214,31 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
         blocking = false;
       }
       await bot.lookAt(creeper.position.offset(0, 0.9, 0), true).catch(() => {});
+      const standing = Date.now() < standUntil;
       let back = false;
-      if (swelling) back = d < 7.5;
+      if (swelling && !standing) back = d < 7.5;
       else if (d <= 3.25) {
-        if (Date.now() - lastSwing >= 650) {
+        // Shut in, it is hit even while it hisses: each knock-back puts the blast further off.
+        if (Date.now() - lastSwing >= (standing ? 500 : 650)) {
           bot.attack(creeper);
           lastSwing = Date.now();
           hits++;
-        } else back = true;
+        } else back = !standing;
       }
       if (d < 6) lastNear = Date.now();
-      // It never comes (penned in, or lost the bot): leave it.
-      if (Date.now() - lastNear > 6000) {
+      if (swelling || d <= 3.25 || d < closest - 0.3) {
+        if (!walking) closerAt = Date.now();
+        closest = d;
+      }
+      const ahead = clearAlong(bot, creeper.position.x - me.x, creeper.position.z - me.z);
+      walk(!swelling && !standing && d > 3.3 && d < 7 && bot.health >= 14 && ahead && (walking || Date.now() - closerAt > 2000));
+      // It never comes and can't be walked up to (penned in, across a gap), or it has gone off: leave it.
+      if (!walking && (Date.now() - lastNear > 6000 || Date.now() - closerAt > 6000)) {
         outcome = 'stood off';
         break;
       }
-      if (back && !clearBehind(bot, creeper.position)) {
+      const way = back ? stepAway(bot, creeper.position) : undefined;
+      if (back && !way) {
         // Only the step back between swings: stand and swing again (at the end of a dead-end tunnel
         // the duel stopped as "cornered" here, and the run that followed took the blast).
         if (!swelling) back = false;
@@ -1175,43 +1246,44 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
           block();
           continue;
         } else {
-          outcome = 'cornered';
-          break;
+          if (!standing) stood++;
+          standUntil = Date.now() + 2000;
+          back = false;
         }
       }
-      if (back !== backing) {
-        bot.setControlState('back', back);
-        backing = back;
+      const want = back ? way : undefined;
+      if (JSON.stringify(want) !== JSON.stringify(backing)) {
+        steer(want);
         moved = { at: Date.now(), pos: me.clone() };
       }
       if (backing) {
         if (me.distanceTo(moved.pos) > 0.3) moved = { at: Date.now(), pos: me.clone() };
         else if (Date.now() - moved.at > 500) {
-          if (!swelling) {
-            bot.setControlState('back', false);
-            backing = false;
-          } else if (shielded()) {
+          if (!swelling) steer(undefined);
+          else if (shielded()) {
             block();
             continue;
           } else {
-            outcome = 'cornered';
-            break;
+            steer(undefined);
+            if (Date.now() >= standUntil) stood++;
+            standUntil = Date.now() + 2000;
           }
         }
       }
     }
   } finally {
-    bot.setControlState('back', false);
+    steer(undefined);
+    bot.setControlState('forward', false);
     shield.lower();
     bot.off('entityDead', onDead);
   }
   const lost = Math.max(0, Math.round(start - bot.health));
   const killed = outcome === 'killed' ? 1 : 0;
   const how = killed
-    ? `Killed a creeper with ${hits} sword hits, knocking it back and stepping out of its blast`
+    ? `Killed a creeper with ${hits} sword hits, knocking it back and stepping out of its blast${walks ? `, walking up to it ${walks === 1 ? 'once' : `${walks} times`} when it held back` : ''}`
     : outcome === 'gone'
-      ? `A creeper went off ${blocking ? `against the raised shield (lost ${lost} health)` : lost ? `(lost ${lost} health)` : 'out of reach'} after ${hits} hits`
-      : `Stopped fighting a creeper (${outcome}) after ${hits} hits${blocked ? `, the shield raised ${blocked} times` : ''}`;
+      ? `A creeper went off ${blocking ? `against the raised shield (lost ${lost} health)` : lost ? `(lost ${lost} health${stood ? ', shut in with no way back, knocking it back' : ''})` : 'out of reach'} after ${hits} hits`
+      : `Stopped fighting a creeper (${outcome}) after ${hits} hits${blocked ? `, the shield raised ${blocked} times` : ''}${stood ? `, shut in ${stood} times` : ''}`;
   return { note: `${how} (health ${Math.round(bot.health)}/20).`, killed, lost, targets: [creeper] };
 }
 

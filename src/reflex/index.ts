@@ -58,6 +58,7 @@ import {
   shelterPlan,
   buriedIn,
   canDuelCreeper,
+  shutInWithCreeper,
   unbury,
   type PillarPlan,
   type ReflexCtx,
@@ -181,6 +182,8 @@ export class Reflexes {
     shelters.set(this.bot, v);
   }
   private corneredAt = 0;
+  /** The creeper a duel started on because there was no way back from it (kept up while it runs). */
+  private shutInDuel: number | undefined;
   /** When the hide check last saw a horde that running had failed to shake (see hidePlan). */
   private hordeAt = 0;
   /** When the bot stepped into the dragon's breath (for the grace a fighting skill gets). */
@@ -717,6 +720,14 @@ export class Reflexes {
       const stalked = (this.creeperFlees.get(scary.entity.id) ?? []).filter((t) => s.now - t < 180_000).length >= 3;
       if (canDuelCreeper(this.bot, scary, engaged, s.health, ongoing, stalked)) {
         return { action: 'fight', why: `creeper ${Math.round(scary.dist)} blocks away${stalked && !ongoing ? ', back after three runs from it' : ''}`, target: scary };
+      }
+    }
+    // Nowhere to go but past it, with a sword: stand and knock it back (the duel), ban or not.
+    if (scary?.name === 'creeper') {
+      const ongoing = this.current?.reflex.name === 'fight' && this.duelling === scary.entity.id && this.shutInDuel === scary.entity.id;
+      if (ongoing || shutInWithCreeper(this.bot, scary, engaged)) {
+        this.shutInDuel = scary.entity.id;
+        return { action: 'fight', why: `creeper ${Math.round(scary.dist)} blocks away and no way back from it`, target: scary };
       }
     }
     if (scary && !(cornered && scary.kind !== 'explosive')) return { action: 'flee', why: `${scary.name} nearby`, target: scary };
