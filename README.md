@@ -369,6 +369,14 @@ into the Nether with a stone sword. Between the armour and the Nether, after a s
 (a failure has its own rules), the scripted provider makes an iron sword first when none is carried
 (`makeIronSword`), but not while a failed try at it is among the last 10 actions.
 
+With a bow carried and feathers and flint in the bag, the scripted provider crafts the arrows they
+make first, whatever the milestone (up to 64 arrows; not after a failure, nor again for a while once
+it has failed). Recording 44 went into the Nether with a bow, 2 arrows, 2 feathers and 8 flint: after
+a death, its bow-stage turns went to a sword and leggings, the stage was set aside, and the 8 arrows
+were never made. It used the 2 it had on the first blazes. The crafting check's arrows case gives
+recording 44's bag (a table, 3 planks, 2 feathers, 8 flint, no sticks) with no table nearby; it made
+the 8 arrows on the test server, sticks on the way. The rule itself is checked by the unit tests.
+
 Recording 40 also went in wearing only the chestplate. Three hits from an enderman took it from 14.5
 health to 3, and a ghast finished it. So from the obsidian step on, once the diamond pickaxe is made
 (deep down, where the iron is), it makes iron leggings and boots (`makeIronLegsBoots`, 11 ingots)
@@ -1006,6 +1014,10 @@ Recording 41's bot, its bag full, failed so ("Crafting oak_planks produced nothi
 no slot to go to. The craft now makes a slot first, as the mining skills do. The case failed 2 of 2
 on the code before and passed 2 of 2 after; all 14 cases then passed. One case runs on its own with
 `npm run test:crafting -- --case "full bag"`.
+
+A case added later makes 8 arrows from 2 feathers, 8 flint, 3 planks and a carried table with none
+nearby (recording 44's bag in the Nether): it passed, and the five cases with "table" in their names
+ran again and passed.
 
 The sightings check builds a road 120 blocks long in the sky at z 5500 with three sheep held still at
 the far end, shows them to the bot, moves it to the near end and calls `goToSeen('wool')`.

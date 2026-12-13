@@ -267,3 +267,19 @@ test('"under rock" in a mountain, not in a hole dug to wait out the night', asyn
   assert.equal(underRock(botWith(1), at), false, 'a hole with a one-block roof');
   assert.equal(underRock(botWith(0), at), false, 'open sky');
 });
+
+test('scripted: a bow with feathers and flint carried crafts the arrows first, whatever the stage', () => {
+  const at = (m: string, inv: string, failure?: string) =>
+    code(prompt({ tick: 6000, armour: 'iron_chestplate,iron_leggings,iron_boots', inventory: inv, failure, dim: m === 'blaze_rods' ? 'the_nether' : 'overworld' }).replace('[milestone:iron_pickaxe]', `[milestone:${m}]`));
+  const kit = 'iron_sword x1, iron_pickaxe x1, cooked_beef x30, crafting_table x1, oak_planks x3';
+  // Recording 44: a bow, 2 arrows, 2 feathers and 8 flint into the Nether.
+  const c = at('blaze_rods', `${kit}, bow x1, arrow x2, feather x2, flint x8`);
+  assert.match(c, /craftItem\('arrow'/);
+  assert.match(c, /Math\.min\(countItem\('feather'\), countItem\('flint'\), 2\)/);
+  assert.match(at('enter_nether', `${kit}, bow x1, feather x5, flint x3`), /craftItem\('arrow'/);
+  // No bow, no feathers, a full stack, or a failure to see to first: not this.
+  assert.doesNotMatch(at('blaze_rods', `${kit}, feather x2, flint x8`), /craftItem\('arrow'/);
+  assert.doesNotMatch(at('blaze_rods', `${kit}, bow x1, flint x8`), /craftItem\('arrow'/);
+  assert.doesNotMatch(at('blaze_rods', `${kit}, bow x1, arrow x64, feather x2, flint x8`), /craftItem\('arrow'/);
+  assert.doesNotMatch(at('blaze_rods', `${kit}, bow x1, feather x2, flint x8`, 'Something went wrong'), /craftItem\('arrow'/);
+});

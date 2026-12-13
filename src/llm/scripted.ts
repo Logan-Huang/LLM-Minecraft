@@ -500,6 +500,20 @@ const demoRules: Script = (req, callIndex) => {
   ) {
     return viaSkill(req, 'A stone pickaxe for the plain rock, so the iron one lasts for the ore.', 'spare stone pickaxe', S.craftStonePickaxe, 'craftStonePickaxe()');
   }
+  // Arrows from the feathers and flint carried, as a player crafts them once there is a bow to shoot
+  // them with, whatever the stage. Recording 44 went into the Nether with a bow, 2 arrows, 2 feathers
+  // and 8 flint: after a death its bow-stage turns went to a sword and leggings, the stage was set
+  // aside, and the 8 arrows were never made. It used its last 2 on the first blazes.
+  const held = (n: string) => Number(new RegExp(`\\b${n} x(\\d+)`).exec(inventory)?.[1] ?? 0);
+  const arrowsFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[arrows from what I carry\] FAILED/.test(l));
+  const arrowCrafts = Math.min(held('feather'), held('flint'), Math.ceil(Math.max(0, 64 - held('arrow')) / 4));
+  if (!lastFailure && !arrowsFailed && /\bbow x/.test(`${inventory} ${equipped}`) && arrowCrafts > 0) {
+    return reply(`A bow, ${held('feather')} feathers and ${held('flint')} flint: craft the arrows they make before going on.`, 'arrows from what I carry', [
+      `const k = Math.min(countItem('feather'), countItem('flint'), ${arrowCrafts});`,
+      `if (countItem('stick') < k) await craftItem('stick', k - countItem('stick'));`,
+      `return await craftItem('arrow', Math.min(k, countItem('stick')) * 4);`,
+    ].join('\n'));
+  }
   // An iron sword before the Nether. makeIronArmor makes one last, and the milestone is done with the
   // chestplate and shield, so a call cut short there leaves it out: recording 40 went into the Nether
   // with a stone sword. Between steps that went well (a failure has its own rules), and not again for

@@ -73,6 +73,8 @@ const CASES: Array<{
   // Wood for the table and not much more (run 18 left its table with one log, made sticks from the
   // log down a mine and could not make the table its pickaxe needed): take the table along.
   { name: 'little wood left: take the table along', give: [['oak_log', 2], ['stick', 2], ['cobblestone', 3]], craft: ['stone_pickaxe', 1], noTable: true, expect: { stone_pickaxe: 1, crafting_table: 1, oak_log: 1 } },
+  // Recording 44's bag in the Nether: a table carried, 3 planks, 2 feathers, 8 flint and no sticks.
+  { name: 'arrows from feathers and flint, sticks on the way', give: [['crafting_table', 1], ['oak_planks', 3], ['feather', 2], ['flint', 8]], craft: ['arrow', 8], noTable: true, expect: { arrow: 8, flint: 6, feather: 0 } },
   // A table in the bag and the only one put down 14 blocks off: put this one down, don't walk there.
   { name: 'table in the bag, old one far off', give: [['crafting_table', 1], ['stick', 2], ['cobblestone', 3]], craft: ['stone_pickaxe', 1], farTable: true, stayWithin: 4, expect: { stone_pickaxe: 1, crafting_table: 1 } },
   // A furnace put down to smelt is picked up again once it is empty, to carry on.
