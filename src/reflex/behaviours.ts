@@ -3110,7 +3110,14 @@ export async function strikeFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, 
           .filter((e) => e.name === 'blaze' && reachTo(bot, e) <= 4.5 && canSee(bot, e))
           .sort((a, b) => reachTo(bot, a) - reachTo(bot, b))[0];
         if (back && Date.now() - lastTarget < 4000) shield.raise(back);
-        else if (Date.now() - lastTarget > 1500) {
+        else if (Date.now() - lastTarget <= 1500) {
+          // Till it shuts, the shield at the window all the same: blazes farther off see in through
+          // it and shoot (a stage bot was set alight through an open window, no blaze in reach).
+          const far = Object.values(bot.entities)
+            .filter((e) => e.name === 'blaze' && e.position.distanceTo(me) < 24 && canSee(bot, e))
+            .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
+          shield.raise(far ?? { position: win.offset(0.5, 0, 0.5), height: 1 });
+        } else {
           const near = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(me) < 6).map((e) => reachTo(bot, e).toFixed(1));
           log.debug(`strike: none in reach for ${((Date.now() - lastTarget) / 1000).toFixed(1)} s (blazes within 6 at reach ${near.join(', ') || '-'}): shutting ${at(win)}`);
           shield.lower();
