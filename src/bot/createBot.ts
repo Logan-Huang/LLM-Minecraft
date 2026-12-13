@@ -12,6 +12,7 @@ import { cliffEdge, lavaDropEdge } from './combat.js';
 import { installFastBlockSearch } from './fastSearch.js';
 import { installGazeGuard } from './gaze.js';
 import { installDigWatchdog } from './digWatch.js';
+import { log } from '../log/logger.js';
 import { installDigGuard } from './digGuard.js';
 import { installSweepGuard } from './sweep.js';
 import { dangerStepCost } from './danger.js';
@@ -300,6 +301,9 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   // bot.attack too: a sword's sweep must not catch a zombified piglin beside the target.
   bot.once('spawn', () => installSweepGuard(bot));
   installDigWatchdog(bot);
+  // Which windows open, for the logs: one opened by putting a block against a furnace or table
+  // makes the server ignore clicks in the inventory until it is closed.
+  bot.on('windowOpen', (w) => log.debug(`window opened: ${w.type} (id ${w.id})`));
   // After the pathfinder's own tick handler, so the crouch applies to the step it has just set up.
   guardEdges(bot);
   guardJumps();

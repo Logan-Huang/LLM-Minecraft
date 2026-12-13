@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { once } from 'node:events';
+import { Vec3 } from 'vec3';
 import { createAgentBot } from '../../src/bot/createBot.js';
 import { countItem } from '../../src/bot/inventory.js';
 import { loadConfig } from '../../src/config.js';
@@ -48,6 +49,8 @@ const CASES: Array<{
   farTable?: boolean;
   /** The bot should end within this many blocks of where it started. */
   stayWithin?: number;
+  /** A furnace beside the platform opened just before, and left open. */
+  strayFurnace?: boolean;
 }> = [
   // Two oak planks and a dark oak log: no third oak plank, so make a full set of dark oak planks.
   { name: 'mixed wood, no log of the short kind', give: [['oak_planks', 2], ['dark_oak_log', 1], ['stick', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1 } },
@@ -118,6 +121,11 @@ const CASES: Array<{
   // A full bag: 8 logs in one slot and dirt in the other 35. The planks need a slot of their own
   // (recording 41: "Crafting oak_planks produced nothing" with no slot free); junk makes one.
   { name: 'full bag: planks from a stack of logs', give: [['oak_log', 8], ['dirt', 35 * 64]], craft: ['oak_planks', 4], expect: { oak_planks: 4 } },
+  // A furnace left open (an action cut short, or a block put against it): the server ignores clicks
+  // in the inventory until it is shut. Recording 45 failed makeIronArmor three turns running on "The
+  // server did not answer a click on slot 18 (window 0)", until it walked off far enough for the
+  // server to shut it.
+  { name: 'a furnace left open: planks in the inventory grid', give: [['oak_log', 1]], craft: ['oak_planks', 4], strayFurnace: true, expect: { oak_planks: 4 } },
 ];
 
 async function main() {
@@ -153,6 +161,15 @@ async function main() {
     await sleep(500);
     for (const [item, n] of c.give) cmd(`give ${name} ${item} ${n}`);
     await sleep(1000);
+    if (c.strayFurnace) {
+      cmd(`setblock ${X - 2} ${Y + 1} ${Z} furnace`);
+      await sleep(800);
+      const furnace = bot.blockAt(new Vec3(X - 2, Y + 1, Z));
+      const opened = once(bot as unknown as NodeJS.EventEmitter, 'windowOpen', { signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+      if (furnace) await bot.activateBlock(furnace).catch(() => {});
+      await opened;
+      log.info(`  open before the craft: ${bot.currentWindow ? String(bot.currentWindow.type) : 'nothing'}`);
+    }
     const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + (c.limitMs ?? 60_000), log: () => {} };
     let result: string;
     try {
@@ -178,6 +195,7 @@ async function main() {
     if (!ok) failed++;
     const inv = bot.inventory.items().map((i) => `${i.count} ${i.name}`).join(', ');
     log.info(`${ok ? 'PASS' : 'FAIL'} ${c.name}: ${result} | inventory: ${inv}`);
+    if (c.strayFurnace) cmd(`setblock ${X - 2} ${Y + 1} ${Z} air`);
     if (c.noTable || c.farTable) {
       // Take away a table the craft put down, and put the platform's back.
       cmd(`fill ${X - 4} ${Y + 1} ${Z - 4} ${X + 4} ${Y + 4} ${Z + 4} air`);

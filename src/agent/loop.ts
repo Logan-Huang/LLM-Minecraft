@@ -7,6 +7,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Config } from '../config.js';
 import { formatDelta, gainedWorth, inventoryCounts, inventoryDelta } from '../bot/inventory.js';
 import { haltBot } from '../bot/halt.js';
+import { closeStrayWindow } from '../bot/crafting.js';
 import { ControlLock } from './control.js';
 import { buildSnapshot, isHostile } from '../bot/observe.js';
 import { advance, makeCheckContext, regearTarget, trackStall, usesUpATurn, type CheckContext, type Milestone, type StallTrack } from '../goals/curriculum.js';
@@ -814,6 +815,10 @@ export class Agent {
     const { bot, mcData, config, skills, library } = this.d;
     // Wait for any reflex that has the bot right now.
     const release = await this.control.acquire('action');
+    // A container left open by the last action (cut short) would make the server ignore this one's
+    // clicks in the inventory: crafting, equipping, dropping.
+    const stray = closeStrayWindow(bot);
+    if (stray) log.info(`Closed a ${stray} window the last action left open`);
     const interrupt = new AbortController();
     this.actionInterrupt = interrupt;
     let handle: BotProxyHandle | undefined;

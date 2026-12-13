@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import { routeBack } from '../../src/bot/trail.js';
+import { CROWD_ZONE, nearCrowdLeft } from '../../src/skills/nether.js';
 
 /** Points every 3 blocks along straight legs through the given corners. */
 function path(...corners: Vec3[]): Vec3[] {
@@ -69,4 +70,16 @@ test('findFortress turns off its own search trail instead of going back along it
   // With no trail, the old order: a quarter turn first, the side alternating.
   assert.equal(turnFrom('west', false, new Set(['west']), [], end), 'north');
   assert.equal(turnFrom('west', true, new Set(['west']), [], end), 'south');
+});
+
+test('nearCrowdLeft: 40 blocks round a crowd of blazes left, for 5 minutes', () => {
+  const now = 1_000_000;
+  // Recording 44: 8 blazes left round a spawner, and the next spawner it went to 30 blocks off.
+  const zones = [{ p: new Vec3(-237464, 63, 312644), at: now - 60_000 }];
+  assert.equal(nearCrowdLeft(zones, new Vec3(-237492, 63, 312654), now), true);
+  assert.equal(nearCrowdLeft(zones, new Vec3(-237464 + 45, 63, 312644), now), false);
+  // Five minutes on, they have despawned: back to it.
+  assert.equal(nearCrowdLeft(zones, new Vec3(-237492, 63, 312654), now + 241_000), false);
+  assert.equal(nearCrowdLeft([], new Vec3(0, 64, 0), now), false);
+  assert.equal(CROWD_ZONE, 40);
 });

@@ -591,6 +591,26 @@ function walkedOf(bot: object): Array<{ p: Vec3; at: number }> {
  * floor with a drop on every side, tried the floor under it again each call for nine turns, a block
  * further along the roof each time, before it went on through the fortress.
  */
+/**
+ * Where the bot left a crowd of blazes, kept across calls for 5 minutes: no spawner within 40 blocks
+ * of it is gone to meanwhile, nor fortress floor there walked to. Blazes despawn only once no player
+ * is within 32 blocks of them. Recording 44 left 8 round one spawner, and its next turn went to
+ * another 30 blocks from them; they stayed, and it spent its last 6 minutes hiding from 4 to 9 at a
+ * time, with no more kills.
+ */
+const crowdsLeft = new WeakMap<object, Array<{ p: Vec3; at: number }>>();
+export const CROWD_ZONE = 40;
+function crowdsLeftOf(bot: object): Array<{ p: Vec3; at: number }> {
+  const now = Date.now();
+  const list = (crowdsLeft.get(bot) ?? []).filter((z) => now - z.at < SPAWNER_MISS_MS);
+  crowdsLeft.set(bot, list);
+  return list;
+}
+/** Within 40 blocks of a crowd of blazes left less than 5 minutes ago. */
+export function nearCrowdLeft(zones: ReadonlyArray<{ p: Vec3; at: number }>, p: Vec3, now = Date.now()): boolean {
+  return zones.some((z) => now - z.at < SPAWNER_MISS_MS && z.p.distanceTo(p) < CROWD_ZONE);
+}
+
 const floorMisses = new WeakMap<object, Array<{ p: Vec3; at: number }>>();
 function floorMissesOf(bot: object): Array<{ p: Vec3; at: number }> {
   const now = Date.now();
@@ -697,6 +717,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       .findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: range, count: 8 })
       .filter((p) => {
         const miss = farSpawners.get(p.toString());
+        if (nearCrowdLeft(crowdsLeftOf(bot), p)) return false;
         return !miss || miss.n < 2 || Date.now() - miss.at > SPAWNER_MISS_MS;
       })
       .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
@@ -874,11 +895,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       if (crowd >= 7) {
         const home = pickSpawner(32);
         if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
+        crowdsLeftOf(bot).push({ p: (home ?? bot.entity.position).clone(), at: Date.now() });
         ctx.log(`${crowd} blazes within 20 blocks: leaving ${home ? `the spawner at ${fmt(home)}` : 'them'} for a few minutes`);
         release();
         await backOff(ctx, 40);
         release = claim(bot, 'mob:blaze');
-        note = `; left ${crowd} blazes${home ? ` round the spawner at ${fmt(home)}` : ''} (too many at once; they despawn with the bot 32 blocks off): another spawner, or this one in 5 minutes`;
+        note = `; left ${crowd} blazes${home ? ` round the spawner at ${fmt(home)}` : ''} (too many at once; they despawn with the bot 32 blocks off): another spawner 40 blocks or more from them, or this one in 5 minutes`;
         break;
       }
       if (crowd >= 4 && Date.now() - retreatedAt() > 60_000) {
@@ -964,9 +986,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // Onward: the farthest floor at its level that it hasn't been within 12 blocks of.
         const walked = walkedOf(bot);
         walked.push({ p: me.clone(), at: Date.now() });
+        const zones = crowdsLeftOf(bot);
         const far = bot
           .findBlocks({ matching: blockIds(ctx, ['nether_bricks']), maxDistance: 96, count: 3000, useExtraInfo: isFloor })
-          .filter((p) => !explored.has(p.toString()) && Math.abs(p.y + 1 - me.y) <= 6 && !walked.some((w) => w.p.distanceTo(p) < 12))
+          .filter((p) => !explored.has(p.toString()) && Math.abs(p.y + 1 - me.y) <= 6 && !walked.some((w) => w.p.distanceTo(p) < 12) && !nearCrowdLeft(zones, p))
           .sort((a, b) => b.distanceTo(me) - a.distanceTo(me))
           .slice(0, 3);
         if (!far.length) {
@@ -974,8 +997,23 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           // a 1 s failure with a walk for 25 turns, 30 blocks from a fortress above it.
           const other = bot
             .findBlocks({ matching: blockIds(ctx, FORTRESS_BLOCKS), maxDistance: 96, count: 3000, useExtraInfo: isFloor })
-            .filter((p) => !explored.has(p.toString()) && !walked.some((w) => w.p.distanceTo(p) < 12) && !nearMissedFloor(bot, p))
+            .filter((p) => !explored.has(p.toString()) && !walked.some((w) => w.p.distanceTo(p) < 12) && !nearMissedFloor(bot, p) && !nearCrowdLeft(zones, p))
             .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+          if (!other && zones.length) {
+            // Nowhere else to go but back to the crowd it left: wait for them to despawn, out of their
+            // reach, as a player does.
+            const z = zones.at(-1)!;
+            if (me.distanceTo(z.p) < CROWD_ZONE) {
+              ctx.log(`no other spawner: off to 40 blocks from the blazes left at ${fmt(z.p)}`);
+              await gotoGoal(ctx, new goals.GoalInvert(new goals.GoalNear(z.p.x, z.p.y, z.p.z, CROWD_ZONE)), Math.min(25_000, timeLeft(ctx) - 8000)).catch(() => {});
+            }
+            const until = z.at + SPAWNER_MISS_MS;
+            while (Date.now() < until && timeLeft(ctx) > 10_000 && !pickBlaze()) await sleepCtx(ctx, 500);
+            // A blaze that came after it, or the 5 minutes up: back to the fight, or that spawner.
+            if (pickBlaze() || Date.now() >= until) continue;
+            note = `; waiting ${Math.round(bot.entity.position.distanceTo(z.p))} blocks from the blazes left at ${fmt(z.p)} for them to despawn (${Math.round((until - Date.now()) / 1000)} s to go): call again`;
+            break;
+          }
           if (!other) {
             if (kills || got()) break;
             // All of it walked over in the last 10 minutes and still no spawner: say so, rather than

@@ -12,6 +12,7 @@ import { once } from 'node:events';
 import type { Bot } from 'mineflayer';
 import type { Window } from 'prismarine-windows';
 import type { Block } from 'prismarine-block';
+import { log } from '../log/logger.js';
 
 export interface CraftRecipe {
   result: { id: number; count: number };
@@ -30,8 +31,39 @@ interface RawClient {
   write(name: string, params: unknown): void;
 }
 
-/** One click, applied by the server, after which the local window matches the server's. */
+/**
+ * A container window still open (a furnace or table left open when an action was cut short, or one
+ * opened by putting a block against it): while the server has it open, it ignores every click in
+ * the player's own inventory. Close it first. Returns its type, if there was one.
+ */
+export function closeStrayWindow(bot: Bot): string | undefined {
+  const w = bot.currentWindow as Window | null | undefined;
+  if (!w || w.id === 0) return undefined;
+  log.debug(`closing a ${w.type} window left open (id ${w.id})`);
+  bot.closeWindow(w);
+  return String(w.type);
+}
+
+/**
+ * One click, applied by the server, after which the local window matches the server's. A click in
+ * the inventory that gets no answer is tried once more after closing whatever the server may have
+ * open: recording 45 failed makeIronArmor three turns running on "The server did not answer a click
+ * on slot 18 (window 0)".
+ */
 export async function confirmedClick(bot: Bot, window: Window, slot: number, button: number, mode: number): Promise<void> {
+  if (window.id !== 0) return clickOnce(bot, window, slot, button, mode);
+  closeStrayWindow(bot);
+  try {
+    await clickOnce(bot, window, slot, button, mode);
+  } catch (err) {
+    if (!/did not answer/.test((err as Error).message)) throw err;
+    log.warn(`no answer to a click on inventory slot ${slot}: closing any container the server has open and clicking again`);
+    (bot as unknown as { _client: RawClient })._client.write('close_window', { windowId: 0 });
+    await clickOnce(bot, window, slot, button, mode);
+  }
+}
+
+async function clickOnce(bot: Bot, window: Window, slot: number, button: number, mode: number): Promise<void> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), CLICK_TIMEOUT_MS);
   try {
