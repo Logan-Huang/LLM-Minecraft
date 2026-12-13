@@ -29,7 +29,7 @@ import { log } from '../../src/log/logger.js';
 import { fireAround, hotFloor } from '../../src/reflex/behaviours.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
 import { headUnderWater, readAir } from '../../src/bot/water.js';
-import { angry, safeInNook } from '../../src/skills/endgame.js';
+import { angry, safeInNook, travelTo } from '../../src/skills/endgame.js';
 import { explore } from '../../src/skills/base.js';
 import { gotoGoal } from '../../src/skills/helpers.js';
 import { slipAway } from '../../src/skills/nether.js';
@@ -2239,6 +2239,125 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return {
       ok: walled && seen && gone && c.bot.health > 0,
       detail: `${notes.slice(-5).join(' / ')} | walled ${walled}; blaze in the wall seen ${seen}, ${gone ? `killed in ${took.toFixed(1)} s` : `not killed (${still ? 'still there' : 'gone from the list'})`}; cell mended ${mended} | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
+  async 'mob-in-corner'(c) {
+    // Walled in from three blazes (no AI), then a skeleton (no AI) in a corner beside the walls: outside
+    // them, as the walls are the four sides and the roof. The evict counted it as in the shelter: a
+    // stage bot at 6 health hit one there once a second for a minute, and each hit stopped its eating.
+    const y = P + 44;
+    const x = CX - 30;
+    const z = CZ + 30;
+    cmd(`fill ${x - 8} ${y} ${z - 8} ${x + 8} ${y} ${z + 8} nether_bricks`);
+    for (const item of ['iron_sword', 'shield', 'cooked_beef 16', 'netherrack 32']) cmd(`give ${c.name} ${item}`);
+    await waitFor(() => countItem(c.bot, 'netherrack') === 32, 3000);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    await sleep(500);
+    for (const [dx, dy, dz] of [[-6, 4, -4], [-7, 3, 3], [-5, 5, 0]] as const) cmd(`summon blaze ${x + dx} ${y + dy} ${z + dz} {NoAI:1b}`);
+    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 12_000);
+    await waitFor(() => !c.reflexes.busy, 8000);
+    const o = c.reflexes.sheltered?.origin ?? new Vec3(x, y + 1, z);
+    cmd(`fill ${o.x + 1} ${o.y} ${o.z + 1} ${o.x + 1} ${o.y + 1} ${o.z + 1} air`);
+    cmd(`summon skeleton ${o.x + 1.5} ${o.y} ${o.z + 1.5} {NoAI:1b,Tags:["corner"]}`);
+    const seen = await waitFor(() => Object.values(c.bot.entities).some((e) => e.name === 'skeleton' && e.position.distanceTo(c.bot.entity.position) < 3), 3000);
+    const n0 = c.reflexes.history.length;
+    await sleep(8000);
+    const evicts = c.reflexes.history.slice(n0).filter((h) => h.name === 'evict').length;
+    const still = Object.values(c.bot.entities).some((e) => e.name === 'skeleton' && e.position.distanceTo(c.bot.entity.position) < 3);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 80)}`);
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    cmd(`kill @e[type=skeleton,x=${x},y=${y},z=${z},distance=..40]`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 8} ${y} ${z - 8} ${x + 8} ${y + 8} ${z + 8} air`);
+    return {
+      ok: walled && seen && evicts === 0 && c.bot.health > 0,
+      detail: `${notes.slice(-4).join(' / ')} | walled ${walled}; skeleton in the corner seen ${seen}, still there ${still}; evicts ${evicts} | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
+  async 'leave-walls-by-travel'(c) {
+    // As leave-walls-by-code, but the code is travelTo to a far place (the portal 80 blocks off), as
+    // recording 52's bot, out of food in its walls by a spawner, went back for food: mend-box stopped
+    // it at once every 30 s for 20 minutes and more.
+    const y = P + 38;
+    const x = CX + 30;
+    const z = CZ + 30;
+    cmd(`fill ${x - 8} ${y - 3} ${z - 90} ${x + 8} ${y} ${z + 8} netherrack`);
+    cmd(`fill ${x - 8} ${y} ${z - 8} ${x + 8} ${y} ${z + 8} nether_bricks`);
+    for (const item of ['iron_sword', 'shield', 'cooked_beef 16', 'netherrack 32', 'diamond_pickaxe']) cmd(`give ${c.name} ${item}`);
+    await waitFor(() => countItem(c.bot, 'netherrack') === 32, 3000);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    await sleep(500);
+    for (const [dx, dz, tag] of [[-5.5, 8.5, 'go'], [6.5, 7.5, 'go'], [0.5, 9.5, 'stay']] as const) cmd(`summon blaze ${x + dx} ${y + 4} ${z + dz} {NoAI:1b,Tags:["${tag}"]}`);
+    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 12_000);
+    await sleep(2000);
+    cmd(`kill @e[type=blaze,tag=go]`);
+    await waitFor(() => !c.reflexes.busy, 8000);
+    const ctx = (signal: AbortSignal, ms: number): SkillContext => ({ bot: c.bot, mcData: c.mcData, signal, deadline: Date.now() + ms, log: (m) => log.info(`  ${m}`) });
+    const action = await c.host.startAction();
+    let walk = '';
+    const ac = new AbortController();
+    void action.interrupted.then(() => ac.abort());
+    const timer = setTimeout(() => ac.abort(), 25_000);
+    try {
+      walk = await travelTo(ctx(ac.signal, 60_000), x + 0.5, y + 1, z - 80);
+    } catch (e) {
+      walk = (e as Error).message;
+    } finally {
+      clearTimeout(timer);
+      action.stop();
+    }
+    const reason = c.host.interrupts.at(-1) ?? '';
+    const p = c.bot.entity.position.clone();
+    const out = p.distanceTo(new Vec3(x + 0.5, y + 1, z + 0.5)) >= 6;
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..100]`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 9} ${y - 3} ${z - 91} ${x + 9} ${y + 8} ${z + 9} air`);
+    return {
+      ok: walled && out && !/lets fire in/.test(reason) && c.bot.health > 0,
+      detail: `${notes.slice(-4).join(' / ')} | walled ${walled}, walk "${walk.slice(0, 80)}", interrupt "${reason}", out ${out} at ${p.floored()} | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
+  async 'mend-stops-code'(c) {
+    // Walled in; then, three times, the agent's code starts and a wall cell goes to air without a dig
+    // the reflexes see (a server command here): recording 52's bot, sent back for food, was stopped by
+    // mend-box within a second of each start, a turn every 30 s for over 10 minutes. Twice is mend-box's; the third time
+    // the walls are the code's.
+    const y = P + 38;
+    const x = CX - 14;
+    const z = CZ + 14;
+    cmd(`fill ${x - 8} ${y} ${z - 8} ${x + 8} ${y} ${z + 8} nether_bricks`);
+    for (const item of ['iron_sword', 'shield', 'cooked_beef 16', 'netherrack 32', 'diamond_pickaxe']) cmd(`give ${c.name} ${item}`);
+    await waitFor(() => countItem(c.bot, 'netherrack') === 32, 3000);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    await sleep(500);
+    for (const [dx, dz, tag] of [[-5.5, 8.5, 'go'], [6.5, 7.5, 'go'], [0.5, 9.5, 'stay']] as const) cmd(`summon blaze ${x + dx} ${y + 4} ${z + dz} {NoAI:1b,Tags:["${tag}"]}`);
+    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 12_000);
+    await sleep(2000);
+    cmd(`kill @e[type=blaze,tag=go]`);
+    await waitFor(() => !c.reflexes.busy, 8000);
+    const o = c.reflexes.sheltered?.origin ?? new Vec3(x, y + 1, z);
+    const stops: boolean[] = [];
+    for (let i = 0; i < 3; i++) {
+      await waitFor(() => !c.reflexes.busy, 8000);
+      const before = c.host.interrupts.length;
+      const action = await c.host.startAction();
+      cmd(`setblock ${o.x} ${o.y + 1} ${o.z - 1} air`);
+      stops.push(await waitFor(() => c.host.interrupts.length > before, 3000));
+      action.stop();
+      await sleep(1500);
+    }
+    const left = c.reflexes.sheltered === undefined;
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 70)}`);
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 9} ${y} ${z - 9} ${x + 9} ${y + 8} ${z + 9} air`);
+    return {
+      ok: walled && stops[0] === true && stops[2] === false && left && c.bot.health > 0,
+      detail: `${notes.slice(-3).join(' / ')} | walled ${walled}; code stopped by mend-box: ${stops.join(', ')}; walls left to the code ${left} | health ${c.bot.health.toFixed(1)}`,
     };
   },
 

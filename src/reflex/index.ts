@@ -275,13 +275,36 @@ export class Reflexes {
     // the portal for food, say): it is leaving, and the walls are its to open. Mending them stopped
     // the code at the first block, every time: recording 51's bot, out of food in its walls by a
     // blaze spawner, went back for food and was stopped by mend-box 30 s after 30 s.
-    bot.on('diggingCompleted', (b: { position: Vec3 }) => {
+    const codeDug = (p: Vec3, how: string) => {
       const sh = this.shelter;
       if (!sh || sh.type !== 'box' || this.current || !this.host.isActing()) return;
-      const p = b.position;
       if (Math.abs(p.x - sh.origin.x) > 1 || Math.abs(p.z - sh.origin.z) > 1 || p.y < sh.origin.y || p.y > sh.origin.y + 2) return;
-      log.debug(`shelter: the agent's code dug ${p} out of the walls at ${sh.origin}: leaving them to it`);
+      log.debug(`shelter: the agent's code dug ${p} out of the walls at ${sh.origin} (${how}): leaving them to it`);
       this.shelter = undefined;
+    };
+    const onDug = (b: { position: Vec3 } | null) => {
+      if (b?.position) codeDug(b.position, 'dig done');
+    };
+    bot.on('diggingCompleted', onDug);
+    this.keepDigListener = () => {
+      const e = bot as unknown as NodeJS.EventEmitter;
+      if (typeof e.listeners === 'function' && !e.listeners('diggingCompleted').includes(onDug)) bot.on('diggingCompleted', onDug);
+    };
+    // 'diggingCompleted' listeners do not last: mineflayer's digging plugin drops them all when the
+    // bot dies, and mineflayer-pathfinder drops them all whenever it gives up a path in the middle of
+    // a dig (its removeAllListeners('diggingCompleted', fn) takes no second argument, so every
+    // listener goes). After that the walls were mended under the code at each try: recording 52's bot
+    // was turned back from its walk to the portal for food 30 s after 30 s. So the listener is put
+    // back at each spawn and each tick, and a wall cell going to air as the bot ends a dig is seen
+    // here too: 'blockUpdate' comes before the dig's own listener, while targetDigBlock is still set
+    // (a dig the bot times out itself clears it first, then sets lastDigTime and the block).
+    bot.on('spawn', () => this.keepDigListener());
+    bot.on('blockUpdate', (old: { position: Vec3; boundingBox?: string } | null, now: { position: Vec3; type?: number } | null) => {
+      if (!this.shelter || !old || !now || old.boundingBox !== 'block' || now.type !== 0) return;
+      const target = (bot as { targetDigBlock?: { position: Vec3 } | null }).targetDigBlock;
+      const last = (bot as { lastDigTime?: number }).lastDigTime;
+      const mine = target ? target.position.equals(now.position) : last !== undefined && performance.now() - last < 250;
+      if (mine) codeDug(now.position, 'block gone');
     });
     bot.on('death', () => {
       this.current?.abort.abort('the bot died');
@@ -377,6 +400,13 @@ export class Reflexes {
 
   /** When the dig-out check last saw an archer within 24 blocks (see archerNear there). */
   private archerSeenAt = 0;
+  /** Wall cells mend-box stopped the agent's code over, and when (see mend-box). */
+  /** When mend-box stopped the agent's code, and in which walls (their origin, "x,y,z"). */
+  private mendStops: Array<{ key: string; at: number }> = [];
+  /** The walls (origin) mend-box's last check found open while the code ran. */
+  private mendGap?: string;
+  /** Puts the code's dig listener back if a plugin took it away (see the constructor). */
+  private keepDigListener: () => void = () => {};
 
   private threatsNow(): Threat[] {
     const now = Date.now();
@@ -401,6 +431,7 @@ export class Reflexes {
     if (!bot.entity || bot.health <= 0) return;
     this.deaths.sample();
     if (!this.enabled) return;
+    this.keepDigListener();
     // In bed the bot lies in the bed's cell with its eyes by the wall beside it: no reflex makes
     // sense there (one dug out the wall, sure it was buried), and a hit wakes it anyway.
     if (bot.isSleeping) return;
@@ -442,6 +473,8 @@ export class Reflexes {
     let release: (() => void) | undefined;
     try {
       if (this.host.isActing()) {
+        // Each time mend-box stops the code, the cell it stopped it over (see mend-box's check).
+        if (first.reflex.name === 'mend-box' && this.mendGap) this.mendStops.push({ key: this.mendGap, at: Date.now() });
         this.host.interruptAction(`Interrupted by reflex: ${first.reason}`);
         this.interruptedAt.push(Date.now());
         if (this.interruptedAt.length > 10) this.interruptedAt.shift();
@@ -747,12 +780,19 @@ export class Reflexes {
     const p = this.bot.entity.position;
     const o = sh.origin;
     if (Math.abs(p.x - (o.x + 0.5)) > 1 || Math.abs(p.z - (o.z + 0.5)) > 1) return undefined;
+    // A box: the bot's own cell and the four wall cells (an open one is a way in), not the corners
+    // beside them, which are outside the walls. A skeleton standing in a corner at 1.6 blocks was
+    // "in the shelter": hit, knocked back a step, back again, and a bot at 6 health had its every
+    // try to eat stopped, once a second for a minute. A hole: its own cell.
     const span = sh.type === 'box' ? 1.6 : 0.9;
+    const side = sh.type === 'box' ? 0.7 : 0.9;
     return this.threatsNow()
       .filter((t) => t.kind !== 'avoid' && t.dist <= 2.6)
       .filter((t) => {
         const e = t.entity.position;
-        return Math.abs(e.x - (o.x + 0.5)) <= span && Math.abs(e.z - (o.z + 0.5)) <= span && e.y >= p.y - 1 && e.y <= p.y + 1.8;
+        const dx = Math.abs(e.x - (o.x + 0.5));
+        const dz = Math.abs(e.z - (o.z + 0.5));
+        return ((dx <= span && dz <= side) || (dz <= span && dx <= side)) && e.y >= p.y - 1 && e.y <= p.y + 1.8;
       })
       .sort((a, b) => a.dist - b.dist)[0];
   }
@@ -1636,7 +1676,10 @@ export class Reflexes {
         maxMs: 12_000,
         check: () => {
           const t = this.mobInShelter();
-          return t ? `a ${t.name} in the shelter, ${t.dist.toFixed(1)} blocks off` : undefined;
+          if (!t || !this.shelter) return undefined;
+          const o = this.shelter.origin;
+          const e = t.entity.position;
+          return `a ${t.name} in the shelter, ${t.dist.toFixed(1)} blocks off (at ${(e.x - o.x - 0.5).toFixed(1)}, ${(e.z - o.z - 0.5).toFixed(1)} from its middle)`;
         },
         run: async (c) => {
           const weapon = bestWeapon(bot);
@@ -1672,7 +1715,25 @@ export class Reflexes {
           const p = bot.entity.position;
           if (Math.abs(p.x - (sh.origin.x + 0.5)) > 1 || Math.abs(p.z - (sh.origin.z + 0.5)) > 1 || p.y >= sh.cover.y) return undefined;
           const gap = this.boxGaps(sh)[0];
-          return gap ? `the shelter wall at ${gap.x}, ${gap.y}, ${gap.z} lets fire in (${bot.blockAt(gap)?.name ?? 'unloaded'})` : undefined;
+          if (!gap) return undefined;
+          // The agent's code stopped by this reflex twice in 2 minutes in the same walls: the code is
+          // opening them, whether or not its dig was seen (recording 52's bot, out of food, was sent
+          // back to its portal a turn every 30 s for over 10 minutes, each stopped within a second by
+          // this reflex over the wall cell north or south of it). The walls are the code's, as when its
+          // dig is seen (codeDug).
+          if (this.host.isActing()) {
+            const key = `${sh.origin.x},${sh.origin.y},${sh.origin.z}`;
+            const now = Date.now();
+            this.mendStops = this.mendStops.filter((m) => now - m.at < 120_000);
+            if (this.mendStops.filter((m) => m.key === key).length >= 2) {
+              log.debug(`shelter: the agent's code was stopped twice in 2 minutes to mend the walls at ${sh.origin}: leaving them to it`);
+              this.mendStops = [];
+              this.shelter = undefined;
+              return undefined;
+            }
+            this.mendGap = key;
+          }
+          return `the shelter wall at ${gap.x}, ${gap.y}, ${gap.z} lets fire in (${bot.blockAt(gap)?.name ?? 'unloaded'})`;
         },
         run: async (c) => {
           const sh = this.shelter;

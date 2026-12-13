@@ -321,3 +321,99 @@ test('running failed with mobs still on it: take cover at 10 health, not wait fo
   t.mock.timers.tick(21_000);
   assert.equal(hide.check(sense(8.5, mobs)), undefined, 'a failed run long ago');
 });
+
+test('the code digging out of its walls still takes them down after a death: the dig listener is back at each spawn', async () => {
+  const { Reflexes } = await import('../../src/reflex/index.js');
+  const { EventEmitter } = await import('node:events');
+  const mcData = (await import('minecraft-data')).default('1.21.4');
+  const noop = () => {};
+  const bot = Object.assign(new EventEmitter(), {
+    registry: mcData,
+    pathfinder: { movements: {} },
+    _client: { on: noop },
+    game: { dimension: 'the_nether' },
+    entity: { position: new Vec3(0.5, 64, 0.5), metadata: [] },
+    inventory: { items: () => [], slots: [] },
+    blockAt: () => null,
+  });
+  bot.setMaxListeners(0);
+  const host = { control: new ControlLock(), isActing: () => true, isPaused: () => false, interruptAction: noop, note: noop, turnNumber: () => 1, recordDeath: noop };
+  const reflexes = new Reflexes(bot as never, mcData as never, host as never);
+  const walls = () => ({ type: 'box', origin: new Vec3(0, 64, 0), cover: new Vec3(0, 66, 0), kind: 'emergency', since: Date.now(), placed: 9 });
+  const r = reflexes as unknown as { shelter: unknown };
+  r.shelter = walls();
+  bot.emit('diggingCompleted', { position: new Vec3(0, 65, -1) });
+  assert.equal(r.shelter, undefined, 'a wall block dug by the code: its to open');
+  // A death: mineflayer's digging plugin removes every listener of the event (lib/plugins/digging.js).
+  bot.emit('death');
+  bot.removeAllListeners('diggingCompleted');
+  bot.emit('spawn');
+  bot.emit('spawn');
+  assert.equal(bot.listenerCount('diggingCompleted'), 1, 'back, once');
+  r.shelter = walls();
+  bot.emit('diggingCompleted', { position: new Vec3(1, 64, 0) });
+  assert.equal(r.shelter, undefined, 'after the death too');
+});
+
+test('the code digging out of its walls is seen after mineflayer-pathfinder drops the dig listeners', async () => {
+  const { Reflexes } = await import('../../src/reflex/index.js');
+  const { EventEmitter } = await import('node:events');
+  const mcData = (await import('minecraft-data')).default('1.21.4');
+  const noop = () => {};
+  const bot = Object.assign(new EventEmitter(), {
+    registry: mcData,
+    pathfinder: { movements: {} },
+    _client: { on: noop },
+    game: { dimension: 'the_nether' },
+    entity: { position: new Vec3(0.5, 64, 0.5), metadata: [] },
+    inventory: { items: () => [], slots: [] },
+    blockAt: () => null,
+    targetDigBlock: null as { position: Vec3 } | null,
+    lastDigTime: 0,
+  });
+  bot.setMaxListeners(0);
+  let acting = true;
+  const host = { control: new ControlLock(), isActing: () => acting, isPaused: () => false, interruptAction: noop, note: noop, turnNumber: () => 1, recordDeath: noop };
+  const reflexes = new Reflexes(bot as never, mcData as never, host as never);
+  const walls = () => ({ type: 'box', origin: new Vec3(0, 64, 0), cover: new Vec3(0, 66, 0), kind: 'emergency', since: Date.now(), placed: 9 });
+  const r = reflexes as unknown as { shelter: unknown; keepDigListener: () => void };
+  // mineflayer-pathfinder, giving up a path mid-dig: removeAllListeners('diggingCompleted', fn)
+  // takes every listener away (index.js detectDiggingStopped).
+  bot.removeAllListeners('diggingCompleted');
+  const stone = (p: Vec3) => ({ position: p, type: 1, boundingBox: 'block' });
+  const air = (p: Vec3) => ({ position: p, type: 0, boundingBox: 'empty' });
+  // The server takes the block away while the bot is still digging it.
+  r.shelter = walls();
+  const east = new Vec3(1, 64, 0);
+  bot.targetDigBlock = { position: east };
+  bot.emit('blockUpdate', stone(east), air(east));
+  assert.equal(r.shelter, undefined, 'seen with no dig listener at all');
+  // The bot ends the dig itself: targetDigBlock is cleared first, then lastDigTime set, then the block.
+  r.shelter = walls();
+  bot.targetDigBlock = null;
+  bot.lastDigTime = performance.now();
+  const top = new Vec3(0, 66, 0);
+  bot.emit('blockUpdate', stone(top), air(top));
+  assert.equal(r.shelter, undefined, 'a dig the bot ended itself');
+  // Not the code's: a wall block gone with no dig (a ghast's blast, say), a dig long ago, no action.
+  r.shelter = walls();
+  bot.lastDigTime = performance.now() - 5000;
+  bot.emit('blockUpdate', stone(east), air(east));
+  assert.ok(r.shelter, 'a block gone with no dig: the walls are still the reflex layer\'s');
+  acting = false;
+  bot.targetDigBlock = { position: east };
+  bot.emit('blockUpdate', stone(east), air(east));
+  assert.ok(r.shelter, 'no code running');
+  acting = true;
+  const far = new Vec3(3, 64, 0);
+  bot.targetDigBlock = { position: far };
+  bot.emit('blockUpdate', stone(far), air(far));
+  assert.ok(r.shelter, 'a block away from the walls');
+  // And the listener itself comes back at the next tick.
+  r.keepDigListener();
+  r.keepDigListener();
+  assert.equal(bot.listenerCount('diggingCompleted'), 1, 'back, once');
+  bot.targetDigBlock = null;
+  bot.emit('diggingCompleted', { position: new Vec3(-1, 65, 0) });
+  assert.equal(r.shelter, undefined, 'the dig listener works again');
+});
