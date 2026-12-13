@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
-import { dropJunk, nearPile, openRun, tossLanding } from '../../src/bot/housekeeping.js';
+import { dropJunk, nearPile, notePile, openRun, tossLanding } from '../../src/bot/housekeeping.js';
 import { junkHoleSpot } from '../../src/reflex/behaviours.js';
+import { junkLast } from '../../src/skills/progression.js';
 
 type Cell = { name: string; boundingBox: 'block' | 'empty'; hardness?: number; harvestTools?: Record<string, boolean> };
 const AIR: Cell = { name: 'air', boundingBox: 'empty', hardness: 0 };
@@ -46,10 +47,17 @@ test('junk hole: behind the bot, two deep in solid ground, where it can toss int
   const spot = junkHoleSpot(lavaBehind);
   assert.ok(spot && !(spot.x === 0 && spot.z === 1), `not beside the lava, got ${spot}`);
   // In a 1x1 shaft there is no cell beside the feet to toss through: none, unless an opening may be
-  // cut (then behind the bot), and not under gravel that would fall into it.
+  // cut (then behind the bot, two blocks out: digging on down the shaft past a hole right beside it,
+  // recording 53's bot picked its junk back up through the rock), and not under gravel that would
+  // fall into it.
   const shaft = world((x, y, z) => (y >= 64 && (x !== 0 || z !== 0) ? STONE : undefined));
   assert.equal(junkHoleSpot(shaft), undefined);
-  assert.deepEqual(junkHoleSpot(shaft, true), new Vec3(0, 62, 1));
+  assert.deepEqual(junkHoleSpot(shaft, true), new Vec3(0, 62, 2));
+  // Where two out can't be opened (gravel over it, that would come down), one out still.
+  const GRAVEL: Cell = { name: 'gravel', boundingBox: 'block', hardness: 0.6 };
+  const gravelTwoOut = world((x, y, z) => (y === 66 && Math.abs(x) + Math.abs(z) === 2 ? GRAVEL : y >= 64 && (x !== 0 || z !== 0) ? STONE : undefined));
+  const one = junkHoleSpot(gravelTwoOut, true);
+  assert.ok(one && Math.abs(one.x) + Math.abs(one.z) === 1 && one.y === 62, `one out, got ${one}`);
   const gravelOver = world((x, y, z) => (y === 66 && x !== 0 ? { name: 'gravel', boundingBox: 'block', hardness: 0.6 } : y === 66 && z !== 0 ? { name: 'gravel', boundingBox: 'block', hardness: 0.6 } : y >= 64 && (x !== 0 || z !== 0) ? STONE : undefined));
   assert.equal(junkHoleSpot(gravelOver, true), undefined);
 });
@@ -85,6 +93,20 @@ test('dropJunk under a roof: into a hole beside the bot, then covered over', asy
   assert.deepEqual(dropped, ['128 cobblestone into a covered hole']);
   assert.deepEqual(tossed, [128]);
   assert.ok(covered, 'the hole was covered');
+  // Noted, for the pathfinder and the staircase to keep off (pickup reaches through the rock).
+  assert.equal(nearPile(bot, at.offset(-1, 2, 0)), true, 'by the hole');
+  // A hole two out east of a shaft: a staircase or a sidestep over a cave goes west first.
+  const shaft = world(() => undefined);
+  notePile(shaft, new Vec3(2.5, 62, 0.5));
+  assert.deepEqual(junkLast(shaft, new Vec3(0, 64, 0), ['east', 'north', 'west', 'south']), ['west', 'north', 'south', 'east']);
+  // One out (beside a staircase): still away from it first, and past it last.
+  const stairs = world(() => undefined);
+  notePile(stairs, new Vec3(1.5, 62, 0.5));
+  assert.deepEqual(junkLast(stairs, new Vec3(0, 64, 0), ['east', 'north', 'west', 'south']), ['west', 'north', 'south', 'east']);
+  // Far off: the order as it was.
+  const far = world(() => undefined);
+  notePile(far, new Vec3(9.5, 62, 0.5));
+  assert.deepEqual(junkLast(far, new Vec3(0, 64, 0), ['east', 'north', 'west', 'south']), ['east', 'north', 'west', 'south']);
   // Towards +x (mineflayer yaw -PI/2), looking well down, so the stacks cross the floor inside the
   // opening (0.5 to 1.5 blocks out, less half a stack's width), not on its rim.
   assert.ok(looked && Math.abs(looked.yaw + Math.PI / 2) < 0.01, `aim ${JSON.stringify(looked)}`);

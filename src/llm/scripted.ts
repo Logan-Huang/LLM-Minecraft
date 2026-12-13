@@ -306,7 +306,9 @@ export function failureBeforeInterruption(prompt: string): string {
   const recent = /# Recent actions[^\n]*\n([\s\S]*?)(?:\n\n# |\nLAST ACTION|\nIts log|$)/.exec(prompt)?.[1] ?? '';
   const lines = recent.trim().split('\n').filter((l) => /^Turn \d+ \[/.test(l));
   for (let i = lines.length - 1, cut = 0; i >= 0 && cut <= 2; i--, cut++) {
-    if (/\] INTERRUPTED after /.test(lines[i]!)) continue;
+    // A night slept through changes nothing it was short of: recording 53 went back to crafting
+    // sticks with no wood after a sleep, and failed on it once more before going for logs.
+    if (/\] INTERRUPTED after |^Turn \d+ \[sleep\] OK /.test(lines[i]!)) continue;
     if (cut === 0) return '';
     return /\] FAILED in [\d.]+s → (.*?)(?: \| inventory: [^|]*)?$/.exec(lines[i]!)?.[1] ?? '';
   }

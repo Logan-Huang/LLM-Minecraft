@@ -221,6 +221,11 @@ test('scripted: a remedy cut short by a reflex goes on next turn', () => {
   // The last action went through, or nothing failed before the interruption: nothing to go on with.
   assert.equal(failureBeforeInterruption(recent([furnace, 'Turn 73 [craft furnace] OK in 40.0s → furnaces: 1 | inventory: +1 furnace'])), '');
   assert.equal(failureBeforeInterruption(recent(['Turn 71 [hunt and cook] OK in 9.9s → Killed chicken | inventory: +1 chicken', cut])), '');
+  // A night slept through in between (recording 53): still short of wood, so logs next.
+  const sticks = 'Turn 36 [bow and arrows] FAILED in 0.0s → SkillError: Missing ingredients for 4 stick: 2 more planks (any type) (need 2, have 0) | inventory: no change';
+  const slept = "Turn 37 [sleep] OK in 8.9s → slept in the bed at (4499973, 69, 500047); it is day now. | inventory: no change";
+  assert.match(failureBeforeInterruption(recent([sticks, slept])), /^SkillError: Missing ingredients for 4 stick/);
+  assert.equal(code(recent([sticks, slept])), "return await mineBlock('log', 3);");
 });
 
 test('scripted: short of wood deep down, climb before going for a log', () => {

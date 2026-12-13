@@ -11,7 +11,7 @@ import type { Block } from 'prismarine-block';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { countItem } from '../bot/inventory.js';
-import { dropJunk, freeSlots } from '../bot/housekeeping.js';
+import { dropJunk, freeSlots, pileDistance } from '../bot/housekeeping.js';
 import { log } from '../log/logger.js';
 import { explore, mineBlock, placeAt } from './base.js';
 import { markAvoid, zonesToAvoid } from '../bot/danger.js';
@@ -234,6 +234,18 @@ export function facing(bot: Bot): string {
 export const heading = new WeakMap<Bot, string>();
 
 /**
+ * The directions in the order given, but those whose next cell is nearer junk the bot dropped (a
+ * covered junk hole beside its shaft) later: digging on past it, the bot picks the junk back up
+ * through the rock. Recording 53's bot did, three times in a minute, and in a test the shaft's
+ * sidestep over a cave went 4 blocks straight past the hole and brought back 1664 cobblestone.
+ * Junk 4 blocks off or more makes no difference.
+ */
+export function junkLast(bot: Bot, feet: Vec3, names: string[]): string[] {
+  const off = (n: string) => Math.min(4, pileDistance(bot, feet.plus(COMPASS[n]!)));
+  return [...names].sort((a, b) => off(b) - off(a));
+}
+
+/**
  * One step of a staircase: clear the three blocks in front (head height, feet height, one below) and
  * step down into it. Turns to the next direction when that way has lava, water or a deep drop.
  */
@@ -241,7 +253,7 @@ export async function stairStep(ctx: SkillContext, down: boolean): Promise<strin
   const { bot } = ctx;
   const feet = bot.entity.position.floored();
   const first = heading.get(bot) ?? facing(bot);
-  const order = [0, 1, 3, 2].map((k) => COMPASS_ORDER[(COMPASS_ORDER.indexOf(first) + k) % 4]!);
+  const order = junkLast(bot, feet, [0, 1, 3, 2].map((k) => COMPASS_ORDER[(COMPASS_ORDER.indexOf(first) + k) % 4]!));
   const why: string[] = [];
   for (const dirName of order) {
     const d = COMPASS[dirName]!;
@@ -530,7 +542,8 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
         // A cave under every side: walk on over its roof, the way a player looks for solid rock to dig
         // in, rather than drop in. Another direction each time a tunnel gets nowhere.
         if (!(err instanceof SkillError) || !/No safe way down/.test(err.message) || sidesteps >= 4) throw err;
-        const dir = COMPASS_ORDER[(COMPASS_ORDER.indexOf(heading.get(bot) ?? facing(bot)) + sidesteps) % 4]!;
+        const from = COMPASS_ORDER.indexOf(heading.get(bot) ?? facing(bot));
+        const dir = junkLast(bot, bot.entity.position.floored(), [0, 1, 2, 3].map((k) => COMPASS_ORDER[(from + k) % 4]!))[sidesteps % 4]!;
         sidesteps++;
         const r = await tunnel(ctx, dir, 8);
         parts.push(`over a cave: ${r}`);

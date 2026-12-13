@@ -398,7 +398,10 @@ export async function dropJunk(bot: Bot, want = 4, opts: DropOptions = {}): Prom
     notePile(bot, new Vec3(me.x - Math.sin(aim.yaw) * d, me.y, me.z - Math.cos(aim.yaw) * d));
   }
   if (hole && dropped.length) {
-    await hole.cover().catch(() => {});
+    await hole.cover().catch((e: Error) => log.debug(`dropJunk: the hole at ${hole!.at} was left open: ${e.message}`));
+    // Covered, it is still within pickup reach of a bot walking or digging past it (pickup goes
+    // through rock): noted, so the pathfinder and the staircase keep off where they can.
+    notePile(bot, hole.at.offset(0.5, 0, 0.5));
     if (stray.length) dropped.push(`(${stray.length} of the ${spawned.size} stacks missed the hole)`);
   }
   return dropped;
@@ -418,11 +421,18 @@ export function notePile(bot: Bot, at: Vec3, now = Date.now()): void {
   piles.set(bot, list.slice(-12));
 }
 
+/** How far across from the middle of cell `p` the nearest dropped pile within 2.5 blocks up or down lies (Infinity: none). */
+export function pileDistance(bot: Bot, p: { x: number; y: number; z: number }, now = Date.now()): number {
+  let best = Infinity;
+  for (const q of piles.get(bot) ?? []) {
+    if (q.until > now && Math.abs(q.at.y - p.y) <= 2.5) best = Math.min(best, Math.hypot(q.at.x - p.x - 0.5, q.at.z - p.z - 0.5));
+  }
+  return best;
+}
+
 /** A dropped pile within reach of a bot standing at `p` (the pickup reach plus a little), if any. */
 export function nearPile(bot: Bot, p: { x: number; y: number; z: number }, now = Date.now()): boolean {
-  const list = piles.get(bot);
-  if (!list?.length) return false;
-  return list.some((q) => q.until > now && Math.abs(q.at.y - p.y) <= 2.5 && Math.hypot(q.at.x - p.x - 0.5, q.at.z - p.z - 0.5) <= 2.5);
+  return pileDistance(bot, p, now) <= 2.5;
 }
 
 /** Pathfinder step cost: keep off the junk piles where there is another way (a cost, not a ban). */

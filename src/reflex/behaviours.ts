@@ -3010,11 +3010,27 @@ export function junkHoleSpot(bot: Bot, cutOpening = false): Vec3 | undefined {
   const falls = (p: Vec3) => /^(gravel|sand|red_sand|suspicious_\w+|\w+_concrete_powder|pointed_dripstone|anvil)$/.test(bot.blockAt(p)?.name ?? '');
   const openable = (side: Vec3) =>
     quick(side) && (isPassable(bot.blockAt(side.offset(0, 1, 0))) || quick(side.offset(0, 1, 0))) && !falls(side.offset(0, 2, 0));
-  for (const d of [...SIDES].sort((a, b) => b.dot(back) - a.dot(back))) {
+  // A floor under the hole for the junk to lie on, not a cave it falls on into, to be come upon
+  // again when the bot digs down there.
+  const floored = (bottom: Vec3) => isStandable(bot.blockAt(bottom.offset(0, -1, 0)));
+  const sides = [...SIDES].sort((a, b) => b.dot(back) - a.dot(back));
+  // Cut into a shaft's wall, two blocks out: the bot digs on down the shaft past the hole, and an
+  // item is picked up through rock, a block or so to the side. Recording 53's bot dropped the same
+  // 14 leaf litter three times in a minute, beside its shaft, digging down past each hole.
+  if (cutOpening && !sides.some((d) => isPassable(bot.blockAt(feet.plus(d))))) {
+    for (const d of sides) {
+      const near = feet.plus(d);
+      const far = near.plus(d);
+      if (!openable(near) || !(isPassable(bot.blockAt(far)) || openable(far))) continue;
+      const bottom = far.offset(0, -2, 0);
+      if (quick(far.offset(0, -1, 0)) && quick(bottom) && floored(bottom)) return bottom;
+    }
+  }
+  for (const d of sides) {
     const side = feet.plus(d);
     if (!isPassable(bot.blockAt(side)) && !(cutOpening && openable(side))) continue;
     const bottom = side.offset(0, -2, 0);
-    if (quick(side.offset(0, -1, 0)) && quick(bottom)) return bottom;
+    if (quick(side.offset(0, -1, 0)) && quick(bottom) && floored(bottom)) return bottom;
   }
   return undefined;
 }
@@ -3027,7 +3043,15 @@ export async function digJunkHole(ctx: SkillContext): Promise<JunkHole | undefin
   // gravel in 1 s, "There are no defined chest locations!", with 63 cobbled deepslate in its bag.
   const at = junkHoleSpot(bot) ?? junkHoleSpot(bot, true);
   if (!at) return undefined;
-  for (const p of [at.offset(0, 2, 0), at.offset(0, 3, 0)]) if (!isPassable(bot.blockAt(p))) await digAt(ctx, p);
+  // The opening at the feet and the head: the cells between the bot and the hole (two out from a
+  // shaft), then over the hole itself.
+  const feet = bot.entity.position.floored();
+  const out = Math.max(Math.abs(at.x - feet.x), Math.abs(at.z - feet.z));
+  const step = new Vec3(Math.sign(at.x - feet.x), 0, Math.sign(at.z - feet.z));
+  const opening: Vec3[] = [];
+  for (let k = 1; k < out; k++) opening.push(feet.plus(step.scaled(k)), feet.plus(step.scaled(k)).offset(0, 1, 0));
+  opening.push(at.offset(0, 2, 0), at.offset(0, 3, 0));
+  for (const p of opening) if (!isPassable(bot.blockAt(p))) await digAt(ctx, p);
   const top = at.offset(0, 1, 0);
   await digAt(ctx, top);
   await digAt(ctx, at);
