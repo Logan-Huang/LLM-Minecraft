@@ -88,6 +88,11 @@ interface Reflex {
   name: string;
   /** Higher runs first and preempts lower. */
   priority: number;
+  /**
+   * While it runs, the priority a more urgent reflex must beat to preempt it, if lower than
+   * `priority` now (the air got back, say, and what is left is the swim to the bank).
+   */
+  priorityNow?(s: Sense): number;
   /** May stop the LLM's running action. Otherwise waits until no action runs. */
   urgent: boolean;
   maxMs: number;
@@ -382,7 +387,8 @@ export class Reflexes {
     if (!best) return;
     if (this.chain) {
       // The running chain picks the next reflex itself; just make room for a more urgent one.
-      if (this.current && best.reflex.priority > this.current.reflex.priority) this.current.abort.abort(`preempted by ${best.reflex.name}`);
+      const cur = this.current?.reflex;
+      if (this.current && cur && best.reflex !== cur && best.reflex.priority > (cur.priorityNow?.(s) ?? cur.priority)) this.current.abort.abort(`preempted by ${best.reflex.name}`);
       // Running (from blazes, say) with a wither skeleton on its heels, which a bot can't outrun:
       // turn and fight it once the fight is the better choice, rather than take its hits in the back.
       else if (this.current?.reflex.name === 'flee' && best.reflex.name === 'fight' && s.engaged.some((t) => t.name === 'wither_skeleton' && t.dist <= 3)) {
@@ -828,6 +834,10 @@ export class Reflexes {
       {
         name: 'surface',
         priority: 90,
+        // Head above water again, what is left is the swim to the bank: a mob that hits it then is
+        // fought or fled as on land. Recording 44's bot had its air back, and spent 18 s trying to
+        // climb onto a bank 3 blocks up while a drowned hit it from 16 health to 0 at arm's length.
+        priorityNow: (s) => (s.headInWater && s.oxygen < 15 ? 90 : 40),
         urgent: true,
         maxMs: 30_000,
         check: (s) => {

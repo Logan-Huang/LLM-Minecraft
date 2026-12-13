@@ -1228,6 +1228,55 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     }
   },
 
+  async 'pool-drowned'(c) {
+    // Recording 44 died so: up from a swim with half its air, in water whose banks stood 3 blocks
+    // over it, it had its air back and spent 18 s trying to climb out while a drowned hit it from 16
+    // health to 0 at arm's length, never swinging back. Here the air is run down to 6 under a lid with
+    // the reflexes off; then the lid comes off and the reflexes take over (surface first), and 3 s on,
+    // while it tries to climb out, a drowned (empty-handed) goes in beside it.
+    const x0 = CX + 26;
+    const y0 = P + 10;
+    const z0 = CZ + 20;
+    cmd(`fill ${x0 - 5} ${y0} ${z0 - 5} ${x0 + 5} ${y0 + 6} ${z0 + 5} stone`);
+    cmd(`fill ${x0 - 2} ${y0 + 1} ${z0 - 2} ${x0 + 2} ${y0 + 4} ${z0 + 2} water`);
+    for (const g of ['iron_sword', 'iron_chestplate', 'iron_leggings', 'iron_pickaxe']) cmd(`give ${c.name} ${g}`);
+    await sleep(700);
+    await waitFor(() => !c.reflexes.busy, 8000); // the armour goes on
+    let minHp = 20;
+    let watch: ReturnType<typeof setInterval> | undefined;
+    c.reflexes.stop();
+    try {
+      await tp(c, x0 + 0.5, y0 + 1, z0 + 0.5);
+      await waitFor(() => readAir(c.bot) <= 6, 25_000);
+      cmd(`fill ${x0 - 2} ${y0 + 5} ${z0 - 2} ${x0 + 2} ${y0 + 6} ${z0 + 2} air`);
+      await sleep(300);
+      watch = setInterval(() => (minHp = Math.min(minHp, c.bot.health)), 100);
+      c.reflexes.start();
+      await sleep(3000);
+      const me = c.bot.entity.position.floored();
+      cmd(`summon drowned ${me.x + 1} ${y0 + 3} ${me.z}`);
+      await sleep(400);
+      cmd(`item replace entity @e[type=drowned,x=${x0},y=${y0},z=${z0},distance=..8] weapon.mainhand with air`);
+      const drowned = () => Object.values(c.bot.entities).some((e) => e.name === 'drowned' && e.position.distanceTo(c.bot.entity.position) < 16);
+      const wet = () => Boolean((c.bot.entity as unknown as { isInWater?: boolean }).isInWater);
+      await waitFor(() => c.host.deaths.length > 0 || (!drowned() && !c.reflexes.busy) || (!wet() && c.bot.entity.onGround && !drowned()), 60_000);
+      await sleep(1500); // a death is only recorded a moment after it happens
+      const alive = c.host.deaths.length === 0;
+      const killed = c.reflexes.history.some((h) => h.name === 'fight' && /killed/.test(h.note ?? '') && /drowned/.test(h.note ?? ''));
+      const notes = c.reflexes.history.filter((h) => ['surface', 'leave-water', 'fight', 'flee'].includes(h.name)).map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 90)}`);
+      return {
+        ok: alive && (killed || !drowned()),
+        detail: `${alive ? 'alive' : 'died'}, lowest health ${minHp.toFixed(1)}, drowned ${killed ? 'killed' : drowned() ? 'still there' : 'gone'} | ${notes.slice(-3).join(' / ') || 'no runs'}`,
+      };
+    } finally {
+      if (watch) clearInterval(watch);
+      c.reflexes.start();
+      cmd(`kill @e[type=drowned,x=${x0},y=${y0},z=${z0},distance=..12]`);
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+      cmd(`fill ${x0 - 5} ${y0} ${z0 - 5} ${x0 + 5} ${y0 + 7} ${z0 + 5} air`);
+    }
+  },
+
   async 'waterfall-step'(c) {
     // Recording 38 drowned three times in a stream one block wide that pours down a step: at the foot
     // of the fall the head is in falling water (a full block of it), so the air runs out, while a
