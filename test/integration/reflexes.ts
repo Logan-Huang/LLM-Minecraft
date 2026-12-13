@@ -1322,6 +1322,76 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     }
   },
 
+  async 'bucket-dive'(c) {
+    // Recording 48: the only water in reach of fillBucket lay at the end of a flooded passage, and
+    // the bot swam in for it 15 turns running; each time the surface reflex called the action off at
+    // air 11-12 ("8 blocks of swimming from the nearest air") and nothing marked the pool. Here, 20
+    // blocks up in bedrock: a dry room, a 1-wide 2-high passage of kelp (water to swim in, nothing a
+    // bucket can take or see through) 9 blocks long, and past it a sealed pool of water. Two calls of
+    // fillBucket, each as an action the reflexes can interrupt. 120 blocks off the arena, whose
+    // deep pool is in the bucket's 48-block search and open to the sky (it went there first).
+    const x0 = CX + 120;
+    const y0 = P + 20;
+    const z0 = CZ + 120;
+    cmd(`forceload add ${x0 - 4} ${z0 - 4} ${x0 + 24} ${z0 + 4}`);
+    cmd(`fill ${x0 - 4} ${y0 - 3} ${z0 - 4} ${x0 + 24} ${y0 + 8} ${z0 + 4} air`);
+    cmd(`fill ${x0 - 1} ${y0} ${z0 - 1} ${x0 + 20} ${y0 + 4} ${z0 + 1} bedrock`);
+    cmd(`fill ${x0} ${y0 + 1} ${z0} ${x0 + 2} ${y0 + 2} ${z0} air`);
+    cmd(`fill ${x0 + 3} ${y0 + 1} ${z0} ${x0 + 11} ${y0 + 1} ${z0} kelp_plant`);
+    cmd(`fill ${x0 + 3} ${y0 + 2} ${z0} ${x0 + 11} ${y0 + 2} ${z0} kelp`);
+    cmd(`fill ${x0 + 12} ${y0 + 1} ${z0} ${x0 + 16} ${y0 + 2} ${z0} water`);
+    await sleep(1000);
+    const { fillBucket } = await import('../../src/skills/advanced.js');
+    const ctx = (signal: AbortSignal, ms: number): SkillContext => ({ bot: c.bot, mcData: c.mcData, signal, deadline: Date.now() + ms, log: (m) => log.info(`  ${m}`) });
+    let minAir = 20;
+    let deepest = 0;
+    const watch = setInterval(() => {
+      minAir = Math.min(minAir, readAir(c.bot));
+      if (headUnderWater(c.bot)) deepest = Math.max(deepest, Math.floor(c.bot.entity.position.x) - x0 - 2);
+    }, 100);
+    const call = async (): Promise<{ result: string; reason: string; air: number; deep: number }> => {
+      await waitFor(() => !c.reflexes.busy && !headUnderWater(c.bot), 30_000);
+      await tp(c, x0 + 1.5, y0 + 1, z0 + 0.5);
+      await sleep(1500);
+      minAir = 20;
+      deepest = 0;
+      const ac = new AbortController();
+      const a = await c.host.startAction();
+      let reason = '';
+      void a.interrupted.then((r) => {
+        reason = r;
+        ac.abort();
+      });
+      const result = await fillBucket(ctx(ac.signal, 60_000), 'water').then(
+        (r) => r,
+        (e: Error) => `threw: ${e.message}`,
+      );
+      a.stop();
+      if (reason === 'stopped by test') reason = '';
+      return { result, reason, air: minAir, deep: deepest };
+    };
+    try {
+      cmd(`give ${c.name} bucket 1`);
+      await sleep(800);
+      const first = await call();
+      const second = await call();
+      await waitFor(() => !c.reflexes.busy && !headUnderWater(c.bot), 30_000);
+      await sleep(1500);
+      const alive = c.host.deaths.length === 0 && c.bot.health >= 16;
+      const filled = countItem(c.bot, 'water_bucket') > 0;
+      const line = (n: number, r: typeof first) => `${n}: ${r.result.slice(0, 120)} | interrupt="${r.reason}" | air low ${r.air}, ${r.deep} blocks in`;
+      // It went in (the scene is as recording 48's), was not called off by the reflex either time, and
+      // was not sent back in once it had turned back; or it came back with the water, unhurt.
+      const ok = alive && first.deep >= 3 && (filled || (!first.reason && !second.reason && second.deep === 0));
+      return { ok, detail: `${line(1, first)} || ${line(2, second)} | ${filled ? 'a water bucket' : 'no water'}, health ${c.bot.health}` };
+    } finally {
+      clearInterval(watch);
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+      cmd(`fill ${x0 - 1} ${y0} ${z0 - 1} ${x0 + 20} ${y0 + 4} ${z0 + 1} air`);
+      cmd(`forceload remove ${x0 - 4} ${z0 - 4} ${x0 + 24} ${z0 + 4}`);
+    }
+  },
+
   async 'flooded-cave'(c) {
     // A sealed room full of water with the only air 12 blocks off, through a gap in the ceiling at the
     // far end (a bot drowned in a flooded cave in a long run): it has to start for it early and swim

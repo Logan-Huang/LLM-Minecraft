@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
-import { deadPortalFrame, digSafety } from '../../src/skills/progression.js';
+import { deadPortalFrame, digSafety, findMould } from '../../src/skills/progression.js';
 import { demoScript, fuelCarried, rawMeatCarried } from '../../src/llm/scripted.js';
 import type { LLMRequest } from '../../src/llm/types.js';
 
@@ -148,4 +148,21 @@ test('scripted: out of cooked food in the Nether with raw meat, a furnace and co
   assert.equal(fuelCarried('blaze_rod x2, charcoal x1'), true);
   assert.equal(fuelCarried('blaze_rod x2, stick x3'), false);
   assert.equal(fuelCarried('crimson_stem x4'), true);
+});
+
+test('findMould: no cup under gravel or sand, which falls into it once the rock under it is dug', () => {
+  // A one-block pocket in the rock at y 60, a wall on all four sides: four places for a cup.
+  const pocket = (extra: Array<[string, string]>) => {
+    const cells = new Map<string, string>([['0,60,0', 'air'], ['0,61,0', 'air'], ...extra]);
+    return Object.assign(world(cells), { entity: { position: new Vec3(0.5, 60, 0.5) } }) as unknown as Bot;
+  };
+  assert.ok(findMould(pocket([])));
+  // Gravel or sand two over the notch on three sides (recording 48's cup filled with gravel between
+  // the lava and the water): the fourth side.
+  const three: Array<[string, string]> = [['1,62,0', 'gravel'], ['-1,62,0', 'sand'], ['0,62,1', 'gravel']];
+  assert.deepEqual(findMould(pocket(three))?.notch, new Vec3(0, 60, -1));
+  // Gravel just over the notch with rock above it is dug out with the notch, nothing falls after it.
+  assert.deepEqual(findMould(pocket([...three, ['0,61,-1', 'gravel']]))?.notch, new Vec3(0, 60, -1));
+  // Over all four: no cup here.
+  assert.equal(findMould(pocket([...three, ['0,62,-1', 'red_sand']])), undefined);
 });

@@ -10,6 +10,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import { placeAt } from './base.js';
 import { abortable, abortableWithin, checkAbort, findPlacementSpots, goNear, gotoGoal, isPlaceableAt, isSolid, isUnreachable, markUnreachable, resolveItemName, sleepCtx, timeLeft, toVec3 } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
+import { headUnderWater, readAir } from '../bot/water.js';
 
 const { goals } = pathfinderPkg;
 
@@ -141,8 +142,20 @@ export async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<s
   };
   const errors: string[] = [];
   let walks = 0;
+  // A source that takes a dive to reach: stop the walk while there is air enough to get back, before
+  // the surface reflex calls the whole action off, and leave that pool be. Recording 48's bot, deep
+  // in a cave, swam for the same source 8 blocks into a flooded passage in 15 turns running (6
+  // minutes); the reflex pulled it out at air 11-12 each time (once it was back to air with 3 left),
+  // and as the action was called off nothing marked the pool.
+  const lowAir = () => (headUnderWater(bot) && readAir(bot) >= 0 && readAir(bot) <= 15 ? 'ran low on air under water on the way' : undefined);
+  const leavePool = (p: Vec3) => {
+    const me = bot.entity.position;
+    for (const s of found) if (s.p.distanceTo(p) <= 8 || s.p.distanceTo(me) <= 6) markUnreachable(bot, s.p);
+  };
   for (const { p } of sources) {
     if (timeLeft(ctx) < 6000 || errors.length >= 4) break;
+    // Still under water from the last try: no more walks under water this call.
+    if (headUnderWater(bot) && readAir(bot) <= 15) break;
     // A pool a walk found no way to (marked below): not the next source of it either. Recording 47's
     // bot walked 15 s to one source of a pool down in the rock, then 15 s to the one beside it, in
     // two turns running.
@@ -153,9 +166,20 @@ export async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<s
       if (walks >= 2) break;
       walks++;
       try {
-        await gotoGoal(ctx, new GoalScoop(bot, p), 15_000);
+        await gotoGoal(ctx, new GoalScoop(bot, p), 15_000, { stopIf: lowAir });
       } catch (err) {
+        // Under water when the walk stopped (low air, or a reflex cut the action short there).
+        if (headUnderWater(bot) && readAir(bot) <= 15) leavePool(p);
         checkAbort(ctx);
+        if (/ran low on air/.test((err as Error).message)) {
+          // A source in reach from where it stopped (in the flooded way itself) will do, as a player
+          // would scoop the water round them before swimming back.
+          for (const s of found) {
+            if (s.p.distanceTo(eye()) <= 5 && scoopAim(blockAt, eye(), s.p) && (await scoop(s.p))) return `filled a bucket with ${kind} at ${fmt(s.p)}, under water`;
+          }
+          errors.push(`${fmt(p)}: ${(err as Error).message}; left that pool be`);
+          continue;
+        }
         if (!scoopAim(blockAt, eye(), p)) {
           for (const s of found) if (s.p.distanceTo(p) <= 4) markUnreachable(bot, s.p);
           throw err;

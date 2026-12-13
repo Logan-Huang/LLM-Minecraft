@@ -1237,7 +1237,7 @@ async function waitFor(ctx: SkillContext, cond: () => boolean, ms: number): Prom
   return cond();
 }
 
-interface Mould {
+export interface Mould {
   /** Where the bot stands. */
   stand: Vec3;
   /** The notch in the wall at the bot's feet level, and the hole below it that holds the lava. */
@@ -1252,7 +1252,7 @@ interface Mould {
  * feet level into the wall and a hole below it make a cup with rock on every side but the bot's, so
  * poured lava stays in one block and water poured on top can only run towards the bot.
  */
-function findMould(bot: Bot, radius = 5): Mould | undefined {
+export function findMould(bot: Bot, radius = 5): Mould | undefined {
   const me = bot.entity.position.floored();
   // Ordinary rock or earth: obsidian, ancient debris and the like take far too long to dig out.
   const solidSafe = (p: Vec3) => {
@@ -1275,6 +1275,11 @@ function findMould(bot: Bot, radius = 5): Mould | undefined {
           if (!solidSafe(notch) || !solidSafe(cast)) continue;
           // The notch is two blocks high, so the bot can see down into the cup and the back wall.
           if (!passable(bot.blockAt(top)) && !solidSafe(top)) continue;
+          // Nothing over the notch that falls once the block under it is dug: gravel or sand drops
+          // into the cup, onto the lava and the water poured on it. Recording 48's cup filled with
+          // gravel between the two buckets; the water went under it, and the empty bucket sent the
+          // bot after more, 15 turns into a flooded passage.
+          if (FALLS.test(nameAt(bot, top.offset(0, 1, 0)))) continue;
           if (![back, notch.plus(side), notch.minus(side), cast.plus(d), cast.plus(side), cast.minus(side), cast.offset(0, -1, 0)].every(solid)) continue;
           options.push({ m: { stand, notch, cast, back }, d: stand.distanceTo(me) });
         }
