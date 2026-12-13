@@ -229,6 +229,25 @@ from the eyes 30 and 0, off the middle 54 and 34, back and forth 38 and 25, behi
 turns 7 and 14. The other seven scenes are as they were. A unit test walks a bot round a made-up wood
 with leaves 2 blocks over it: the old camera looked from its eyes in all 26 pictures; now none, the
 camera never in a block or over the leaves, and never more than 3 blocks from one picture to the next.
+Recording 53 (86 minutes) reverses at 502 of its 10873 frame pairs (4.6%): 3.0% in the Overworld,
+5.7% in the Nether, and 77 of 400 (19%) in pictures 7800 to 8200, 63 to 66 minutes in, as the bot
+went through a basalt delta on its way back to its portal and tunnelled on. Its pictures there show
+the camera popping in and out of the basalt columns. A test bot walked 3 minutes from where recording
+53's bot went in, over the columns and, digging where it had to, down into the caves under them
+(`scripts/bench/basalt53.json.gz`). The camera, lagging 7 to 10 blocks behind, lost the bot behind a
+column it had just walked past and was put 1.4 to 2.5 blocks from its back in one picture, 22 times.
+Now, when something comes between them, the camera is pulled in no faster than 6 blocks a second (3
+between two pictures); only if the bot is still hidden after a second does it cut to it. On
+basalt53, old against new: jumps of more than 3 blocks 22 and 8, back-and-forth turns 27 and 16, the
+bot off the middle 27 and 12. The cost is the bot behind rock in 22 pictures of 368 against 3. Over
+all ten scenes: jumps 52 and 19, back and forth 129 and 94, off the middle 191 and 165, pictures of
+nothing but rock 14 and 12, and the bot hidden 46 and 92; outside the two woods, the 57 hidden
+pictures come one or two at a time (29 and 14 times), never more. Tried and dropped: counting the
+whole Nether as under rock, so the camera may always go into the columns (no better on basalt53:
+jumps 22 and 24, back and forth 27 and 27), and the wood's trail camera in the Nether (the bot walks
+half a block from the columns, and the spots on its trail were round a corner within a second: the
+bot hidden in 126 pictures). A unit test walks a bot round five corners between basalt columns: the
+old camera jumped 5 times, 5 to 9 blocks; now 2, the bot never hidden for more than 2 pictures running.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell

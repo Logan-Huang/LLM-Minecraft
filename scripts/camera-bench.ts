@@ -1,4 +1,4 @@
-// The follow camera (steady, as in the timelapse) over made-up scenes and two walks recorded in woods,
+// The follow camera (steady, as in the timelapse) over made-up scenes and walks recorded in two woods and a basalt delta,
 // two pictures a second: how many pictures are nothing but rock with the bot out of them, have the
 // bot hidden behind rock or leaves or out of the middle of the picture, or are taken from inside the
 // bot (the viewer draws it: from inside its head the picture is the inside of its head) or from inside
@@ -109,7 +109,10 @@ for (const s of [1, 2, 3]) {
 // (the same seed, so the same trees), its feet saved at every tick with the blocks round its path
 // (scripts/bench/wood52.json.gz). Moved near 0, 0.
 // 7. The same for the oaks where recording 53 began (wood53), a walk the wood camera was not tuned on.
-for (const name of ['wood52', 'wood53']) {
+// 8. The same in the Nether (basalt53): 3 minutes from where recording 53's bot went into a basalt
+// delta, where its pictures turned one way and straight back most, over the columns and, digging
+// where it had to, down into the caves under them.
+for (const name of ['wood52', 'wood53', 'basalt53']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());

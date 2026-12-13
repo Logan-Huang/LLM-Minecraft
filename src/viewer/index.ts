@@ -331,6 +331,9 @@ export class FollowCamera {
    * Under a wood's leaves (not rock): the camera keeps low, at head height behind the bot, where
    * the room is. Switched on after a second of leaves over the bot, off after 2 modeHolds without.
    */
+  /** When the camera was last pulled in because its line to the bot was blocked, and since when (see PULL_SPEED). */
+  private lastPulled = -Infinity;
+  private pullSince = 0;
   private canopy = false;
   private canopyAsk = 0;
   /** Where the bot's feet have been, a point every quarter block (the last 60 blocks of its way). */
@@ -469,6 +472,7 @@ export class FollowCamera {
       pitch = INSIDE_PITCH;
     } else {
       let want: Vec3;
+      const from = this.eye.p.clone();
       if (trailEye) {
         want = trailEye;
         this.dist = trailEye.distanceTo(target);
@@ -504,6 +508,18 @@ export class FollowCamera {
           // line from the bot was checked.
           const near = eye.distanceTo(head);
           if (!trailEye && this.clearance(head, dir, near, 0) < near - 0.45) eye = want;
+          // There at no more than PULL_SPEED, not in one go, for up to PULL_HOLD seconds: lagging 7 to
+          // 10 blocks behind a bot walking through a basalt delta, the camera lost it behind a column
+          // the bot had just walked past, and was put 1.4 to 2.5 blocks from its back in one picture,
+          // again and again (recording 53, the camera bench's basalt53 walk: 22 jumps of
+          // over 3 blocks between pictures in 3 minutes). The bot is hidden for a picture or two
+          // instead; if it still is after PULL_HOLD, the camera cuts to where it can see it. (A line
+          // clear for a moment, through a gap between two columns, doesn't start the time again.)
+          if (this.clock - this.lastPulled > PULL_GAP) this.pullSince = this.clock;
+          this.lastPulled = this.clock;
+          const move = eye.minus(from);
+          const n = move.norm();
+          if (!cut && n > PULL_SPEED * dt && this.clock - this.pullSince < PULL_HOLD) eye = from.plus(move.scaled((PULL_SPEED * dt) / n));
           this.eye.snap(eye);
         }
       }
@@ -742,6 +758,14 @@ const TRAIL_EYE = 1.5;
 const TRAIL_HOLD = 1;
 const TRAIL_GLIDE = 0.35;
 const TRAIL_SPEED = 6;
+/**
+ * Fastest the camera is pulled in towards the bot when something comes between them (blocks a
+ * second: 3 blocks between two pictures of a timelapse), and for how long (s) before it cuts.
+ */
+const PULL_SPEED = 6;
+const PULL_HOLD = 1;
+/** A clear line for less than this (s) between two blocked ones is the same pull. */
+const PULL_GAP = 0.5;
 /** Furthest the point the camera looks at lags behind the bot (blocks). */
 const LEASH = 1.5;
 /** Furthest the camera glides from the bot, as a multiple of its distance. */

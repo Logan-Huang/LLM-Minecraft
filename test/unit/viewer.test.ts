@@ -429,6 +429,49 @@ test('steady camera: a bot walking from the open into a tunnel in a hill is neve
   assert.deepEqual(hidden, []);
 });
 
+test('steady camera: walking round corners through a wood of rock columns, it glides in when a column comes between instead of jumping', async () => {
+  // Columns of basalt one block wide every 3 blocks (as in a basalt delta), a floor and a roof; the bot
+  // walks round five corners between them. At each corner the camera, still behind it the old way, has
+  // a column between it and the bot. Before: 5 jumps of 5 to 9 blocks between pictures (two a second).
+  const blocks: Array<[number, number, number, string]> = [];
+  const m3 = (v: number) => ((v % 3) + 3) % 3;
+  for (let x = -30; x <= 30; x++)
+    for (let z = -30; z <= 30; z++) {
+      blocks.push([x, 63, z, 'blackstone'], [x, 80, z, 'blackstone']);
+      if (m3(x) === 0 && m3(z) === 0) for (let y = 64; y <= 79; y++) blocks.push([x, y, z, 'basalt']);
+    }
+  const world = await realWorld(blocks, 2);
+  const way = [[-16.5, 1.5], [1.5, 1.5], [1.5, -10.5], [13.5, -10.5], [13.5, 4.5], [-1.5, 4.5], [-1.5, 16.5]].map(([x, z]) => new Vec3(x!, 64, z!));
+  const path: Vec3[] = [];
+  for (let i = 0; i + 1 < way.length; i++) {
+    const a = way[i]!, b = way[i + 1]!;
+    const n = Math.ceil(a.distanceTo(b) / (4.3 * 0.05));
+    for (let k = 0; k < n; k++) path.push(a.plus(b.minus(a).scaled(k / n)));
+  }
+  const entity = { position: path[0]!.clone(), yaw: 0, pitch: 0 };
+  const cam = new FollowCamera({ entity, world } as unknown as Bot, STEADY_CAMERA);
+  for (let i = 0; i < 100; i++) cam.step(0.05);
+  let last: Vec3 | undefined;
+  const jumps: string[] = [];
+  let run = 0, longest = 0;
+  path.forEach((p, i) => {
+    entity.position = p;
+    const { eye } = cam.step(0.05);
+    if (i % 10) return;
+    if (last && eye.distanceTo(last) > 3) jumps.push(`${eye.distanceTo(last).toFixed(1)} at ${p.x.toFixed(0)},${p.z.toFixed(0)}`);
+    last = eye;
+    const t = p.offset(0, 1.2, 0);
+    const len = eye.distanceTo(t);
+    const hidden = rockExit((q) => world.getBlock(q), t, eye.minus(t).scaled(1 / len), len) < len - 1e-6;
+    run = hidden ? run + 1 : 0;
+    longest = Math.max(longest, run);
+  });
+  // Now 2 (where the bot was still hidden after a second and it cut to it), and the bot hidden for no
+  // more than 2 pictures running.
+  assert.ok(jumps.length <= 2, `jumps: ${jumps.join('; ')}`);
+  assert.ok(longest <= 2, `hidden ${longest} pictures running`);
+});
+
 test('steady camera: stepping down two blocks at once into a trench, it never goes into the bot\'s eyes, and the point it looks at stays out of the rock', async () => {
   // Recording 49, in the Nether: the bot dug down from the top of the ground into a trench and on
   // under its roof. The point the camera looks at, lagging behind, cut through the corner of the
