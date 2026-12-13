@@ -247,8 +247,12 @@ export async function gotoGoal(
       halt(new SkillError(`Stopped walking: ${why}`));
       return;
     }
-    // Digging or placing blocks on the way legitimately keeps the bot in place.
-    if (bot.entity.position.distanceTo(anchor) > 1.5) {
+    // Digging or placing blocks on the way legitimately keeps the bot in place. A step to another
+    // level, standing, is progress too: a stair dug by hand is 1.4 blocks a step (one across, one
+    // up), 8 s a block of stone, and the punch test's bot was stopped 50 s in on its first step, 3
+    // runs in 4.
+    const pos = bot.entity.position;
+    if (pos.distanceTo(anchor) > 1.5 || (bot.entity.onGround && Math.abs(Math.floor(pos.y + 0.01) - Math.floor(anchor.y + 0.01)) >= 1)) {
       anchor = bot.entity.position.clone();
       anchorAt = Date.now();
       stillSince = Date.now();

@@ -2,7 +2,7 @@
 // stone pickaxe broken at y 60 with the trees at y 72.
 //
 //   npm run test:pit-out -- [--server-cmd server/cmd.txt] [--far]
-//     [--mode tower|punch|logs|cave|ore|vein|lavafuel|down|up|pond|aquifer|lake|portal]
+//     [--mode tower|punch|logs|cave|cavex|ore|vein|lavafuel|down|up|pond|aquifer|lake|portal]
 //
 // tower: an open shaft one block wide, 8 deep, the bot at the bottom with 40 cobblestone and nothing
 //   else to build with. A player builds up out of it; the pathfinder kept cobblestone for tools only.
@@ -12,9 +12,11 @@
 //   to mine 2 logs. The pathfinder found no way, its goto took the empty plan for arrival, and
 //   collectBlock "dug" the logs from the pocket, out of reach: none broke, six turns running.
 // cave: a cave 5 blocks across and 3 high, 6 blocks of stone over it, oak logs standing on top,
-//   nothing in the bag, and calls to mine 2 logs. Recording 42's bot, back from a death with
+//   nothing in the bag, and up to six calls to mine 2 logs. Recording 42's bot, back from a death with
 //   nothing, in a cave under a hill with the trees 20 blocks up, had every walk "No path to the
-//   goal!" (no way in 96 places without digging rock by hand) and took 185 turns in 8 minutes.
+//   goal!" (no way in 96 places without digging rock by hand): its last 339 turns, under 5 minutes.
+// cavex: the cave under a plain of stone 40 blocks each way (a hill top to walk off on), with up to
+//   six calls to explore instead: out on top, alive.
 // ore: the same pocket with a stone pickaxe, an iron ore shut in the stone 5 blocks east and 3
 //   south at the bot's feet (--far: 10 and 8), and a call to mine it. Recording 40's walk looked
 //   for a spot that saw such an ore now, found none in the rock, and spent 30 s digging two blocks
@@ -60,7 +62,7 @@ import { createAgentBot } from '../../src/bot/createBot.js';
 import { loadConfig } from '../../src/config.js';
 import { log } from '../../src/log/logger.js';
 import { gotoGoal } from '../../src/skills/helpers.js';
-import { mineBlock, smeltItem } from '../../src/skills/base.js';
+import { explore, mineBlock, smeltItem } from '../../src/skills/base.js';
 import { travelTo } from '../../src/skills/endgame.js';
 import { fillBucket } from '../../src/skills/advanced.js';
 import { climbUp, enterPortal } from '../../src/skills/progression.js';
@@ -91,7 +93,8 @@ const pond = values.mode === 'pond';
 const up = values.mode === 'up';
 const down = values.mode === 'down' || pond || up;
 const lake = values.mode === 'lake';
-const cave = values.mode === 'cave';
+const cavex = values.mode === 'cavex';
+const cave = values.mode === 'cave' || cavex;
 const portal = values.mode === 'portal';
 // down: the place to go, 60 blocks under the bot and 7 across, as the portal in recording 40 was
 // (114 under it there).
@@ -105,13 +108,27 @@ const OTHER = [-5, 0, -3];
 const [OX, OZ] = values.far ? [10, 8] : [5, 3];
 const C = 7600, FEET = 172, TOP = tower ? FEET + 7 : lake || cave ? FEET + 8 : FEET + 4, R = ore || lake ? 16 : down ? 8 : 6;
 const BOTTOM = down ? FEET - 64 : ore ? FEET - 10 : FEET - 2;
+// cavex: one layer of stone level with the top, 40 blocks each way; the chunks under it kept loaded.
+const PLAIN = cavex ? 40 : 0;
+const FL = Math.max(R, PLAIN) + 2;
 
 async function main() {
   const config = loadConfig([], { ...process.env, MC_USERNAME: `Pit${Math.random().toString(16).slice(2, 7)}` });
   const { bot, mcData } = await createAgentBot(config);
   const name = bot.username;
-  cmd(`forceload add ${C - R - 2} ${C - R - 2} ${C + R + 2} ${C + R + 2}`);
+  let deaths = 0;
+  bot.on('death', () => {
+    deaths++;
+  });
+  cmd(`forceload add ${C - FL} ${C - FL} ${C + FL} ${C + FL}`);
+  if (PLAIN) cmd(`fill ${C - PLAIN} ${TOP} ${C - PLAIN} ${C + PLAIN} ${TOP} ${C + PLAIN} stone`);
   cmd(`fill ${C - R} ${BOTTOM} ${C - R} ${C + R} ${TOP} ${C + R} stone`);
+  // The cave modes run for minutes: by day, with nothing hostile about (two cavex runs were killed
+  // at night out on the dark plain, by a skeleton and by a spider, and woke at the world spawn).
+  if (cave) {
+    cmd('time set 1000');
+    cmd(`kill @e[type=!player,x=${C - FL},y=${BOTTOM - 4},z=${C - FL},dx=${2 * FL},dy=${TOP + 12 - BOTTOM},dz=${2 * FL}]`);
+  }
   cmd(`fill ${C - R} ${TOP + 1} ${C - R} ${C + R} ${TOP + 6} ${C + R} air`);
   // tower: the shaft open to the sky; punch: a pocket two high, stone over it.
   cmd(`fill ${C} ${FEET} ${C} ${C} ${tower ? TOP : FEET + 1} ${C} air`);
@@ -178,10 +195,11 @@ async function main() {
   try {
     if (logs) result = await mineBlock(ctx, 'log', 2);
     else if (cave) {
-      // Up to three calls of 55 s, as the agent calls again.
-      for (let call = 0; call < 3 && logsHeld() === 0; call++) {
+      // Up to six calls of 55 s, as the agent calls again: by hand, stone takes 7.5 s a block.
+      for (let call = 0; call < 6 && logsHeld() === 0 && !(cavex && bot.entity.position.y >= TOP + 0.5); call++) {
         const c = { ...ctx, deadline: Date.now() + budget + 5000 };
-        result = `${call + 1} call(s): ${await mineBlock(c, 'log', 2).catch((err: Error) => `threw: ${err.message}`)}`;
+        const r = cavex ? explore(c, 'random', 32) : mineBlock(c, 'log', 2);
+        result = `${call + 1} call(s): ${await r.catch((err: Error) => `threw: ${err.message}`)}`;
       }
     }
     else if (ore) result = await mineBlock(ctx, 'iron_ore', 1);
@@ -206,13 +224,14 @@ async function main() {
   // vein: all five, and not the one on its own.
   const otherLeft = bot.blockAt(new Vec3(C + OTHER[0]!, FEET + OTHER[1]!, C + OTHER[2]!))?.name === 'iron_ore';
   const there = bot.entity.position.distanceTo(new Vec3(GX + 0.5, GY, GZ + 0.5));
-  const ok = portal ? /nether/.test(String(bot.game.dimension)) : lake ? p.y >= FEET + 7 && bot.health > 0 : down ? there <= 4 : logs || cave ? logsHeld() > 0 : ore ? rawIron() > 0 : vein ? rawIron() === VEIN.length && otherLeft : lavafuel ? held('iron_ingot') === 1 && held('bucket') === 1 : aquifer ? held('water_bucket') > 0 : p.y >= TOP + 0.5;
+  const ok = portal ? /nether/.test(String(bot.game.dimension)) : lake ? p.y >= FEET + 7 && bot.health > 0 : down ? there <= 4 : cavex ? p.y >= TOP + 0.5 && bot.health > 0 && deaths === 0 : logs || cave ? logsHeld() > 0 : ore ? rawIron() > 0 : vein ? rawIron() === VEIN.length && otherLeft : lavafuel ? held('iron_ingot') === 1 && held('bucket') === 1 : aquifer ? held('water_bucket') > 0 : p.y >= TOP + 0.5;
   const left = bot.inventory.items().filter((i) => i.name === 'cobblestone').reduce((n, i) => n + i.count, 0);
-  log.info(`${ok ? 'PASS' : 'FAIL'} pit-out ${values.mode}: ${result} | at ${p.floored()}, ${Math.round((Date.now() - t0) / 1000)} s${tower ? `, ${left} cobblestone left` : ''}${logs || cave ? `, ${logsHeld()} log(s) held` : ''}${ore || vein ? `, ${rawIron()} raw iron` : ''}${vein ? `, the ore on its own ${otherLeft ? 'left' : 'mined'}` : ''}${aquifer ? `, ${held('water_bucket')} water bucket` : ''}${down ? `, ${there.toFixed(1)} blocks from the place` : ''}${lavafuel ? `, ${held('iron_ingot')} iron ingot, ${held('bucket')} empty bucket, ${held('lava_bucket')} lava bucket` : ''}`);
+  log.info(`${ok ? 'PASS' : 'FAIL'} pit-out ${values.mode}: ${result} | at ${p.floored()}, ${Math.round((Date.now() - t0) / 1000)} s${deaths ? `, ${deaths} death(s)` : ''}${tower ? `, ${left} cobblestone left` : ''}${logs || cave ? `, ${logsHeld()} log(s) held` : ''}${ore || vein ? `, ${rawIron()} raw iron` : ''}${vein ? `, the ore on its own ${otherLeft ? 'left' : 'mined'}` : ''}${aquifer ? `, ${held('water_bucket')} water bucket` : ''}${down ? `, ${there.toFixed(1)} blocks from the place` : ''}${lavafuel ? `, ${held('iron_ingot')} iron ingot, ${held('bucket')} empty bucket, ${held('lava_bucket')} lava bucket` : ''}`);
   // In two, under the 32768 blocks a fill may change.
   cmd(`fill ${C - R} ${BOTTOM} ${C - R} ${C + R} ${FEET} ${C + R} air`);
   cmd(`fill ${C - R} ${FEET + 1} ${C - R} ${C + R} ${TOP + 6} ${C + R} air`);
-  cmd(`forceload remove ${C - R - 2} ${C - R - 2} ${C + R + 2} ${C + R + 2}`);
+  if (PLAIN) cmd(`fill ${C - PLAIN} ${TOP} ${C - PLAIN} ${C + PLAIN} ${TOP} ${C + PLAIN} air`);
+  cmd(`forceload remove ${C - FL} ${C - FL} ${C + FL} ${C + FL}`);
   bot.quit();
   setTimeout(() => process.exit(ok ? 0 : 1), 300);
 }

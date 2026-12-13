@@ -14,6 +14,7 @@ import { log } from '../log/logger.js';
 import { craftRecipe, enoughWithAnyPlanks, type CraftRecipe } from '../bot/crafting.js';
 import { ARMOR_SLOTS, ARMOR_TIERS, bestFood as bestFoodFor, bestOf, TIERS } from '../bot/gear.js';
 import { isHostile, isNotableBlock, scanBlocks } from '../bot/observe.js';
+import { slowDigsBarred, withSlowDigs } from '../bot/slowDigs.js';
 import { abortable, abortableWithin, blockedByEntity, blockIds, checkAbort, findGround, findPlacementSpots, goNear, gotoGoal, have, isPlaceableAt, isSolid, nearestBlock, resolveBlockNames, resolveItemName, sleepCtx, stopMotion, surface, timeLeft, toVec3, watchDeath, watchPlans } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
 import { cliffEdge, isFlyer, lavaNear, PvpWatch, riskyFooting, safeFooting, ShieldGuard, shotInSight, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
@@ -173,6 +174,42 @@ export function undergroundIn(bot: Bot): boolean {
   return light !== undefined && light < 8;
 }
 
+/** Solid blocks over the bot's head, `n` or more of the 30 above it (3: under rock, not under a roof or leaves). */
+export function underRock(bot: Bot, n = 3): boolean {
+  const p = bot.entity.position.floored();
+  let solid = 0;
+  for (let dy = 2; dy <= 30 && solid < n; dy++) if (bot.blockAt(p.offset(0, dy, 0))?.boundingBox === 'block') solid++;
+  return solid >= n;
+}
+
+/**
+ * Shut in under rock (a cave dropped into, no pickaxe): straight up, as climbUp leaves a mine, by
+ * hand if it must, to `y` or the open sky. Recording 42's bot, back from a death with nothing, in a
+ * cave under a hill with the trees 20 blocks up, had every walk "No path to the goal!" (no way in
+ * 96 places) and spent its last 339 turns there, under 5 minutes, until stopped by hand.
+ */
+async function upOutOfRock(ctx: SkillContext, y: number): Promise<string> {
+  const { climbUp } = await import('./progression.js');
+  const y0 = ctx.bot.entity.position.y;
+  const r = await climbUp(ctx, Math.min(300, Math.floor(y))).catch((err: Error) => {
+    checkAbort(ctx);
+    return `could not climb (${err.message})`;
+  });
+  if (ctx.bot.entity.position.y - y0 >= 1) climbingOut.set(ctx.bot, Date.now());
+  return r;
+}
+
+/**
+ * When the bot last climbed some way up out of rock (see upOutOfRock). By hand a climb gets a few
+ * blocks a call, so the next call, still under rock, climbs on first instead of spending half its
+ * time on a walk that finds no way again: the cave test's bot, climbing only after a failed walk,
+ * got 1 to 3 blocks a call.
+ */
+const climbingOut = new WeakMap<Bot, number>();
+// On up to the open sky once started, not just while 3 blocks are left overhead: the cavex test's
+// bot, 2 blocks under the top, left off climbing and dug about by hand for 50 s getting nowhere.
+const climbingOn = (bot: Bot) => Date.now() - (climbingOut.get(bot) ?? 0) < 120_000 && underRock(bot, 1);
+
 export async function explore(ctx: SkillContext, direction = 'random', distance = 32): Promise<string> {
   const { bot, mcData } = ctx;
   const travel = travelOf(bot);
@@ -192,6 +229,8 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
       pre = `Could not climb out first (${(err as Error).message}). `;
     }
   }
+  // Climbing out of rock a call or two ago, and still under it: on up first.
+  if (!pre && climbingOn(bot) && timeLeft(ctx) > 15_000) pre = `On up out of the rock: ${await upOutOfRock(ctx, bot.entity.position.y + 48)}. `;
   let seaNote = '';
   if (dir === 'random' || !DIRECTIONS[dir]) {
     const dim = dimOf(bot);
@@ -215,6 +254,7 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
   const tx = Math.round(start.x + dx * dist);
   const tz = Math.round(start.z + dz * dist);
   let note = '';
+  const barred0 = slowDigsBarred(bot);
   try {
     await gotoGoal(ctx, new goals.GoalXZ(tx, tz));
   } catch (err) {
@@ -239,6 +279,22 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
         legs++;
       }
       if (legs) note = ` (planned the way in ${legs} short leg${legs === 1 ? '' : 's'}: the whole way was too much to work out at once)`;
+    }
+  }
+  // No way at all from under rock: up and out first; the next call walks on from up there.
+  if (!pre && /no path|no way there|stuck/i.test(note) && bot.entity.position.distanceTo(start) < 2 && underRock(bot) && timeLeft(ctx) > 15_000) {
+    pre = `No way on from under the rock here: ${await upOutOfRock(ctx, bot.entity.position.y + 48)}. `;
+  } else if (/no path/i.test(note) && bot.entity.position.distanceTo(start) < 2 && slowDigsBarred(bot) > barred0 && timeLeft(ctx) > 15_000) {
+    // No way at all but through rock it has no tool for, and none overhead to climb out of (a pit
+    // open to the sky): by hand, as a walk whose plan comes back empty does, which a search that
+    // fails outright never tried. The cavex test's bot, a block short of the top with a pit wall to
+    // climb, had its last three calls "No path to the goal!" at once.
+    try {
+      await withSlowDigs(bot, () => gotoGoal(ctx, new goals.GoalXZ(tx, tz), Math.min(50_000, timeLeft(ctx) - 4000), { slowDigs: true }));
+      note = ' (no way but through rock by hand: dug through)';
+    } catch (err) {
+      checkAbort(ctx);
+      note = ` (no way but through rock by hand; digging on stopped: ${(err as Error).message})`;
     }
   }
   const end = bot.entity.position;
@@ -377,6 +433,9 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
   if (!dives) diveFailed.set(bot, (dives = new Set()));
   const errors: string[] = [];
   let stoppedEarly = '';
+  // Climbed up out of rock towards a block over the bot's head, once a call (see the catch below).
+  let climbed = false;
+  let climbedUp = 0;
   // The block just broken: the next one next to it comes first, so a vein or a tree is taken whole
   // instead of one block here and one there.
   let last: Vec3 | undefined;
@@ -529,8 +588,21 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       // dropped); and a log within reach behind rock breaks (the server checks distance, not sight),
       // its drop out of reach on the surface. gotoGoal tells no way from a way, and digs rock by hand
       // or builds up when that is all there is.
+      // Climbing out of rock towards it a call ago and still under rock: on up first, and leave the
+      // walk on from up there to the next call if this one has little time left.
+      if (!climbed && block.position.y - bot.entity.position.y >= 2 && climbingOn(bot) && timeLeft(ctx) > 15_000) {
+        climbed = true;
+        const y0 = bot.entity.position.y;
+        const r = await upOutOfRock(ctx, block.position.y);
+        log.debug(`mineBlock: on up out of the rock towards the ${block.name}: ${r}`);
+        climbedUp += Math.max(0, Math.round(bot.entity.position.y - y0));
+        if (climbedUp && timeLeft(ctx) < 12_000) {
+          clearInterval(airWatch);
+          break;
+        }
+      }
       const look = new GoalMineAt(block.position, bot.world as never);
-      if (!look.isEnd(bot.entity.position.floored() as never)) await gotoGoal(ctx, look, budget);
+      if (!look.isEnd(bot.entity.position.floored() as never)) await gotoGoal(ctx, look, Math.min(budget, timeLeft(ctx) - 4000));
       if (outOfAir) throw new SkillError('out of air');
       await collect(Math.max(3000, Math.min(20_000, timeLeft(ctx) - 3000)));
       if (got() <= before && bot.blockAt(block.position)?.type === block.type) {
@@ -551,6 +623,23 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         for (const p of [block.position, ...positions.filter((q) => q.distanceTo(block.position) <= 6)]) dives.add(p.toString());
       }
       checkAbort(ctx);
+      // No way to a block over the bot's head from under rock (a cave dropped into, no pickaxe): up
+      // out of the rock towards it, once a call, then the same block again, rather than mark it and
+      // every other one in reach out of reach for 5 minutes (see upOutOfRock).
+      const up = block.position.y - bot.entity.position.y;
+      const noWay = !outOfAir && up >= 1 && /took longer than|no path|no way there|stuck/i.test((err as Error).message);
+      if (noWay && !climbed && underRock(bot) && timeLeft(ctx) > 15_000) {
+        climbed = true;
+        const y0 = bot.entity.position.y;
+        const r = await upOutOfRock(ctx, block.position.y);
+        log.debug(`mineBlock: no way to the ${block.name} ${Math.round(up)} blocks up from under rock: ${r}`);
+        if (bot.entity.position.y - y0 >= 1) {
+          climbedUp += Math.round(bot.entity.position.y - y0);
+          continue;
+        }
+      }
+      // Climbed up towards it this call and no way on yet: the next call goes on from here.
+      if (noWay && climbedUp) break;
       failed.add(block.position.toString());
       // Past the count: leave the rest of the vein rather than spend the call on it.
       if (inVein && !outOfAir) {
@@ -596,6 +685,9 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
     if (lostDrops >= 3 && got() === 0) {
       throw new SkillError(`Broke ${broken} ${name} but none of the drops reached the inventory (in water or out of reach?). Mine somewhere dry.`);
     }
+  }
+  if (got() === 0 && climbedUp) {
+    throw new SkillError(`No way to the ${name} from under the rock: climbed ${climbedUp} blocks up towards it, not there yet: call again to go on`);
   }
   if (got() === 0 && errors.length) {
     throw new SkillError(`Could not mine any ${name}: ${[...new Set(errors)].slice(-3).join('; ')}. Try another spot (explore) or a different block.`);
