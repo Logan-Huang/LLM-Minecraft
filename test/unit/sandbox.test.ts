@@ -169,3 +169,65 @@ test('bot.dig refuses blocks with lava behind them or a long drop under the feet
   world.set('0,62,0', 'lava');
   assert.match(digHazard(bot as never, blockAt(new Vec3(0, 63, 0)) as never) ?? '', /lava/);
 });
+
+test('a stopped action cannot act on the bot: recording 50 opened a furnace 8 s into the next action', async () => {
+  const { fenceStaleCalls } = await import('../../src/sandbox/actionScope.js');
+  const did: string[] = [];
+  const bot = {
+    openFurnace: async (b: string) => {
+      did.push(`open ${b}`);
+      return 'furnace';
+    },
+    setControlState: (c: string, v: boolean) => did.push(`${c} ${v}`),
+    clearControlStates: () => did.push('clear'),
+    pathfinder: { goto: async () => did.push('goto'), setGoal: (g: unknown) => did.push(`goal ${g}`), stop: () => did.push('stop') },
+  };
+  const refused: string[] = [];
+  fenceStaleCalls(bot as never, (what) => refused.push(what));
+  fenceStaleCalls(bot as never); // a second call changes nothing
+  let late: Promise<unknown> | undefined;
+  let timerRan = false;
+  // The action: walks (swallowing the stop, as ensureFurnace's walk did), then opens the furnace;
+  // and leaves a timer behind that steers.
+  const r = await runSandboxed({
+    code: `await walkThenOpen(); return 'done';`,
+    timeoutMs: 150,
+    globals: () => ({
+      walkThenOpen: async () => {
+        await bot.pathfinder.goto();
+        setTimeout(() => {
+          bot.setControlState('forward', true);
+          // Letting go and stopping still pass: a key held when the action stopped must come up.
+          bot.setControlState('sneak', false);
+          bot.pathfinder.setGoal(null);
+          bot.clearControlStates();
+          timerRan = true;
+        }, 300);
+        late = (async () => {
+          await new Promise((res) => setTimeout(res, 300)).catch(() => {});
+          return bot.openFurnace('furnace at 1,2,3');
+        })();
+        await late;
+      },
+    }),
+  });
+  assert.equal(r.timedOut, true);
+  const result = await late!.then(
+    () => 'opened',
+    (e: Error) => e.message,
+  );
+  await new Promise((res) => setTimeout(res, 100));
+  assert.match(result, /bot\.openFurnace\(\) was called by an action that had already been stopped/);
+  assert.equal(timerRan, true, 'the timer ran, without throwing');
+  assert.deepEqual(did, ['goto', 'sneak false', 'goal null', 'clear'], 'nothing but letting go reached the bot after the stop');
+  assert.deepEqual(refused.sort(), ['openFurnace', 'setControlState']);
+  // Outside any action (the agent loop, a reflex) the same calls pass.
+  bot.setControlState('jump', true);
+  assert.equal(await bot.openFurnace('f'), 'furnace');
+  bot.pathfinder.setGoal(null);
+  assert.deepEqual(did, ['goto', 'sneak false', 'goal null', 'clear', 'jump true', 'open f', 'goal null']);
+  // And inside an action that has not been stopped.
+  const ok = await runSandboxed({ code: `return await go();`, timeoutMs: 1000, globals: () => ({ go: async () => bot.openFurnace('g') }) });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.returnValue, 'furnace');
+});

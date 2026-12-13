@@ -17,6 +17,7 @@ import { LLMAuthError, UsageLimitError, type LLMProvider, type LLMRequest, type 
 import { log } from '../log/logger.js';
 import type { TurnLog } from '../log/turnLog.js';
 import { createBotProxy, type BotProxyHandle } from '../sandbox/botProxy.js';
+import { fenceStaleCalls } from '../sandbox/actionScope.js';
 import { runSandboxed, type RunResult } from '../sandbox/runner.js';
 import type { SkillRegistry } from '../skills/registry.js';
 import { SkillLibrary } from '../skills/library.js';
@@ -67,6 +68,7 @@ export class Agent {
   private disconnected = false;
   private actionInterrupt?: AbortController;
   private sleepAbort?: AbortController;
+  private staleToldAt = 0;
   private events: Array<{ text: string; count: number }> = [];
   private failStreak = { subgoal: '', errors: [] as string[] };
   private idleStreak = { said: '', count: 0 };
@@ -289,7 +291,15 @@ export class Agent {
       this.stall = { ...this.stall, best: Math.max(this.stall.best, progress), sinceRise: rose ? 0 : this.stall.sinceRise };
       return pick;
     }
-    const { track, stalled } = trackStall(this.stall, pick.id, progress, pick.setAside.afterTurns * (holding ? 3 : 1));
+    let here: boolean | undefined;
+    if (pick.setAside.lookHere) {
+      try {
+        here = pick.setAside.lookHere(cc);
+      } catch {
+        here = false;
+      }
+    }
+    const { track, stalled } = trackStall(this.stall, pick.id, progress, pick.setAside.afterTurns * (holding ? 3 : 1), 3, here);
     this.stall = track;
     if (!stalled) return pick;
     this.putAside(pick, track.turns - 1);
@@ -862,6 +872,13 @@ export class Agent {
     if (stray) log.info(`Closed a ${stray} window the last action left open`);
     const interrupt = new AbortController();
     this.actionInterrupt = interrupt;
+    // What an action leaves running once stopped may not act on the bot (see actionScope.ts).
+    fenceStaleCalls(bot, (what) => {
+      if (Date.now() - this.staleToldAt > 5000) {
+        this.staleToldAt = Date.now();
+        log.debug(`refused bot.${what}() from an action already stopped`);
+      }
+    });
     let handle: BotProxyHandle | undefined;
     try {
       return await runSandboxed({

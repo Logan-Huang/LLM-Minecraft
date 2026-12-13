@@ -1272,18 +1272,74 @@ async function craftFromInventory(ctx: SkillContext, name: string): Promise<void
 // --- obsidian -------------------------------------------------------------------------------------
 
 /** Use the item in hand looking at a point (buckets: fill, or empty against the face looked at). */
-async function useLookingAt(ctx: SkillContext, itemName: string, point: Vec3): Promise<void> {
+async function useLookingAt(ctx: SkillContext, itemName: string, point: Vec3, eye?: Vec3): Promise<void> {
   const { bot } = ctx;
   const item = bot.inventory.items().find((i) => i.name === itemName);
   if (!item) throw new SkillError(`No ${itemName} in inventory`);
   if (bot.heldItem?.name !== itemName) await abortable(ctx, bot.equip(item, 'hand'));
-  await abortable(ctx, bot.lookAt(point, true));
+  if (eye) {
+    // From the eye the line was checked from, not whatever eye height the bot last had.
+    const d = point.minus(eye);
+    await abortable(ctx, bot.look(Math.atan2(-d.x, -d.z), Math.atan2(d.y, Math.hypot(d.x, d.z)), true));
+  } else {
+    await abortable(ctx, bot.lookAt(point, true));
+  }
   // The use goes along the look the server last had: wait for this one to be sent.
   const { lookSent } = await import('../bot/aim.js');
   await abortable(ctx, lookSent(bot as never));
   bot.activateItem();
   await sleepCtx(ctx, 120);
   bot.deactivateItem();
+}
+
+/**
+ * The cell a full bucket empties into, looking from `eye` along `dir`: the last open cell the line
+ * passes through before the first solid block it meets within reach. The game's own line for a full
+ * bucket goes through fluids and stops at the first block, and the fluid goes in front of the face
+ * it hits. Undefined when the line meets nothing within reach (or starts inside a block).
+ */
+export function bucketCell(solid: (p: Vec3) => boolean, eye: Vec3, dir: Vec3, reach = 5): Vec3 | undefined {
+  const len = dir.norm();
+  if (len < 1e-9) return undefined;
+  const d = dir.scaled(1 / len);
+  let cell = eye.floored();
+  if (solid(cell)) return undefined;
+  const axes = ['x', 'y', 'z'] as const;
+  const step = axes.map((a) => Math.sign(d[a]));
+  const tDelta = axes.map((a) => (d[a] === 0 ? Infinity : Math.abs(1 / d[a])));
+  const tMax = axes.map((a, i) => (d[a] === 0 ? Infinity : ((step[i]! > 0 ? cell[a] + 1 - eye[a] : eye[a] - cell[a]) / Math.abs(d[a]))));
+  for (;;) {
+    const i = tMax[0]! <= tMax[1]! && tMax[0]! <= tMax[2]! ? 0 : tMax[1]! <= tMax[2]! ? 1 : 2;
+    if (tMax[i]! > reach) return undefined;
+    const next = cell.offset(i === 0 ? step[0]! : 0, i === 1 ? step[1]! : 0, i === 2 ? step[2]! : 0);
+    tMax[i] = tMax[i]! + tDelta[i]!;
+    if (solid(next)) return cell;
+    cell = next;
+  }
+}
+
+/**
+ * A point to look at so that a full bucket, used from `eye` (and from the eye crouched, in case the
+ * server has the bot crouching), empties into `into` and nowhere else: the floor of the cell first,
+ * then spots across it and its walls. Undefined when no line from here puts it there.
+ */
+export function pourAim(solid: (p: Vec3) => boolean, eye: Vec3, into: Vec3): Vec3 | undefined {
+  const points: Vec3[] = [];
+  for (const [x, z] of [[0.5, 0.5], [0.3, 0.5], [0.7, 0.5], [0.5, 0.3], [0.5, 0.7], [0.3, 0.3], [0.7, 0.7], [0.3, 0.7], [0.7, 0.3]]) points.push(into.offset(x!, 0.05, z!));
+  // The inside faces of its walls, half way up.
+  for (const [x, z] of [[0.05, 0.5], [0.95, 0.5], [0.5, 0.05], [0.5, 0.95]]) points.push(into.offset(x!, 0.5, z!));
+  const eyes = [eye, eye.offset(0, -0.35, 0)];
+  return points.find((p) => eyes.every((e) => bucketCell(solid, e, p.minus(e))?.equals(into)));
+}
+
+/** Wait until the bot stands still on the ground: a look worked out mid-fall misses (see makeObsidian). */
+async function settle(ctx: SkillContext, ms = 2000): Promise<boolean> {
+  const { bot } = ctx;
+  bot.clearControlStates();
+  return waitFor(ctx, () => {
+    const v = bot.entity.velocity;
+    return bot.entity.onGround && Math.abs(v.y) < 0.1 && Math.hypot(v.x, v.z) < 0.03;
+  }, ms);
 }
 
 async function waitFor(ctx: SkillContext, cond: () => boolean, ms: number): Promise<boolean> {
@@ -1545,12 +1601,26 @@ export async function makeObsidian(ctx: SkillContext, n = 10): Promise<string> {
     await digAt(ctx, m.notch.offset(0, 1, 0));
     await digAt(ctx, m.notch);
     await digAt(ctx, m.cast);
-    // Lava into the cup: aim at the floor of the cup, so the bucket empties into the cup itself.
-    await useLookingAt(ctx, 'lava_bucket', m.cast.offset(0.5, 0.05, 0.5));
+    // Lava into the cup, poured standing still in the middle of the stand, along a line checked to
+    // end in the cup. Recording 50's bot dropped a block into its stand and poured on arriving, still
+    // in the air: the look was worked out from the eye up there and the server followed it from the
+    // eye on the ground, lower down, where it met the stand's own floor. The lava went in at the
+    // bot's feet (health 20 to 9).
+    await centre(ctx);
+    await settle(ctx);
+    const eye = bot.entity.position.offset(0, 1.62, 0);
+    const opaque = (q: Vec3) => {
+      const name = nameAt(bot, q);
+      return !AIRS.has(name) && !FLUIDS.has(name);
+    };
+    const aim = pourAim(opaque, eye, m.cast);
+    if (!aim) throw new SkillError(`No line from ${fmt(bot.entity.position)} that pours the lava into the mould at ${fmt(m.cast)} and nowhere else; kept the lava`);
+    await useLookingAt(ctx, 'lava_bucket', aim, eye);
     if (!(await waitFor(ctx, () => nameAt(bot, m.cast) === 'lava', 1000))) {
       throw new SkillError(`Pouring the lava into the mould at ${fmt(m.cast)} did not work (${nameAt(bot, m.cast)} there now)`);
     }
     // Water against the back wall of the notch: it lands on the lava, which sets to obsidian.
+    await settle(ctx);
     await useLookingAt(ctx, 'water_bucket', m.back.offset(0.5, 0.5, 0.5).minus(m.back.minus(m.notch).scaled(0.5)));
     const set = await waitFor(ctx, () => nameAt(bot, m.cast) === 'obsidian', 2000);
     // Take the water back from the notch (a source block there; flowing water elsewhere drains).

@@ -331,3 +331,35 @@ test('the gold helmet with the gold carried: smelting is progress, and it gets m
   while (!stalled && turns < 20) ({ track, stalled } = trackStall(track, 'gold_helmet', 6, gold.afterTurns * 3)), turns++;
   assert.equal(turns, 13);
 });
+
+test('the bow is set aside only after turns at the surface: recording 50 set it aside as it came out of a 120-block climb', async () => {
+  const { underTheSky } = await import('../../src/goals/curriculum.js');
+  const bow = CURRICULUM.find((m) => m.id === 'bow_arrows')!;
+  assert.equal(bow.setAside!.lookHere, underTheSky);
+  const after = bow.setAside!.afterTurns;
+  // Seven turns climbing and tunnelling up from the portal, nothing for the bow on the way.
+  let t = trackStall(undefined, 'bow_arrows', 0, after, 3, false);
+  for (let i = 0; i < 6; i++) {
+    t = trackStall(t.track, 'bow_arrows', 0, after, 3, false);
+    assert.equal(t.stalled, false, `underground, pick ${t.track.turns}`);
+  }
+  // Out under the sky: two turns there are not yet a search, the third with nothing found is.
+  for (const stalled of [false, false, true]) {
+    t = trackStall(t.track, 'bow_arrows', 0, after, 3, true);
+    assert.equal(t.stalled, stalled, `at the surface, ${t.track.looked} turns looked`);
+  }
+  // A climb that never gets there does not hold it for ever: three times its turns.
+  let u = trackStall(undefined, 'bow_arrows', 0, after, 3, false);
+  while (!u.stalled && u.track.turns < 40) u = trackStall(u.track, 'bow_arrows', 0, after, 3, false);
+  assert.equal(u.track.turns - 1, 3 * after);
+  // Under rock, out under the sky, under trees, in the Nether.
+  const at = (dim: string, over: (y: number) => string) =>
+    ({
+      dimension: dim,
+      bot: { entity: { position: { floored: () => ({ y: 60, offset: (_x: number, y: number) => ({ y: 60 + y }) }) } }, blockAt: (p: { y: number }) => ({ name: over(p.y), boundingBox: over(p.y) === 'air' ? 'empty' : 'block' }) },
+    }) as unknown as CheckContext;
+  assert.equal(underTheSky(at('overworld', (y) => (y === 75 ? 'stone' : 'air'))), false);
+  assert.equal(underTheSky(at('overworld', () => 'air')), true);
+  assert.equal(underTheSky(at('overworld', (y) => (y > 63 && y < 68 ? 'oak_leaves' : 'air'))), true);
+  assert.equal(underTheSky(at('the_nether', () => 'air')), false);
+});

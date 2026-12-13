@@ -76,6 +76,14 @@ export interface Milestone {
      * stalled.
      */
     inHand?(c: CheckContext): boolean;
+    /**
+     * Where a turn counts as looking for what it lacks (the bow's chickens and spiders are out on
+     * the surface). With this, it is set aside only after 3 turns picked there, or three times its
+     * turns in all (a climb that never gets there does not hold it for ever). Recording 50 climbed
+     * 120 blocks up from its portal for the bow, 7 turns of climbing and tunnelling, set the bow
+     * aside the moment it came out, without a turn spent looking, and went all the way back down.
+     */
+    lookHere?(c: CheckContext): boolean;
   };
 }
 
@@ -87,17 +95,45 @@ export interface StallTrack {
   best: number;
   /** Picks since its progress last went up. */
   sinceRise: number;
+  /** Picks where it could be looked for (Milestone.setAside.lookHere), when that is given. */
+  looked?: number;
 }
 
 /**
  * Count one more pick of milestone `id`, whose progress now reads `progress`. `stalled` once it has
  * had `afterTurns` turns or more and the last `window` of them didn't raise the progress.
  */
-export function trackStall(track: StallTrack | undefined, id: string, progress: number, afterTurns: number, window = 3): { track: StallTrack; stalled: boolean } {
-  if (!track || track.id !== id) return { track: { id, turns: 1, best: progress, sinceRise: 0 }, stalled: false };
+export function trackStall(
+  track: StallTrack | undefined,
+  id: string,
+  progress: number,
+  afterTurns: number,
+  window = 3,
+  lookedHere?: boolean,
+): { track: StallTrack; stalled: boolean } {
+  const here = lookedHere ? 1 : 0;
+  if (!track || track.id !== id) return { track: { id, turns: 1, best: progress, sinceRise: 0, ...(lookedHere === undefined ? {} : { looked: here }) }, stalled: false };
   const rose = progress > track.best;
-  const next = { id, turns: track.turns + 1, best: Math.max(track.best, progress), sinceRise: rose ? 0 : track.sinceRise + 1 };
-  return { track: next, stalled: next.sinceRise >= window && next.turns - 1 >= afterTurns };
+  const next: StallTrack = { id, turns: track.turns + 1, best: Math.max(track.best, progress), sinceRise: rose ? 0 : track.sinceRise + 1 };
+  if (lookedHere !== undefined) next.looked = (track.looked ?? 0) + here;
+  const searched = lookedHere === undefined || next.looked! >= window || next.turns - 1 >= 3 * afterTurns;
+  return { track: next, stalled: next.sinceRise >= window && next.turns - 1 >= afterTurns && searched };
+}
+
+/**
+ * Out under the sky in the Overworld, or under no more than trees: nothing but air, leaves, logs
+ * and plants for 40 blocks over the head. Where chickens walk and spiders roam at night.
+ */
+export function underTheSky(c: CheckContext): boolean {
+  const bot = c.bot;
+  if (c.dimension !== 'overworld' || !bot?.entity?.position || typeof bot.blockAt !== 'function') return false;
+  const p = bot.entity.position.floored();
+  for (let dy = 2; dy <= 40; dy++) {
+    const b = bot.blockAt(p.offset(0, dy, 0));
+    if (!b) return p.y + dy > 319;
+    if (b.boundingBox === 'block' && !/leaves|_log$|_wood$|mushroom_block|vine|snow$/.test(b.name)) return false;
+  }
+  return true;
 }
 
 /**
@@ -396,6 +432,7 @@ export const CURRICULUM: Milestone[] = [
       // bot up for the bow's makings).
       work: /\bbow\b|arrow|string|spider|feather|chicken|flint|gravel|cobweb|snow|surface|tunnel/i,
       resumeText: 'chickens are in sight, or the eyes of ender are made, back in the Overworld',
+      lookHere: underTheSky,
       progress: (c) => (c.count('bow') ? 40 : 0) + c.count('arrow') + 4 * c.count('string') + c.count('flint') + c.count('feather') + c.count('snowball'),
       // Spiders come out at dusk (13000) and roam until dawn: with no bow made yet, near dusk or at
       // night in the Overworld it gets three times the turns, as a player waits for the night they

@@ -7,6 +7,7 @@
 
 import vm from 'node:vm';
 import { instrument } from './instrument.js';
+import { inActionScope } from './actionScope.js';
 
 export class ActionTimeoutError extends Error {
   constructor(ms: number) {
@@ -269,7 +270,8 @@ export async function runSandboxed(opts: RunOptions): Promise<RunResult> {
 
   let outcome: 'ok' | 'error' | 'timeout' = 'ok';
   try {
-    const value = await Promise.race([Promise.resolve().then(() => fn()), timeout, stopped]);
+    // In the action's own scope: once it is stopped, what it left running cannot act on the bot.
+    const value = await Promise.race([Promise.resolve().then(() => inActionScope(controller.signal, () => fn())), timeout, stopped]);
     return {
       ok: true,
       returnValue: serialize(value),

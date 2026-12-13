@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
-import { deadPortalFrame, digSafety, findMould } from '../../src/skills/progression.js';
+import { bucketCell, deadPortalFrame, digSafety, findMould, pourAim } from '../../src/skills/progression.js';
 import { demoScript, fuelCarried, rawMeatCarried } from '../../src/llm/scripted.js';
 import type { LLMRequest } from '../../src/llm/types.js';
 
@@ -165,4 +165,29 @@ test('findMould: no cup under gravel or sand, which falls into it once the rock 
   assert.deepEqual(findMould(pocket([...three, ['0,61,-1', 'gravel']]))?.notch, new Vec3(0, 60, -1));
   // Over all four: no cup here.
   assert.equal(findMould(pocket([...three, ['0,62,-1', 'red_sand']])), undefined);
+});
+
+test('bucketCell / pourAim: recording 50 poured lava at its own feet, aiming mid-fall into its stand', () => {
+  // The mould as recording 50 had it: the bot stands at S, the notch N beside it at feet level, the
+  // cup C under the notch, and rock everywhere else but the cells above S and N and the way in.
+  const open = new Set(['0,10,0', '0,11,0', '1,10,0', '1,11,0', '1,9,0', '1,11,1', '0,11,1', '0,12,1', '1,12,1']);
+  const solid = (p: Vec3) => !open.has(`${p.x},${p.y},${p.z}`);
+  const S = new Vec3(0, 10, 0);
+  const C = new Vec3(1, 9, 0);
+  const floor = C.offset(0.5, 0.05, 0.5);
+  const landed = S.offset(0.5, 1.62, 0.5);
+  assert.ok(bucketCell(solid, landed, floor.minus(landed))?.equals(C), 'from the middle of the stand, the floor of the cup takes it');
+  // The look worked out from the eye 0.9 blocks up, in the air, followed from the eye on the ground.
+  const inAir = landed.offset(0, 0.9, 0);
+  assert.ok(bucketCell(solid, landed, floor.minus(inAir))?.equals(S), 'the old way: into the stand, at the bot\'s feet');
+  const aim = pourAim(solid, landed, C);
+  assert.ok(aim, 'a line into the cup from the middle of the stand');
+  assert.ok(bucketCell(solid, landed, aim!.minus(landed))?.equals(C));
+  assert.ok(bucketCell(solid, landed.offset(0, -0.35, 0), aim!.minus(landed.offset(0, -0.35, 0)))?.equals(C), 'crouched too');
+  // From the way in, a block up and across, no line pours it there and nowhere else: no aim at all.
+  const above = new Vec3(1, 11, 1).offset(0.5, 1.62, 0.5);
+  const from = pourAim(solid, above, C);
+  if (from) assert.ok(bucketCell(solid, above, from.minus(above))?.equals(C));
+  // Nothing in reach: no cell.
+  assert.equal(bucketCell(() => false, landed, new Vec3(0, -1, 0)), undefined);
 });
