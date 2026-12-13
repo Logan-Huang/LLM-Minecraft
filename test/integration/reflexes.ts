@@ -32,6 +32,7 @@ import { headUnderWater, readAir } from '../../src/bot/water.js';
 import { angry, safeInNook } from '../../src/skills/endgame.js';
 import { explore } from '../../src/skills/base.js';
 import { gotoGoal } from '../../src/skills/helpers.js';
+import { slipAway } from '../../src/skills/nether.js';
 import type { SkillContext } from '../../src/skills/types.js';
 import pathfinderPkg from 'mineflayer-pathfinder';
 
@@ -722,6 +723,66 @@ async function lakeOverhang(c: Ctx, drowned: boolean): Promise<Check> {
     cmd(`fill ${x0 - 1} ${y0} ${z0 - 3} ${x0 + 10} ${y0 + 6} ${z0 + 3} air`);
     if (drowned) cmd('kill @e[type=drowned]');
   }
+}
+
+async function slipCase(c: Ctx, hole: boolean): Promise<Check> {
+  // Walled in by a crowd of blazes (no AI) on a fortress floor against a face of netherrack, or dug
+  // in from them into netherrack, healed: the blaze code tunnels off into the rock away from them,
+  // the way in closed behind it. A stage bot came out of its walls, then out of a hole, to 7 blazes
+  // and a skeleton instead, ran into wither skeletons, and died.
+  const y = P + 38;
+  const x = CX + 14;
+  const z = CZ + 30;
+  cmd(`fill ${x - 10} ${y} ${z - 10} ${x + 30} ${y} ${z + 10} nether_bricks`);
+  // In the hole case the floor is netherrack four deep, to dig in and tunnel off through.
+  if (hole) cmd(`fill ${x - 10} ${y - 5} ${z - 10} ${x + 30} ${y} ${z + 10} netherrack`);
+  cmd(`fill ${x + 2} ${y + 1} ${z - 4} ${x + 30} ${y + 4} ${z + 4} netherrack`);
+  for (const item of ['iron_sword', 'shield', 'cooked_beef 16', 'netherrack 32', 'diamond_pickaxe']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await waitFor(() => countItem(c.bot, 'netherrack') === 32, 3000);
+  // A step off the rock face, so the walls go up all round (the east one against the rock).
+  await tp(c, x + 0.5, y + 1, z + 0.5);
+  await sleep(500);
+  // Three first: with four or more and no bow the hide runs rather than walls in (ten blocks take ten
+  // seconds). Two more once the walls are up, as more come from a spawner.
+  const blaze = ([dx, dy, dz]: readonly [number, number, number]) => cmd(`summon blaze ${x + dx} ${y + dy} ${z + dz} {NoAI:1b}`);
+  for (const at of [[-6, 4, -4], [-7, 3, 3], [-5, 5, 0]] as const) blaze(at);
+  const walled = await waitFor(() => c.reflexes.sheltered?.type === (hole ? 'hole' : 'box'), 12_000);
+  for (const at of [[-8, 4, 6], [-4, 3, -7]] as const) blaze(at);
+  await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'blaze').length >= 5, 3000);
+  if (!walled) {
+    const r = c.reflexes as unknown as { threatsNow(): Array<{ name: string; dist: number; visible: boolean; engage: boolean }>; hidePlan(h?: boolean, b?: boolean): { type: string } | undefined };
+    log.info(`  not walled: threats ${r.threatsNow().map((t) => `${t.name}@${t.dist.toFixed(1)}${t.visible ? '' : '?'}${t.engage ? '!' : ''}`).join(',')}; plan ${r.hidePlan(false, false)?.type ?? 'none'}; seen ${Object.values(c.bot.entities).filter((e) => e.name === 'blaze').length} blazes`);
+  }
+  await waitFor(() => !c.reflexes.busy, 8000);
+  const start = c.bot.entity.position.clone();
+  const ctx = (signal: AbortSignal, ms: number): SkillContext => ({ bot: c.bot, mcData: c.mcData, signal, deadline: Date.now() + ms, log: (m) => log.info(`  ${m}`) });
+  const action = await c.host.startAction();
+  let went = 0;
+  let err = '';
+  const ac = new AbortController();
+  void action.interrupted.then(() => ac.abort());
+  try {
+    went = await slipAway(ctx(ac.signal, 60_000), 16);
+  } catch (e) {
+    err = (e as Error).message;
+  } finally {
+    action.stop();
+  }
+  const reason = c.host.interrupts.at(-1) ?? '';
+  const p = c.bot.entity.position.clone();
+  // The cell the tunnel's third step left behind it, at the feet: two east of where the bot stood.
+  const sealed = !['air', 'cave_air'].includes(c.bot.blockAt(start.floored().offset(2, 0, 0))?.name ?? 'air');
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 80)}`);
+  cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+  await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+  cmd(`fill ${x - 10} ${y - 5} ${z - 10} ${x + 30} ${y + 8} ${z + 10} air`);
+  return {
+    ok: walled && went >= 12 && !reason && c.bot.health > 0,
+    detail: `${notes.join(' / ')} | walled ${walled}; went ${went} from ${start.floored()} to ${p.floored()}${err ? `, error "${err}"` : ''}; interrupt "${reason}"; way in closed ${sealed} | health ${c.bot.health.toFixed(1)}`,
+  };
 }
 
 const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
@@ -2035,6 +2096,54 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'tower-blaze'(c) {
+    // A blaze stage bot built a one-wide tower 20 blocks up toward a fortress floor in the open
+    // Nether; on top, at 15 health with a blaze 23 blocks off, a hit knocked it one block sideways
+    // and it fell 33 blocks into the lava sea, dead. On such a perch, with a blaze in sight, it walls
+    // in at any health (full here).
+    const x = 7600;
+    const y = 100;
+    const z = 7600;
+    const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+    nether(`forceload add ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
+    // Open air 49 across from the lava up to 12 over the top (in slabs: one fill may change at most
+    // 32768 blocks), the tower in the middle.
+    nether(`fill ${x - 24} ${y - 27} ${z - 24} ${x + 24} ${y - 27} ${z + 24} lava`);
+    for (let y0 = y - 26; y0 <= y + 12; y0 += 10) nether(`fill ${x - 24} ${y0} ${z - 24} ${x + 24} ${Math.min(y + 12, y0 + 9)} ${z + 24} air`);
+    nether(`fill ${x} ${y - 26} ${z} ${x} ${y - 1} ${z} netherrack`);
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+    // No bow: with one, the bot on the code before shot the blaze down from the open top (2 of 2), and
+    // the knock never came. Without one the blaze keeps shooting, as more blazes or a ghast would.
+    for (const item of ['iron_sword', 'shield', 'netherrack 64', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await sleep(500);
+    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+    nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
+    await Promise.race([moved, sleep(5000)]);
+    await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+    await c.bot.waitForChunksToLoad();
+    await sleep(1500);
+    let low = c.bot.entity.position.y;
+    const track = setInterval(() => (low = Math.min(low, c.bot.entity.position.y)), 50);
+    // One blaze 23 to 24 blocks off, as on the tower: past the hide's 22 for a lone blaze at 12 health.
+    nether(`summon blaze ${x + 20} ${y + 1} ${z + 12}`);
+    await sleep(40_000);
+    clearInterval(track);
+    const died = c.host.deaths.length > 0;
+    const walled = c.reflexes.history.some((h) => h.name === 'hide' && /perch/.test(h.reason));
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 90)}`);
+    const h1 = c.bot.health;
+    // The tower stays: taking it down with the bot on it is a fall the bot would be blamed for.
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+    nether(`forceload remove ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
+    return {
+      ok: !died && low > y - 4,
+      detail: `${notes.slice(-6).join(' / ')} | walled for the perch ${walled}; lowest ${(low - y).toFixed(1)} from the top; ${died ? 'died' : `health ${h1.toFixed(1)}`}`,
+    };
+  },
+
   async 'nether-no-food-comes-out'(c) {
     // In the Nether with nothing to eat and food 17, no day comes and health never will: after the
     // 90 s it comes out once nothing is near (to go back through the portal for food), rather than
@@ -2562,6 +2671,14 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
       ok: walled && out && !/lets fire in/.test(reason) && c.bot.health > 0,
       detail: `${notes.join(' / ')} | walled ${walled}, walk "${walk.slice(0, 60)}", interrupt "${reason}", out ${out} at ${p.floored()} | health ${c.bot.health.toFixed(1)}`,
     };
+  },
+
+  async 'slip-away'(c) {
+    return slipCase(c, false);
+  },
+
+  async 'slip-away-hole'(c) {
+    return slipCase(c, true);
   },
 
   async 'blaze-pair-close'(c) {

@@ -724,6 +724,42 @@ export class Reflexes {
     return undefined;
   }
 
+  /** Four or more blazes within 20 blocks: a crowd, as `killBlazes` counts one. */
+  private blazeCrowd(): boolean {
+    const me = this.bot.entity.position;
+    return Object.values(this.bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(me) < 20).length >= 4;
+  }
+
+  /**
+   * A blaze (32 blocks) or ghast (64) in sight of a bot standing on a perch one block wide over a drop
+   * of 5 or more: two sides or more where nothing at foot level stops a knock and nothing within 4
+   * blocks below catches it. A fortress bridge's fences and walls count as stopping it.
+   */
+  private perchShooter(): { name: string; dist: number; drop: number } | undefined {
+    const bot = this.bot;
+    if (!bot.entity?.position || typeof bot.blockAt !== 'function') return undefined;
+    const feet = feetCell(bot);
+    let open = 0;
+    let drop = 0;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const side = feet.offset(dx, 0, dz);
+      const at = bot.blockAt(side);
+      if (!at || at.boundingBox !== 'empty' || bot.blockAt(side.offset(0, 1, 0))?.boundingBox !== 'empty') continue;
+      let d = 0;
+      while (d < 32 && bot.blockAt(side.offset(0, -1 - d, 0))?.boundingBox === 'empty') d++;
+      if (d < 5) continue;
+      open++;
+      drop = Math.max(drop, d);
+    }
+    if (open < 2) return undefined;
+    const me = bot.entity.position;
+    const shooter = Object.values(bot.entities)
+      .filter((e) => (e.name === 'ghast' && e.position.distanceTo(me) <= 64) || (e.name === 'blaze' && e.position.distanceTo(me) <= 32))
+      .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))
+      .find((e) => canSee(bot, e));
+    return shooter ? { name: shooter.name!, dist: Math.round(shooter.position.distanceTo(me)), drop: drop >= 32 ? 32 : drop } : undefined;
+  }
+
   /**
    * Resolves once no reflex is running and nothing is threatening the bot (or it is in a shelter),
    * or after maxMs. The agent calls this before each turn so it doesn't spend a model call on an
@@ -745,7 +781,10 @@ export class Reflexes {
       // Recording 51's bot ate its last chicken in its walls by a blaze spawner and stood there 5
       // minutes at 11 health and 17 food.
       const starving = this.bot.food < 18 && !bestFood(this.bot, this.mcData) && !mildBadFood(this.bot, this.mcData) && /nether/.test(String(this.bot.game?.dimension ?? ''));
-      hideEnd = hiding ? this.shelter!.since + (starving ? 30_000 : this.bot.health < 14 ? 300_000 : 120_000) : 0;
+      // Walled or dug in from a crowd of blazes and healed to 16: 20 s, then the agent's code can
+      // tunnel off through the rock (slipAway) before the reflexes open the shelter on them.
+      const offAway = (this.shelter?.type === 'box' || this.shelter?.type === 'hole') && this.bot.health >= 16 && this.blazeCrowd();
+      hideEnd = hiding ? this.shelter!.since + (starving ? 30_000 : offAway ? 20_000 : this.bot.health < 14 ? 300_000 : 120_000) : 0;
       const s = this.sense();
       // Low on health, or after the last few actions were all cut short, a mob still prowling in
       // sight comes straight back once code starts, and the reflex that follows wastes the model
@@ -1022,7 +1061,13 @@ export class Reflexes {
           // Two with health under 14 is where the fight gives way to running (combatChoice), and running
           // in the open only gives them more shots: a bot ran from two at 14 health, alight, walled in
           // only at 8, and burned to death inside. Wall or dig in then instead.
-          const volley = !atArms && (flyers.length >= 3 || (flyers.length >= 2 && s.health < 14) || (flyers.length >= 1 && s.health <= 12));
+          // On a perch one block wide high over a drop (its own tower, a one-wide bridge) with a blaze or
+          // ghast in sight, at any health: one fireball's knock puts it over the edge. A stage bot on its
+          // tower toward a fortress floor, 33 blocks over the lava sea, was hit there three times by a
+          // ghast and set alight by a blaze 23 blocks off, then knocked one block sideways at 12 health,
+          // and fell into the lava. Walls stop that.
+          const perchShooter = !atArms && !this.shelter && s.onGround ? this.perchShooter() : undefined;
+          const volley = !atArms && (flyers.length >= 3 || (flyers.length >= 2 && s.health < 14) || (flyers.length >= 1 && s.health <= 12) || Boolean(perchShooter));
           // Alight in the Nether and losing health steadily with nothing in view to fight: fireballs
           // from out of sight keep lighting it again. A bot stood resting like that for 45 s, eating,
           // from 10 health to dead. Out of their sight in a covered hole, the fire burns out.
@@ -1100,6 +1145,9 @@ export class Reflexes {
             return `${skels} wither skeleton${skels === 1 ? '' : 's'} on it (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
           }
           if (volley && plan.type !== 'pillar') {
+            if (perchShooter && flyers.length < 3 && !(flyers.length >= 2 && s.health < 14) && !(flyers.length >= 1 && s.health <= 12)) {
+              return `on a one-wide perch over a ${perchShooter.drop}-block drop with a ${perchShooter.name} ${perchShooter.dist} blocks off in sight (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : 'walling in'} before a fireball knocks it off`;
+            }
             return `${flyers.length} ${flyers[0]!.name}${flyers.length === 1 ? '' : 's'} shooting (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : 'walling in'} out of sight`;
           }
           if (volley) return undefined; // up a pillar is no cover from something that flies
@@ -1693,7 +1741,12 @@ export class Reflexes {
           // Mobs that won't leave: at full health, come out and let fight/flee deal with them. Not
           // off a pillar with wither skeletons round it to shoot: down among them is what it went up
           // from (a test bot came down to three at full health, and they came at it again).
-          if (s.health >= 18 && s.now - sh.since > 30_000 && !(sh.type === 'pillar' && this.pillarShots(s.now).length)) return `healed up (${Math.round(s.health)}/20); mobs still around`;
+          // With a crowd of blazes round walls or over a hole, not for 90 s: the agent's next turn, 20 s
+          // in (see waitForCalm), tunnels off through the rock (slipAway). A stage bot came out of its
+          // walls at full health twice in a minute to 3 or 4 blazes, dug in, came out of the hole to 7
+          // blazes and a skeleton, ran into wither skeletons, and died among them.
+          const crowd = (sh.type === 'box' || sh.type === 'hole') && this.blazeCrowd();
+          if (s.health >= 18 && s.now - sh.since > (crowd ? 90_000 : 30_000) && !(sh.type === 'pillar' && this.pillarShots(s.now).length)) return `healed up (${Math.round(s.health)}/20); mobs still around`;
           return undefined;
         },
         run: async (c, _s, reason) => {

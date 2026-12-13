@@ -581,6 +581,60 @@ async function backOff(ctx: SkillContext, range: number): Promise<void> {
 }
 
 /**
+ * Out of the reflexes' walls and away from a crowd of blazes through the rock, as a player digs off
+ * sideways into the netherrack: a straight tunnel two high the way most away from them whose next
+ * blocks are solid (out of their sight from the first step), with the way in closed behind it after
+ * three blocks. Returns the blocks gone along it; 0 when no way away from them runs into rock.
+ * A stage bot walled in by a spawner with 7 blazes, skeletons and wither skeletons about came out of
+ * its walls at full health (the reflexes take them down after 30 s), dug in again, came out again,
+ * and died among them.
+ */
+export async function slipAway(ctx: SkillContext, blocks = 24): Promise<number> {
+  const { bot } = ctx;
+  const me = bot.entity.position.clone();
+  const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(me) < 24);
+  if (!blazes.length) return 0;
+  const cx = blazes.reduce((n, e) => n + e.position.x, 0) / blazes.length;
+  const cz = blazes.reduce((n, e) => n + e.position.z, 0) / blazes.length;
+  const len = Math.hypot(me.x - cx, me.z - cz) || 1;
+  const ax = (me.x - cx) / len;
+  const az = (me.z - cz) / len;
+  const feet = feetCell(bot);
+  const solid = (p: Vec3) => {
+    const b = bot.blockAt(p);
+    return Boolean(b && b.boundingBox === 'block' && !/lava|water|fire/.test(b.name));
+  };
+  // Beyond the wall cell (its own wall, or rock it walled in against): at least three of the next
+  // four steps solid at the feet and the head, with a floor, and nothing to dig that lets lava in.
+  const rock = (d: Vec3) => {
+    let n = 0;
+    for (let k = 2; k <= 5; k++) {
+      const c = feet.plus(d.scaled(k));
+      if (!digSafety(bot, c).ok || !digSafety(bot, c.offset(0, 1, 0)).ok) return 0;
+      if (solid(c) && solid(c.offset(0, 1, 0)) && solid(c.offset(0, -1, 0))) n++;
+    }
+    return n;
+  };
+  const way = COMPASS_ORDER.map((name) => ({ name, d: COMPASS[name]!, dot: COMPASS[name]!.x * ax + COMPASS[name]!.z * az }))
+    .filter((o) => o.dot > 0.2)
+    .map((o) => ({ ...o, rock: rock(o.d) }))
+    .filter((o) => o.rock >= 3)
+    .sort((a, b) => b.dot - a.dot)[0];
+  if (!way) return 0;
+  ctx.log(`${blazes.length} blazes round the ${shelterOf(bot)?.type === 'hole' ? 'hole' : 'walls'}: tunnelling off ${way.name} through the rock`);
+  await tunnel(ctx, way.name, 3).catch(() => '');
+  const back = bot.entity.position.floored().minus(way.d);
+  const filler = () => bot.inventory.items().find((i) => FILLER_BLOCKS.test(i.name));
+  for (const c of [back, back.offset(0, 1, 0)]) {
+    const f = filler();
+    if (f && passable(bot.blockAt(c))) await placeAt(ctx, f.name, c).catch(() => '');
+  }
+  if (timeLeft(ctx) > 8000) await tunnel(ctx, way.name, Math.max(0, blocks - 3)).catch(() => '');
+  const moved = bot.entity.position.minus(me);
+  return Math.round(moved.x * way.d.x + moved.z * way.d.z);
+}
+
+/**
  * killBlazes(n = 1): fight blazes until n more blaze rods are in the inventory. Goes to the nearest
  * blaze spawner and waits beside it for blazes to come, fighting with the shield up between swings.
  * Under 14 health it backs off out of their range and heals to 18 first; stops to report if it can't.
@@ -911,6 +965,27 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // A crowd (two spawners, or blazes left to gather): a player falls back out of their range and
       // takes on the ones that follow one at a time, instead of standing in four volleys at once.
       const crowdNow = () => Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 20).length;
+      // Healed enough to go, walled or dug in with a crowd about: off through the rock, away from them
+      // (see slipAway), and keep clear of that crowd for a while as when leaving one in the open.
+      const hidIn = shelterOf(bot)?.type;
+      if ((hidIn === 'box' || hidIn === 'hole') && crowdNow() >= 4 && bot.health >= 16) {
+        const n0 = crowdNow();
+        release();
+        const went = await slipAway(ctx).catch((err) => {
+          checkAbort(ctx);
+          log.debug(`slipAway: ${(err as Error).message}`);
+          return 0;
+        });
+        release = claim(bot, 'mob:blaze');
+        if (went >= 8) {
+          const home = pickSpawner(32);
+          if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
+          crowdsLeftOf(bot).push({ p: (home ?? bot.entity.position).clone(), at: Date.now() });
+          note = `; tunnelled ${went} blocks away from ${n0} blazes round the reflexes' ${hidIn === 'hole' ? 'hole' : 'walls'}${home ? ` by the spawner at ${fmt(home)}` : ''} (too many at once; they despawn with the bot 32 blocks off): another spawner 40 blocks or more from them, or this one in 5 minutes`;
+          break;
+        }
+        if (!shelterOf(bot)) continue;
+      }
       // Walled in by the reflexes with a crowd outside: stay in, eating, while they fight from the
       // walls, until they take them down (at full health) or the crowd thins. Backing off from in
       // there dug through the walls, the mend-box reflex sealed them again and broke the turn off,
