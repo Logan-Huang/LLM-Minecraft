@@ -468,11 +468,18 @@ export async function unbury(c: ReflexCtx): Promise<string | undefined> {
     // into a cell with nothing that falls over it, digging through stone to get there if need be.
     // The column above is blocks only until the first one is dug: then it comes down as falling
     // blocks, so a second load of it, or any falling block over the head, means more to come.
-    if (!triedSide && FALLS.test(b.name) && (dug > 0 || Date.now() - (lastUnbury.get(bot) ?? 0) < 6000 || moreAbove(bot, b))) {
-      triedSide = true;
+    // Or when digging it off is slow: off the ground or in water each dig takes five times as long.
+    // Recording 58's bot, buried by gravel on its way up, took 5 s over one block, 20 health to 10,
+    // before it stepped out sideways into the open cell beside it.
+    const column = dug > 0 || Date.now() - (lastUnbury.get(bot) ?? 0) < 6000 || moreAbove(bot, b);
+    const headMs = column ? 0 : digMs(bot, b);
+    if (!triedSide && FALLS.test(b.name) && (column || headMs > 1500)) {
       const side = sideways(bot);
-      log.debug(`unbury: column of ${b.name} over the bot; way out sideways: ${side ?? 'none'}`);
-      if (side) {
+      const sideMs = side ? [side.offset(0, 1, 0), side].reduce((n, q) => n + (isPassable(bot.blockAt(q)) ? 0 : digMs(bot, bot.blockAt(q)!)), 0) : Infinity;
+      const go = Boolean(side) && (column || sideMs < headMs);
+      if (column || go) triedSide = true;
+      log.debug(`unbury: ${column ? 'column of ' : ''}${b.name} over the bot; way out sideways: ${side ?? 'none'}${column ? '' : ` (${Math.round(headMs)} ms to dig it off, ${Math.round(sideMs)} ms sideways)`}`);
+      if (side && go) {
         for (const cell of [side.offset(0, 1, 0), side]) {
           const sb = bot.blockAt(cell);
           if (sb && !isPassable(sb)) {
@@ -522,7 +529,17 @@ export async function unbury(c: ReflexCtx): Promise<string | undefined> {
   }
   if (dug || stepped) lastUnbury.set(bot, Date.now());
   if (!dug && !stepped) return undefined;
-  return `Dug ${dug} ${what}${dug === 1 ? '' : ' blocks'} off its head${stepped}: it was buried and suffocating (${hp(bot)}).`;
+  const how = dug ? `Dug ${dug} ${what}${dug === 1 ? '' : ' blocks'} off its head${stepped}` : `Stepped out of the column${stepped.replace(/^ and stepped out of the column/, '')}`;
+  return `${how}: it was buried and suffocating (${hp(bot)}).`;
+}
+
+/** How long the bot would take to dig this block now, as the server counts it (off the ground, in water). */
+function digMs(bot: Bot, b: Block): number {
+  try {
+    return bot.digTime(b);
+  } catch {
+    return 1000;
+  }
 }
 
 /**

@@ -928,10 +928,39 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     const dug = c.reflexes.history.filter((h) => h.name === 'unbury');
     const head = c.bot.blockAt(c.bot.entity.position.offset(0, 1.62, 0).floored())?.name;
     const alive = c.bot.health > 0 && c.host.deaths.length === 0;
-    const out = dug.some((h) => /stepped out of the column/.test(h.note ?? ''));
+    const out = dug.some((h) => /stepped out of the column/i.test(h.note ?? ''));
     return {
       ok: buried && alive && out && head !== 'gravel' && c.bot.health >= 10,
       detail: `${dug.map((h) => h.note ?? h.error).join(' / ') || 'no unbury'} | head in ${head} | health ${c.bot.health}`,
+    };
+  },
+
+  async 'buried-slow-dig'(c) {
+    // One block of gravel on the head and one at the feet, nothing over them, open ground round, and
+    // digging slowed: mining fatigue here, for the five-fold slowdown off the ground or in water.
+    // Recording 58's bot, buried by gravel on its way up, took 5 s over the one block on its head,
+    // 20 health to 10, before it stepped out sideways. Out sideways at once instead.
+    cmd(`effect give ${c.name} mining_fatigue 60 0 true`);
+    await sleep(800);
+    // Health is no measure here: at full food, saturation heals as fast as suffocation hurts. Time
+    // with the head in gravel is: digging it off takes 3 s under this effect, a step out well under 2.
+    const h0 = c.bot.health;
+    const headIn = () => c.bot.blockAt(c.bot.entity.position.offset(0, 1.62, 0).floored())?.name;
+    cmd(`fill ${CX} ${P + 1} ${CZ} ${CX} ${P + 2} ${CZ} gravel`);
+    const t0 = Date.now();
+    await waitFor(() => headIn() === 'gravel', 3000);
+    const freed = await waitFor(() => headIn() !== 'gravel', 12_000);
+    const inGravel = Date.now() - t0;
+    const buried = await waitFor(() => c.reflexes.history.some((h) => h.name === 'unbury'), 5000);
+    await waitFor(() => !c.reflexes.busy, 10_000);
+    await sleep(500);
+    const dug = c.reflexes.history.filter((h) => h.name === 'unbury');
+    const head = headIn();
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    cmd(`effect clear ${c.name} mining_fatigue`);
+    return {
+      ok: buried && freed && alive && head !== 'gravel' && inGravel < 2000,
+      detail: `${dug.map((h) => h.note ?? h.error).join(' / ') || 'no unbury'} | head in gravel ${(inGravel / 1000).toFixed(1)} s, now in ${head} | health ${h0} → ${c.bot.health}`,
     };
   },
 
