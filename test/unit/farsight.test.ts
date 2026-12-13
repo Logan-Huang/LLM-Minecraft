@@ -52,3 +52,15 @@ test('farInSight: ore inside a hill or under water is not seen; nothing nearer t
   const w = world(near);
   assert.equal(farInSight(w.bot, [w.ids.oak_log!], 48), undefined);
 });
+
+test('farInSight: a tree a walk never got to is not seen again, nor any other log of it', () => {
+  const blocks: Record<string, string> = {};
+  tree(blocks, 0, 90);
+  tree(blocks, 60, 90);
+  const { bot, ids } = world(blocks);
+  // Game 2 in a desert: the lowest log of the nearer tree left be; the log above it is the same tree.
+  const p = farInSight(bot, [ids.oak_log!], 48, 128, new Set(['(0, 64, 90)']));
+  assert.ok(p, 'the other tree is still seen');
+  assert.equal(p!.x, 60);
+  assert.equal(farInSight(bot, [ids.oak_log!], 48, 128, new Set(['(0, 64, 90)', '(60, 66, 90)'])), undefined);
+});

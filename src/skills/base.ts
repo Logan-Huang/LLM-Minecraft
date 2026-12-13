@@ -372,8 +372,13 @@ function miningCost(ctx: SkillContext, p: Vec3, me: Vec3): number {
  * loaded world goes): nothing but air, leaves or logs over it, so a player would see it from afar, as
  * trees on the skyline. Ore inside a hill does not count.
  */
-export function farInSight(bot: Bot, ids: number[], near: number, range = 128): Vec3 | undefined {
+export function farInSight(bot: Bot, ids: number[], near: number, range = 128, skip?: Set<string>): Vec3 | undefined {
   const me = bot.entity.position;
+  // Not one of those a walk never got to, nor another block of the same tree or vein: the next one
+  // up a trunk is no easier to reach. The game 2 bot in a desert walked 46 blocks to a tree it had
+  // already failed to reach, gave up there, explored 46 blocks back, and saw it again, every 20 s.
+  const skipped = [...(skip ?? [])].map((k) => k.replace(/[()\s]/g, '').split(',').map(Number));
+  const sameAsSkipped = (p: Vec3) => skipped.some(([x, , z]) => Math.abs(p.x - x!) <= 2 && Math.abs(p.z - z!) <= 2);
   const open = (p: Vec3) => {
     for (let y = 1; y <= 24; y++) {
       const b = bot.blockAt(p.offset(0, y, 0));
@@ -388,7 +393,7 @@ export function farInSight(bot: Bot, ids: number[], near: number, range = 128): 
   };
   return bot
     .findBlocks({ matching: ids, maxDistance: range, count: 64 })
-    .filter((p) => p.distanceTo(me) > near && open(p))
+    .filter((p) => p.distanceTo(me) > near && !sameAsSkipped(p) && open(p))
     .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
 }
 
@@ -486,7 +491,7 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       if (got() === 0) {
         // None within 48 blocks: a player looks further, to trees on the skyline. Run 15 started 32
         // blocks from a forest, saw "no log within 48 blocks", and explored the other way out to sea.
-        const far = !walkedFar && timeLeft(ctx) > 15_000 ? farInSight(bot, ids, 48) : undefined;
+        const far = !walkedFar && timeLeft(ctx) > 15_000 ? farInSight(bot, ids, 48, 128, failed) : undefined;
         if (far) {
           walkedFar = true;
           const from = bot.entity.position.clone();
@@ -496,6 +501,12 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
             log.debug(`mineBlock: walking to the ${name} at ${far} failed: ${(err as Error).message}`);
           });
           farNote = ` (walked ${Math.round(bot.entity.position.distanceTo(from))} blocks towards the ${name} seen at ${Math.round(far.x)}, ${Math.round(far.y)}, ${Math.round(far.z)})`;
+          // Still well short of it: across water or up a cliff, by the way the walk went. Leave it be
+          // for a while, so the next call looks for another rather than walking at this one again.
+          if (bot.entity.position.distanceTo(far) > 16) {
+            markUnreachable(bot, [far]);
+            failed.add(far.toString());
+          }
           continue;
         }
         const under = deep.size ? ` (${deep.size} more deep under water, too far down to dive for)` : '';

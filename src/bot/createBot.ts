@@ -89,6 +89,12 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   m.allow1by1towers = true;
   m.allowParkour = true;
   m.maxDropDown = 3; // drops of 4+ blocks cause fall damage
+  // The default list has plain fire only: soul fire (all over soul sand valleys), campfires and berry
+  // bushes hurt as much to walk through.
+  for (const name of ['soul_fire', 'campfire', 'soul_campfire', 'sweet_berry_bush']) {
+    const id = mcData.blocksByName[name]?.id;
+    if (id !== undefined) m.blocksToAvoid.add(id);
+  }
   // Defaults treat water like land and allow jumping into it from any height, so routes run along
   // lake and sea floors, where the bot drowns. Swim only when there is no reasonable dry route.
   (m as unknown as { liquidCost: number }).liquidCost = 12; // present in the JS, missing from the typings

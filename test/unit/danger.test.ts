@@ -121,6 +121,16 @@ test('with a stone pickaxe at hand, plain rock is dug with it and the iron one k
   await new Promise((r) => setTimeout(r, 550));
   assert.equal(bot.pathfinder.bestHarvestTool(graniteD as never), diamond);
   assert.ok(bot.tool.getDigTime(graniteD as never, diamond) < bot.tool.getDigTime(graniteD as never, stone));
+  // Netherrack all the same goes to the stone one (recording 50 wore its diamond pickaxe out on it).
+  times.diamond_pickaxe = 0.1;
+  times.stone_pickaxe = 0.15;
+  const rack = { name: 'netherrack', digTime: (type: number) => (type === 3 ? 0.1 : type === 1 ? 0.1 : 0.15) };
+  assert.equal(bot.pathfinder.bestHarvestTool(rack as never), stone);
+  assert.ok(bot.tool.getDigTime(rack as never, stone) < bot.tool.getDigTime(rack as never, diamond));
+  assert.equal(wearPenalty('netherrack', diamond, true, true), 3);
+  assert.equal(wearPenalty('obsidian', diamond, true, true), 1);
+  assert.equal(wearPenalty('blackstone', diamond, true, true), 1);
+  times.stone_pickaxe = 0.6;
   items.pop();
   // No stone pickaxe left: back to the fastest.
   items.pop();

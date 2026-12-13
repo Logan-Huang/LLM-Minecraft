@@ -5,6 +5,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Entity } from 'prismarine-entity';
 import type { Bot } from 'mineflayer';
 import { claim } from '../bot/claims.js';
+import { zonesToAvoid } from '../bot/danger.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { log } from '../log/logger.js';
@@ -406,6 +407,23 @@ export async function approach(ctx: SkillContext, target: Vec3): Promise<boolean
  * bridges gaps block by block, and turns when lava is in the way. Long trips take several calls; each
  * says how far it got.
  */
+/**
+ * Would a leg of the search this way go deeper into a place to keep away from (piglin brutes' bastion,
+ * a warden's ground)? Out of one, or past it, is fine. Recording 50 ran from brutes three times in a
+ * bastion, and its search and its blaze hunt took it back in each time, the last time to its death.
+ */
+export function legIntoZone(from: Vec3, dirName: string, zones: Array<{ pos: Vec3; radius: number }>, length = 16): boolean {
+  const dir = COMPASS[dirName];
+  if (!dir) return false;
+  const flat = (p: Vec3) => new Vec3(p.x, 0, p.z);
+  return zones.some((z) => {
+    const c = flat(z.pos);
+    const now = flat(from).distanceTo(c);
+    const ahead = flat(from.plus(dir.scaled(length))).distanceTo(c);
+    return ahead <= z.radius && ahead < now;
+  });
+}
+
 export async function findFortress(ctx: SkillContext, direction = 'ahead'): Promise<string> {
   const { bot } = ctx;
   inNether(ctx);
@@ -434,6 +452,17 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
         turns.push(dirName);
         offTrail++;
       }
+    }
+    // Not on into a bastion (or a warden's ground): another way, as if blocked.
+    const keepOff = zonesToAvoid(bot).filter((z) => z.always);
+    if (keepOff.length && legIntoZone(bot.entity.position, dirName, keepOff)) {
+      blockedHere.add(dirName);
+      const next = turnFrom(dirName, turns.length % 2 === 1, blockedHere, walked(), bot.entity.position);
+      if (!next || turns.length - offTrail >= 8) break;
+      log.debug(`findFortress: not ${dirName}, into ${keepOff.find((z) => legIntoZone(bot.entity.position, dirName, [z]))?.why ?? 'a place to keep away from'}: ${next} instead`);
+      dirName = next;
+      turns.push(dirName);
+      continue;
     }
     heading.set(bot, dirName);
     if (fillerCount(ctx) < 16) await restockFiller(ctx);
@@ -562,6 +591,17 @@ async function backOff(ctx: SkillContext, range: number): Promise<void> {
  * looking for a third one, with 4 rods to get, for the rest of its run.
  */
 const spawnerMisses = new WeakMap<object, Map<string, { n: number; at: number }>>();
+
+/**
+ * A fortress's blaze spawner: nether bricks within 7 blocks of it, and not in a place marked to keep
+ * away from. A bastion's spawners hold magma cubes, among blackstone; recording 50 dug its way to one
+ * as if it were a blaze spawner, past the piglin brutes it had already run from three times there,
+ * and was killed by them.
+ */
+export function fortressSpawner(bot: Bot, fortressIds: number[], p: Vec3, avoid: Array<{ pos: Vec3; radius: number }>): boolean {
+  if (avoid.some((z) => z.pos.distanceTo(p) <= z.radius)) return false;
+  return bot.findBlocks({ matching: fortressIds, point: p, maxDistance: 7, count: 1 }).length > 0;
+}
 const SPAWNER_MISS_MS = 5 * 60_000;
 
 /**
@@ -710,13 +750,16 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   const inView = (e: Entity) => fresh(e) && (e.position.distanceTo(bot.entity.position) < 6 || canSee(bot, e));
   const farSpawners = spawnerMisses.get(bot) ?? new Map<string, { n: number; at: number }>();
   spawnerMisses.set(bot, farSpawners);
-  /** The nearest spawner not given up on. */
+  /** The nearest fortress spawner not given up on. */
+  const fortressIds = blockIds(ctx, FORTRESS_BLOCKS);
   const pickSpawner = (range: number): Vec3 | undefined => {
     const me = bot.entity.position;
+    const avoid = zonesToAvoid(bot).filter((z) => z.always);
     return bot
       .findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: range, count: 8 })
       .filter((p) => {
         const miss = farSpawners.get(p.toString());
+        if (!fortressSpawner(bot, fortressIds, p, avoid)) return false;
         if (nearCrowdLeft(crowdsLeftOf(bot), p)) return false;
         return !miss || miss.n < 2 || Date.now() - miss.at > SPAWNER_MISS_MS;
       })

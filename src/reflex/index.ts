@@ -22,6 +22,7 @@ import { ageDeathSpot } from '../bot/deathSpot.js';
 import { armourUpgrades, dropJunk, freeSlots, junk, wearBest } from '../bot/housekeeping.js';
 import type { DeathRecord } from '../goals/progress.js';
 import { log } from '../log/logger.js';
+import { watchHurts } from './hurtLog.js';
 import {
   boxIn,
   boxPlan,
@@ -240,6 +241,8 @@ export class Reflexes {
     bot.on('entityDead', (e: Entity) => {
       if (e !== bot.entity) (e as Entity & { dying?: number }).dying = Date.now();
     });
+    // Each health loss in the debug log, with what hurt the bot as far as it could tell.
+    watchHurts(bot, (t) => log.debug(t));
     bot.on('entityHurt', (e: Entity, source?: Entity) => {
       if (e === bot.entity && source && source !== bot.entity) {
         this.attackers.set(source.id, Date.now());
