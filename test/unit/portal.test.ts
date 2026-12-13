@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { deadPortalFrame, digSafety } from '../../src/skills/progression.js';
-import { demoScript } from '../../src/llm/scripted.js';
+import { demoScript, fuelCarried, rawMeatCarried } from '../../src/llm/scripted.js';
 import type { LLMRequest } from '../../src/llm/types.js';
 
 const OBSIDIAN = 1;
@@ -93,7 +93,7 @@ test('dead portal frame: found whole, or a block or two short, and not when lit'
 
 const req = (prompt: string): LLMRequest => ({ system: '', prompt, purpose: 'plan' });
 
-function netherPrompt(o: { rethink?: string; health?: number }): string {
+function netherPrompt(o: { rethink?: string; health?: number; extra?: string }): string {
   return [
     '[milestone:blaze_rods]',
     o.rethink ? `# Rethink required\nYour last 3 attempts at "${o.rethink}" did not get anywhere.\n` : '',
@@ -102,7 +102,7 @@ function netherPrompt(o: { rethink?: string; health?: number }): string {
     `Health: ${o.health ?? 12}/20  Food: 15/20  Saturation: 0`,
     'Time: day (0/24000)',
     'Equipped: hand=diamond_pickaxe, offhand=shield, armor=golden_helmet iron_chestplate iron_leggings iron_boots',
-    'Inventory (3 empty slots): cobblestone x72, netherrack x64, obsidian x2, flint_and_steel x1, iron_sword x1, diamond_pickaxe x1',
+    `Inventory (3 empty slots): cobblestone x72, netherrack x64, obsidian x2, flint_and_steel x1, iron_sword x1, diamond_pickaxe x1${o.extra ?? ''}`,
     '',
     '# Memory',
     '- nether portal (overworld): (2100395, 12, -3299708)',
@@ -121,4 +121,31 @@ test('scripted: in the Nether, "(overworld" in the memory does not make it the O
   const rethink = plan(netherPrompt({ rethink: 'back for food' }));
   assert.notEqual(rethink.subgoal, 'climb to the surface');
   assert.doesNotMatch(rethink.code, /climbUp/);
+});
+
+test('scripted: out of cooked food in the Nether with raw meat, a furnace and coal: cook it there (recording 47)', () => {
+  const plan = (p: string) => JSON.parse(demoScript(req(p), 0)) as { subgoal: string; code: string };
+  // Recording 47 carried 11 raw chicken, a furnace and 7 coal back to the portal.
+  const cook = plan(netherPrompt({ extra: ', chicken x11, furnace x1, coal x7' }));
+  assert.equal(cook.subgoal, 'cook what I carry');
+  assert.match(cook.code, /smeltItem\('chicken', 'auto', 4\)/);
+  // Beef before chicken; no more than there is. Raw beef counts as food, but not as cooked food.
+  assert.match(plan(netherPrompt({ extra: ', chicken x11, beef x2, furnace x1, oak_planks x6' })).code, /smeltItem\('beef', 'auto', 2\)/);
+  // Enough cooked food already (12 points): no cooking.
+  assert.notEqual(plan(netherPrompt({ extra: ', chicken x11, cooked_mutton x2, furnace x1, coal x7' })).subgoal, 'cook what I carry');
+  // No furnace, or nothing to burn but blaze rods: back through the portal as before.
+  assert.equal(plan(netherPrompt({ extra: ', chicken x11, coal x7' })).subgoal, 'back for food');
+  assert.equal(plan(netherPrompt({ extra: ', chicken x11, furnace x1, blaze_rod x3' })).subgoal, 'back for food');
+  // Cooking failed lately: back for food.
+  const failed = netherPrompt({ extra: ', chicken x11, furnace x1, coal x7' }).replace(
+    '# Observation',
+    '# Recent actions (oldest first)\nTurn 40 [cook what I carry] FAILED: No furnace\n\n# Observation',
+  );
+  assert.equal(plan(failed).subgoal, 'back for food');
+  // The helpers.
+  assert.deepEqual(rawMeatCarried('cooked_chicken x2, chicken x3'), { name: 'chicken', count: 3 });
+  assert.equal(rawMeatCarried('cooked_beef x2, rotten_flesh x4'), undefined);
+  assert.equal(fuelCarried('blaze_rod x2, charcoal x1'), true);
+  assert.equal(fuelCarried('blaze_rod x2, stick x3'), false);
+  assert.equal(fuelCarried('crimson_stem x4'), true);
 });

@@ -152,6 +152,9 @@ test('fuel: the cheapest kind with enough in one stack for the batch', async () 
   assert.equal(pickFuel(ctxWith([['crafting_table', 1], ['stick', 1]]), 1)?.name, 'stick');
   assert.equal(pickFuel(ctxWith([['crafting_table', 1]]), 1), undefined);
   assert.equal(pickFuel(ctxWith([['crafting_table', 2]]), 1)?.name, 'crafting_table');
+  // Blaze rods make the eyes of ender: never burnt on 'auto', even where nothing else covers the batch.
+  assert.equal(pickFuel(ctxWith([['blaze_rod', 2], ['oak_planks', 2]]), 4)?.name, 'oak_planks');
+  assert.equal(pickFuel(ctxWith([['blaze_rod', 2]]), 1), undefined);
 });
 
 test('fuel: logs cut into planks first, only as many as the batch needs', async () => {

@@ -287,6 +287,20 @@ export function foodPointsCarried(inventory: string): number {
   return n;
 }
 
+/** The raw meat worth cooking first in an inventory line (beef and pork fill most), if any. */
+const RAW_MEAT = ['beef', 'porkchop', 'mutton', 'chicken', 'salmon', 'rabbit', 'cod'];
+export function rawMeatCarried(inventory: string): { name: string; count: number } | undefined {
+  const counts = new Map<string, number>();
+  for (const m of inventory.matchAll(/\b([a-z_]+) x(\d+)/g)) counts.set(m[1]!, (counts.get(m[1]!) ?? 0) + Number(m[2]));
+  const name = RAW_MEAT.find((r) => (counts.get(r) ?? 0) > 0);
+  return name ? { name, count: counts.get(name)! } : undefined;
+}
+
+/** Fuel smeltItem('auto') would burn: coal, charcoal, planks or logs (never blaze rods). */
+export function fuelCarried(inventory: string): boolean {
+  return /\b(?:coal|charcoal|coal_block|[a-z_]+_planks|[a-z_]+_(?:log|stem)) x\d/.test(inventory);
+}
+
 /** The failure a since-interrupted action was putting right: up to two interruptions back. */
 export function failureBeforeInterruption(prompt: string): string {
   const recent = /# Recent actions[^\n]*\n([\s\S]*?)(?:\n\n# |\nLAST ACTION|\nIts log|$)/.exec(prompt)?.[1] ?? '';
@@ -418,6 +432,22 @@ const demoRules: Script = (req, callIndex) => {
   const health = Number(/Health: ([\d.]+)\/20/.exec(req.prompt)?.[1] ?? 20);
   const hunger = Number(/Food: (\d+)\/20/.exec(req.prompt)?.[1] ?? 20);
   const backForFoodFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[back for food\] FAILED/.test(l));
+  // Raw meat in the bag, and a furnace and fuel to cook it: cook it here, as a player puts a furnace
+  // down wherever they are. Recording 47 walked back to its portal with 11 raw chicken, a furnace and
+  // 7 coal in its bag.
+  const cookFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[cook what I carry\] FAILED/.test(l));
+  const raw = rawMeatCarried(inventory);
+  const canCook = /\bfurnace x\d/.test(inventory) || /Blocks within \d+: [^\n]*\bfurnace\b/.test(req.prompt);
+  // Cooked food only: two raw beef count as food above, but a player with a furnace cooks them.
+  const cookedPoints = foodPointsCarried(inventory.replace(new RegExp(`\\b(?:${RAW_MEAT.join('|')}) x\\d+`, 'g'), ''));
+  if (dimHere === 'the_nether' && cookedPoints < 12 && (health < 14 || hunger < 18) && raw && canCook && fuelCarried(inventory) && !cookFailed) {
+    const n = Math.min(raw.count, 4);
+    return reply(
+      `Out of cooked food, but I carry ${raw.count} raw ${raw.name}, a furnace and fuel: cook ${n} here rather than walk back to the portal.`,
+      'cook what I carry',
+      `return await smeltItem('${raw.name}', 'auto', ${n});`,
+    );
+  }
   if (dimHere === 'the_nether' && foodPointsCarried(inventory) < 6 && (health < 14 || hunger < 18) && portalHere && !backForFoodFailed) {
     return reply(
       'Out of food in the Nether, and my health will not come back on an empty stomach: back through the portal to eat.',

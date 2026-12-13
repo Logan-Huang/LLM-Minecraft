@@ -20,6 +20,8 @@
 // --nether starts every run in the Nether instead (within --spread blocks of --at); --end on the End's island.
 // --dragon (with --end) closes the exit portal, takes the dragon egg away and summons a new dragon,
 // to test the fight in a world whose dragon is already dead.
+// --then "effect give @s minecraft:hunger 2 200; damage @s 8" sends server commands once the bot is
+// in place, @s standing for its name: to start a turn hungry or hurt.
 // --no-reflexes runs without the reflex layer, for comparison.
 // --pause-at N makes the Nth LLM call fail with a usage limit that resets --pause-secs later
 // (default 30; the agent adds a minute of slack), to watch the bot dig in and back out.
@@ -64,6 +66,7 @@ const { values } = parseArgs({
     end: { type: 'boolean', default: false },
     dragon: { type: 'boolean', default: false },
     at: { type: 'string' },
+    then: { type: 'string' },
   },
 });
 const skillsDir = path.resolve(values['skills-dir'] ?? fs.mkdtempSync(path.join(os.tmpdir(), 'mc-agent-skills-')));
@@ -107,7 +110,7 @@ const spread = values.spread ? Number(values.spread) : undefined;
 const tp = values.tp?.trim();
 const [cx, cz] = (values.at ?? '0 0').trim().split(/[\s,]+/);
 const cmdFile = path.resolve(values['server-cmd']!);
-if ((spread !== undefined || tp || values.day || values.night || values.nether || values.end) && !fs.existsSync(cmdFile)) {
+if ((spread !== undefined || tp || values.day || values.night || values.nether || values.end || values.then) && !fs.existsSync(cmdFile)) {
   console.error(`--spread, --tp, --day and --night need the server console pipe at ${cmdFile} (see README, Testing).`);
   process.exit(2);
 }
@@ -233,6 +236,10 @@ for (let i = 0; i < runs; i++) {
         // What earlier test bots dropped when they died here: chunks out of sight keep it, and a
         // second kit lying about would make the stage easier than it is.
         if (values.give) fs.appendFileSync(cmdFile, `execute at ${bot.username} run kill @e[type=minecraft:item,distance=..96]\n`);
+        if (values.then) {
+          for (const c of values.then.split(';').map((x) => x.trim()).filter(Boolean)) fs.appendFileSync(cmdFile, `${c.replace(/@s\b/g, bot.username)}\n`);
+          await new Promise((r) => setTimeout(r, 2500));
+        }
         start = bot.entity.position.floored().toString();
         log.info(`${name} starting at ${start}`);
         if (process.env.DEBUG) {

@@ -1201,6 +1201,9 @@ export function pickFuel(ctx: SkillContext, need = 0, items: Item[] = ctx.bot.in
   };
   const usable = items.filter((i) => {
     if (fuelValue(i.name) <= 0) return false;
+    // Blaze rods make the eyes of ender: never burnt unless asked for by name. A bot short of coal
+    // would otherwise have put one in for two chicken (a rod covers 12 items, coal 8).
+    if (i.name === 'blaze_rod') return false;
     if (i.name === 'lava_bucket') return countItem(ctx.bot, 'obsidian') >= 10;
     if (i.name.startsWith('wooden_')) return better(i.name);
     // A spare table, never the one carried: recording 40, 40 blocks down with no wood, burnt its only
