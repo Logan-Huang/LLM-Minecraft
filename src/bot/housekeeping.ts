@@ -68,6 +68,17 @@ const ALWAYS_JUNK = new Set([
   'tall_dry_grass',
   'bush',
   'firefly_bush',
+  // What a tunnel through a crimson or warped forest picks up: recording 50's full bag in the Nether
+  // held crimson roots, wart blocks and a stem beside 64 netherrack, and the netherrack went.
+  'crimson_roots',
+  'warped_roots',
+  'nether_sprouts',
+  'weeping_vines',
+  'twisting_vines',
+  'crimson_fungus',
+  'warped_fungus',
+  'nether_wart_block',
+  'warped_wart_block',
 ]);
 /** Worth some, not stacks of: how many to keep. */
 const KEEP: Record<string, number> = {
@@ -91,6 +102,17 @@ const KEEP: Record<string, number> = {
   smooth_basalt: 0,
   soul_sand: 0,
   soul_soil: 0,
+  // Dug out of a bastion's walls on the way through, and the Nether's ores a player leaves be.
+  polished_blackstone_bricks: 0,
+  cracked_polished_blackstone_bricks: 0,
+  polished_blackstone_brick_stairs: 0,
+  polished_blackstone_brick_slab: 0,
+  gilded_blackstone: 0,
+  magma_block: 0,
+  quartz: 0,
+  // A stem or two makes the planks for sticks there (a new pickaxe), not more.
+  crimson_stem: 4,
+  warped_stem: 4,
   end_stone: 64,
   pointed_dripstone: 0,
   dripstone_block: 0,

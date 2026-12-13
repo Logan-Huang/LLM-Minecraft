@@ -62,6 +62,17 @@ test('junk, tight: a bag full of what is kept gives up a stack of the bulk, neve
   assert.deepEqual(tight, { cobblestone: 112, cobbled_deepslate: 31, gravel: 10, dirt: 9, raw_copper: 5, bone: 2, flint: 1, stone_sword: 1 });
 });
 
+test('junk in the Nether: forest litter and bastion bricks go before the netherrack kept for bridging (recording 50)', () => {
+  // Recording 50's bag at 11:19:35, 3 slots free, netherrack at its 64.
+  const bag: Array<[string, number]> = [
+    ['cobblestone', 64], ['cobblestone', 10], ['netherrack', 64], ['netherrack', 1], ['cobbled_deepslate', 48], ['gravel', 16], ['raw_copper', 7],
+    ['crimson_roots', 6], ['sand', 5], ['mutton', 5], ['oak_log', 4], ['redstone', 4], ['magma_block', 4], ['raw_iron', 3], ['coal', 2],
+    ['nether_wart_block', 2], ['diamond', 2], ['crimson_stem', 1], ['polished_blackstone_bricks', 5], ['quartz', 3], ['iron_sword', 1], ['diamond_pickaxe', 1],
+  ];
+  const out = Object.fromEntries(junk(botWith(bag)).map((j) => [j.name, j.count]));
+  assert.deepEqual(out, { crimson_roots: 6, polished_blackstone_bricks: 5, magma_block: 4, quartz: 3, nether_wart_block: 2, netherrack: 1 });
+});
+
 test('saplings: each log names the sapling that grows it', () => {
   assert.equal(saplingFor('oak_log'), 'oak_sapling');
   assert.equal(saplingFor('dark_oak_log'), 'dark_oak_sapling');
