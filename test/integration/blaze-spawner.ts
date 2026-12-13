@@ -13,6 +13,13 @@
 // `below` case puts the floor on top of a netherrack cliff 12 blocks high and starts the bot at its
 // foot, 21 blocks off, where it can't see the blazes (how a run's bot spent its turns: fighting
 // blazes it could not see from 11 blocks under their spawner).
+//
+// The `pillar` case is recording 53's: the spawner on a pedestal room 7 x 7 over the lava sea, and
+// the bot on top of its own netherrack pillar one wide, 4 blocks off diagonally at the spawner's
+// level, risen 23 blocks from a bridge one wide; three blazes about, and no bow. It walls in there (a perch), and
+// must get away out of the spawner's range without dying: passes when it ends 16 blocks or more
+// from the spawner, alive. Recording 53's bot waited in those walls for 8 minutes while 4 blazes
+// became 18.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,9 +54,24 @@ const C = 7000, F = 70, R = 15; // centre, floor top, half-width of the floor
 const TURNS = Math.max(1, Number(values.turns) || 10);
 const ROOM = values.case === 'room';
 const BELOW = values.case === 'below';
+const PILLAR = values.case === 'pillar';
 
 function build(): void {
   inNether(`forceload add ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
+  if (PILLAR) {
+    // Air from the lava sea 30 down up to the roof, the room, the pillar and the bridge it rose from.
+    for (let y = F - 29; y <= F + 26; y += 4) inNether(`fill ${C - 24} ${y} ${C - 24} ${C + 24} ${Math.min(y + 3, F + 26)} ${C + 24} air`);
+    inNether(`fill ${C - 24} ${F - 30} ${C - 24} ${C + 24} ${F - 30} ${C + 24} lava`);
+    inNether(`fill ${C - 24} ${F + 27} ${C - 24} ${C + 24} ${F + 27} ${C + 24} netherrack`);
+    inNether(`fill ${C - 3} ${F - 1} ${C - 3} ${C + 3} ${F} ${C + 3} nether_bricks`);
+    inNether(`fill ${C - 3} ${F + 1} ${C - 3} ${C + 3} ${F + 1} ${C + 3} nether_brick_fence hollow`);
+    inNether(`fill ${C - 1} ${F + 1} ${C - 1} ${C + 1} ${F + 1} ${C + 1} nether_bricks`);
+    inNether(`setblock ${C} ${F + 2} ${C} spawner{SpawnData:{entity:{id:"minecraft:blaze"}}}`);
+    inNether(`fill ${C - 4} ${F - 22} ${C - 4} ${C - 4} ${F + 1} ${C - 4} netherrack`);
+    inNether(`fill ${C - 24} ${F - 23} ${C - 4} ${C - 4} ${F - 23} ${C - 4} netherrack`);
+    inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
+    return;
+  }
   // Clear a box of air around it (lava sea and netherrack alike), in slices under the fill limit.
   for (let y = F - 14; y <= F + 26; y += 4) inNether(`fill ${C - 24} ${y} ${C - 24} ${C + 24} ${Math.min(y + 3, F + 26)} ${C + 24} air`);
   // A ceiling over it all: a lavafall from the Nether's roof spread over the floor once.
@@ -106,12 +128,14 @@ async function main() {
   build();
   await sleep(1500);
   cmd(`clear ${name}`);
+  // No bow on the pillar: shot from the walls there, the rods fall into the drop (recording 53's
+  // bot shot 5 blazes so and had none), and the crowd grows as it did there.
   for (const item of [
-    'iron_sword', 'shield', 'bow', 'arrow 64', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots',
+    'iron_sword', 'shield', ...(PILLAR ? [] : ['bow', 'arrow 64']), 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots',
     'cooked_beef 24', 'cobblestone 64', 'netherrack 64', 'iron_pickaxe',
   ]) cmd(`give ${name} ${item}`);
   const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
-  inNether(BELOW ? `tp ${name} ${C + 21.5} ${F - 11} ${C + 0.5}` : `tp ${name} ${C + 10.5} ${F + 1} ${C + 0.5}`);
+  inNether(BELOW ? `tp ${name} ${C + 21.5} ${F - 11} ${C + 0.5}` : PILLAR ? `tp ${name} ${C - 3.5} ${F + 2} ${C - 3.5}` : `tp ${name} ${C + 10.5} ${F + 1} ${C + 0.5}`);
   await Promise.race([moved, sleep(8000)]);
   await bot.waitForChunksToLoad();
   cmd(`effect give ${name} instant_health 1 10`);
@@ -131,6 +155,13 @@ async function main() {
   bot.on('death', () => {
     deaths++;
   });
+  if (PILLAR) {
+    // Three blazes about the room, as when the bot came up: the hide walls in on the perch.
+    for (const [dx, dy, dz] of [[2, 4, 3], [-2, 5, 4], [4, 3, -2]]) inNether(`summon blaze ${C + dx} ${F + dy} ${C + dz}`);
+    await sleep(4000);
+  }
+  const blazeCount = () => Object.values(bot.entities).filter((e) => e.name === 'blaze').length;
+  const spawnerAt = () => bot.entity.position.distanceTo({ x: C + 0.5, y: F + 2.5, z: C + 0.5 } as never);
   const kill = new SkillRegistry().get('killBlazes')!;
   const t0 = Date.now();
   let lowest = bot.health;
@@ -162,7 +193,7 @@ async function main() {
       host.acting = false;
       release();
     }
-    const line = `turn ${turn} (${Math.round((Date.now() - t0) / 1000)} s): +${countItem(bot, 'blaze_rod') - before} rods (have ${countItem(bot, 'blaze_rod')}), health ${bot.health.toFixed(1)} | ${result.slice(0, 220)}`;
+    const line = `turn ${turn} (${Math.round((Date.now() - t0) / 1000)} s): +${countItem(bot, 'blaze_rod') - before} rods (have ${countItem(bot, 'blaze_rod')}), health ${bot.health.toFixed(1)}, ${blazeCount()} blazes, ${spawnerAt().toFixed(1)} from the spawner at ${bot.entity.position.floored()} | ${result.slice(0, 260)}`;
     turns.push(line);
     log.info(line);
     // Let a reflex that took over finish, as the agent's next turn would wait for it.
@@ -172,8 +203,9 @@ async function main() {
   reflexes.stop();
   const rods = countItem(bot, 'blaze_rod');
   const secs = Math.round((Date.now() - t0) / 1000);
-  const ok = rods >= 7 && deaths === 0;
-  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}: ${rods} rods in ${turns.length} turns (${secs} s), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}`);
+  const away = spawnerAt();
+  const ok = PILLAR ? deaths === 0 && away >= 16 : rods >= 7 && deaths === 0;
+  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}: ${rods} rods in ${turns.length} turns (${secs} s), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view`);
   for (const n of host.interrupts) log.info(`  interrupt: ${n}`);
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
   inNether(`forceload remove ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);

@@ -976,6 +976,36 @@ export async function stepAhead(ctx: SkillContext, to: Vec3, ms = 1500): Promise
  * bridging small gaps with throwaway blocks, lighting it with torches, and stopping at lava, water
  * or deep drops. Returns how far it got.
  */
+/**
+ * Put blocks into the lava beside (or in) cells about to be dug, from the bot's own throwaway blocks:
+ * up to 6, not in the bot's own cells. True if it placed any. Lava that keeps coming (a fall from
+ * above) stays the caller's to stop at.
+ */
+export async function plugLava(ctx: SkillContext, cells: Vec3[], own: Vec3[]): Promise<boolean> {
+  const { bot } = ctx;
+  const lava = new Map<string, Vec3>();
+  for (const c of cells) {
+    for (const n of [c, ...SIX.map((d) => c.plus(d))]) {
+      if (nameAt(bot, n) === 'lava' && !own.some((o) => o.equals(n))) lava.set(n.toString(), n);
+    }
+  }
+  let placed = 0;
+  for (const n of [...lava.values()].slice(0, 6)) {
+    const filler = bot.inventory.items().find((i) => FILLER_BLOCKS.test(i.name));
+    if (!filler) break;
+    if (bot.entity.position.offset(0, 1.62, 0).distanceTo(n.offset(0.5, 0.5, 0.5)) > 4.4) continue;
+    await placeAt(ctx, filler.name, n).then(
+      () => placed++,
+      (err) => {
+        checkAbort(ctx);
+        log.debug(`plugLava ${fmt(n)}: ${(err as Error).message}`);
+      },
+    );
+  }
+  if (placed) log.debug(`plugLava: ${placed} of ${lava.size} lava cells by ${cells.map(fmt).join(', ')} blocked`);
+  return placed > 0;
+}
+
 export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16, stopNear?: string[]): Promise<string> {
   const { bot } = ctx;
   let dirName = String(direction).toLowerCase();
@@ -1003,7 +1033,12 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
     const feet = bot.entity.position.floored();
     const front = feet.plus(d);
     const cells = [front.offset(0, 1, 0), front];
-    const unsafe = cells.map((c) => (passable(bot.blockAt(c)) ? { ok: true } : digSafety(bot, c))).find((s) => !s.ok);
+    const check = () => cells.map((c) => (passable(bot.blockAt(c)) ? { ok: true } : digSafety(bot, c))).find((s) => !s.ok);
+    let unsafe = check();
+    // Lava beside the next cells: a block put into it first, as a player stops it before digging
+    // on. Recording 53's bot, deep under the lava sea, set off for its portal 78 times in 22 minutes
+    // and each time stopped at once, "lava next to" the first cell of its tunnel.
+    if (unsafe && /^lava /.test(unsafe.why ?? '') && (await plugLava(ctx, cells, [feet, feet.offset(0, 1, 0)]))) unsafe = check();
     if (unsafe) {
       note = ` (stopped: ${unsafe.why})`;
       break;

@@ -11,13 +11,13 @@ import { dimensionOf } from '../goals/curriculum.js';
 import { log } from '../log/logger.js';
 import { eat, fightEntity } from './base.js';
 import { launcher } from './end.js';
-import { canSee, feetCell, isOnFire } from '../reflex/senses.js';
-import { shelterOf } from '../reflex/index.js';
+import { canSee, feetCell, isOnFire, seals } from '../reflex/senses.js';
+import { handOverShelter, shelterOf, walkingCovered } from '../reflex/index.js';
 import { restUp } from './survival.js';
 import { abortable, blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { Vec3 } from 'vec3';
 import { placeAt } from './base.js';
-import { COMPASS, COMPASS_ORDER, FILLER_BLOCKS, digAt, digSafety, digTowards, facing, fmt, heading, passable, pickUpNearby, stairStep, standable, tunnel } from './progression.js';
+import { COMPASS, COMPASS_ORDER, FILLER_BLOCKS, digAt, digSafety, digTowards, facing, fmt, heading, passable, pickUpNearby, stairStep, standable, stepAhead, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -635,6 +635,180 @@ export async function slipAway(ctx: SkillContext, blocks = 24): Promise<number> 
 }
 
 /**
+ * A covered way out (see coveredWay) cut off part way (the time limit, a reflex that stopped the
+ * code to eat), to go on with on the next call: where it got to, and from what.
+ */
+const coveringOut = new WeakMap<object, { from: Vec3; at: number; end: Vec3 }>();
+
+/**
+ * Out of the reflexes' walls where there is no rock to tunnel off into (on top of a pillar one wide,
+ * on a bridge over the drop), under cover all the way, as a player boxes a way out block by block:
+ * each step walls round the next cell first (its sides, roof and far end, and a floor where there is
+ * none), then opens it and steps in, so no blaze ever sees the bot. Down its own pillar where that
+ * takes it further from them, else across. Goes on until `want` blocks from `from` (out of a blaze
+ * spawner's 16-block range, past which it makes no more), or out of blocks or time. Returns the
+ * steps gone and why it stopped. Recording 53's bot, walled in on its own pillar 6 blocks from a
+ * spawner, stayed there 10 minutes while the blazes about went from 2 to 19 (no rock round a pillar
+ * to tunnel off into), with 0 rods.
+ */
+export async function coveredWay(ctx: SkillContext, from: Vec3, want = 22, maxSteps = 40): Promise<{ steps: number; why: string }> {
+  const { bot } = ctx;
+  const centre = from.offset(0.5, 0.5, 0.5);
+  const far = (c: Vec3) => c.offset(0.5, 0.5, 0.5).distanceTo(centre);
+  const key = (c: Vec3) => `${c.x},${c.y},${c.z}`;
+  const been = new Set<string>([key(feetCell(bot))]);
+  const down = new Vec3(0, -1, 0);
+  const notLava = (c: Vec3) => !/lava/.test(bot.blockAt(c)?.name ?? 'lava');
+  // A cell to wall: shut already, or open (or a fence, a pane: thin) and safe to put a block in.
+  const sealAt = async (c: Vec3): Promise<boolean> => {
+    if (seals(bot.blockAt(c))) return true;
+    if (!passable(bot.blockAt(c))) {
+      if (!digSafety(bot, c).ok) return false;
+      await digAt(ctx, c).catch(() => {});
+    }
+    const f = filler(ctx);
+    if (!f || !passable(bot.blockAt(c))) return false;
+    await placeAt(ctx, f.name, c).catch((err) => {
+      checkAbort(ctx);
+      log.debug(`coveredWay: ${fmt(c)}: ${(err as Error).message}`);
+    });
+    return seals(bot.blockAt(c));
+  };
+  // The steps from a cell: down through the floor onto firm ground, or across (dug through if
+  // need be), with a floor there or one to put down over open air.
+  const coveredMoves = (F: Vec3, skip: Set<string>) => {
+    const moves: Array<{ name: string; d: Vec3; to: Vec3; bridge: boolean }> = [];
+    const under = F.plus(down);
+    if (!skip.has(key(under)) && !passable(bot.blockAt(under)) && digSafety(bot, under).ok && standable(bot.blockAt(under.plus(down)))) {
+      moves.push({ name: 'down', d: down, to: under, bridge: false });
+    }
+    for (const name of COMPASS_ORDER) {
+      const d = COMPASS[name]!;
+      const to = F.plus(d);
+      if (skip.has(key(to))) continue;
+      if ([to, to.offset(0, 1, 0)].some((c) => !passable(bot.blockAt(c)) && !digSafety(bot, c).ok)) continue;
+      const floor = to.plus(down);
+      const bridge = !standable(bot.blockAt(floor));
+      if (bridge && (!passable(bot.blockAt(floor)) || !notLava(floor))) continue;
+      moves.push({ name, d, to, bridge });
+    }
+    return moves;
+  };
+  // The farthest from them a few steps on can get without putting a floor down.
+  const reach = (c: Vec3, skip: Set<string>, depth: number): number => {
+    let best = far(c);
+    if (depth <= 0) return best;
+    for (const m of coveredMoves(c, skip)) {
+      if (m.bridge) continue;
+      skip.add(key(m.to));
+      best = Math.max(best, reach(m.to, skip, depth - 1));
+      skip.delete(key(m.to));
+    }
+    return best;
+  };
+  // All of them shut before the cell they wall is opened: a blaze in one of them (it floats close
+  // to walls) takes no block. Once more after a moment, else not that way.
+  const sealAll = async (cells: Vec3[]) => {
+    for (let round = 0; round < 2; round++) {
+      let open: Vec3 | undefined;
+      for (const c of cells) if (!(await sealAt(c))) open ??= c;
+      if (!open) return;
+      if (round === 0) await sleepCtx(ctx, 400);
+      else throw new SkillError(`could not wall ${fmt(open)} (${bot.blockAt(open)?.name ?? 'unloaded'})`);
+    }
+  };
+  handOverShelter(bot);
+  let steps = 0;
+  let why = '';
+  let fails = 0;
+  // Under cover all the way: the reflexes leave the walk to it (see walkingCovered).
+  walkingCovered(bot, true);
+  try {
+    while (far(feetCell(bot)) < want) {
+      checkAbort(ctx);
+      if (steps >= maxSteps) {
+        why = `${steps} steps`;
+        break;
+      }
+      if (timeLeft(ctx) < 6000) {
+        why = 'the time limit';
+        break;
+      }
+      if (fillerCount(ctx) < 10) {
+        why = 'out of blocks';
+        break;
+      }
+      const F = feetCell(bot);
+      const options: Array<{ name: string; d: Vec3; to: Vec3; score: number; bridge: boolean }> = [];
+      for (const m of coveredMoves(F, been)) {
+        // Scored by how far from them it leads in a few steps on what is there (down a pillar goes
+        // on; a step onto the walls' own floor ring ends at the drop). A floor to put down costs a
+        // block and leads out over the drop, to nowhere a walk goes on from: last.
+        const ahead = m.bridge ? far(m.to) : reach(m.to, new Set([...been, key(m.to)]), 5);
+        options.push({ ...m, score: ahead - far(F) - (m.bridge ? 1 : 0) });
+      }
+      // Out over the drop only when nothing else leads away: still covered, and out of their range.
+      const way =
+        options.filter((o) => o.score > 0.02).sort((a, b) => b.score - a.score)[0] ??
+        options.filter((o) => o.bridge && o.score + 1 > 0.02).sort((a, b) => b.score - a.score)[0];
+      if (!way) {
+        why = 'no way on further from them';
+        break;
+      }
+      try {
+        if (way.name === 'down') {
+          await sealAll(COMPASS_ORDER.map((n) => way.to.plus(COMPASS[n]!)));
+          await digAt(ctx, way.to);
+          const t0 = Date.now();
+          while (Date.now() - t0 < 2000 && !(bot.entity.onGround && bot.entity.position.y < F.y - 0.5)) await sleepCtx(ctx, 50);
+        } else {
+          const up = new Vec3(0, 1, 0);
+          const head = way.to.plus(up);
+          const left = new Vec3(way.d.z, 0, -way.d.x);
+          // Something solid to put the walls against: the cells themselves, blocked first if open.
+          if (way.bridge) await sealAt(way.to.plus(down));
+          if (passable(bot.blockAt(way.to))) await sealAt(way.to);
+          if (passable(bot.blockAt(head))) await sealAt(head);
+          const walls = [way.to.plus(left), way.to.minus(left), head.plus(left), head.minus(left), head.plus(up), way.to.plus(way.d), head.plus(way.d)];
+          await sealAll(walls);
+          if (!standable(bot.blockAt(way.to.plus(down)))) throw new SkillError(`no floor at ${fmt(way.to.plus(down))}`);
+          await digAt(ctx, head);
+          await digAt(ctx, way.to);
+          if (!(await stepAhead(ctx, way.to))) await gotoGoal(ctx, new goals.GoalBlock(way.to.x, way.to.y, way.to.z), 4000);
+        }
+      } catch (err) {
+        checkAbort(ctx);
+        log.debug(`coveredWay ${way.name} to ${fmt(way.to)}: ${(err as Error).message}`);
+        been.add(key(way.to));
+        if (++fails >= 3) {
+          why = (err as Error).message;
+          break;
+        }
+        continue;
+      }
+      if (!feetCell(bot).equals(way.to)) {
+        been.add(key(way.to));
+        if (++fails >= 3) {
+          why = `the step to ${fmt(way.to)} did not take`;
+          break;
+        }
+        continue;
+      }
+      been.add(key(way.to));
+      steps++;
+      coveringOut.set(bot, { from, at: Date.now(), end: feetCell(bot) });
+    }
+  } finally {
+    walkingCovered(bot, false);
+  }
+  if (!why) why = `${Math.round(far(feetCell(bot)))} blocks from them`;
+  if (why === 'the time limit' && steps > 0) coveringOut.set(bot, { from, at: Date.now(), end: feetCell(bot) });
+  else coveringOut.delete(bot);
+  ctx.log(`covered way: ${steps} steps to ${fmt(feetCell(bot))}, ${Math.round(far(feetCell(bot)))} blocks from ${fmt(from)} (${why})`);
+  return { steps, why };
+}
+
+/**
  * killBlazes(n = 1): fight blazes until n more blaze rods are in the inventory. Goes to the nearest
  * blaze spawner and waits beside it for blazes to come, fighting with the shield up between swings.
  * Under 14 health it backs off out of their range and heals to 18 first; stops to report if it can't.
@@ -968,6 +1142,19 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // Healed enough to go, walled or dug in with a crowd about: off through the rock, away from them
       // (see slipAway), and keep clear of that crowd for a while as when leaving one in the open.
       const hidIn = shelterOf(bot)?.type;
+      // A covered way out begun on an earlier call, stopped for time: on along it.
+      const begun = coveringOut.get(bot);
+      if (begun && Date.now() - begun.at < 180_000 && feetCell(bot).distanceTo(begun.end) <= 1 && fillerCount(ctx) >= 10) {
+        coveringOut.delete(bot);
+        release();
+        const way = await coveredWay(ctx, begun.from).catch((err) => {
+          checkAbort(ctx);
+          return { steps: 0, why: (err as Error).message };
+        });
+        release = claim(bot, 'mob:blaze');
+        note = `; on along the covered way out from the blazes at ${fmt(begun.from)}: ${way.steps} more steps (${way.why})${way.why === 'the time limit' ? ': call again to go on' : ''}`;
+        break;
+      }
       if ((hidIn === 'box' || hidIn === 'hole') && crowdNow() >= 4 && bot.health >= 16) {
         const n0 = crowdNow();
         release();
@@ -976,6 +1163,26 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           log.debug(`slipAway: ${(err as Error).message}`);
           return 0;
         });
+        // No rock round the walls to tunnel off into (on its own pillar, on a bridge one wide): a way
+        // out walled in as it goes, off out of the spawner's range. Waiting in the walls only grew the
+        // crowd: recording 53's bot stayed 10 minutes on its pillar while 2 blazes became 19.
+        if (went < 8 && shelterOf(bot)?.type === 'box' && fillerCount(ctx) >= 20) {
+          const home = pickSpawner(32);
+          const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 24);
+          const from = home ?? blazes.reduce((v, e) => v.plus(e.position.scaled(1 / Math.max(1, blazes.length))), new Vec3(0, 0, 0)).floored();
+          const way = await coveredWay(ctx, from).catch((err) => {
+            checkAbort(ctx);
+            return { steps: 0, why: (err as Error).message };
+          });
+          release = claim(bot, 'mob:blaze');
+          if (way.steps > 0) {
+            if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
+            crowdsLeftOf(bot).push({ p: from.clone(), at: Date.now() });
+            note = `; boxed a way out ${way.steps} steps from ${n0} blazes round the reflexes' walls${home ? ` by the spawner at ${fmt(home)}` : ''}, walled in as it went (${way.why}; too many at once, and they despawn with the bot 32 blocks off)${way.why === 'the time limit' ? ': call again to go on along it' : ': another spawner 40 blocks or more from them, or this one in 5 minutes'}`;
+            break;
+          }
+          release();
+        }
         release = claim(bot, 'mob:blaze');
         if (went >= 8) {
           const home = pickSpawner(32);

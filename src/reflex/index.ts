@@ -139,11 +139,39 @@ const shelters = new WeakMap<object, Shelter | undefined>();
  */
 export function shelterOf(bot: Bot): Shelter | undefined {
   const sh = shelters.get(bot);
-  if (!sh || !bot.entity) return undefined;
+  if (!sh || !bot.entity || givenUp.has(sh)) return undefined;
   const p = bot.entity.position;
   const over = Math.abs(p.x - (sh.cover.x + 0.5)) < 1 && Math.abs(p.z - (sh.cover.z + 0.5)) < 1;
   const inside = sh.type === 'pillar' ? p.y >= sh.cover.y + 0.9 : p.y < sh.cover.y;
   return over && inside ? sh : undefined;
+}
+
+/** Shelters the agent's code has taken over to leave its own way (see handOverShelter). */
+const givenUp = new WeakSet<Shelter>();
+
+/**
+ * The agent's code leaves the reflexes' shelter its own way (down through the floor of walls on a
+ * pillar, say, walling round each step as it goes): from now on the walls are the code's, not to be
+ * mended, taken down or waited in by the reflexes. A dig through the floor is not seen as opening
+ * the walls (see codeDug): the bot stays over the spot, under the roof, as it goes down.
+ */
+export function handOverShelter(bot: Bot): void {
+  const sh = shelters.get(bot);
+  if (sh) givenUp.add(sh);
+}
+
+/** Bots whose code is walking its own walled way out (see coveredWay in skills/nether), and since when. */
+const coveredWalks = new WeakMap<Bot, number>();
+
+/**
+ * The agent's code walks a covered way, walling round each step before it takes it: under cover as
+ * much as in the reflexes' own walls, so not to be stopped to fight, flee or hide from what is outside
+ * them. With the walls handed over and nothing else said, the fight reflex went for blazes 1.4 and 2.9
+ * blocks off on the far side of the new walls, and broke the walk off twice in two turns.
+ */
+export function walkingCovered(bot: Bot, on: boolean): void {
+  if (on) coveredWalks.set(bot, Date.now());
+  else coveredWalks.delete(bot);
 }
 
 /** How long a skill that handles the dragon's breath itself gets to step out before the reflex does. */
@@ -184,7 +212,8 @@ export class Reflexes {
   private readonly fall: FallGuard;
   private shelterNow?: Shelter;
   private get shelter(): Shelter | undefined {
-    return this.shelterNow;
+    const sh = this.shelterNow;
+    return sh && givenUp.has(sh) ? undefined : sh;
   }
   /** Kept where skills can ask too (see shelterOf). */
   private set shelter(v: Shelter | undefined) {
@@ -555,7 +584,14 @@ export class Reflexes {
    * In a covered hole, or on top of a pillar, with nothing hitting the bot up close: mobs can't
    * reach it, so no fighting (beyond hitting down from the pillar) or fleeing.
    */
+  /** The code is walking its own covered way out, and nothing has got in to hit it since it began. */
+  private codeCovered(): boolean {
+    const since = coveredWalks.get(this.bot);
+    return since !== undefined && !this.meleeHitWithin(3000, since);
+  }
+
   private inShelter(): boolean {
+    if (this.codeCovered()) return true;
     const sh = this.shelter;
     if (!sh) return false;
     const p = this.bot.entity.position;
@@ -1139,7 +1175,7 @@ export class Reflexes {
           // tower toward a fortress floor, 33 blocks over the lava sea, was hit there three times by a
           // ghast and set alight by a blaze 23 blocks off, then knocked one block sideways at 12 health,
           // and fell into the lava. Walls stop that.
-          const perchShooter = !atArms && !this.shelter && s.onGround ? this.perchShooter() : undefined;
+          const perchShooter = !atArms && !this.shelter && !this.codeCovered() && s.onGround ? this.perchShooter() : undefined;
           const volley = !atArms && (flyers.length >= 3 || (flyers.length >= 2 && s.health < 14) || (flyers.length >= 1 && s.health <= 12) || Boolean(perchShooter));
           // Alight in the Nether and losing health steadily with nothing in view to fight: fireballs
           // from out of sight keep lighting it again. A bot stood resting like that for 45 s, eating,
@@ -1162,7 +1198,7 @@ export class Reflexes {
           const witherPair =
             (skels >= 3 || (skels >= 2 && (s.health - s.withering < 16 || flyers.length > 0)) || (skels >= 1 && s.health - s.withering < 10)) &&
             (flyers.length < 2 || (skels >= 2 && flyers.length <= 2));
-          if (this.shelter || !s.onGround || s.inWater || s.inLava) return undefined;
+          if (this.shelter || this.codeCovered() || !s.onGround || s.inWater || s.inLava) return undefined;
           const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
           // A horde of mobs on the ground (a load of five or more within 8 blocks): up out of their
           // reach at any health, as a player with blocks on them does (see hidePlan), before they are
