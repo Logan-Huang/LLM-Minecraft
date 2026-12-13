@@ -457,7 +457,16 @@ const demoRules: Script = (req, callIndex) => {
   const portalY = Number(new RegExp(`^- nether portal \\(${dimHere}\\): \\(-?\\d+, (-?\\d+), -?\\d+\\)`, 'm').exec(req.prompt)?.[1] ?? NaN);
   const hereY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? NaN);
   const portalDeep = !portalSeen && portalY < hereY - 16 && !/_pickaxe x/.test(inventory);
-  if (droppedAway && portalHere && !portalDeep && !/no portal|Could not find a way to the death spot/i.test(lastFailure)) {
+  // Into the Nether, though, a weapon and food to heal on first (or health up already), as a player
+  // makes a sword and eats before going back: over there a bare or starving bot is sent straight
+  // back (the re-arm and food rules below), the trip wasted. Recording 55's bot came back to life
+  // with nothing, was poisoned down to 3 health by a witch, walked 500 blocks to its portal and went
+  // through at 3 health with no food or sword, and was sent back for food. The items' clock stands
+  // still meanwhile.
+  const hpNow = Number(/Health: ([\d.]+)\/20/.exec(req.prompt)?.[1] ?? 20);
+  const intoNether = /in the Nether; you are in the/.test(req.prompt);
+  const readyForNether = goodWeapon && (foodPointsCarried(inventory) >= 6 || hpNow >= 16);
+  if (droppedAway && portalHere && !portalDeep && (!intoNether || readyForNether) && !/no portal|Could not find a way to the death spot/i.test(lastFailure)) {
     return reply(
       'My gear lies where I died, on the other side of the portal, and it does not age while I am away: back through the portal for it.',
       'recover items',
