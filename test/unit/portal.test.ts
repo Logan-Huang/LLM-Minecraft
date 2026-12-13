@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Vec3 } from 'vec3';
+import type { Bot } from 'mineflayer';
+import { deadPortalFrame, digSafety } from '../../src/skills/progression.js';
+import { demoScript } from '../../src/llm/scripted.js';
+import type { LLMRequest } from '../../src/llm/types.js';
+
+const OBSIDIAN = 1;
+
+/** A world of named blocks: the given cells, stone up to y 63, air above. */
+function world(cells: Map<string, string>) {
+  const key = (p: Vec3) => `${p.x},${p.y},${p.z}`;
+  const name = (p: Vec3) => cells.get(key(p)) ?? (p.y <= 63 ? 'stone' : 'air');
+  const blockAt = (p: Vec3) => {
+    const n = name(p);
+    return { name: n, position: p, boundingBox: n === 'air' || n === 'nether_portal' || n === 'fire' ? 'empty' : 'block' };
+  };
+  const findBlocks = (o: { matching: number; maxDistance: number; point?: Vec3 }) =>
+    [...cells.entries()]
+      .filter(([, n]) => n === 'obsidian' && o.matching === OBSIDIAN)
+      .map(([k]) => new Vec3(...(k.split(',').map(Number) as [number, number, number])))
+      .filter((p) => !o.point || p.distanceTo(o.point) <= o.maxDistance);
+  return { blockAt, findBlocks } as unknown as Pick<Bot, 'blockAt' | 'findBlocks'> & Bot;
+}
+
+/** A 2-wide, 3-high portal frame along x, inside from (10, 65, 20); `lit` fills the inside. */
+function portal(lit: boolean): Map<string, string> {
+  const cells = new Map<string, string>();
+  for (const x of [10, 11]) {
+    cells.set(`${x},64,20`, 'obsidian');
+    cells.set(`${x},68,20`, 'obsidian');
+    for (const y of [65, 66, 67]) cells.set(`${x},${y},20`, lit ? 'nether_portal' : 'air');
+  }
+  for (const y of [65, 66, 67]) {
+    cells.set(`9,${y},20`, 'obsidian');
+    cells.set(`12,${y},20`, 'obsidian');
+  }
+  return cells;
+}
+
+test("dig safety: a lit portal's frame is not dug (recording 47 tunnelled out through its own)", () => {
+  const bot = world(portal(true));
+  assert.equal(digSafety(bot, new Vec3(12, 66, 20)).ok, false);
+  assert.match(digSafety(bot, new Vec3(12, 66, 20)).why ?? '', /frame of a lit nether portal/);
+  assert.equal(digSafety(bot, new Vec3(10, 64, 20)).ok, false);
+  // Obsidian with no portal beside it (a dead frame, or a block cast for one) may be dug.
+  assert.equal(digSafety(world(portal(false)), new Vec3(12, 66, 20)).ok, true);
+  // Nor rock beside a portal that is not its frame (the corner is out of touch with the portal).
+  assert.equal(digSafety(bot, new Vec3(13, 66, 20)).ok, true);
+});
+
+test('dead portal frame: found whole, or a block or two short, and not when lit', () => {
+  const near = new Vec3(11, 65, 22);
+  const whole = deadPortalFrame(world(portal(false)), OBSIDIAN, near);
+  assert.ok(whole);
+  assert.equal(whole.missing.length, 0);
+  assert.deepEqual(whole.inside[0], new Vec3(10, 65, 20));
+  assert.equal(whole.frame.length, 10);
+  assert.equal(whole.inside.length, 6);
+  assert.equal(whole.light.y, 64);
+
+  // Recording 47: one side block dug out (the bot carried it off).
+  const dug = portal(false);
+  dug.set('12,66,20', 'air');
+  const short = deadPortalFrame(world(dug), OBSIDIAN, near);
+  assert.ok(short);
+  assert.deepEqual(short.missing, [new Vec3(12, 66, 20)]);
+  // With none carried to put back (maxMissing 0): none.
+  assert.equal(deadPortalFrame(world(dug), OBSIDIAN, near, 12, 0), undefined);
+  // The bottom block it would light from gone: lit from the other one.
+  const bottom = portal(false);
+  bottom.set('10,64,20', 'air');
+  assert.deepEqual(deadPortalFrame(world(bottom), OBSIDIAN, near)?.light, new Vec3(11, 64, 20));
+
+  // Three short is no frame.
+  const wrecked = portal(false);
+  for (const k of ['12,65,20', '12,66,20', '12,67,20']) wrecked.set(k, 'air');
+  assert.equal(deadPortalFrame(world(wrecked), OBSIDIAN, near), undefined);
+  // Something in the way inside: no.
+  const blocked = portal(false);
+  blocked.set('10,66,20', 'netherrack');
+  assert.equal(deadPortalFrame(world(blocked), OBSIDIAN, near), undefined);
+  // Lit: not dead.
+  assert.equal(deadPortalFrame(world(portal(true)), OBSIDIAN, near), undefined);
+  // Fire left inside by the flint and steel counts as empty.
+  const fire = portal(false);
+  fire.set('10,65,20', 'fire');
+  assert.ok(deadPortalFrame(world(fire), OBSIDIAN, near));
+  // Out of range.
+  assert.equal(deadPortalFrame(world(portal(false)), OBSIDIAN, new Vec3(60, 65, 20), 12), undefined);
+});
+
+const req = (prompt: string): LLMRequest => ({ system: '', prompt, purpose: 'plan' });
+
+function netherPrompt(o: { rethink?: string; health?: number }): string {
+  return [
+    '[milestone:blaze_rods]',
+    o.rethink ? `# Rethink required\nYour last 3 attempts at "${o.rethink}" did not get anywhere.\n` : '',
+    '# Observation',
+    'Position: x=262537.5 y=37.9 z=-412475.5 (the_nether, standing on soul_sand)',
+    `Health: ${o.health ?? 12}/20  Food: 15/20  Saturation: 0`,
+    'Time: day (0/24000)',
+    'Equipped: hand=diamond_pickaxe, offhand=shield, armor=golden_helmet iron_chestplate iron_leggings iron_boots',
+    'Inventory (3 empty slots): cobblestone x72, netherrack x64, obsidian x2, flint_and_steel x1, iron_sword x1, diamond_pickaxe x1',
+    '',
+    '# Memory',
+    '- nether portal (overworld): (2100395, 12, -3299708)',
+    '- nether portal (the_nether): (262539, 38, -412474)',
+    '',
+  ].join('\n');
+}
+
+test('scripted: in the Nether, "(overworld" in the memory does not make it the Overworld (recording 47)', () => {
+  const plan = (p: string) => JSON.parse(demoScript(req(p), 0)) as { subgoal: string; code: string };
+  // Back for food: once at the portal, enterPortal (which lights it again if it went out), not travelTo again.
+  const back = plan(netherPrompt({}));
+  assert.equal(back.subgoal, 'back for food');
+  assert.match(back.code, /distanceTo\(p\) > 6 \? await travelTo\(p\.x, p\.y, p\.z\) : await enterPortal\(\)/);
+  // Asked to rethink it: not "climb to the surface" (an Overworld way out of a mine).
+  const rethink = plan(netherPrompt({ rethink: 'back for food' }));
+  assert.notEqual(rethink.subgoal, 'climb to the surface');
+  assert.doesNotMatch(rethink.code, /climbUp/);
+});

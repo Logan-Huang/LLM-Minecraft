@@ -1149,6 +1149,31 @@ digging, placing a block) and how far it got from where it set out.
 npm run test:bucket-pool
 ```
 
+Recording 47 came into the Nether with a fortress in sight, and within 14 s its first walk to the
+blaze spawner had tunnelled out through the side of the portal it came in by: the portal went out
+and the obsidian went into its bag. The pathfinder keeps its walks off a lit portal's frame, but the
+bot's own tunnelling (on to a spawner, along a Nether search) did not ask that. Ten minutes later,
+out of food, it walked back to where it had come in, found no portal there, and walked there again,
+turn after turn, for 12 minutes, until stopped. Two fixes. A block of a lit portal's frame is no
+longer dug by any of the bot's own digs. And `enterPortal()` lights a portal that has gone out, as a
+player does with the flint and steel kept for it: a 2 by 3 frame within 12 blocks with up to 2
+obsidian short (put back from the bag) is lit again, then entered (also `relightPortal()`). A
+ghast's fireball puts a portal out too, its frame left whole. The portal check builds a frame in the
+sky at x/z 6900, lights it with fire and puts it out, one side block taken away (`dug`, the bot
+carrying it) or the portal blocks only (`blast`). On the code before, `enterPortal()` threw "No
+portal within 32 blocks" in 4 runs of 4; after, the bot put the block back where one was missing,
+lit the frame and went through to the Nether in 7.8 to 8.1 s, 6 runs of 6.
+
+The same recording, back at its dead portal in the Nether, was sent to "climb to the surface" four
+times over: the scripted rules took the bot to be in the Overworld whenever "(overworld" stood
+anywhere in what it was shown, and the memory lists the portal there as "nether portal
+(overworld)". They now read the dimension from the bot's position line.
+
+```bash
+npm run test:portal-relight -- --case dug
+npm run test:portal-relight -- --case blast
+```
+
 The recovery check builds a block of stone in the sky at x 5880 with stairs down to a room 29 blocks
 under the top, walks the bot down them with iron gear, kills it there and respawns it on a road 72
 blocks east, nearer the room in a straight line than the stairs are; `recoverItems()` has to go back

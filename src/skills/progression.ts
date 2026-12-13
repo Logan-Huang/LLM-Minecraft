@@ -75,6 +75,10 @@ export function digSafety(bot: Bot, p: Vec3, opts: { water?: boolean } = {}): { 
   for (const d of SIX) {
     const n = nameAt(bot, p.plus(d));
     if (n === 'lava') return { ok: false, why: `lava next to ${fmt(p)}` };
+    // One block of a lit portal's frame gone puts it out. Recording 47's first walk in the Nether
+    // tunnelled out through the side of the portal it came in by; back for food 10 minutes later, it
+    // stood at a dead frame, turn after turn. The pathfinder's walks keep off it too (createBot).
+    if (n === 'nether_portal' && b.name === 'obsidian') return { ok: false, why: `${fmt(p)} is in the frame of a lit nether portal` };
     if ((n === 'water' || n === 'bubble_column') && d.y >= 0 && !opts.water) return { ok: false, why: `water next to ${fmt(p)}` };
   }
   return { ok: true };
@@ -1615,14 +1619,120 @@ export async function buildNetherPortal(ctx: SkillContext): Promise<string> {
   return `Built and lit a nether portal at ${fmt(plan.inside[0]!)}`;
 }
 
+/** A nether portal frame with nothing lit inside: its 10 frame cells, the 6 inside, and which frame cells lack obsidian. */
+export interface DeadFrame {
+  frame: Vec3[];
+  inside: Vec3[];
+  missing: Vec3[];
+  /** A bottom frame block with obsidian, to light from (its top face is inside the frame). */
+  light: Vec3;
+}
+
+const FRAME_FILL = new Set(['air', 'cave_air', 'void_air', 'fire', 'soul_fire', 'nether_portal']);
+
 /**
- * enterPortal(): walk into the nearest nether or End portal and wait to be taken through.
+ * The frame of a 2-wide, 3-high nether portal within `radius` of `near` that is out (a ghast's
+ * blast puts the portal blocks out; a dug frame block too), with at most `maxMissing` frame cells
+ * short of obsidian and nothing in the way inside. The fullest frame first, then the nearest. The
+ * portals a player builds, and those the game makes on the far side, are this size.
+ */
+export function deadPortalFrame(bot: Pick<Bot, 'blockAt' | 'findBlocks'>, obsidianId: number, near: Vec3, radius = 12, maxMissing = 2): DeadFrame | undefined {
+  const up = new Vec3(0, 1, 0);
+  const seen = new Set<string>();
+  let best: (DeadFrame & { score: number; dist: number }) | undefined;
+  const blocks = bot.findBlocks({ matching: obsidianId, maxDistance: radius, count: 400, point: near });
+  for (const o of blocks) {
+    for (const a of [new Vec3(1, 0, 0), new Vec3(0, 0, 1)]) {
+      // o as each of the 10 frame cells in turn: the inside's bottom-left cell it gives.
+      const roles = [
+        o.plus(up),
+        o.plus(up).minus(a),
+        o.minus(up.scaled(3)),
+        o.minus(up.scaled(3)).minus(a),
+        ...[0, 1, 2].map((j) => o.plus(a).minus(up.scaled(j))),
+        ...[0, 1, 2].map((j) => o.minus(a.scaled(2)).minus(up.scaled(j))),
+      ];
+      for (const i0 of roles) {
+        const key = `${i0.x},${i0.y},${i0.z},${a.x}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const inside = [0, 1].flatMap((i) => [0, 1, 2].map((j) => i0.plus(a.scaled(i)).plus(up.scaled(j))));
+        if (!inside.every((c) => FRAME_FILL.has(bot.blockAt(c)?.name ?? 'unloaded'))) continue;
+        const frame = [
+          i0.minus(up),
+          i0.minus(up).plus(a),
+          i0.plus(up.scaled(3)),
+          i0.plus(up.scaled(3)).plus(a),
+          ...[0, 1, 2].map((j) => i0.minus(a).plus(up.scaled(j))),
+          ...[0, 1, 2].map((j) => i0.plus(a.scaled(2)).plus(up.scaled(j))),
+        ];
+        const names = frame.map((c) => bot.blockAt(c)?.name ?? 'unloaded');
+        if (names.includes('unloaded')) continue;
+        const missing = frame.filter((_, k) => names[k] !== 'obsidian');
+        if (missing.length > maxMissing) continue;
+        // Lit already: not dead.
+        if (inside.some((c) => bot.blockAt(c)?.name === 'nether_portal')) continue;
+        const light = frame.slice(0, 2).find((_, k) => names[k] === 'obsidian') ?? frame[0]!;
+        const score = 10 - missing.length;
+        const dist = i0.distanceTo(near);
+        if (!best || score > best.score || (score === best.score && dist < best.dist)) best = { frame, inside, missing, light, score, dist };
+      }
+    }
+  }
+  if (!best) return undefined;
+  const { score: _s, dist: _d, ...frame } = best;
+  return frame;
+}
+
+/**
+ * relightPortal(): light again a nether portal near the bot that has gone out, as a player does
+ * with the flint and steel carried for it: a ghast's fireball puts the portal out, and a frame
+ * block dug out takes it down. Up to 2 frame blocks short are put back from the obsidian carried.
+ */
+export async function relightPortal(ctx: SkillContext, near?: Vec3): Promise<string> {
+  const { bot, mcData } = ctx;
+  const portalId = mcData.blocksByName.nether_portal!.id;
+  const lit = bot.findBlock({ matching: portalId, maxDistance: 16 });
+  if (lit) return `A lit nether portal is already at ${fmt(lit.position)}`;
+  const frame = deadPortalFrame(bot, mcData.blocksByName.obsidian!.id, (near ?? bot.entity.position).floored(), 12, Math.min(2, countItem(bot, 'obsidian')));
+  if (!frame) {
+    const short = deadPortalFrame(bot, mcData.blocksByName.obsidian!.id, (near ?? bot.entity.position).floored(), 12, 2);
+    throw new SkillError(short ? `The portal frame at ${fmt(short.inside[0]!)} is ${short.missing.length} obsidian short (have ${countItem(bot, 'obsidian')})` : 'No portal frame near here to light again');
+  }
+  if (countItem(bot, 'flint_and_steel') < 1) throw new SkillError(`No flint and steel to light the portal frame at ${fmt(frame.inside[0]!)} again (makeFlintAndSteel())`);
+  for (const c of frame.missing) {
+    checkAbort(ctx);
+    if (!passable(bot.blockAt(c))) await digAt(ctx, c);
+    await placeAt(ctx, 'obsidian', c);
+  }
+  const fs = bot.inventory.items().find((i) => i.name === 'flint_and_steel')!;
+  const bottom = bot.blockAt(frame.light)!;
+  if (bot.entity.position.offset(0, 1.62, 0).distanceTo(frame.light.offset(0.5, 1, 0.5)) > 4) {
+    await gotoGoal(ctx, new goals.GoalNear(frame.inside[0]!.x, frame.inside[0]!.y, frame.inside[0]!.z, 3), 10_000).catch(() => {});
+  }
+  await abortable(ctx, bot.equip(fs, 'hand'));
+  await abortableWithin(ctx, bot.activateBlock(bottom, new Vec3(0, 1, 0) as never), 5000, 'lighting the portal');
+  const ok = await waitFor(ctx, () => Boolean(bot.findBlock({ matching: portalId, maxDistance: 8 })), 2000);
+  if (!ok) throw new SkillError(`Lit the frame at ${fmt(frame.inside[0]!)} but no portal came (is every frame block obsidian, and the inside empty?)`);
+  return `Lit the nether portal at ${fmt(frame.inside[0]!)} again${frame.missing.length ? ` (put back ${frame.missing.length} obsidian)` : ''}`;
+}
+
+/**
+ * enterPortal(): walk into the nearest nether or End portal and wait to be taken through. A nether
+ * portal near the bot that has gone out is lit again first (relightPortal).
  */
 export async function enterPortal(ctx: SkillContext): Promise<string> {
   const { bot, mcData } = ctx;
   const ids = [mcData.blocksByName.nether_portal!.id, mcData.blocksByName.end_portal!.id];
   const from = String(bot.game.dimension);
-  const portal = bot.findBlock({ matching: ids, maxDistance: 32 });
+  let portal = bot.findBlock({ matching: ids, maxDistance: 32 });
+  // Gone out (a blast, a dug frame block): lit again, if its frame is here. Recording 47, back at its
+  // Nether portal for food with the frame one block short, walked there and stood, turn after turn.
+  if (!portal && !String(bot.game.dimension).includes('end') && deadPortalFrame(bot, mcData.blocksByName.obsidian!.id, bot.entity.position.floored(), 12, 2)) {
+    const lit = await relightPortal(ctx);
+    ctx.log(lit);
+    portal = bot.findBlock({ matching: ids, maxDistance: 32 });
+  }
   if (!portal) throw new SkillError('No portal within 32 blocks');
   const p = portal.position;
   // Taken off again however the call ends: a call that failed left both on, and recording 46's bot,
@@ -1819,9 +1929,17 @@ export const PROGRESSION_SKILLS: SkillDef[] = [
   {
     name: 'enterPortal',
     signature: 'enterPortal()',
-    description: 'Walk into the nearest nether or End portal (32 blocks) and wait to be taken through.',
+    description: 'Walk into the nearest nether or End portal (32 blocks) and wait to be taken through. A nether portal near the bot that has gone out is lit again first (relightPortal).',
     keywords: ['portal', 'nether', 'end', 'enter', 'travel', 'dimension'],
     source: 'base',
     run: enterPortal,
+  },
+  {
+    name: 'relightPortal',
+    signature: 'relightPortal()',
+    description: 'Light again a nether portal within 12 blocks that has gone out (a ghast blast, a dug frame block): puts back up to 2 missing frame obsidian from the bag, then uses the flint and steel.',
+    keywords: ['portal', 'nether', 'light', 'relight', 'flint', 'obsidian'],
+    source: 'base',
+    run: (ctx) => relightPortal(ctx),
   },
 ];

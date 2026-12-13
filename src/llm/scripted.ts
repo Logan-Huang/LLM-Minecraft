@@ -27,13 +27,23 @@ const BACK_TO_THE_END = [
   `  if (String(bot.game.dimension).includes('nether')) {`,
   `    if (findBlocks('nether_portal', 48, 1).length) return await enterPortal();`,
   `    const n = recall('nether portal (the_nether)');`,
-  `    if (n && typeof n === 'object') return await travelTo(n.x, n.y, n.z);`,
+  `    if (n && typeof n === 'object') return bot.entity.position.distanceTo(n) > 6 ? await travelTo(n.x, n.y, n.z) : await enterPortal();`,
   `  }`,
   `  const p = recall('end portal (overworld)') ?? recall('stronghold portal room');`,
   `  if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
   `  throw new Error('Not in the End, and no End portal known');`,
   `}`,
 ].join('\n');
+
+/**
+ * The dimension the bot is in, from the Position line. Not from "(overworld" anywhere in the prompt:
+ * the memory lists the portals as "nether portal (overworld)" and "(the_nether)", and in recording 47
+ * the bot, in the Nether back at its portal, was sent to "climb to the surface" four times over.
+ */
+function dimensionOf(prompt: string): string {
+  return /^Position: [^\n]*\((overworld|the_nether|the_end)/m.exec(prompt)?.[1] ?? '';
+}
+const inOverworld = (prompt: string) => dimensionOf(prompt) === 'overworld';
 
 function reply(thought: string, subgoal: string, code: string, skills?: ScriptSkill[]): string {
   return JSON.stringify({ thought, subgoal, code, ...(skills?.length ? { skills } : {}) });
@@ -250,7 +260,7 @@ export const demoScript: Script = (req, callIndex) => {
   if (last5.length === 5 && last5.every((l) => /\] FAILED in [0-2]\.\ds/.test(l))) {
     const y = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64);
     const way = ['north', 'east', 'south', 'west'][callIndex % 4];
-    if (/\(overworld/.test(req.prompt) && y < 45) return reply(`Every plan fails at once down here: tunnel on ${way} and try again from there.`, 'tunnel on', `return await tunnel('${way}', 10);`);
+    if (inOverworld(req.prompt) && y < 45) return reply(`Every plan fails at once down here: tunnel on ${way} and try again from there.`, 'tunnel on', `return await tunnel('${way}', 10);`);
     return reply('Every plan fails at once here: move somewhere new, then try again.', 'move on', `return await explore('${way}', 32);`);
   }
   const out = demoRules(req, callIndex);
@@ -260,7 +270,7 @@ export const demoScript: Script = (req, callIndex) => {
   const again = /^# Rethink required\nYour last \d+ attempts at "([^"]+)"/m.exec(req.prompt)?.[1];
   if (again === undefined || (JSON.parse(out) as { subgoal?: string }).subgoal !== again) return out;
   const posY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64);
-  if (/\(overworld/.test(req.prompt) && posY < 45) return reply(`"${again}" keeps failing down here: back up to the surface, then try again.`, 'climb to the surface', `return await climbUp(64);`);
+  if (inOverworld(req.prompt) && posY < 45) return reply(`"${again}" keeps failing down here: back up to the surface, then try again.`, 'climb to the surface', `return await climbUp(64);`);
   return reply(`"${again}" keeps failing here: move somewhere new, then try again.`, 'move on', `return await explore('random', 32);`);
 };
 
@@ -337,7 +347,7 @@ const demoRules: Script = (req, callIndex) => {
   // string stays up for them.
   const stringHeld = Number(/\bstring x(\d+)/.exec(inventory)?.[1] ?? 0);
   const nightForString = milestone === 'bow_arrows' && !/\bbow x/.test(inventory) && stringHeld < 3;
-  if (tick >= 12542 && tick <= 23400 && bedHere && !nightForString && /\(overworld/.test(req.prompt) && !bedRefused && !/Could not sleep|getting into bed/.test(lastFailure)) {
+  if (tick >= 12542 && tick <= 23400 && bedHere && !nightForString && inOverworld(req.prompt) && !bedRefused && !/Could not sleep|getting into bed/.test(lastFailure)) {
     return reply('Night has fallen and I have a bed: sleep through it instead of fighting in the dark.', 'sleep', `return await sleepInBed();`);
   }
   // Night on the surface with no bed and no armour: dig in and wait for morning, as a player does on
@@ -352,7 +362,7 @@ const demoRules: Script = (req, callIndex) => {
   // Up top: y 55 or more and not shut off from the sky (in a mountain at y 58 it is a mine).
   const surfaceY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64) >= 55 && !/^Position: [^\n]*, under rock\)/m.test(req.prompt);
   const restCutShort = /Waited out the night[^\n]*(could not dig in|came out of the shelter)/.test(since) || recentActions.trim().split('\n').slice(-4).filter((l) => /Stopping for the night/.test(l)).length >= 2;
-  const night = tick >= 13000 && tick <= 22800 && /\(overworld/.test(req.prompt) && !bedHere && surfaceY && !(armour >= 2 && goodWeapon);
+  const night = tick >= 13000 && tick <= 22800 && inOverworld(req.prompt) && !bedHere && surfaceY && !(armour >= 2 && goodWeapon);
   // The work is underground anyway (iron, diamonds), with a pickaxe and wood for sticks: spend the
   // night down a mine, as a player does on the first nights, rather than 8 minutes in a hole on the
   // surface (run 17). A shaft dug straight down is as safe as the hole, and it is dark below by day too.
@@ -368,7 +378,7 @@ const demoRules: Script = (req, callIndex) => {
   // Down a mine at night with the bed to make: the sheep are up top, in the dark, and the bed's plan
   // would walk up to them. Work ahead on the iron pickaxe down here, and go up for wool by day. And
   // with nothing in reach down here, a branch tunnel on rather than explore (which climbs out first).
-  const darkBelow = tick >= 13000 && tick <= 22800 && /\(overworld/.test(req.prompt) && !surfaceY && !bedHere;
+  const darkBelow = tick >= 13000 && tick <= 22800 && inOverworld(req.prompt) && !surfaceY && !bedHere;
   if (darkBelow && ['torches', 'bed'].includes(milestone) && /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory)) {
     if (nothingNearby) return reply('Night, down a mine, and nothing in reach here: tunnel on to find some.', 'tunnel on', `return await tunnel('ahead', 16);`);
     if (milestone === 'bed' && !/iron_pickaxe x/.test(inventory)) {
@@ -386,7 +396,7 @@ const demoRules: Script = (req, callIndex) => {
   // walk back to the portal and through it for the items, as a player goes back for a diamond pickaxe.
   // Recording 40 died in the Nether with its diamond pickaxe and iron armour, and made a new stone
   // pickaxe instead.
-  const dimHere = /^Position: [^\n]*\((overworld|the_nether|the_end)/m.exec(req.prompt)?.[1] ?? 'overworld';
+  const dimHere = dimensionOf(req.prompt) || 'overworld';
   const droppedAway = /# Items you dropped when you died\n- At [^\n]* in the (?:Nether|Overworld); you are in the/.test(req.prompt);
   const portalHere = new RegExp(`^- nether portal \\(${dimHere}\\):`, 'm').test(req.prompt) || /Blocks within \d+: [^\n]*\bnether_portal\b/.test(req.prompt);
   if (droppedAway && portalHere && !/no portal|Could not find a way to the death spot/i.test(lastFailure)) {
@@ -396,7 +406,7 @@ const demoRules: Script = (req, callIndex) => {
       [
         `if (findBlocks('nether_portal', 32, 1).length) return await recoverItems();`,
         `const p = recall('nether portal (${dimHere})');`,
-        `if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+        `if (p && typeof p === 'object') return bot.entity.position.distanceTo(p) > 6 ? await travelTo(p.x, p.y, p.z) : await enterPortal();`,
         `throw new Error('The items are through the portal, and no portal known this side');`,
       ].join('\n'),
     );
@@ -415,7 +425,7 @@ const demoRules: Script = (req, callIndex) => {
       [
         `if (findBlocks('nether_portal', 32, 1).length) return await enterPortal();`,
         `const p = recall('nether portal (the_nether)');`,
-        `if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+        `if (p && typeof p === 'object') return bot.entity.position.distanceTo(p) > 6 ? await travelTo(p.x, p.y, p.z) : await enterPortal();`,
         `throw new Error('Out of food, and no portal known this side');`,
       ].join('\n'),
     );
@@ -447,7 +457,7 @@ const demoRules: Script = (req, callIndex) => {
   const posY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64);
   // Short of wood deep down: up first. Run 17, out of planks for sticks at y 35, set off for a log 28
   // blocks over its head and gave up after 30 s of the way up; at y 3 the same turn after a climb.
-  if (/\(overworld/.test(req.prompt) && posY < 45 && woodShort.test(lastFailure)) {
+  if (inOverworld(req.prompt) && posY < 45 && woodShort.test(lastFailure)) {
     return reply('Nothing to burn and no trees down here: climb back up to the surface for wood.', 'climb to the surface', `return await climbUp(64);`);
   }
   // The bow's makings are up top (chickens on the grass, spiders at night, gravel by the rivers). Run
@@ -460,7 +470,7 @@ const demoRules: Script = (req, callIndex) => {
   const lines = recentActions.trim().split('\n').filter((l) => /^Turn \d+ \[/.test(l));
   const climbFailed = lines.slice(-3).some((l) => /\[climb to the surface\] FAILED/.test(l));
   const climbFails = lines.slice(-6).filter((l) => /\[climb to the surface\] FAILED/.test(l)).length;
-  if (milestone === 'bow_arrows' && /\(overworld/.test(req.prompt) && posY < 45) {
+  if (milestone === 'bow_arrows' && inOverworld(req.prompt) && posY < 45) {
     const lastLine = lines.at(-1) ?? '';
     if (!climbFailed || /\[tunnel on\]/.test(lastLine)) {
       return reply('The bow and arrows need the surface (chickens on the grass, spiders at night): climb back up out of the dark caves first.', 'climb to the surface', `return await climbUp(64);`);
@@ -495,7 +505,7 @@ const demoRules: Script = (req, callIndex) => {
   const spareFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[spare stone pickaxe\] FAILED/.test(l));
   if (
     ['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal'].includes(milestone) &&
-    /\(overworld/.test(req.prompt) && /iron_pickaxe x/.test(inventory) && !/stone_pickaxe x|diamond_pickaxe x|netherite_pickaxe x/.test(inventory) &&
+    inOverworld(req.prompt) && /iron_pickaxe x/.test(inventory) && !/stone_pickaxe x|diamond_pickaxe x|netherite_pickaxe x/.test(inventory) &&
     cobble >= 3 && wood && !spareFailed && !/stone_pickaxe|stick|planks|crafting/i.test(lastFailure)
   ) {
     return viaSkill(req, 'A stone pickaxe for the plain rock, so the iron one lasts for the ore.', 'spare stone pickaxe', S.craftStonePickaxe, 'craftStonePickaxe()');
@@ -522,7 +532,7 @@ const demoRules: Script = (req, callIndex) => {
   if (
     !lastFailure &&
     ['water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether'].includes(milestone) &&
-    /\(overworld/.test(req.prompt) && !/(?:iron|diamond|netherite)_sword\b/.test(`${inventory} ${equipped}`) &&
+    inOverworld(req.prompt) && !/(?:iron|diamond|netherite)_sword\b/.test(`${inventory} ${equipped}`) &&
     /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) && !swordFailed
   ) {
     return viaSkill(req, 'An iron sword before the Nether: a stone one is too weak for blazes and wither skeletons.', 'iron sword', S.makeIronSword, 'makeIronSword()');
@@ -548,7 +558,7 @@ const demoRules: Script = (req, callIndex) => {
     (!lastFailure || legsOnTheWay) &&
     !casting &&
     ['obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether'].includes(milestone) &&
-    /\(overworld/.test(req.prompt) && /(?:iron|diamond|netherite)_chestplate/.test(equipped) &&
+    inOverworld(req.prompt) && /(?:iron|diamond|netherite)_chestplate/.test(equipped) &&
     !(/(?:iron|diamond|netherite)_leggings/.test(gear) && /(?:iron|diamond|netherite)_boots/.test(gear)) &&
     /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) && !legsFailed
   ) {
@@ -562,7 +572,7 @@ const demoRules: Script = (req, callIndex) => {
   if (
     !lastFailure &&
     ['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether', 'blaze_rods'].includes(milestone) &&
-    /\(overworld/.test(req.prompt) && posY >= 50 && !/\bunder rock\b/.test(req.prompt) &&
+    inOverworld(req.prompt) && posY >= 50 && !/\bunder rock\b/.test(req.prompt) &&
     foodPointsCarried(inventory) < 40 && !foodFailed &&
     /Entities within 32: [^\n]*\b(?:cow|pig|sheep|chicken|rabbit|mooshroom) \d+m/.test(req.prompt) &&
     !(milestone === 'obsidian' && /\bobsidian x/.test(inventory))
@@ -608,11 +618,11 @@ const demoRules: Script = (req, callIndex) => {
 
   // This fortress walked over with no spawner found: look for another part of it, or another one.
   // (Plain findFortress() would stop at once at this one, and killBlazes fail again.)
-  if (/Walked this fortress over/.test(lastFailure) && /\(the_nether|\(nether/.test(req.prompt)) {
+  if (/Walked this fortress over/.test(lastFailure) && dimensionOf(req.prompt) === 'the_nether') {
     const dir = ['north', 'east', 'south', 'west'][Math.floor(Math.random() * 4)];
     return reply(`No spawner anywhere in this part of the fortress: travel ${dir} for another part of it or another fortress.`, 'find another fortress', `return await findFortress('${dir}');`);
   }
-  if (/findFortress\(\) first/.test(lastFailure) && /\(the_nether|\(nether/.test(req.prompt)) {
+  if (/findFortress\(\) first/.test(lastFailure) && dimensionOf(req.prompt) === 'the_nether') {
     return reply('No fortress around here after all: travel on until one comes into sight.', 'find a nether fortress', `return await findFortress();`);
   }
 
@@ -620,7 +630,7 @@ const demoRules: Script = (req, callIndex) => {
   // iron is common, y 16, rather than walk the surface looking for ore in a cliff face. Down there
   // the next search sees a 48-block ball of rock.
   if (
-    /No (?:raw_|deepslate_)?iron(?:_ore)?\b[^\n]*within 48 blocks/.test(lastFailure) && /\(overworld/.test(req.prompt) && posY > 24 &&
+    /No (?:raw_|deepslate_)?iron(?:_ore)?\b[^\n]*within 48 blocks/.test(lastFailure) && inOverworld(req.prompt) && posY > 24 &&
     /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory)
   ) {
     return reply('No iron in reach from up here: dig down to iron level (y 16), where it is common, and mine it there.', 'dig down for iron', `return await digDown(16);`);
@@ -629,14 +639,14 @@ const demoRules: Script = (req, callIndex) => {
   if (/^# Rethink required/m.test(req.prompt) && !nothingNearby) {
     // Down a mine, somewhere new is along a tunnel, not up at the surface (explore climbed one bot 58
     // blocks out of the mine its gold and its furnace were in).
-    if (/\(overworld/.test(req.prompt) && posY < 45) {
+    if (inOverworld(req.prompt) && posY < 45) {
       const way = ['north', 'east', 'south', 'west'][callIndex % 4];
       return reply(`The same plan keeps failing here; tunnel on ${way} a little, then try again.`, 'tunnel on', `return await tunnel('${way}', 12);`);
     }
     return reply('The same plan keeps failing here; move somewhere new, then try again.', 'move on', `return await explore('random', 32);`);
   }
   // Nothing of the kind in range, again and again: down a mine, go up; on the surface, go and look.
-  if (/^# Rethink required/m.test(req.prompt) && /\(overworld/.test(req.prompt)) {
+  if (/^# Rethink required/m.test(req.prompt) && inOverworld(req.prompt)) {
     if (posY < 45) return reply('Nothing of what I need down here: back up to the surface.', 'climb to the surface', `return await climbUp(64);`);
     return reply('Nothing of what I need in range: go and look somewhere new.', 'explore', `return await explore('random', 48);`);
   }
@@ -645,7 +655,7 @@ const demoRules: Script = (req, callIndex) => {
   // missing: go and look, as a model reading that would. Recording 45's bot, starting again by the
   // sea after a death, went from "hunt and cook" (no furnace, and no cobblestone for one) to "craft
   // furnace" (no stone within 48 blocks) and back, turn after turn, without moving.
-  if (/Try explore\(\) first/.test(lastFailure) && /\(overworld/.test(req.prompt) && posY >= 45) {
+  if (/Try explore\(\) first/.test(lastFailure) && inOverworld(req.prompt) && posY >= 45) {
     return reply('Nothing of what I need in range: go and look somewhere new.', 'explore', `return await explore('random', 48);`);
   }
 
@@ -749,7 +759,7 @@ const demoRules: Script = (req, callIndex) => {
           `  if (findBlocks('nether_portal', 24, 1).length) return await enterPortal();`,
           `  // Back from a death: walk back to the portal this side.`,
           `  const p = recall('nether portal (overworld)');`,
-          `  if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+          `  if (p && typeof p === 'object') return bot.entity.position.distanceTo(p) > 6 ? await travelTo(p.x, p.y, p.z) : await enterPortal();`,
           `  // No portal this side (it was never saved): build a new one, as the first time.`,
           BUILD_PORTAL,
           `}`,
@@ -769,7 +779,7 @@ const demoRules: Script = (req, callIndex) => {
           `  // By day the endermen are in the Nether's warped forests: back through the portal, if there is one.`,
           `  if (findBlocks('nether_portal', 24, 1).length) return await enterPortal();`,
           `  const p = recall('nether portal (overworld)');`,
-          `  if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+          `  if (p && typeof p === 'object') return bot.entity.position.distanceTo(p) > 6 ? await travelTo(p.x, p.y, p.z) : await enterPortal();`,
           `}`,
           `return await huntEndermen(need);`,
         ].join('\n'),
@@ -793,7 +803,7 @@ const demoRules: Script = (req, callIndex) => {
           `if (String(bot.game.dimension).includes('nether')) {`,
           `  if (findBlocks('nether_portal', 48, 1).length) return await enterPortal();`,
           `  const p = recall('nether portal (the_nether)');`,
-          `  if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+          `  if (p && typeof p === 'object') return bot.entity.position.distanceTo(p) > 6 ? await travelTo(p.x, p.y, p.z) : await enterPortal();`,
           `}`,
           `const night = bot.time.timeOfDay > 13000 && bot.time.timeOfDay < 23000;`,
           `// In snow country chickens are few, and 32 snowballs do as well (they hit blazes and End`,
@@ -831,7 +841,7 @@ const demoRules: Script = (req, callIndex) => {
           `if (String(bot.game.dimension).includes('nether')) {`,
           `  if (findBlocks('nether_portal', 48, 1).length) return await enterPortal();`,
           `  const p = recall('nether portal (the_nether)');`,
-          `  if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+          `  if (p && typeof p === 'object') return bot.entity.position.distanceTo(p) > 6 ? await travelTo(p.x, p.y, p.z) : await enterPortal();`,
           `  throw new Error('In the Nether with no portal known');`,
           `}`,
           `return await findStronghold();`,
@@ -864,7 +874,7 @@ const demoRules: Script = (req, callIndex) => {
           `if (findBlocks('nether_portal', 24, 1).length) return await enterPortal();`,
           `// Away from it (up for the bow, or back from a death): walk back to the portal this side.`,
           `const p = recall('nether portal (overworld)');`,
-          `if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+          `if (p && typeof p === 'object') return bot.entity.position.distanceTo(p) > 6 ? await travelTo(p.x, p.y, p.z) : await enterPortal();`,
           `return await enterPortal();`,
         ].join('\n'),
       );
