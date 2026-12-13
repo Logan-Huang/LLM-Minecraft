@@ -6,6 +6,7 @@ import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Config } from '../config.js';
 import { formatDelta, gainedWorth, inventoryCounts, inventoryDelta } from '../bot/inventory.js';
+import { bestFood, mildBadFood } from '../bot/gear.js';
 import { haltBot } from '../bot/halt.js';
 import { closeStrayWindow } from '../bot/crafting.js';
 import { ControlLock } from './control.js';
@@ -571,7 +572,13 @@ export class Agent {
     // PLAN (or carry on with what a reflex broke into: the same milestone, nothing to rethink; or
     // first deal with a mob spawner close by, as a player does before going on with the work)
     const spawner = this.spawnerAction();
-    const again = !spawner && this.resume && this.resume.milestone === milestone.id && !rethink ? this.resume : undefined;
+    // Not when hurt with nothing to eat and too hungry to heal: the plan the reflex broke into was made
+    // for a bot that could heal, and the planner has a way out (food back through the portal, a hunt).
+    // Recording 51's bot ate its last chicken in its walls by a blaze spawner, and five minutes on went
+    // back to the same blaze code at 11 health and 17 food.
+    const starving = bot.health < 14 && bot.food < 18 && !bestFood(bot, mcData) && !mildBadFood(bot, mcData);
+    if (starving && this.resume) log.info(`Not carrying on after the reflex: health ${Math.round(bot.health)}/20, food ${bot.food}/20 and nothing to eat; planning afresh`);
+    const again = !spawner && !starving && this.resume && this.resume.milestone === milestone.id && !rethink ? this.resume : undefined;
     this.resume = undefined;
     let plan: Awaited<ReturnType<Agent['plan']>>;
     try {

@@ -32,6 +32,8 @@ export class FallGuard {
   private sentY?: number;
   private falling?: { startHealth: number; peak: number; prepared: boolean; poured?: Vec3; groundTop?: number };
   private enabled = true;
+  /** Deaths so far: a fall told of after the bot died is no fall broken. */
+  private deaths = 0;
 
   constructor(
     private readonly bot: Bot,
@@ -45,6 +47,7 @@ export class FallGuard {
       }
     });
     bot.on('death', () => {
+      this.deaths++;
       this.falling = undefined;
       this.peak = undefined;
     });
@@ -94,6 +97,8 @@ export class FallGuard {
     if (!ground) return;
     const total = this.peak - ground.top;
     if (total < CLUTCH_FROM || SOFT.has(ground.block.name) || isWater(ground.block)) return;
+    // Water boils away the moment it is poured in the Nether: nothing to break a fall with there.
+    if (/nether/.test(String(bot.game?.dimension ?? ''))) return;
     const bucket = bot.inventory.items().find((i) => i.name === 'water_bucket');
     if (!bucket && bot.heldItem?.name !== 'water_bucket') return;
 
@@ -111,7 +116,11 @@ export class FallGuard {
     const dist = Math.round(f.peak - bot.entity.position.y);
     if (dist < 4 && !f.poured) return;
     const poured = f.poured;
+    const deaths = this.deaths;
     setTimeout(() => {
+      // Died of it (the death is told of on its own): a test bot that fell 31 blocks to its death in
+      // the Nether was told it had poured the bucket and lost 0 health, its health read after the respawn.
+      if (this.deaths !== deaths || bot.health <= 0) return;
       const lost = Math.max(0, Math.round(f.startHealth - bot.health));
       if (poured) {
         // Scoop the water back up so the bucket isn't wasted.

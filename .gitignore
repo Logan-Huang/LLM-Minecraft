@@ -7,5 +7,6 @@ server/
 server2/
 server3/
 server4/
+server5/
 *.log
 *.mp4

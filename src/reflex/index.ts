@@ -269,6 +269,18 @@ export class Reflexes {
       this.pruneShooters();
       this.shooters.set(owner.id, Date.now());
     });
+    // The agent's own code digging through the walls of a box it stands in (on its way back through
+    // the portal for food, say): it is leaving, and the walls are its to open. Mending them stopped
+    // the code at the first block, every time: recording 51's bot, out of food in its walls by a
+    // blaze spawner, went back for food and was stopped by mend-box 30 s after 30 s.
+    bot.on('diggingCompleted', (b: { position: Vec3 }) => {
+      const sh = this.shelter;
+      if (!sh || sh.type !== 'box' || this.current || !this.host.isActing()) return;
+      const p = b.position;
+      if (Math.abs(p.x - sh.origin.x) > 1 || Math.abs(p.z - sh.origin.z) > 1 || p.y < sh.origin.y || p.y > sh.origin.y + 2) return;
+      log.debug(`shelter: the agent's code dug ${p} out of the walls at ${sh.origin}: leaving them to it`);
+      this.shelter = undefined;
+    });
     bot.on('death', () => {
       this.current?.abort.abort('the bot died');
       this.shelter = undefined;
@@ -728,7 +740,12 @@ export class Reflexes {
       // health is under 14: a bot planned anyway at 6 health after two minutes walled in by a blaze
       // spawner, and its next code walked it out into 16 blazes).
       const hiding = this.shelter?.kind === 'emergency';
-      hideEnd = hiding ? this.shelter!.since + (this.bot.health < 14 ? 300_000 : 120_000) : 0;
+      // But in the Nether with nothing to eat and food under 18, health won't come back there and no
+      // day comes: 30 s for the fire to go out, then on to plan (back through the portal for food).
+      // Recording 51's bot ate its last chicken in its walls by a blaze spawner and stood there 5
+      // minutes at 11 health and 17 food.
+      const starving = this.bot.food < 18 && !bestFood(this.bot, this.mcData) && !mildBadFood(this.bot, this.mcData) && /nether/.test(String(this.bot.game?.dimension ?? ''));
+      hideEnd = hiding ? this.shelter!.since + (starving ? 30_000 : this.bot.health < 14 ? 300_000 : 120_000) : 0;
       const s = this.sense();
       // Low on health, or after the last few actions were all cut short, a mob still prowling in
       // sight comes straight back once code starts, and the reflex that follows wastes the model

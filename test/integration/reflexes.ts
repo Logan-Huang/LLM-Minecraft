@@ -2517,6 +2517,53 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   },
 
 
+  async 'leave-walls-by-code'(c) {
+    // Walled in from three blazes (no AI), two of which then go; the agent's code digs through the
+    // wall away from the third and walks off (back to the portal for food, say). The walls are the
+    // code's to open: mend-box stopped it at the first block, so recording 51's bot, out of food in
+    // its walls by a blaze spawner, was sent back for food and stopped there every 30 s.
+    const y = P + 38;
+    const x = CX + 14;
+    const z = CZ - 14;
+    cmd(`fill ${x - 8} ${y} ${z - 8} ${x + 8} ${y} ${z + 8} nether_bricks`);
+    for (const item of ['iron_sword', 'shield', 'cooked_beef 16', 'netherrack 32', 'diamond_pickaxe']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'netherrack') === 32, 3000);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    await sleep(500);
+    for (const [dx, dz, tag] of [[-5.5, 8.5, 'go'], [6.5, 7.5, 'go'], [0.5, -9.5, 'stay']] as const) cmd(`summon blaze ${x + dx} ${y + 4} ${z + dz} {NoAI:1b,Tags:["${tag}"]}`);
+    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 12_000);
+    await sleep(2000);
+    cmd(`kill @e[type=blaze,tag=go]`);
+    await waitFor(() => !c.reflexes.busy, 8000);
+    const ctx = (signal: AbortSignal, ms: number): SkillContext => ({ bot: c.bot, mcData: c.mcData, signal, deadline: Date.now() + ms, log: (m) => log.info(`  ${m}`) });
+    const action = await c.host.startAction();
+    let walk = '';
+    const ac = new AbortController();
+    void action.interrupted.then(() => ac.abort());
+    try {
+      await gotoGoal(ctx(ac.signal, 30_000), new goals.GoalBlock(x, y + 1, z + 6), 20_000);
+      walk = 'walked out';
+    } catch (e) {
+      walk = (e as Error).message;
+    } finally {
+      action.stop();
+    }
+    const reason = c.host.interrupts.at(-1) ?? '';
+    const p = c.bot.entity.position.clone();
+    const out = p.distanceTo(new Vec3(x + 0.5, y + 1, z + 0.5)) >= 4;
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    cmd(`fill ${x - 9} ${y} ${z - 9} ${x + 9} ${y + 8} ${z + 9} air`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    return {
+      ok: walled && out && !/lets fire in/.test(reason) && c.bot.health > 0,
+      detail: `${notes.join(' / ')} | walled ${walled}, walk "${walk.slice(0, 60)}", interrupt "${reason}", out ${out} at ${p.floored()} | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
   async 'blaze-pair-close'(c) {
     // Two blazes at a bot at 13 health in iron with a sword, shield, bow and arrows, one of them 2
     // blocks off: the hide leaves walling in to the fight then, and the fight called it a crowd and
