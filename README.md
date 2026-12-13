@@ -1189,6 +1189,25 @@ furnace up and ate one, 2 runs of 2.
 npm run test:integration -- --nether --at=3000,3000 --spread 40 --from blaze_rods --until blaze_rods --max-turns 2 --give "chicken 11, furnace 1, coal 7, blaze_rod 2, diamond_pickaxe 1, iron_sword 1, cobblestone 64, netherrack 64, flint_and_steel 1, golden_helmet 1, iron_chestplate 1, iron_leggings 1, iron_boots 1" --then "effect give @s minecraft:hunger 2 200; damage @s 8"
 ```
 
+Recording 48, at y 54 under a hill after mining coal for torches, went back to sheep it had seen up
+on the grass about 100 blocks south. Each `travelTo` leg found no way through the rock and tunnelled
+12 blocks south at the bot's own level, three turns running (3 minutes), and wore out a stone
+pickaxe; then the bed was set aside. `travelTo` already climbed straight up first from a mine to a
+place 24 or more blocks up and within 32 across. Further off, it now does so from 8 blocks under the
+place, when the place is out under the sky (nothing solid over it within 30 blocks) and there is rock
+over the bot, in the Overworld only (the Nether has a roof): `climbUp` to the open sky, then the walk
+across the top, as a player goes. The far-up check builds a lump of stone in the sky at x/z 8000, 17
+high and 101 long, puts the bot in a pocket at the bottom with two stone pickaxes, and gives
+`travelTo` up to three calls of 60 s to a spot on top 90 blocks along; it passes if the first call
+gets there. On the code before, the bot tunnelled along the bottom for two calls, 28 to 35 blocks
+each, wore out one of its pickaxes, and climbed only in the third, near enough for the old rule:
+there in 134.6 to 153.4 s, 3 runs of 3. After, it climbed the 15 blocks and walked across the top in
+the first call, in 31.4 to 32.6 s with both pickaxes left, 5 runs of 5.
+
+```bash
+npm run test:far-up
+```
+
 The recovery check builds a block of stone in the sky at x 5880 with stairs down to a room 29 blocks
 under the top, walks the bot down them with iron gear, kills it there and respawns it on a road 72
 blocks east, nearer the room in a straight line than the stairs are; `recoverItems()` has to go back

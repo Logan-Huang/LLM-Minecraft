@@ -1226,9 +1226,15 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
     // And far up with rock overhead (back to the surface from a mine): straight up first, as climbUp
     // leaves a mine. Recording 42, at y -31 with sheep seen at y 93 16 blocks across, spent 6 minutes
     // on walks through the rock, 2 to 7 blocks a turn, and met a skeleton at 8 health on the way.
-    if (d <= 32 && ty - me.y >= 24 && !wentUp && rockOver(bot, me) && timeLeft(ctx) > 20_000) {
+    // Further off, the same from 8 up when the place is out under the sky: walking across the top beats
+    // tunnelling at the bot's own level. Recording 48, at y 54 under a hill with sheep seen up on the
+    // grass about 100 blocks south, tunnelled south through the rock for three turns, 12 blocks a leg,
+    // and wore out a stone pickaxe. climbUp stops at the open sky. The Overworld only: the Nether has
+    // a roof and no sky.
+    const farUnderSky = d > 32 && ty - me.y >= 8 && /overworld/.test(String(bot.game.dimension)) && !rockOver(bot, new Vec3(tx, ty, tz));
+    if ((d <= 32 ? ty - me.y >= 24 : farUnderSky) && !wentUp && rockOver(bot, me) && timeLeft(ctx) > 20_000) {
       wentUp = true;
-      const r = await climbUp(ctx, ty).catch((err: Error) => {
+      const r = await climbUp(ctx, d <= 32 ? ty : ty + 32).catch((err: Error) => {
         checkAbort(ctx);
         return err.message;
       });

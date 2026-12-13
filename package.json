@@ -40,7 +40,8 @@
     "test:corner-jump": "tsx test/integration/corner-jump.ts",
     "test:flint": "tsx test/integration/flint.ts",
     "test:stalactite": "tsx test/integration/stalactite.ts",
-    "test:portal-relight": "tsx test/integration/portal-relight.ts"
+    "test:portal-relight": "tsx test/integration/portal-relight.ts",
+    "test:far-up": "tsx test/integration/far-up.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",
