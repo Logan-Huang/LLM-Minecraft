@@ -1809,6 +1809,8 @@ export interface Shelter {
   window?: Vec3;
   /** Being taken down to come out: gaps in it are not to be mended. */
   leaving?: boolean;
+  /** Box: put up on a perch one block wide over a drop, against a ghast or blaze in sight. */
+  perch?: boolean;
 }
 
 /** Mobs that climb walls: a pillar is no escape from them. */

@@ -15,7 +15,7 @@ import { Vec3 } from 'vec3';
 import type { ControlLock } from '../agent/control.js';
 import { breathAt, onPillar } from '../bot/breath.js';
 import { claimed } from '../bot/claims.js';
-import { bestFood, mildBadFood } from '../bot/gear.js';
+import { bestFood, bestWeapon, mildBadFood } from '../bot/gear.js';
 import { ShieldGuard } from '../bot/combat.js';
 import { haltBot } from '../bot/halt.js';
 import { ageDeathSpot } from '../bot/deathSpot.js';
@@ -74,7 +74,7 @@ import { angry, digNook, fightFromPit, inNook, nookPlan, nookRoofGap, nookSpot, 
 import type { SkillContext } from '../skills/types.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
-import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, lavaComing, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
+import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -159,6 +159,8 @@ export class Reflexes {
   private hpSamples: Array<{ at: number; health: number }> = [];
   /** Whether the hide last checked in for burning down (its run plans the shelter the same way). */
   private hideBurning = false;
+  /** The hide in hand is for a perch (see perchShooter): walls, whatever the shooter's distance. */
+  private hidePerch = false;
   private readonly cooldown = new Map<string, number>();
   private readonly attackers = new Map<number, number>();
   /** What each attacker was, kept after it dies (a blaze shot dead is no melee hit). */
@@ -644,12 +646,17 @@ export class Reflexes {
    * Where to hide when cornered at low health: a covered hole if it can be dug before any melee
    * mob gets there (otherwise they drop in after the bot), else a pillar out of their reach.
    */
-  private hidePlan(horde = Date.now() - this.hordeAt < 3000, burning = false): { type: 'hole' } | { type: 'box' } | { type: 'pillar'; plan: PillarPlan } | undefined {
+  private hidePlan(horde = Date.now() - this.hordeAt < 3000, burning = false, perch = false): { type: 'hole' } | { type: 'box' } | { type: 'pillar'; plan: PillarPlan } | undefined {
     const bot = this.bot;
     const feet = feetCell(bot);
     const threats = this.threatsNow();
     // Creepers and the like: running is the only answer.
     if (threats.some((t) => (t.kind === 'explosive' || t.kind === 'avoid') && t.dist < 10)) return undefined;
+    // On a perch one block wide with a ghast or blaze in sight (see perchShooter): walls, however far
+    // off it is. The rules below count fireballers within 24 blocks only: a stage bot on a bridge one
+    // wide with a ghast 51 blocks off had the hide called and then turned down in its run (no plan),
+    // and walked on along the bridge until the next check.
+    if (perch && !threats.some((t) => t.name === 'wither_skeleton' && t.dist < 8) && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
     // Skeletons walk over once they lose sight of the bot, and drop into an open hole as zombies do.
     // Blazes and ghasts don't: they keep shooting from the air, and a hole is what breaks their line
     // of sight (one bot, boxed in among seven blazes, never dug in because one hovered 3 blocks off).
@@ -722,6 +729,32 @@ export class Reflexes {
     // a wall. A pearl hunter on such a cap fought one in the open from 20 health to 7, then ran and died.
     if (threats.every((t) => t.name === 'enderman') && boxPlan(bot, this.mcData, feet).ok) return { type: 'box' };
     return undefined;
+  }
+
+  /** A ghast within 64 blocks or a blaze within 32, in sight or not. */
+  private perchShooterNear(): boolean {
+    const me = this.bot.entity.position;
+    return Object.values(this.bot.entities).some((e) => (e.name === 'ghast' && e.position.distanceTo(me) <= 64) || (e.name === 'blaze' && e.position.distanceTo(me) <= 32));
+  }
+
+  /**
+   * A hostile mob in the shelter with the bot: in the cells of a box's walls or the bot's own, or in
+   * a hole's shaft, where nothing keeps it out and the walls keep the bot in with it.
+   */
+  private mobInShelter(): Threat | undefined {
+    const sh = this.shelter;
+    if (!sh || sh.type === 'pillar' || !this.bot.entity) return undefined;
+    const p = this.bot.entity.position;
+    const o = sh.origin;
+    if (Math.abs(p.x - (o.x + 0.5)) > 1 || Math.abs(p.z - (o.z + 0.5)) > 1) return undefined;
+    const span = sh.type === 'box' ? 1.6 : 0.9;
+    return this.threatsNow()
+      .filter((t) => t.kind !== 'avoid' && t.dist <= 2.6)
+      .filter((t) => {
+        const e = t.entity.position;
+        return Math.abs(e.x - (o.x + 0.5)) <= span && Math.abs(e.z - (o.z + 0.5)) <= span && e.y >= p.y - 1 && e.y <= p.y + 1.8;
+      })
+      .sort((a, b) => a.dist - b.dist)[0];
   }
 
   /** Four or more blazes within 20 blocks: a crowd, as `killBlazes` counts one. */
@@ -1117,7 +1150,8 @@ export class Reflexes {
           // Running didn't work (or there's no time left to run): dig in where we stand.
           if (!volley && !ranAndFailed && !witherPair && !burningDown && !enderClose && !horde && s.health > 4) return undefined;
           this.hideBurning = burningDown;
-          const plan = this.hidePlan(horde, burningDown);
+          this.hidePerch = Boolean(perchShooter);
+          const plan = this.hidePlan(horde, burningDown, Boolean(perchShooter));
           if (!plan) {
             if (witherPair && Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) {
               const feet = feetCell(bot);
@@ -1155,9 +1189,10 @@ export class Reflexes {
           return `cornered at low health (${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
         },
         run: async (c) => {
-          const plan = this.hidePlan(undefined, this.hideBurning);
+          const plan = this.hidePlan(undefined, this.hideBurning, this.hidePerch);
           if (!plan) return undefined;
           const r = plan.type === 'hole' ? await digIn(c, 'emergency') : plan.type === 'box' ? await boxIn(c, 'emergency') : await pillarUp(c, plan.plan, 'emergency');
+          if (r.shelter && plan.type === 'box' && this.hidePerch) r.shelter.perch = true;
           this.shelter = r.shelter;
           if (!r.shelter) this.cooldown.set('hide', Date.now() + 30_000);
           return r.note;
@@ -1590,6 +1625,38 @@ export class Reflexes {
         },
       },
       {
+        // A mob in the shelter with the bot (a blaze that floated into a wall cell left open by a dash
+        // for a rod): the walls keep it in with the bot now, and the fight stands down in a shelter.
+        // Hit it where it is, sword in hand, as a player does. A stage bot stood in its walls with a
+        // blaze in the wall cell beside it and was shot from 20 health to dead in 12 s; mending the
+        // cell put nothing in it with the blaze there, three times.
+        name: 'evict',
+        priority: 68,
+        urgent: true,
+        maxMs: 12_000,
+        check: () => {
+          const t = this.mobInShelter();
+          return t ? `a ${t.name} in the shelter, ${t.dist.toFixed(1)} blocks off` : undefined;
+        },
+        run: async (c) => {
+          const weapon = bestWeapon(bot);
+          if (weapon && bot.heldItem?.type !== weapon.type) await bot.equip(weapon, 'hand').catch(() => {});
+          const cooldown = !weapon ? 300 : weapon.name.endsWith('_axe') ? 1100 : 650;
+          const hit = new Map<number, string>();
+          const end = Date.now() + 11_000;
+          while (Date.now() < end && !c.signal.aborted) {
+            const t = this.mobInShelter();
+            if (!t) break;
+            hit.set(t.entity.id, t.name);
+            await bot.lookAt(t.entity.position.offset(0, (t.entity.height ?? 1.8) * 0.6, 0), true);
+            bot.attack(t.entity);
+            await sleep(cooldown, c.signal);
+          }
+          const killed = [...hit].filter(([id]) => !bot.entities[id] || !bot.entities[id]!.isValid || isDying(bot.entities[id])).map(([, n]) => n);
+          return killed.length ? `Killed ${killed.join(', ')} in the shelter with it (health ${Math.round(bot.health)}/20).` : `Hit ${[...hit.values()].join(', ')} in the shelter (health ${Math.round(bot.health)}/20).`;
+        },
+      },
+      {
         // A box whose walls let fire in: a cell that does not seal (a fortress fence the box was built
         // against, a block a ghast blew out). In a shelter the bot neither runs nor fights, so it was
         // left standing in the fire: one walled in beside a fence window burned to death inside, from
@@ -1721,6 +1788,12 @@ export class Reflexes {
           // with three of them there were walls given up for nothing. Any within 32, seen or not.
           const me = this.bot.entity.position;
           const flyers = Object.values(this.bot.entities).some((e) => FIREBALLERS.has(e.name ?? '') && e.position.distanceTo(me) <= 32);
+          // Walls on a perch one block wide: not down while a ghast is within 64 blocks or a blaze within
+          // 32, seen or not (the walls hide them), for up to 3 minutes. Down, the bot stands on the perch
+          // again in their sight. A stage bot on a bridge one wide had its walls taken down at full
+          // health 30 s after they went up, a ghast 23 blocks off; it was hit a second later and fell
+          // 38 blocks into the lava.
+          if (sh.perch && s.now - sh.since < 180_000 && this.perchShooterNear()) return undefined;
           const clear =
             !flyers &&
             this.threatsNow().every((t) => t.dist > 8 || t.kind === 'ranged' || t.kind === 'avoid') &&

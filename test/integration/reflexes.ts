@@ -2097,10 +2097,10 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   },
 
   async 'tower-blaze'(c) {
-    // A blaze stage bot built a one-wide tower 20 blocks up toward a fortress floor in the open
-    // Nether; on top, at 15 health with a blaze 23 blocks off, a hit knocked it one block sideways
-    // and it fell 33 blocks into the lava sea, dead. On such a perch, with a blaze in sight, it walls
-    // in at any health (full here).
+    // A blaze stage bot built a one-wide tower toward a fortress floor in the open Nether, 33 blocks
+    // over the lava sea; on top, hit three times by a ghast and set alight by a blaze 23 blocks off, it
+    // was knocked one block sideways at 12 health and fell into the lava, dead. On such a perch, with a
+    // blaze in sight, it walls in at any health (full here).
     const x = 7600;
     const y = 100;
     const z = 7600;
@@ -2141,6 +2141,104 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return {
       ok: !died && low > y - 4,
       detail: `${notes.slice(-6).join(' / ')} | walled for the perch ${walled}; lowest ${(low - y).toFixed(1)} from the top; ${died ? 'died' : `health ${h1.toFixed(1)}`}`,
+    };
+  },
+
+  async 'tower-ghast'(c) {
+    // The tower of tower-blaze with a ghast 32 blocks off in sight and no blaze: the hide's rules for
+    // walls counted fireballers within 24 blocks only, so on a perch with a ghast further off the hide
+    // was called and then turned down for want of a plan (a stage bot on a bridge one wide, a ghast 51
+    // blocks off, walked on along it). And walls on a perch stay up while the ghast is within 64 (a
+    // stage bot's came down at full health 30 s in with a ghast 23 blocks off; it was hit a second
+    // later and fell 38 blocks into the lava). A ghast without AI: it neither moves nor shoots.
+    const x = 7600;
+    const y = 100;
+    const z = 7600;
+    const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+    nether(`forceload add ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
+    nether(`fill ${x - 24} ${y - 27} ${z - 24} ${x + 24} ${y - 27} ${z + 24} lava`);
+    for (let y0 = y - 26; y0 <= y + 12; y0 += 10) nether(`fill ${x - 24} ${y0} ${z - 24} ${x + 24} ${Math.min(y + 12, y0 + 9)} ${z + 24} air`);
+    nether(`fill ${x} ${y - 26} ${z} ${x} ${y - 1} ${z} netherrack`);
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+    for (const item of ['iron_sword', 'shield', 'netherrack 64', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await sleep(500);
+    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+    nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
+    await Promise.race([moved, sleep(5000)]);
+    await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+    await c.bot.waitForChunksToLoad();
+    await sleep(1500);
+    let low = c.bot.entity.position.y;
+    const track = setInterval(() => (low = Math.min(low, c.bot.entity.position.y)), 50);
+    nether(`summon ghast ${x + 22} ${y + 8} ${z + 22} {NoAI:1b}`);
+    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 15_000);
+    const t0 = Date.now();
+    await sleep(45_000);
+    const stillUp = c.reflexes.sheltered?.type === 'box';
+    clearInterval(track);
+    const died = c.host.deaths.length > 0;
+    const perch = c.reflexes.history.some((h) => h.name === 'hide' && /perch/.test(h.reason));
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 90)}`);
+    const h1 = c.bot.health;
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+    nether(`forceload remove ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
+    return {
+      ok: walled && perch && stillUp && !died && low > y - 4,
+      detail: `${notes.slice(-6).join(' / ')} | walled ${walled} (for the perch ${perch}); walls up ${Math.round((Date.now() - t0) / 1000)} s later ${stillUp}; lowest ${(low - y).toFixed(1)} from the top; ${died ? 'died' : `health ${h1.toFixed(1)}`}`,
+    };
+  },
+
+  async 'blaze-in-walls'(c) {
+    // Walled in from three blazes (no AI) on a fortress floor; then a wall cell opens and a blaze is in
+    // it, as when one floated into the cell a dash for a rod had left open: a stage bot stood in its
+    // walls with one there and was shot from 20 health to dead in 12 s, as the fight stands down in a
+    // shelter and the cell can't be mended with the blaze in it. It should kill the blaze there.
+    const y = P + 44;
+    const x = CX - 30;
+    const z = CZ - 30;
+    cmd(`fill ${x - 8} ${y} ${z - 8} ${x + 8} ${y} ${z + 8} nether_bricks`);
+    for (const item of ['iron_sword', 'shield', 'cooked_beef 16', 'netherrack 32']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'netherrack') === 32, 3000);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    await sleep(500);
+    for (const [dx, dy, dz] of [[-6, 4, -4], [-7, 3, 3], [-5, 5, 0]] as const) cmd(`summon blaze ${x + dx} ${y + dy} ${z + dz} {NoAI:1b}`);
+    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 12_000);
+    await waitFor(() => !c.reflexes.busy, 8000);
+    const o = c.reflexes.sheltered?.origin ?? new Vec3(x, y + 1, z);
+    // The east wall's two blocks out, as a dash for a rod opens them, and a blaze in the gap. (With the
+    // upper one left in, the blaze choked in it and died in 10 s on the code before, unhit.)
+    cmd(`fill ${o.x + 1} ${o.y} ${o.z} ${o.x + 1} ${o.y + 1} ${o.z} air`);
+    cmd(`summon blaze ${o.x + 1.5} ${o.y} ${o.z + 0.5} {NoAI:1b,Tags:["inwall"]}`);
+    const t0 = Date.now();
+    const inWall = () => Object.values(c.bot.entities).find((e) => e.name === 'blaze' && Math.abs(e.position.x - (o.x + 1.5)) < 0.6 && Math.abs(e.position.z - (o.z + 0.5)) < 0.6);
+    const seen = await waitFor(() => Boolean(inWall()), 3000);
+    // Killed, not just out of the list: the server's death event for that very blaze.
+    const id = inWall()?.id;
+    let killed = false;
+    const onDead = (e: { id: number }) => {
+      if (e.id === id) killed = true;
+    };
+    c.bot.on('entityDead', onDead);
+    const gone = await waitFor(() => killed, 12_000);
+    c.bot.off('entityDead', onDead);
+    const took = (Date.now() - t0) / 1000;
+    const still = id !== undefined && Boolean(c.bot.entities[id]?.isValid);
+    // mend-box tries again 5 s after a try that put nothing in (the dying blaze is still in the gap).
+    await sleep(7000);
+    const mended = [o.offset(1, 0, 0), o.offset(1, 1, 0)].every((q) => !['air', 'cave_air'].includes(c.bot.blockAt(q)?.name ?? 'air'));
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 80)}`);
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 8} ${y} ${z - 8} ${x + 8} ${y + 8} ${z + 8} air`);
+    return {
+      ok: walled && seen && gone && c.bot.health > 0,
+      detail: `${notes.slice(-5).join(' / ')} | walled ${walled}; blaze in the wall seen ${seen}, ${gone ? `killed in ${took.toFixed(1)} s` : `not killed (${still ? 'still there' : 'gone from the list'})`}; cell mended ${mended} | health ${c.bot.health.toFixed(1)}`,
     };
   },
 
