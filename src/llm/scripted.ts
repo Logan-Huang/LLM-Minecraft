@@ -594,7 +594,7 @@ const demoRules: Script = (req, callIndex) => {
   // enough for its 2 sticks as well: run 17 made its spare from the last 2 sticks, mined 4 diamonds
   // at y -9 with no wood left for the pickaxe's sticks, and drowned walking to a tree for them.
   const sticksCould = sum(/\bstick x(\d+)/g) + Math.floor(sum(/_planks x(\d+)/g) / 2) * 4 + sum(/_(?:log|stem|wood) x(\d+)/g) * 8;
-  const diamondAhead = !/diamond_pickaxe x/.test(inventory) && ['iron_armor', 'water_bucket', 'diamond_pickaxe'].includes(milestone);
+  const diamondAhead = !/diamond_pickaxe x/.test(inventory) && ['iron_armor', 'water_bucket', 'bow_arrows', 'diamond_pickaxe'].includes(milestone);
   const wood = sticksCould >= (diamondAhead ? 4 : 2);
   // Not once there is a diamond pickaxe: it digs everything (see toolEconomy). A spare is not worth
   // a trek either: once it has failed lately (no table about and no planks for one),
@@ -655,7 +655,7 @@ const demoRules: Script = (req, callIndex) => {
   if (
     (!lastFailure || legsOnTheWay) &&
     !casting &&
-    ['obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether'].includes(milestone) &&
+    ['obsidian', 'nether_portal', 'gold_helmet', 'enter_nether'].includes(milestone) &&
     inOverworld(req.prompt) && /(?:iron|diamond|netherite)_chestplate/.test(equipped) &&
     !(/(?:iron|diamond|netherite)_leggings/.test(gear) && /(?:iron|diamond|netherite)_boots/.test(gear)) &&
     /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) && !legsFailed

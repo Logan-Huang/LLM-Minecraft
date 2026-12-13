@@ -351,6 +351,51 @@ export const CURRICULUM: Milestone[] = [
     check: (c) => c.has('water_bucket'),
   },
   {
+    id: 'bow_arrows',
+    title: 'Bow and arrows',
+    goal:
+      'Make a bow (3 sticks + 3 string: spiders drop string, and roam at night; a cobweb cut with a sword drops it too) and at least 32 ' +
+      'arrows (flint from gravel + a stick + a feather from chickens make 4). Blazes hover out of sword reach over the fortress lava: ' +
+      'with a bow, a fight shoots them. Later the arrows shoot down the end crystals and the dragon, so have 32 again before going into the End ' +
+      '(there is no way back). 32 snowballs do as well.',
+    doneWhen: 'a bow and 32 or more arrows (or 32 snowballs)',
+    check: (c) => (c.count('bow') >= 1 && c.count('arrow') >= 32) || c.count('snowball') >= 32,
+    // No chickens or spiders about: into the Nether with the sword, and the bow when they turn up,
+    // or before the stronghold at the latest.
+    setAside: {
+      afterTurns: 6,
+      why: 'no chickens or spiders found',
+      // The climb up for it and the tunnel round a blocked climb are its own (the planner sends the
+      // bot up for the bow's makings).
+      work: /\bbow\b|arrow|string|spider|feather|chicken|flint|gravel|cobweb|snow|surface|tunnel/i,
+      resumeText: 'chickens are in sight, or the eyes of ender are made, back in the Overworld',
+      lookHere: underTheSky,
+      progress: (c) => (c.count('bow') ? 40 : 0) + c.count('arrow') + 4 * c.count('string') + c.count('flint') + c.count('feather') + c.count('snowball'),
+      // Spiders come out at dusk (13000) and roam until dawn: with no bow made yet, near dusk or at
+      // night in the Overworld it gets three times the turns, as a player waits for the night they
+      // need. Recording 43 set the bow aside at 10437 with no string, two minutes before dusk, and
+      // went into the Nether with only the sword.
+      inHand: (c) => {
+        const t = c.bot?.time?.timeOfDay;
+        return c.count('bow') === 0 && c.dimension === 'overworld' && typeof t === 'number' && t >= 10_000 && t < 23_000;
+      },
+      resumeWhen: (c) => {
+        if (c.dimension !== 'overworld') return false;
+        if (c.count('ender_eye') >= 12) return true;
+        const me = c.bot.entity?.position;
+        return Boolean(me && Object.values(c.bot.entities ?? {}).some((e) => e.name === 'chicken' && e.position.distanceTo(me) < 24));
+      },
+      // Not put off for a portal deep in a mine any more: the bow comes first, as a player brings
+      // one to a fortress. Gone in with only a sword, the bot in recording 36 had ten to sixteen
+      // blazes round it at a spawner and was killed by them; the climb that lost recording 32 its
+      // portal is now followed by a walk back to the portal it saved.
+      // Made up top, after the water bucket and before the dig for diamonds, as a player gets a bow
+      // ready before going down: recording 50 filled its bucket among chickens at dusk, made its
+      // portal 60 blocks down, then climbed 120 blocks back up for the bow (set aside at once) and
+      // went all the way down again, 11 minutes in all.
+    },
+  },
+  {
     id: 'diamond_pickaxe',
     title: 'Diamond pickaxe',
     goal:
@@ -411,47 +456,6 @@ export const CURRICULUM: Milestone[] = [
         !beforeTheNether(c) ||
         (c.count('golden_helmet') === 0 && c.count('raw_gold') + c.count('gold_ingot') < 5 && !goldOreNear(c, 32)),
       putOffWhy: 'no gold ore near here',
-    },
-  },
-  {
-    id: 'bow_arrows',
-    title: 'Bow and arrows',
-    goal:
-      'Make a bow (3 sticks + 3 string: spiders drop string, and roam at night; a cobweb cut with a sword drops it too) and at least 32 ' +
-      'arrows (flint from gravel + a stick + a feather from chickens make 4). Blazes hover out of sword reach over the fortress lava: ' +
-      'with a bow, a fight shoots them. Later the arrows shoot down the end crystals and the dragon, so have 32 again before going into the End ' +
-      '(there is no way back). 32 snowballs do as well.',
-    doneWhen: 'a bow and 32 or more arrows (or 32 snowballs)',
-    check: (c) => (c.count('bow') >= 1 && c.count('arrow') >= 32) || c.count('snowball') >= 32,
-    // No chickens or spiders about: into the Nether with the sword, and the bow when they turn up,
-    // or before the stronghold at the latest.
-    setAside: {
-      afterTurns: 6,
-      why: 'no chickens or spiders found',
-      // The climb up for it and the tunnel round a blocked climb are its own (the planner sends the
-      // bot up for the bow's makings).
-      work: /\bbow\b|arrow|string|spider|feather|chicken|flint|gravel|cobweb|snow|surface|tunnel/i,
-      resumeText: 'chickens are in sight, or the eyes of ender are made, back in the Overworld',
-      lookHere: underTheSky,
-      progress: (c) => (c.count('bow') ? 40 : 0) + c.count('arrow') + 4 * c.count('string') + c.count('flint') + c.count('feather') + c.count('snowball'),
-      // Spiders come out at dusk (13000) and roam until dawn: with no bow made yet, near dusk or at
-      // night in the Overworld it gets three times the turns, as a player waits for the night they
-      // need. Recording 43 set the bow aside at 10437 with no string, two minutes before dusk, and
-      // went into the Nether with only the sword.
-      inHand: (c) => {
-        const t = c.bot?.time?.timeOfDay;
-        return c.count('bow') === 0 && c.dimension === 'overworld' && typeof t === 'number' && t >= 10_000 && t < 23_000;
-      },
-      resumeWhen: (c) => {
-        if (c.dimension !== 'overworld') return false;
-        if (c.count('ender_eye') >= 12) return true;
-        const me = c.bot.entity?.position;
-        return Boolean(me && Object.values(c.bot.entities ?? {}).some((e) => e.name === 'chicken' && e.position.distanceTo(me) < 24));
-      },
-      // Not put off for a portal deep in a mine any more: the bow comes first, as a player brings
-      // one to a fortress. Gone in with only a sword, the bot in recording 36 had ten to sixteen
-      // blazes round it at a spawner and was killed by them; the climb that lost recording 32 its
-      // portal is now followed by a walk back to the portal it saved.
     },
   },
   {

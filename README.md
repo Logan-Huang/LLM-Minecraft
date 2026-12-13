@@ -353,11 +353,11 @@ turn. The model sees the current one, with hints on how to do it in 26.1, and th
 | 10 | `iron_pickaxe` | an iron or better pickaxe |
 | 11 | `iron_armor` | an iron or better chestplate worn, and a shield |
 | 12 | `water_bucket` | a water bucket |
-| 13 | `diamond_pickaxe` | a diamond or netherite pickaxe |
-| 14 | `obsidian` | 10 obsidian (or a lit nether portal within 16 blocks) |
-| 15 | `nether_portal` | a lit nether portal within 16 blocks |
-| 16 | `gold_helmet` | a piece of gold armour worn: piglins in the Nether leave a player in gold alone (a golden helmet protects as well as an iron one) |
-| 17 | `bow_arrows` | a bow and 32 arrows (or 32 snowballs): for the blazes, which hover out of sword reach, and later the End crystals |
+| 13 | `bow_arrows` | a bow and 32 arrows (or 32 snowballs): for the blazes, which hover out of sword reach, and later the End crystals; made up top after the water bucket, before the dig for diamonds, so the climb for it is not made from the portal at the bottom |
+| 14 | `diamond_pickaxe` | a diamond or netherite pickaxe |
+| 15 | `obsidian` | 10 obsidian (or a lit nether portal within 16 blocks) |
+| 16 | `nether_portal` | a lit nether portal within 16 blocks |
+| 17 | `gold_helmet` | a piece of gold armour worn: piglins in the Nether leave a player in gold alone (a golden helmet protects as well as an iron one) |
 | 18 | `enter_nether` | in the Nether |
 | 19 | `blaze_rods` | 7 blaze rods (powder counts as half a rod) |
 | 20 | `ender_pearls` | 12 ender pearls (eyes count too) |

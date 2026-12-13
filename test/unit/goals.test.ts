@@ -95,7 +95,7 @@ test('turn prompt has goal, observation, failure details and rethink', () => {
 test('the curriculum runs from wood to the dragon, every milestone with a check', () => {
   assert.deepEqual(CURRICULUM.map((m) => m.id), [
     'wood', 'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'stone_sword', 'furnace', 'food', 'torches', 'bed',
-    'iron_pickaxe', 'iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether', 'blaze_rods',
+    'iron_pickaxe', 'iron_armor', 'water_bucket', 'bow_arrows', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'enter_nether', 'blaze_rods',
     'ender_pearls', 'eyes_of_ender', 'stronghold', 'end_portal', 'enter_end', 'ender_dragon',
   ]);
   const ids = new Set<string>();
@@ -159,12 +159,12 @@ test('milestones complete in order; a later one implies earlier ones only where 
   assert.deepEqual(run(18, ['stronghold']), []);
   // Entering the End implies the eyes, the stronghold and the portal.
   assert.deepEqual(run(18, ['enter_end']), ['blaze_rods*', 'ender_pearls*', 'eyes_of_ender*', 'stronghold*', 'end_portal*', 'enter_end']);
-  // A lit portal doesn't skip the bow and arrows (blazes hover out of sword reach).
-  assert.deepEqual(run(16, ['enter_nether']), []);
+  // Diamonds and a portal don't skip the bow and arrows (blazes hover out of sword reach).
+  assert.deepEqual(run(12, ['diamond_pickaxe', 'obsidian', 'nether_portal']), []);
   // Building the portal out of the obsidian implies the obsidian (and the diamond pickaxe, for the bucket method).
-  assert.deepEqual(run(12, ['nether_portal']), ['diamond_pickaxe*', 'obsidian*', 'nether_portal']);
-  // Nor does it skip the gold helmet: that is worn, or put off (set aside), on its own.
-  assert.deepEqual(run(15, ['enter_nether']), []);
+  assert.deepEqual(run(13, ['nether_portal']), ['diamond_pickaxe*', 'obsidian*', 'nether_portal']);
+  // Going in doesn't skip the gold helmet: that is worn, or put off (set aside), on its own.
+  assert.deepEqual(run(16, ['enter_nether']), []);
   assert.deepEqual(run(24, ['ender_dragon']), ['ender_dragon']);
   assert.deepEqual(run(25, ['ender_dragon']), []);
 });
