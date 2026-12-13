@@ -162,3 +162,36 @@ test('rankSources: a source with air beside it before one inside a covered pocke
   const wall = { p: new Vec3(6, 40, 0), open: false, side: true };
   assert.deepEqual(rankSources(here, [inside, wall]), [wall, inside]);
 });
+
+test('a lake on the way: where its surface starts and a bank to climb out on (recording 47)', async () => {
+  const { lakeCrossing } = await import('../../src/skills/helpers.js');
+  // Grass at y 62 and stone under it; a lake x 0..23, z 0..11, water y 57..62 (surface level with
+  // the grass). `bank` raises the east bank (x 24 on) by that many blocks.
+  const world = (bank: number) => (p: Vec3) => {
+    const lake = p.x >= 0 && p.x <= 23 && p.z >= 0 && p.z <= 11;
+    const top = p.x >= 24 ? 62 + bank : 62;
+    let name = 'air';
+    if (lake && p.y >= 57 && p.y <= 62) name = 'water';
+    else if (p.y <= top && !(lake && p.y > 56)) name = p.y === top ? 'grass_block' : 'stone';
+    return Block.fromProperties(name, name === 'water' ? { level: 0 } : name === 'grass_block' ? { snowy: false } : {}, 0);
+  };
+  const bot = (bank: number, at: Vec3) => ({ entity: { position: at }, blockAt: world(bank) }) as never;
+  const west = new Vec3(-3.5, 63, 6.5);
+  const east = new Vec3(28, 63, 6);
+  const level = lakeCrossing(bot(0, west), east);
+  assert.ok(level, 'banks level with the water');
+  assert.equal(level.surfaceY, 62);
+  assert.equal(level.width, 24);
+  assert.deepEqual([level.exit.x, level.exit.y], [24, 63]);
+  // A bank one block over the water: still out of it, onto the top.
+  assert.deepEqual([lakeCrossing(bot(1, west), east)!.exit.x, lakeCrossing(bot(1, west), east)!.exit.y], [24, 64]);
+  // Three over: no way out there.
+  assert.equal(lakeCrossing(bot(3, west), east), undefined);
+  // Already swimming in it, half way: the rest of the way.
+  const mid = lakeCrossing(bot(0, new Vec3(12.5, 62.2, 6.5)), east);
+  assert.equal(mid?.start, 0);
+  // No water on the way (going north along the west bank).
+  assert.equal(lakeCrossing(bot(0, west), new Vec3(-3.5, 63, -30)), undefined);
+  // Water only far ahead (more than 6 blocks): not this walk's business yet.
+  assert.equal(lakeCrossing(bot(0, new Vec3(-12.5, 63, 6.5)), east), undefined);
+});

@@ -1110,6 +1110,28 @@ tunnelled 4 blocks west three times, then went to the next tree. It lost only a 
 was not what a player does. Logs, leaves and the like no longer count as rock overhead. The unit test
 "under rock: a trunk and leaves overhead are not rock" fails on the code before and passes after.
 
+Recording 47's food took 7:17, where recording 46's took 2:56. With no animals in sight, the bot
+went for sheep it had seen across a lake. Its walks there went down into the water, 12 to 18 blocks
+under water with no air on the way, or were refused for that. Five times the low-air reflex pulled
+it out, and after 4½ minutes it explored elsewhere instead. The pathfinder has no move that jumps out
+of water onto a bank, so with no blocks to bridge with it finds no way across a lake whose banks stand
+over the water. A walk that fails with open water ahead now swims across at the surface, as a player
+does: it looks across to a spot on the far bank no more than a block over the water, holds forward,
+and holds jump to keep its head up and to climb out; then it walks on. A walk that takes the bot down
+under such a lake stops at 16 air and swims instead.
+
+The lake check builds a lake 24 blocks across and 6 deep in the sky at x/z 6200, with walls of bedrock
+at its ends so there is no way round it. The bot carries recording 47's bag: sand, leaf litter, planks
+and tools, nothing it builds with. On the code before, it went into the water at the near bank and
+stopped there in 4 runs of 4 ("No path to the goal!", or 5 to 6 blocks of 62 with `travelTo`). After,
+it swam the 23 blocks in 10.5 to 10.9 s with its air full and reached the target in 4 of 4 (`goTo` in
+13 s, `travelTo` 40 blocks past the lake in 19 to 20 s).
+
+```bash
+npm run test:lake-swim -- --case goTo
+npm run test:lake-swim -- --case travelTo
+```
+
 The recovery check builds a block of stone in the sky at x 5880 with stairs down to a room 29 blocks
 under the top, walks the bot down them with iron gear, kills it there and respawns it on a road 72
 blocks east, nearer the room in a straight line than the stairs are; `recoverItems()` has to go back

@@ -133,6 +133,115 @@ export function longestUnderwater(bot: Pick<Bot, 'blockAt'>, path: Array<{ x: nu
 
 export { headUnderWater } from '../bot/water.js';
 
+/**
+ * Open water ahead on the way to `to`, and where to climb out on the far side: the first column
+ * along the line within 6 blocks with water at the top (something to stand or swim in over it),
+ * the bank where that surface ends (up to `maxBlocks` on), and a spot on it level with the surface
+ * or one block over it, as far to either side as 3 blocks. The pathfinder never jumps out of water
+ * onto a bank, so it has no way across a lake whose banks stand over the water: recording 47's bot,
+ * sent to sheep across one, went down into it and along the bottom, five times out of air.
+ */
+export function lakeCrossing(
+  bot: Pick<Bot, 'blockAt' | 'entity'>,
+  to: Vec3,
+  maxBlocks = 48,
+): { surfaceY: number; start: number; width: number; exit: Vec3 } | undefined {
+  const from = bot.entity.position;
+  const dist = Math.hypot(to.x - from.x, to.z - from.z);
+  if (dist < 3) return undefined;
+  const hx = (to.x - from.x) / dist;
+  const hz = (to.z - from.z) / dist;
+  const at = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z));
+  const open = (b: ReturnType<typeof at>) => !b || (b.boundingBox === 'empty' && !isWaterBlock(b) && b.name !== 'lava');
+  const solid = (b: ReturnType<typeof at>) => !!b && b.boundingBox === 'block';
+  const y0 = Math.floor(from.y);
+  const col = (k: number, side = 0) => [Math.floor(from.x + hx * k - hz * side), Math.floor(from.z + hz * k + hx * side)] as const;
+  let surfaceY: number | undefined;
+  let start = -1;
+  const far = Math.min(maxBlocks, dist + 6);
+  for (let k = 0; k <= far; k += 0.5) {
+    const [x, z] = col(k);
+    if (surfaceY === undefined) {
+      if (k > 6) return undefined;
+      for (let y = y0 + 1; y >= y0 - 4; y--) {
+        if (isWaterBlock(at(x, y, z)) && open(at(x, y + 1, z))) {
+          surfaceY = y;
+          start = k;
+          break;
+        }
+      }
+      continue;
+    }
+    if (isWaterBlock(at(x, surfaceY, z)) && open(at(x, surfaceY + 1, z))) continue;
+    // The far bank: somewhere to stand on it, out of the water, that a swimmer can climb onto.
+    for (const side of [0, 1, -1, 2, -2, 3, -3]) {
+      for (const step of [0, 1]) {
+        const [ex, ez] = col(k + step, side);
+        for (const y of [surfaceY + 1, surfaceY + 2]) {
+          if (solid(at(ex, y - 1, ez)) && open(at(ex, y, ez)) && open(at(ex, y + 1, ez))) {
+            return { surfaceY, start, width: Math.round(k - start), exit: new Vec3(ex, y, ez) };
+          }
+        }
+      }
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Swim across open water at the surface to the far bank, as a player does: look across, hold
+ * forward, and jump to keep the head above water and to climb out at the bank. Says how it went, or
+ * undefined when there is no such crossing on the way to `to` (see lakeCrossing).
+ */
+export async function swimAcross(ctx: SkillContext, to: Vec3, maxMs = 40_000): Promise<string | undefined> {
+  const { bot } = ctx;
+  const plan = lakeCrossing(bot, to);
+  if (!plan) return undefined;
+  const aim = plan.exit.offset(0.5, 0, 0.5);
+  const flat = (p: Vec3) => Math.hypot(aim.x - p.x, aim.z - p.z);
+  const started = Date.now();
+  const until = started + Math.min(maxMs, timeLeft(ctx) - 2000, 8000 + plan.width * 1500 + plan.start * 600);
+  let best = flat(bot.entity.position);
+  let bestAt = Date.now();
+  const inWater = () => (bot.entity as unknown as { isInWater?: boolean }).isInWater === true;
+  stopMotion(ctx);
+  try {
+    while (Date.now() < until) {
+      checkAbort(ctx);
+      const p = bot.entity.position;
+      const d = flat(p);
+      if (d <= 1.3 && bot.entity.onGround && !inWater()) {
+        return `Swam across ${plan.width} blocks of water at the surface to the bank at ${plan.exit} in ${((Date.now() - started) / 1000).toFixed(1)}s`;
+      }
+      if (d < best - 0.7) {
+        best = d;
+        bestAt = Date.now();
+      } else if (Date.now() - bestAt > 4000) {
+        throw new SkillError(`no headway swimming to the bank at ${plan.exit} (${d.toFixed(1)} blocks off, at ${p.floored()})`);
+      }
+      await bot.lookAt(new Vec3(aim.x, p.y + 1.62, aim.z), true);
+      bot.setControlState('forward', true);
+      bot.setControlState('sprint', false);
+      const collided = (bot.entity as unknown as { isCollidedHorizontally?: boolean }).isCollidedHorizontally === true;
+      bot.setControlState('jump', inWater() || headUnderWater(bot as Bot) || (collided && d < 3));
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new SkillError(`the swim to the bank at ${plan.exit} took too long (at ${bot.entity.position.floored()})`);
+  } finally {
+    bot.setControlState('forward', false);
+    bot.setControlState('jump', false);
+  }
+}
+
+/** Where a goal is, for a straight line to it: its block, its column, or the entity it follows. */
+function goalPoint(bot: Bot, goal: Goal): Vec3 | undefined {
+  const g = goal as { x?: number; y?: number; z?: number; entity?: { position?: Vec3 } };
+  if (g.entity?.position) return g.entity.position;
+  if (typeof g.x === 'number' && typeof g.z === 'number') return new Vec3(g.x, typeof g.y === 'number' ? g.y : bot.entity.position.y, g.z);
+  return undefined;
+}
+
 /** Hold jump until the bot's head is out of the water (or `ms` passes). */
 export async function surface(ctx: SkillContext, ms: number): Promise<void> {
   const { bot } = ctx;
@@ -210,7 +319,7 @@ export async function gotoGoal(
   ctx: SkillContext,
   goal: Goal,
   maxMs = Infinity,
-  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean; slowDigs?: boolean; drops?: boolean } = {},
+  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean; slowDigs?: boolean; drops?: boolean; swum?: boolean } = {},
 ): Promise<void> {
   checkAbort(ctx);
   const { bot } = ctx;
@@ -235,12 +344,24 @@ export async function gotoGoal(
   let anchorAt = Date.now();
   let stillSince = Date.now();
   let stillLogged = 0;
+  // Down in a lake with a way across it at the surface: swim that instead (see swimAcross), before
+  // the air runs low enough for the surface reflex to call the whole action off.
+  let crossing: boolean | undefined;
   const watch = setInterval(() => {
     const air = readAir(bot);
     if (!opts.forAir && air >= 0 && air <= 8 && headUnderWater(bot)) {
       drowning = true;
       halt(new SkillError('Stopped walking: the route went under water and the bot was running out of air. Try another direction.'));
       return;
+    }
+    if (!opts.forAir && !opts.longSwim && !opts.swum && air >= 0 && air <= 16 && headUnderWater(bot)) {
+      const to = goalPoint(bot, goal);
+      crossing ??= !!to && !!lakeCrossing(bot, to);
+      if (crossing) {
+        drowning = true;
+        halt(new SkillError('Stopped walking: the route went down under water.'));
+        return;
+      }
     }
     const why = opts.stopIf?.();
     if (why) {
@@ -304,6 +425,19 @@ export async function gotoGoal(
     await Promise.race([walk, watchStop]);
   } catch (err) {
     if (drowning) await surface(ctx, Math.max(0, Math.min(10_000, timeLeft(ctx) - 1000)));
+    // Water in the way with no way out of it that the pathfinder knows (it never jumps out of water
+    // onto a bank): across at the surface, then on from the far bank.
+    const remaining = maxMs === Infinity ? Math.min(timeLeft(ctx) - 3000, 60_000) : maxMs - (Date.now() - started);
+    if (!opts.swum && !opts.forAir && !opts.longSwim && !ctx.signal.aborted && remaining > 8000 && /under water|no path|took longer than|^stuck/i.test((err as Error).message)) {
+      const to = goalPoint(bot, goal);
+      const swam = to ? await swimAcross(ctx, to, remaining - 3000).catch((e: Error) => (checkAbort(ctx), `could not swim across: ${e.message}`)) : undefined;
+      if (swam) log.debug(`gotoGoal: ${(err as Error).message.slice(0, 80)}; ${swam}`);
+      if (swam?.startsWith('Swam')) {
+        const left = maxMs === Infinity ? Infinity : maxMs - (Date.now() - started);
+        if (left > 2000) return gotoGoal(ctx, goal, left, { ...opts, swum: true });
+        return;
+      }
+    }
     if (err instanceof SkillError && /^(Stuck|Walking there took)/.test(err.message)) throw new SkillError(`${err.message} (${plans.describe()})`);
     // Up on a perch with only drops of more than 3 blocks off it: jump down, as a player does, with
     // health to spare. Recording 28 came back from a death onto the crown of a tree whose trunk it
