@@ -272,6 +272,21 @@ after. Tried and dropped there: holding a spot for 2 or 3 s after a hop, and kee
 to 2.5 or 3 blocks of room. Over all thirteen scenes those put the bot off the middle in 261 to 368
 pictures against 215, holding put the view in the bot's eyes in 119 to 154 against 12, and the back and
 forth came to 138 to 156 against 139.
+Recording 58 as a whole turned one way and straight back at 161 of its 6326 pairs of pictures (2.5%),
+85 of them with the camera on the bot's trail in a wood, 75 of those between 20 and 28 minutes in
+(fighting spiders, breaking gravel for flint and looking for chickens among oaks). On the trail the
+camera is 4 to 5 blocks behind the bot and moves as fast as it does, so the line from it to the bot
+turned with each bend of the bot's way, 5 to 10 degrees one way and back between pictures, about as
+much from the camera moving as from the bot. Three minutes of that wood are a bench scene too,
+`wood58` (29 of its 361 pictures turned back). Now, with the bot near the middle of the picture, the
+view turns slowly (up to 4 s at the very middle), and at the old rate once the bot is a quarter
+radian (14 degrees) off it. Over the fourteen scenes: 71 turns one way and straight back against 168
+(`wood58` 11, `wood52` 9 against 31), with the bot more than 0.55 rad off the middle in 234 pictures
+against 222 and nothing else changed. Tried and dropped: a slow turn on the trail whatever the bot's
+place in the picture (at 1.6 s, 130 turns back but the bot off the middle in 416), and the slow
+middle on the trail alone (123 to 153). A bot weaving a block to each side every 2 s still swings
+the view, as it goes past the quarter radian each time (a unit test with 1.5 blocks every 3 s: 9
+turns back before, none now). Not yet seen in a recording.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell

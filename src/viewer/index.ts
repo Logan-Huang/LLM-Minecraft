@@ -209,6 +209,13 @@ export interface FollowCameraOptions {
   viewLag: number;
   insideLag: number;
   /**
+   * With the bot near the middle of the picture (within centreZone radians of the way the view
+   * points), the view turns more slowly, up to centreLag seconds at the very middle; out towards the
+   * zone's edge it is back to viewLag. 0 for none.
+   */
+  centreLag: number;
+  centreZone: number;
+  /**
    * Seconds a change of view (through the bot's eyes or not, under rock or not) must hold before the
    * camera switches; and seconds the room behind the bot must stay before it eases back out after
    * being pulled in, and how slowly it then does.
@@ -232,6 +239,8 @@ const CAMERA_DEFAULTS: FollowCameraOptions = {
   travelLag: 0.5,
   viewLag: 0.12,
   insideLag: 0.15,
+  centreLag: 0,
+  centreZone: 0.25,
   modeHold: 1,
   outHold: 0,
   outLag: 0.8,
@@ -253,6 +262,16 @@ export const STEADY_CAMERA: Partial<FollowCameraOptions> = {
   travelLag: 3,
   viewLag: 0.4,
   insideLag: 0.6,
+  // The view swung to and fro with each zig and zag of the bot's way: on its trail through a wood
+  // the camera is 4 to 5 blocks behind it and moves as fast as it does, so the line from the camera
+  // to the bot turned with every bend, 5 to 10 degrees one way and back between two pictures
+  // (recording 58's worst stretch, hunting chickens and spiders in a wood: 85 of its 161 pictures
+  // that turned one way and straight back). Near the middle the view now lets the bot drift a
+  // little and turns slowly; it turns at the old rate once the bot is a quarter radian out.
+  // Over the camera bench's 14 scenes: 71 turns one way and straight back against 168, with the
+  // bot more than 0.55 rad off the middle in 234 pictures against 222, the rest the same.
+  centreLag: 4,
+  centreZone: 0.25,
   // In caves the room behind the bot changes from moment to moment (pockets of air in the rock), and
   // with a picture a second the camera was pulled in to the bot's back in one frame, eased out in the
   // next, and in at the next again, or switched between its own view and the bot's eyes, frame after
@@ -543,7 +562,11 @@ export class FollowCamera {
       this.pitch = pitch;
     } else {
       const k = 1 - Math.exp(-dt / this.o.viewLag);
-      this.yaw = wrapAngle(this.yaw + wrapAngle(yaw - this.yaw) * k);
+      // Slower near the middle (see centreLag); not through the bot's eyes, which look its way.
+      const off = Math.abs(wrapAngle(yaw - this.yaw));
+      const slow = this.inside || this.o.centreLag <= this.o.viewLag ? 0 : Math.max(0, 1 - off / this.o.centreZone);
+      const ky = 1 - Math.exp(-dt / (this.o.viewLag + (this.o.centreLag - this.o.viewLag) * slow));
+      this.yaw = wrapAngle(this.yaw + wrapAngle(yaw - this.yaw) * ky);
       this.pitch += (pitch - this.pitch) * k;
     }
     this.started = true;

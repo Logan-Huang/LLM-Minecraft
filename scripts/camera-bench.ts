@@ -119,7 +119,10 @@ for (const s of [1, 2, 3]) {
 // 10. Recording 58's most back-and-forth stretch (mine58): 2 min 48 s of its own bot (feet from the
 // camera log) mining iron in a shallow cave under a hill, with the blocks as the server saved them
 // just after (dug out as the bot left them).
-for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58']) {
+// 11. Recording 58's wood (wood58): 3 minutes of its own bot, the same way, fighting spiders, breaking
+// gravel for flint and looking for chickens among oaks, where its pictures turned one way and straight
+// back most (the camera on its trail).
+for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());
@@ -133,7 +136,7 @@ for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'min
   const world = await mkWorldOf((x, y, z) => {
     const ix = x + ox - x0!, iy = y - y0!, iz = z + oz - z0!;
     return ix < 0 || iy < 0 || iz < 0 || ix > x1! - x0! || iy >= ny || iz >= nz ? 0 : cells[(ix * ny + iy) * nz + iz]!;
-  }, [x0! - ox, y0!, z0! - oz, x1! - ox, y1!, z1! - oz], 4);
+  }, [x0! - ox, y0!, z0! - oz, x1! - ox, y1!, z1! - oz], Math.max(4, Math.ceil(Math.max(x1! - x0!, z1! - z0!) / 32) + 1));
   scenes.push({ name, world, path: d.path.map(([x, y, z]: number[]) => new Vec3(x! - ox, y!, z! - oz)) });
 }
 const isLeaves = (b: any) => Boolean(b && b.boundingBox === 'block' && b.transparent);

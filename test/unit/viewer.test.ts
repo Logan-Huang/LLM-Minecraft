@@ -340,6 +340,47 @@ test('steady camera: a bot falling down a shaft stays near the middle of the pic
   assert.ok(worst < 25, `at most 25 degrees off the middle, got ${worst.toFixed(0)}`);
 });
 
+test('steady camera: under a wood\'s leaves, a bot winding left and right as it walks on does not swing the view to and fro', async () => {
+  // Recording 58: winding through a wood, the camera on the bot's trail 4 to 5 blocks behind it, the
+  // view turned 5 to 10 degrees one way and back between pictures. Here: leaves 2 and 3 blocks over
+  // the bot, walking north at 4.3 blocks a second, a block and a half to each side and back every
+  // 3 s; pictures every half second, as the timelapse takes them. The turns one way and straight
+  // back between pictures (over 0.03 rad each, about 3 pixels of 192).
+  const blocks: Array<[number, number, number, string]> = [];
+  for (let x = -20; x <= 30; x++)
+    for (let z = -30; z <= 46; z++) blocks.push([x, 63, z, 'grass_block'], [x, 66, z, 'oak_leaves'], [x, 67, z, 'oak_leaves']);
+  const world = await realWorld(blocks, 2);
+  const run = (centreLag?: number) => {
+    const path: Vec3[] = [];
+    for (let i = 0; i <= 20 * 16; i++) path.push(new Vec3(5.5 + 1.5 * Math.sin((i * 0.05 * 2 * Math.PI) / 3), 64, 44.5 - 4.3 * i * 0.05));
+    const entity = { position: path[0]!.clone(), yaw: 0, pitch: 0 };
+    const cam = new FollowCamera({ entity, world } as unknown as Bot, centreLag === undefined ? STEADY_CAMERA : { ...STEADY_CAMERA, centreLag });
+    for (let i = 0; i < 40; i++) cam.step(0.05);
+    let last = 0;
+    let lastTurn = 0;
+    let back = 0;
+    let worst = 0;
+    path.forEach((p, i) => {
+      entity.position = p;
+      const { eye, yaw, pitch } = cam.step(0.05);
+      if (i % 10) return;
+      if (i > 0) {
+        const turn = Math.atan2(Math.sin(yaw - last), Math.cos(yaw - last));
+        if (Math.abs(turn) > 0.03 && Math.abs(lastTurn) > 0.03 && Math.sign(turn) !== Math.sign(lastTurn)) back++;
+        lastTurn = turn;
+      }
+      last = yaw;
+      if (i > 60) worst = Math.max(worst, offCentre(eye, yaw, pitch, p.offset(0, 0.9, 0)));
+    });
+    return { back, worst };
+  };
+  const before = run(0);
+  const now = run();
+  assert.ok(before.back >= 5, `the view swung to and fro before (${before.back} turns back)`);
+  assert.ok(now.back <= before.back / 3, `at most a third of the turns back (${before.back} before), got ${now.back}`);
+  assert.ok(now.worst < 25, `the bot at most 25 degrees off the middle, got ${now.worst.toFixed(0)}`);
+});
+
 test('steady camera: a bot running across the picture stays in it, and the camera does not trail far behind', () => {
   const { bot, entity } = fakeBot(0);
   const cam = new FollowCamera(bot, STEADY_CAMERA);
