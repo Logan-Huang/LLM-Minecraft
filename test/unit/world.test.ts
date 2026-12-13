@@ -469,6 +469,10 @@ test('the scripted provider keeps at the leggings and boots when a call runs out
   assert.notEqual(JSON.parse(demoScript(req(p([none], 'ActionTimeoutError: Action timed out after 60s and was stopped.')), 8)).subgoal, 'leggings and boots');
   // Twice out of time: left for a while too.
   assert.notEqual(JSON.parse(demoScript(req(p([gained, gained.replace('Turn 41', 'Turn 42')], 'ActionTimeoutError: Action timed out after 60s and was stopped.')), 8)).subgoal, 'leggings and boots');
+  // Out of time on the way to the crafting table, with iron gained: on the way too (recording 58).
+  const table = 'SkillError: Ran out of time on the way to the crafting table at (-2600008, -14, -2899834) (3 blocks off): call again to craft there';
+  const tableLine = `Turn 62 [leggings and boots] FAILED in 57.0s → ${table} | inventory: +12 raw_iron, +11 cobbled_deepslate, +1 iron_ingot`;
+  assert.equal(JSON.parse(demoScript(req(p([tableLine], table)), 8)).subgoal, 'leggings and boots');
 });
 
 test('the scripted provider stocks food for the Nether while animals are about', async () => {
@@ -537,4 +541,22 @@ test('the scripted provider goes round a fortress whose floors it cannot get to,
   assert.deepEqual(ways.map((w) => /findFortress\('(\w+)'\)/.exec(w.code)?.[1]), ['north', 'east', 'south', 'west']);
   // Without that failure: killBlazes, the fortress being in sight.
   assert.match(JSON.parse(demoScript(req(p('')), 0)).code, /killBlazes/);
+});
+
+test('the scripted provider cuts wood once up from a mine for it, before going back down (recording 58)', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (y: number, recent: string[]) =>
+    `[milestone:obsidian]\nPosition: x=10 y=${y} z=10 (overworld, standing on grass_block)\nHealth: 20/20  Food: 20/20  Saturation: 5\nTime: day (3000/24000)\nEquipped: hand=diamond_pickaxe, offhand=shield, armor=iron_chestplate\nInventory (6 kinds): diamond_pickaxe x1, iron_sword x1, water_bucket x1, bucket x1, raw_iron x12, cobblestone x40\n\n# Recent actions (oldest first)\n${recent.join('\n')}\n\n# Your learned skills\nNone yet.`;
+  const plan = (y: number, recent: string[]) => JSON.parse(demoScript(req(p(y, recent)), 8)) as { subgoal: string; code: string };
+  const noWood = 'Turn 62 [leggings and boots] FAILED in 57.0s → SkillError: This recipe needs a crafting table; the one at (-2600008, -14, -2899834) is out of reach and there are no planks to make one (craft one from 4 planks). | inventory: +12 raw_iron';
+  const climbed = 'Turn 63 [climb to the surface] OK in 55.7s → Climbed from y -13 to y 62 at (10, 62, 10) (71 steps) (stopped to stay within the time limit; call again to go on) | inventory: +34 cobblestone';
+  // Up top: logs, not straight back down for the lava.
+  const up = plan(62, [noWood, climbed]);
+  assert.equal(up.subgoal, 'collect logs');
+  assert.match(up.code, /mineBlock\('log', 4\)/);
+  // Stopped half way up: on up.
+  assert.equal(plan(20, [noWood, climbed.replace('to y 62', 'to y 20')]).subgoal, 'climb to the surface');
+  // A climb for something else: not this rule.
+  const other = 'Turn 62 [find iron] FAILED in 30.0s → SkillError: No iron_ore within 48 blocks | inventory: no change';
+  assert.notEqual(plan(62, [other, climbed]).subgoal, 'collect logs');
 });

@@ -64,3 +64,18 @@ test('farInSight: a tree a walk never got to is not seen again, nor any other lo
   assert.equal(p!.x, 60);
   assert.equal(farInSight(bot, [ids.oak_log!], 48, 128, new Set(['(0, 64, 90)', '(60, 66, 90)'])), undefined);
 });
+
+test('skylineSeen: a log on the surface is not seen from down a mine (recording 58)', async () => {
+  const { skylineSeen } = await import('../../src/skills/base.js');
+  // Rock from y 0 to 60 over the bot at y -35; open sky over the bot at y 64.
+  const at = (rock: boolean, y: number) =>
+    ({ entity: { position: new Vec3(0.5, y, 0.5) }, blockAt: (p: Vec3) => ({ name: rock && p.y >= 0 && p.y <= 60 ? 'stone' : 'air', boundingBox: rock && p.y >= 0 && p.y <= 60 ? 'block' : 'empty' }) }) as never;
+  const log = new Vec3(100, 65, 40);
+  // Recording 58: at y -35 under rock, a log 117 blocks off and 100 up.
+  assert.equal(skylineSeen(at(true, -35), log), false);
+  // At the foot of its own open shaft, no rock overhead, still 100 blocks under it: not seen either.
+  assert.equal(skylineSeen(at(false, -35), log), false);
+  // Up top: seen; and on a hill's flank 20 blocks up from a valley floor.
+  assert.equal(skylineSeen(at(false, 64), log), true);
+  assert.equal(skylineSeen(at(false, 45), log), true);
+});

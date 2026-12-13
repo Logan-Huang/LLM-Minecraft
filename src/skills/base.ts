@@ -395,6 +395,11 @@ function miningCost(ctx: SkillContext, p: Vec3, me: Vec3): number {
  * loaded world goes): nothing but air, leaves or logs over it, so a player would see it from afar, as
  * trees on the skyline. Ore inside a hill does not count.
  */
+/** Whether a block found far off can be seen from where the bot stands: not from under rock, nor from well below it. */
+export function skylineSeen(bot: Pick<Bot, 'blockAt' | 'entity'>, p: Vec3): boolean {
+  return !underRock(bot) && p.y - bot.entity.position.y <= 24;
+}
+
 export function farInSight(bot: Bot, ids: number[], near: number, range = 128, skip?: Set<string>): Vec3 | undefined {
   const me = bot.entity.position;
   // Not one of those a walk never got to, nor another block of the same tree or vein: the next one
@@ -514,7 +519,11 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       if (got() === 0) {
         // None within 48 blocks: a player looks further, to trees on the skyline. Run 15 started 32
         // blocks from a forest, saw "no log within 48 blocks", and explored the other way out to sea.
-        const far = !walkedFar && timeLeft(ctx) > 15_000 ? farInSight(bot, ids, 48, 128, failed) : undefined;
+        // Not from down a mine: no skyline is seen from there. Recording 58's bot, at y -35 by the lava
+        // with raw iron to smelt, set off for a log 117 blocks off on the surface, 97 blocks over it.
+        const seen = !walkedFar && timeLeft(ctx) > 15_000 ? farInSight(bot, ids, 48, 128, failed) : undefined;
+        const far = seen && skylineSeen(bot, seen) ? seen : undefined;
+        if (seen && !far) log.debug(`mineBlock: ${name} at ${seen} not in sight from down here (${Math.round(seen.y - bot.entity.position.y)} blocks up)`);
         if (far) {
           walkedFar = true;
           const from = bot.entity.position.clone();

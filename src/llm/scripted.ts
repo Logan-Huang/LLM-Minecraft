@@ -633,6 +633,18 @@ const demoRules: Script = (req, callIndex) => {
   if (/Mine some logs|Need logs|more (?:\w+_)?(?:planks|log)\b|no planks to make one/i.test(lastFailure)) {
     return reply('Out of wood; get more logs first.', 'collect logs', `return await mineBlock('log', 3);`);
   }
+  // Up from a mine for wood: on up, then cut it, before the stage's own rule sends the bot back down.
+  // Recording 58's bot climbed 75 blocks for wood to smelt its iron, then dug straight back down for
+  // the lava with none, and two turns later set off for a log from 35 blocks under the ground.
+  let woodAt = lines.length - 1;
+  while (woodAt >= 0 && /\[climb to the surface\] OK/.test(lines[woodAt]!)) woodAt--;
+  const climbsForWood = woodAt >= 0 && woodAt < lines.length - 1 && woodShort.test(lines[woodAt]!) ? lines.length - 1 - woodAt : 0;
+  if (climbsForWood && inOverworld(req.prompt)) {
+    if (posY < 45 && climbsForWood <= 3 && /call again/.test(lines.at(-1)!)) {
+      return reply('On up to the surface for the wood.', 'climb to the surface', `return await climbUp(64);`);
+    }
+    if (posY >= 50) return reply('Up from the mine for wood: cut some before going back down.', 'collect logs', `return await mineBlock('log', 4);`);
+  }
   // Past the iron pickaxe, keep a stone one for plain rock (see toolEconomy.ts): the iron one lasts
   // for the ore. Cheap with the cobblestone carried anyway.
   const cobble = Number(/cobblestone x(\d+)/.exec(inventory)?.[1] ?? 0) + Number(/cobbled_deepslate x(\d+)/.exec(inventory)?.[1] ?? 0);
@@ -718,7 +730,7 @@ const demoRules: Script = (req, callIndex) => {
     const m = /iron ingots so far: (\d+) of \d+ \(raw iron (\d+), (\d+) more in the furnace\)/.exec(l);
     return !!m && Number(m[1]) + Number(m[2]) + Number(m[3]) > 0;
   };
-  const legsGoing = (l: string) => (/timed out/i.test(l) && /inventory:.*\+\d+ (?:raw_iron|iron_ingot|iron_leggings|iron_boots)\b/.test(l)) || ironSoFar(l);
+  const legsGoing = (l: string) => (/timed out|ran out of time/i.test(l) && /inventory:.*\+\d+ (?:raw_iron|iron_ingot|iron_leggings|iron_boots)\b/.test(l)) || ironSoFar(l);
   const legsFailed = legsLines.filter((l) => !ironSoFar(l)).length >= 2 || legsLines.length >= 5 || legsLines.some((l) => !legsGoing(l));
   const lastLine = recentActions.trim().split('\n').at(-1) ?? '';
   const legsOnTheWay = /\[leggings and boots\] FAILED/.test(lastLine) && legsGoing(lastLine);

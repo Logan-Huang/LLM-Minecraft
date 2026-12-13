@@ -563,6 +563,15 @@ a test server: two runs from the obsidian stage, with a chestplate on, each had 
 after four calls of `makeIronLegsBoots`, one straight after another (3 min 40 s and 3 min 15 s), and
 one of them went on to light the portal 15 turns in.
 
+Recording 58 showed two more ways this went wrong. A call that ran out of time 3 steps from its
+crafting table, 12 raw iron gained, was told the table was out of reach; that now reads as running out
+of time (see `craftItem`), and counts as on the way. And with nothing to burn at y -13 it climbed 75
+blocks for wood, then dug straight back down for the lava with none, and two turns later, at y -35,
+set off for a log 117 blocks off on the surface. Now, once up from a mine for wood, it goes on up if
+the climb stopped short and cuts 4 logs at the top before anything else; and `mineBlock` walks to a
+block seen far off only from where the bot could see it: not under rock, and not more than 24 blocks
+below it. Both are checked by the unit tests only, not yet in a run.
+
 Food for the Nether: from the armour on, in the Overworld above y 50 and under the open sky, with less
 than 40 food points carried (a cooked beef is 8, bread 5) and an animal in sight within 32 blocks, the
 scripted provider hunts and cooks two first (`huntAndCook(2)`), but not while a try at it is among the
