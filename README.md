@@ -331,7 +331,9 @@ back when chickens are in sight, or once the eyes of ender are made, before the 
 bow made, from two minutes before dusk (time 10000) until dawn it gets three times the turns, as a
 player waits for the spiders the night brings, and near dusk with no chickens or feathers about it
 goes looking for spiders rather than fail on the arrows; recording 43 set it aside at 10437 with no
-string and went into the Nether with only the sword. That is checked by the unit tests only so far.
+string and went into the Nether with only the sword. Nor does it sleep through a night while the bow
+still waits on string, as a player short of string stays up for the spiders. Both are checked by the
+unit tests only so far.
 It used
 to be put off at once beside a portal just built deep in a mine with no chickens there, so the bot
 went through the portal rather than climb away from it; recording 36 did that, met ten to sixteen

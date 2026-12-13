@@ -76,6 +76,20 @@ function ctxFor(bot: Bot, mcData: IndexedData, rest?: () => void): SkillContext 
   return { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 60_000, log: () => {}, restUntilDay: rest };
 }
 
+test('scripted: no sleeping while the bow waits on string; the night is when the spiders are out', () => {
+  const bow = (inv: string) =>
+    code(prompt({ tick: 15000, armour: 'iron_chestplate', inventory: inv }).replace('[milestone:iron_pickaxe]', '[milestone:bow_arrows]'));
+  const kit = 'white_bed x1, iron_sword x1, iron_leggings x1, iron_boots x1, stone_pickaxe x1, shield x1';
+  assert.notEqual(bow(kit), 'return await sleepInBed();');
+  assert.match(bow(kit), /getString\(3\)/);
+  assert.notEqual(bow(`${kit}, string x2`), 'return await sleepInBed();');
+  // The string is there, or the bow made: sleep as before.
+  assert.equal(bow(`${kit}, string x3`), 'return await sleepInBed();');
+  assert.equal(bow(`${kit}, bow x1, arrow x10`), 'return await sleepInBed();');
+  // Another milestone: sleep as before.
+  assert.equal(code(prompt({ tick: 15000, armour: 'iron_chestplate', inventory: kit })), 'return await sleepInBed();');
+});
+
 test('waitOutNight: asks the loop to rest at night, refuses by day or with nowhere to dig', async () => {
   const night = flatBot(15000);
   assert.equal(isNightTime(night.bot), true);

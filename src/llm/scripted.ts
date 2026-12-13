@@ -333,7 +333,11 @@ const demoRules: Script = (req, callIndex) => {
   const bedHere = /_bed x/.test(inventory) || /Blocks within \d+: [^\n]*_bed\b/.test(req.prompt);
   // No room for the bed here lately: walk on with the work and try again somewhere else later.
   const bedRefused = recentActions.trim().split('\n').slice(-3).some((l) => /Could not place the bed/.test(l));
-  if (tick >= 12542 && tick <= 23400 && bedHere && /\(overworld/.test(req.prompt) && !bedRefused && !/Could not sleep|getting into bed/.test(lastFailure)) {
+  // Not while the bow waits on string: the night is when the spiders are out, as a player short of
+  // string stays up for them.
+  const stringHeld = Number(/\bstring x(\d+)/.exec(inventory)?.[1] ?? 0);
+  const nightForString = milestone === 'bow_arrows' && !/\bbow x/.test(inventory) && stringHeld < 3;
+  if (tick >= 12542 && tick <= 23400 && bedHere && !nightForString && /\(overworld/.test(req.prompt) && !bedRefused && !/Could not sleep|getting into bed/.test(lastFailure)) {
     return reply('Night has fallen and I have a bed: sleep through it instead of fighting in the dark.', 'sleep', `return await sleepInBed();`);
   }
   // Night on the surface with no bed and no armour: dig in and wait for morning, as a player does on
