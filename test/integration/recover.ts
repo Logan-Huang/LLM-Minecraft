@@ -1,12 +1,17 @@
 // recoverItems against a real server, no LLM: the bot walks down its stairs into a mine, dies there
 // with iron gear, respawns 72 blocks off on the surface and goes back for its things.
 //
-//   npm run test:recover -- [--server-cmd server/cmd.txt]
+//   npm run test:recover -- [--server-cmd server/cmd.txt] [--mode sealed]
 //
 // Builds a block of stone in the sky (x 5880 to 5915, z 5890 to 5900, y 160 to 195) with a staircase
 // from its west end down to a small room 29 blocks under the top, and a road east from the block to
 // the respawn point. In a straight line the room is nearer the respawn than the stairs are: the way
 // back is the bot's own trail, down the stairs it walked.
+//
+// sealed: the stairs filled back in with stone once it has died, and three oak logs standing at the
+// end of the road; the bot comes back with nothing. Recording 42's bot died 26 blocks under the
+// ground with its diamond pickaxe and iron gear and came back with no pickaxe: "Could not find a way
+// to the death spot", and its things despawned.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +30,8 @@ import { SkillRegistry } from '../../src/skills/registry.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
 const { goals } = pathfinderPkg;
-const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' } } });
+const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' }, mode: { type: 'string', default: '' } } });
+const SEALED = values.mode === 'sealed';
 const cmdFile = path.resolve(values['server-cmd']!);
 if (!fs.existsSync(cmdFile)) {
   console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
@@ -48,7 +54,14 @@ function build(): void {
     cmd(`fill ${x} ${TOP + 1 - i} ${Z} ${x} ${TOP + 3 - i} ${Z} air`);
   }
   cmd(`fill ${ROOM.x} ${ROOM.y} ${Z - 1} ${ROOM.x + 2} ${ROOM.y + 2} ${Z + 1} air`);
+  // Light in the room's ceiling, so that nothing spawns in it once the stairs are sealed and it is
+  // dark: in one sealed run the iron pickaxe, chestplate and shield were gone when the bot got there.
+  cmd(`setblock ${ROOM.x + 2} ${ROOM.y + 3} ${Z + 1} glowstone`);
   cmd(`kill @e[type=item,x=${(X0 + SPAWN.x) / 2},y=${TOP},z=${Z},distance=..80]`);
+  // By day, with nothing hostile about: the reflexes are off here (a sealed run was shot dead by a
+  // skeleton at night on its way back down).
+  cmd('time set 1000');
+  cmd(`kill @e[type=!player,type=!item,x=${(X0 + SPAWN.x) / 2},y=${TOP},z=${Z},distance=..100]`);
 }
 
 async function main() {
@@ -95,10 +108,15 @@ async function main() {
   await Promise.race([respawned, sleep(10_000)]);
   await sleep(3000);
   log.info(`respawned at ${bot.entity.position.floored()}; death: ${records.join(' / ') || 'not recorded'}; spot ${deathSpot(bot)?.pos.floored()}`);
+  if (SEALED) {
+    for (let i = 0; i < STEPS; i++) cmd(`fill ${X0 + 3 + i} ${TOP + 1 - i} ${Z} ${X0 + 3 + i} ${TOP + 3 - i} ${Z} stone`);
+    cmd(`fill ${SPAWN.x + 2} ${TOP + 1} ${Z} ${SPAWN.x + 2} ${TOP + 3} ${Z} oak_log`);
+    await sleep(1000);
+  }
 
   const recover = new SkillRegistry().get('recoverItems')!;
   const results: string[] = [];
-  for (let call = 0; call < 4 && deathSpot(bot); call++) {
+  for (let call = 0; call < (SEALED ? 5 : 4) && deathSpot(bot); call++) {
     try {
       results.push(String(await recover.run(ctx(90_000))));
     } catch (err) {
@@ -113,6 +131,7 @@ async function main() {
   const ok = inRoom && back.length >= 3 && results.some((r) => /picked up/.test(r));
   log.info(`${ok ? 'PASS' : 'FAIL'} recoverItems: ${results.join(' | ')} | got back ${back.join(', ') || 'nothing'}`);
   cmd(`kill @e[type=item,x=${(X0 + SPAWN.x) / 2},y=${TOP},z=${Z},distance=..80]`);
+  if (SEALED) cmd(`fill ${SPAWN.x - 4} ${TOP + 1} ${Z - 4} ${SPAWN.x + 4} ${TOP + 5} ${Z + 4} air`);
   cmd(`forceload remove ${X0 - 8} ${Z0 - 8} ${SPAWN.x + 8} ${Z1 + 8}`);
   bot.quit();
   setTimeout(() => process.exit(ok ? 0 : 1), 300);

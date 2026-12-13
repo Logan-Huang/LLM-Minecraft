@@ -151,11 +151,15 @@ export async function clearGrid(bot: Bot, window: Window): Promise<void> {
 }
 
 async function openTable(bot: Bot, table: Block): Promise<Window> {
-  const opened = once(bot as unknown as NodeJS.EventEmitter, 'windowOpen', { signal: AbortSignal.timeout(CLICK_TIMEOUT_MS) }) as Promise<[Window]>;
-  await bot.activateBlock(table);
-  const [window] = await opened.catch(() => {
-    throw new Error('The crafting table did not open');
-  });
+  const open = async (): Promise<Window | undefined> => {
+    const opened = once(bot as unknown as NodeJS.EventEmitter, 'windowOpen', { signal: AbortSignal.timeout(CLICK_TIMEOUT_MS) }) as Promise<[Window]>;
+    await bot.activateBlock(table);
+    return opened.then(([w]) => w).catch(() => undefined);
+  };
+  // Once more if it stays shut, as a player clicks again: in 3 of 12 sealed recovery checks the table
+  // did not open for the stone pickaxe, and did for the wooden one tried straight after.
+  const window = (await open()) ?? (bot.blockAt(table.position)?.name === 'crafting_table' ? await open() : undefined);
+  if (!window) throw new Error('The crafting table did not open');
   if (!String(window.type).startsWith('minecraft:crafting')) {
     bot.closeWindow(window);
     throw new Error(`Expected a crafting table window, got ${window.type}`);

@@ -5,7 +5,8 @@ import type { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { clearDeathSpot, deathSpot, itemTimeLeft, TICK_RANGE } from '../bot/deathSpot.js';
 import { routeBack, trailBefore } from '../bot/trail.js';
-import { inventoryCounts } from '../bot/inventory.js';
+import { countItem, inventoryCounts } from '../bot/inventory.js';
+import { log } from '../log/logger.js';
 import { isHostile } from '../bot/observe.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { eat } from './base.js';
@@ -51,6 +52,51 @@ const hasPickaxe = (bot: Bot) => bot.inventory.items().some((i) => i.name.endsWi
 function roofOver(bot: Bot, p: Vec3): boolean {
   for (let dy = 2; dy <= 30; dy++) if (bot.blockAt(p.offset(0, dy, 0).floored())?.boundingBox === 'block') return true;
   return false;
+}
+
+/**
+ * A pickaxe from what is carried, or from a few logs close by: enough to dig down to the drops (stone
+ * takes 1.15 s a block with a wooden one, 7.5 s by hand). Stone when 3 cobblestone are carried, as
+ * they are once a wooden one has dug a way: it lasts 131 blocks to wood's 59. Recording 42's bot died
+ * 26 blocks under the ground with its diamond pickaxe and iron gear, came back with no pickaxe ("Could
+ * not find a way to the death spot"), got 3 logs, then waited out the night while its things despawned.
+ */
+async function stopgapPickaxe(ctx: SkillContext): Promise<string> {
+  const { bot } = ctx;
+  const { craftItem, mineBlock } = await import('./base.js');
+  const tableId = ctx.mcData.blocksByName.crafting_table?.id;
+  const table = countItem(bot, 'crafting_table') > 0 || (tableId !== undefined && bot.findBlock({ matching: tableId, maxDistance: 32 }) !== null);
+  const wood = () => countItem(bot, 'log') * 4 + countItem(bot, 'planks');
+  const sticks = countItem(bot, 'stick') >= 2 ? 0 : 2;
+  const stone = ['cobblestone', 'cobbled_deepslate', 'blackstone'].some((n) => countItem(bot, n) >= 3);
+  if (stone && wood() >= sticks + (table ? 0 : 4)) {
+    try {
+      await craftItem(ctx, 'stone_pickaxe', 1);
+      return 'made a stone pickaxe to dig down to them';
+    } catch (err) {
+      checkAbort(ctx);
+      log.debug(`recoverItems: no stone pickaxe (${(err as Error).message})`);
+    }
+  }
+  // 3 planks for the head, 2 for the sticks (unless 2 are carried), 4 for a table.
+  const need = 3 + sticks + (table ? 0 : 4);
+  if (wood() < need) {
+    const logs = Math.ceil((need - wood()) / 4);
+    try {
+      // Logs close by, not a long walk to trees on the skyline: the items' minutes are running.
+      await mineBlock({ ...ctx, deadline: Math.min(ctx.deadline, Date.now() + 30_000) }, 'log', logs);
+    } catch (err) {
+      checkAbort(ctx);
+      return `no wood for a pickaxe (${(err as Error).message})`;
+    }
+  }
+  try {
+    await craftItem(ctx, 'wooden_pickaxe', 1);
+    return 'made a wooden pickaxe to dig down to them';
+  } catch (err) {
+    checkAbort(ctx);
+    return `could not make a pickaxe (${(err as Error).message})`;
+  }
 }
 
 export async function recoverItems(ctx: SkillContext): Promise<string> {
@@ -102,6 +148,20 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   }
   // Drowned: the drops float up, so make for the water's surface over the spot, not the bottom.
   const centre = spot.surface ?? spot.pos;
+  // Under rock or well below, with no pickaxe: one first, as a player knocks one together. Again
+  // when it wears out on the way, as a wooden one can: a sealed run's broke digging back down its
+  // stairs, 10 blocks from the gear, and the bot left everything as out of reach.
+  let made = 0;
+  const rearm = async (): Promise<boolean> => {
+    if (hasPickaxe(bot) || made >= 3 || timeLeft(ctx) < 20_000) return false;
+    if (!(bot.entity.position.y - centre.y >= 3 || roofOver(bot, centre))) return false;
+    made++;
+    log.debug(`recoverItems: ${await stopgapPickaxe(ctx)}`);
+    // None to be had (no wood about): not again this call. A plain run spent 75 s on three tries.
+    if (!hasPickaxe(bot)) made = 3;
+    return hasPickaxe(bot);
+  };
+  await rearm();
   // Deep under the surface, or far below or above the bot: back the way it came, down its own
   // stairs and tunnels, in short walks the pathfinder plans at once.
   const trail = trailBefore(bot, spot.at, spot.dimension);
@@ -120,6 +180,7 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
         missed = 0;
       } catch {
         checkAbort(ctx);
+        if (await rearm()) continue;
         if (++missed >= 3) break;
       }
     }
@@ -150,6 +211,10 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
       else await gotoGoal(ctx, new goals.GoalNear(centre.x, centre.y, centre.z, 2));
     } catch (err) {
       checkAbort(ctx);
+      if (await rearm()) {
+        prev = Infinity;
+        continue;
+      }
       const left = bot.entity.position.distanceTo(centre);
       if (left <= 12) break;
       if (timeLeft(ctx) < 8000) {
@@ -164,6 +229,7 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   let misses = dropMisses.get(bot);
   if (!misses) dropMisses.set(bot, (misses = new Map()));
   const reachable = () => dropsNear(ctx, centre, 10).filter((d) => (misses!.get(d.id) ?? 0) < 2);
+  if (reachable().length) await rearm();
   for (let pass = 0; pass < 3; pass++) {
     const drops = reachable();
     if (!drops.length) break;
@@ -172,7 +238,7 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
       if (!bot.entities[d.id]) continue;
       await gotoGoal(ctx, new goals.GoalNear(d.position.x, d.position.y, d.position.z, 0.5), 6000).catch(() => {});
       await sleepCtx(ctx, 150);
-      if (bot.entities[d.id]) misses.set(d.id, (misses.get(d.id) ?? 0) + 1);
+      if (bot.entities[d.id] && !(await rearm())) misses.set(d.id, (misses.get(d.id) ?? 0) + 1);
     }
     await sleepCtx(ctx, 400);
   }
