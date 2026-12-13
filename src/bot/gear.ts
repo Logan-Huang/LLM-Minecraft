@@ -29,6 +29,21 @@ export function bestWeapon(bot: Bot): Item | undefined {
 /** Foods that hurt (poison, hunger) or are better used for something else. */
 export const BAD_FOOD = new Set(['rotten_flesh', 'spider_eye', 'poisonous_potato', 'pufferfish', 'chicken', 'suspicious_stew', 'chorus_fruit']);
 
+/**
+ * Bad food that does no harm beyond a hunger effect (rotten flesh 80% of the time, raw chicken 30%),
+ * unlike a spider eye or a pufferfish (poison) or chorus fruit (a jump to somewhere else).
+ */
+export const MILD_BAD_FOOD = new Set(['rotten_flesh', 'chicken']);
+
+/** The most filling of the mild bad foods carried (see MILD_BAD_FOOD). */
+export function mildBadFood(bot: Bot, mcData: IndexedData): Item | undefined {
+  const foods = mcData.foodsByName as Record<string, { foodPoints: number; saturation: number }>;
+  return bot.inventory
+    .items()
+    .filter((i) => foods[i.name] && MILD_BAD_FOOD.has(i.name))
+    .sort((a, b) => foods[b.name]!.foodPoints - foods[a.name]!.foodPoints)[0];
+}
+
 /** The most filling safe food; with allowBad, also rotten flesh and the like (for when starving). */
 export function bestFood(bot: Bot, mcData: IndexedData, allowBad = false): Item | undefined {
   const foods = mcData.foodsByName as Record<string, { foodPoints: number; saturation: number }>;

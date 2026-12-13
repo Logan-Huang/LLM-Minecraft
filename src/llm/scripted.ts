@@ -264,6 +264,19 @@ export const demoScript: Script = (req, callIndex) => {
   return reply(`"${again}" keeps failing here: move somewhere new, then try again.`, 'move on', `return await explore('random', 32);`);
 };
 
+/** Hunger points of the food in an inventory line ("cooked_beef x3, bread x2"); raw chicken left out. */
+const FOOD_POINTS: Record<string, number> = {
+  cooked_beef: 8, cooked_porkchop: 8, pumpkin_pie: 8, rabbit_stew: 10, cooked_mutton: 6, cooked_chicken: 6, cooked_salmon: 6,
+  golden_carrot: 6, mushroom_stew: 6, beetroot_soup: 6, cooked_cod: 5, cooked_rabbit: 5, bread: 5, baked_potato: 5, apple: 4,
+  carrot: 3, beef: 3, porkchop: 3, rabbit: 3, mutton: 2, cod: 2, salmon: 2, sweet_berries: 2, glow_berries: 2, melon_slice: 2,
+  cookie: 2, potato: 1, beetroot: 1, dried_kelp: 1,
+};
+export function foodPointsCarried(inventory: string): number {
+  let n = 0;
+  for (const m of inventory.matchAll(/\b([a-z_]+) x(\d+)/g)) n += (FOOD_POINTS[m[1]!] ?? 0) * Number(m[2]);
+  return n;
+}
+
 /** The failure a since-interrupted action was putting right: up to two interruptions back. */
 export function failureBeforeInterruption(prompt: string): string {
   const recent = /# Recent actions[^\n]*\n([\s\S]*?)(?:\n\n# |\nLAST ACTION|\nIts log|$)/.exec(prompt)?.[1] ?? '';
@@ -299,6 +312,15 @@ const demoRules: Script = (req, callIndex) => {
   const lastAction = recentActions.trim().split('\n').at(-1) ?? '';
   if (/recoverItems\(\) walks back/.test(since) || /recoverItems\(\) again/.test(lastAction)) {
     return reply('I died with items on me: go back for them before they despawn.', 'recover items', `return await recoverItems();`);
+  }
+  // Still lying there in this world, with time left: back for them while they last, whatever cut the
+  // last try short, unless the last two tries both failed. Recording 42's bot, its diamond pickaxe
+  // and iron gear 26 blocks under the ground, tried once ("Could not find a way to the death spot"),
+  // then got logs and waited out the night while they despawned.
+  const dropsHere = /# Items you dropped when you died\n- At [^\n]*blocks away: about \d+ min/.test(req.prompt);
+  const recoverFails = recentActions.trim().split('\n').slice(-2).filter((l) => /\[recover items\] FAILED/.test(l)).length;
+  if (dropsHere && recoverFails < 2 && !/too late|too far|left them|stay there|nothing to fetch|no recent death/i.test(lastFailure)) {
+    return reply('My things still lie where I died, with time left before they despawn: back for them first.', 'recover items', `return await recoverItems();`);
   }
 
   // Lost every pickaxe (a death far from the items): a player starts over with wood.
@@ -372,6 +394,25 @@ const demoRules: Script = (req, callIndex) => {
         `const p = recall('nether portal (${dimHere})');`,
         `if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
         `throw new Error('The items are through the portal, and no portal known this side');`,
+      ].join('\n'),
+    );
+  }
+  // Out of food in the Nether, with health or hunger down: nothing to hunt there, and health comes
+  // back only on a nearly full stomach. Back through the portal to eat, as a player goes home for
+  // food. Recording 43 ran out at a blaze spawner and waited in a hole for 8 minutes at 6 health and
+  // 17 food, its health going nowhere. Over there the food milestone is taken up again.
+  const health = Number(/Health: ([\d.]+)\/20/.exec(req.prompt)?.[1] ?? 20);
+  const hunger = Number(/Food: (\d+)\/20/.exec(req.prompt)?.[1] ?? 20);
+  const backForFoodFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[back for food\] FAILED/.test(l));
+  if (dimHere === 'the_nether' && foodPointsCarried(inventory) < 6 && (health < 14 || hunger < 18) && portalHere && !backForFoodFailed) {
+    return reply(
+      'Out of food in the Nether, and my health will not come back on an empty stomach: back through the portal to eat.',
+      'back for food',
+      [
+        `if (findBlocks('nether_portal', 32, 1).length) return await enterPortal();`,
+        `const p = recall('nether portal (the_nether)');`,
+        `if (p && typeof p === 'object') return await travelTo(p.x, p.y, p.z);`,
+        `throw new Error('Out of food, and no portal known this side');`,
       ].join('\n'),
     );
   }
@@ -472,14 +513,21 @@ const demoRules: Script = (req, callIndex) => {
   // gold helmet takes the head). Recording 40 went in with a chestplate and a shield, lost 11 health to
   // three hits from an enderman, and a ghast finished it. Once the diamond pickaxe is made, at the
   // depth where the iron is; between steps that went well, and not again for a while once it fails.
-  const legsFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[leggings and boots\] FAILED/.test(l));
+  // A call that ran out of time with iron gained is on its way, not stuck: once more straight on, as a
+  // player keeps at it. Recording 43's first call mined 7 raw iron, ran out of time putting a furnace
+  // down, and the iron went to the Nether unsmelted.
+  const legsLines = recentActions.trim().split('\n').slice(-10).filter((l) => /\[leggings and boots\] FAILED/.test(l));
+  const legsGoing = (l: string) => /timed out/i.test(l) && /inventory:.*\+\d+ (?:raw_iron|iron_ingot|iron_leggings|iron_boots)\b/.test(l);
+  const legsFailed = legsLines.length >= 2 || legsLines.some((l) => !legsGoing(l));
+  const lastLine = recentActions.trim().split('\n').at(-1) ?? '';
+  const legsOnTheWay = /\[leggings and boots\] FAILED/.test(lastLine) && legsGoing(lastLine);
   const gear = `${inventory} ${equipped}`;
   // Not with the obsidian cast under way or the portal still to build on it: recording 41's bot, 60
   // blocks down with 9 of 10 cast, went up to its furnace for the iron, was buried in gravel twice on
   // the way (20 health to 12), and dug the 60 blocks down again for the last one.
   const casting = (milestone === 'obsidian' && /\bobsidian x/.test(inventory)) || milestone === 'nether_portal';
   if (
-    !lastFailure &&
+    (!lastFailure || legsOnTheWay) &&
     !casting &&
     ['obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether'].includes(milestone) &&
     /\(overworld/.test(req.prompt) && /(?:iron|diamond|netherite)_chestplate/.test(equipped) &&
@@ -487,6 +535,21 @@ const demoRules: Script = (req, callIndex) => {
     /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) && !legsFailed
   ) {
     return viaSkill(req, 'Iron leggings and boots before the Nether: a chestplate alone leaves most hits to land in full.', 'leggings and boots', S.makeIronLegsBoots, 'makeIronLegsBoots()');
+  }
+  // Food for the Nether, as a player stocks up before going in: there is nothing to hunt there, and
+  // health comes back only on a full stomach. On the surface with animals in sight, up to 40 hunger
+  // points. Recording 43 went in with less, ate its last raw mutton at a blaze spawner, and sat 5
+  // minutes in a hole at 9 health that went down to 6 instead of up.
+  const foodFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[food for the Nether\] FAILED/.test(l));
+  if (
+    !lastFailure &&
+    ['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether', 'blaze_rods'].includes(milestone) &&
+    /\(overworld/.test(req.prompt) && posY >= 50 && !/\bunder rock\b/.test(req.prompt) &&
+    foodPointsCarried(inventory) < 40 && !foodFailed &&
+    /Entities within 32: [^\n]*\b(?:cow|pig|sheep|chicken|rabbit|mooshroom) \d+m/.test(req.prompt) &&
+    !(milestone === 'obsidian' && /\bobsidian x/.test(inventory))
+  ) {
+    return viaSkill(req, 'Food for the Nether while animals are about: nothing to hunt there, and health only comes back on a full stomach.', 'food for the Nether', S.huntAndCook, 'huntAndCook(2)');
   }
   // The iron pickaxe wore out (or is about to) while diamonds are still to come: make another first,
   // as a player keeps a spare rather than find out at the diamond ore.

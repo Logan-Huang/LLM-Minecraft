@@ -1426,6 +1426,79 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'nether-no-food-comes-out'(c) {
+    // In the Nether with nothing to eat and food 17, no day comes and health never will: after the
+    // 90 s it comes out once nothing is near (to go back through the portal for food), rather than
+    // wait there for good. The code before did so too, as mineflayer reads the Nether's time as day
+    // (a 26.1 server sends it no clock for it); this keeps it so. At midnight all the same.
+    cmd('time set midnight');
+    const x = 7400;
+    const y = 100;
+    const z = 7400;
+    const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+    nether(`forceload add ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+    nether(`fill ${x - 20} ${y - 3} ${z - 20} ${x + 20} ${y - 1} ${z + 20} netherrack`);
+    nether(`fill ${x - 20} ${y} ${z - 20} ${x + 20} ${y + 13} ${z + 20} air`);
+    nether(`fill ${x - 20} ${y + 14} ${z - 20} ${x + 20} ${y + 27} ${z + 20} air`);
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+    cmd(`give ${c.name} iron_pickaxe`);
+    cmd(`give ${c.name} stone_sword`);
+    cmd(`give ${c.name} cobblestone 24`);
+    await sleep(500);
+    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+    nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
+    await Promise.race([moved, sleep(5000)]);
+    await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+    await c.bot.waitForChunksToLoad();
+    await sleep(1500);
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 17, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    cmd(`damage ${c.name} 16 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 4, 3000);
+    const food = c.bot.food;
+    nether(`summon zombie ${x + 3} ${y} ${z}`);
+    nether(`summon zombie ${x - 3} ${y} ${z}`);
+    const hid = await waitFor(() => c.reflexes.sheltered !== undefined && !c.reflexes.busy, 20_000);
+    const kind = c.reflexes.sheltered?.type ?? 'none';
+    nether(`kill @e[type=zombie,x=${x},y=${y},z=${z},distance=..40]`);
+    const t0 = Date.now();
+    // Not before the 90 s (health 4 is no health to come out at), and soon after them.
+    const early = hid && (await waitFor(() => !c.reflexes.sheltered, 80_000));
+    const out = hid && !early && (await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 40_000));
+    const notes = c.reflexes.history.filter((h) => ['hide', 'dig-out'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const health = c.bot.health;
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+    nether(`forceload remove ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+    cmd('time set day');
+    return {
+      ok: hid && !early && out && c.host.deaths.length === 0,
+      detail: `${notes.slice(-3).join(' / ')} | food ${food}; sheltered in ${kind}; ${early ? 'out too early' : out ? `out ${((Date.now() - t0) / 1000).toFixed(0)} s after the zombies went` : 'still in'}; health ${health.toFixed(1)}`,
+    };
+  },
+
+  async 'rotten-flesh-to-heal'(c) {
+    // Recording 43's bot sat at 6 health and food 17 (too low for health to come back) for 9 minutes
+    // with 2 rotten flesh in its bag. A player eats it in a pinch: food goes to 18 or more and health
+    // comes back. A spider eye in the bag too stays uneaten (it poisons).
+    cmd(`give ${c.name} rotten_flesh 2`);
+    cmd(`give ${c.name} spider_eye 1`);
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 17, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    cmd(`damage ${c.name} 14 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 6, 3000);
+    const h0 = c.bot.health;
+    const food0 = c.bot.food;
+    const ate = await waitFor(() => countItem(c.bot, 'rotten_flesh') < 2, 15_000);
+    await sleep(20_000);
+    const notes = c.reflexes.history.filter((h) => h.name === 'eat').map((h) => h.note ?? h.error);
+    return {
+      ok: ate && c.bot.health > h0 && countItem(c.bot, 'spider_eye') === 1 && c.host.deaths.length === 0,
+      detail: `${notes.join(' / ')} | food ${food0} → ${c.bot.food}; health ${h0.toFixed(1)} → ${c.bot.health.toFixed(1)} 20 s after; rotten flesh left ${countItem(c.bot, 'rotten_flesh')}, spider eye ${countItem(c.bot, 'spider_eye')}`,
+    };
+  },
+
   async 'magma-swarm'(c) {
     // Six small magma cubes (what a big one splits into) round a bot at full health with an iron
     // sword and armour: each dies to one hit, so a player swats them rather than run, as one bot
@@ -1622,6 +1695,34 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return {
       ok: full && dropped && Boolean(note?.note?.includes('on the floor')) && free >= 2 && later <= after,
       detail: `${note?.note ?? note?.error ?? 'no auto-drop'} | cobblestone ${35 * 64}→${after}→${later} 4 s later | free slots ${free}`,
+    };
+  },
+
+  async 'junk-in-shaft'(c) {
+    // A full bag at the foot of a 1x1 shaft (recording 43's bot, digging down to gravel for flint with
+    // 63 cobbled deepslate, failed at 5 gravel in 1 s: "There are no defined chest locations!"). No
+    // side is open to toss through: it cuts an opening into the wall, digs the hole under it, tosses
+    // the junk in and covers it, and the room stays free.
+    const y = P - 8;
+    const z = CZ - 10;
+    cmd(`fill ${CX - 4} ${y - 4} ${z - 4} ${CX + 4} ${P - 1} ${z + 4} stone`);
+    cmd(`fill ${CX} ${y} ${z} ${CX} ${P - 1} ${z} air`);
+    await sleep(500);
+    await tp(c, CX + 0.5, y, z + 0.5);
+    cmd(`give ${c.name} stone_pickaxe`);
+    for (let i = 0; i < 35; i++) cmd(`give ${c.name} cobblestone 64`);
+    const full = await waitFor(() => countItem(c.bot, 'cobblestone') >= 35 * 64, 5000);
+    const dropped = await waitFor(() => c.reflexes.history.some((h) => h.name === 'auto-drop'), 20_000);
+    await waitFor(() => !c.reflexes.busy, 10_000);
+    const note = c.reflexes.history.find((h) => h.name === 'auto-drop');
+    const after = countItem(c.bot, 'cobblestone');
+    await sleep(4000);
+    const later = countItem(c.bot, 'cobblestone');
+    const free = freeSlots(c.bot);
+    const at = c.bot.entity.position;
+    return {
+      ok: full && dropped && Boolean(note?.note?.includes('into a covered hole')) && free >= 2 && later <= after,
+      detail: `${note?.note ?? note?.error ?? 'no auto-drop'} | cobblestone ${35 * 64}→${after}→${later} 4 s later | free slots ${free} | bot at ${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)}`,
     };
   },
 

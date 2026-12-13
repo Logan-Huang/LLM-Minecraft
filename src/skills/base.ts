@@ -1338,8 +1338,11 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
   // a cold furnace sends no more, so `fuel` stays null: read as burning, one bot waited 56 s a turn
   // by a cold furnace with 1 raw iron in it, turn after turn, coal in its bag. The block's own lit
   // state settles it then.
+  // Either sign will do: the window's fuel reading is 0 until the server sends it, a moment after
+  // opening, and a check of the crafting tests took a furnace still burning coal for a cold one.
   const lit = (): boolean =>
-    typeof furnace.fuel === 'number' ? furnace.fuel > 0 : Boolean((bot.blockAt(block.position)?.getProperties() as { lit?: boolean | string } | undefined)?.lit?.toString() === 'true');
+    (typeof furnace.fuel === 'number' && furnace.fuel > 0) ||
+    (bot.blockAt(block.position)?.getProperties() as { lit?: boolean | string } | undefined)?.lit?.toString() === 'true';
   // The fire went out with items still to cook: put more in, as a player does, rather than wait.
   const topUp = async (): Promise<boolean> => {
     const left = furnace.inputItem()?.count ?? 0;
@@ -1385,15 +1388,24 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
       }
     }
     // Wait for output, leaving before the action deadline.
+    // Cold only if it looks cold twice, a second apart: the window's readings come in a tick or so
+    // after it opens (the fuel left can come before the fuel's full burn time, and reads as 0), and
+    // 2 checks in 3 of the crafting tests took a furnace burning coal for a cold one.
+    let coldLooks = 0;
     while (taken < goal) {
       checkAbort(ctx);
       if (timeLeft(ctx) < 4000) break;
       const before = taken;
       await collect();
       if (taken === before && !furnace.inputItem() && !furnace.outputItem()) break;
-      if (!(await topUp())) {
-        outOfFuel = true;
-        break;
+      if (await topUp()) coldLooks = 0;
+      else {
+        const lit = (bot.blockAt(block.position)?.getProperties() as { lit?: unknown } | undefined)?.lit;
+        log.debug(`smeltItem: looks cold (fuel ${furnace.fuel}, block lit ${String(lit)}, fuel slot ${furnace.fuelItem()?.name ?? 'empty'}, input ${furnace.inputItem()?.count ?? 0})`);
+        if (++coldLooks >= 2) {
+          outOfFuel = true;
+          break;
+        }
       }
       await sleepCtx(ctx, 1000);
     }

@@ -11,7 +11,7 @@ import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { placeUnderFeet } from '../bot/aim.js';
 import { breathAt, breathOver, outOfCloud } from '../bot/breath.js';
-import { bestFood, bestWeapon } from '../bot/gear.js';
+import { bestFood, bestWeapon, mildBadFood } from '../bot/gear.js';
 import { lowerShield } from '../bot/halt.js';
 import { lastBreath } from '../bot/water.js';
 import { log } from '../log/logger.js';
@@ -1167,7 +1167,9 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
       log.debug(`fight #${target.id}: alive=${alive(target)} near=${near.map((t) => `${t.name}@${t.dist.toFixed(1)}`).join(',')} health=${bot.health} held=${bot.heldItem?.name ?? '-'} ${watch.state()}`);
       if (!near.length) break;
       // Something else swapped the sword out (an action still winding down, a bow drawn): put it back.
-      if (weapon && bot.heldItem?.name !== weapon.name && Date.now() - reEquipped > 2000 && Date.now() - lastShot > 3000) {
+      // Every half second: recording 43 swung dirt at a zombie for 2 s, the interrupted climb having
+      // put the dirt back in hand after the sword went in, while this waited 2 s between tries.
+      if (weapon && bot.heldItem?.name !== weapon.name && Date.now() - reEquipped > 500 && Date.now() - lastShot > 3000) {
         reEquipped = Date.now();
         const w = bestWeapon(bot);
         if (w) await guard(bot.equip(w, 'hand'), c.signal).catch(() => {});
@@ -1517,9 +1519,10 @@ function summarize(names: string[], one = ''): string {
 
 // ---------------------------------------------------------------- food
 
-export async function eat(c: ReflexCtx, allowBad: boolean): Promise<string> {
+export async function eat(c: ReflexCtx, allowBad: boolean | 'mild'): Promise<string> {
   const { bot, mcData } = c;
-  const food = bestFood(bot, mcData) ?? (allowBad ? bestFood(bot, mcData, true) : undefined);
+  // Of the bad foods, the ones that only make hungry first: a spider eye poisons.
+  const food = bestFood(bot, mcData) ?? (allowBad ? (mildBadFood(bot, mcData) ?? (allowBad === true ? bestFood(bot, mcData, true) : undefined)) : undefined);
   if (!food) throw new Error('no food');
   const before = bot.food;
   const prevHeld = bot.heldItem?.name;
@@ -2515,7 +2518,7 @@ const SIDES = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec
  * down, under a block put back over it, a stack is out of a player's pickup reach (half a block
  * below the feet), walked over or not.
  */
-export function junkHoleSpot(bot: Bot): Vec3 | undefined {
+export function junkHoleSpot(bot: Bot, cutOpening = false): Vec3 | undefined {
   const feet = bot.entity.position.floored();
   const back = new Vec3(Math.sin(bot.entity.yaw), 0, Math.cos(bot.entity.yaw));
   const pickaxe = bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'));
@@ -2525,9 +2528,14 @@ export function junkHoleSpot(bot: Bot): Vec3 | undefined {
     if (b.harvestTools && !pickaxe) return false;
     return digSafety(bot, p).ok;
   };
+  // With cutOpening, a side shut at the feet and the head will do too, dug open first (see
+  // digJunkHole), unless a falling block over it would come down into the opening.
+  const falls = (p: Vec3) => /^(gravel|sand|red_sand|suspicious_\w+|\w+_concrete_powder|pointed_dripstone|anvil)$/.test(bot.blockAt(p)?.name ?? '');
+  const openable = (side: Vec3) =>
+    quick(side) && (isPassable(bot.blockAt(side.offset(0, 1, 0))) || quick(side.offset(0, 1, 0))) && !falls(side.offset(0, 2, 0));
   for (const d of [...SIDES].sort((a, b) => b.dot(back) - a.dot(back))) {
     const side = feet.plus(d);
-    if (!isPassable(bot.blockAt(side))) continue;
+    if (!isPassable(bot.blockAt(side)) && !(cutOpening && openable(side))) continue;
     const bottom = side.offset(0, -2, 0);
     if (quick(side.offset(0, -1, 0)) && quick(bottom)) return bottom;
   }
@@ -2537,8 +2545,12 @@ export function junkHoleSpot(bot: Bot): Vec3 | undefined {
 /** Dig the junk hole and say how to shut it again, or undefined if there is no room for one. */
 export async function digJunkHole(ctx: SkillContext): Promise<JunkHole | undefined> {
   const { bot } = ctx;
-  const at = junkHoleSpot(bot);
+  // No open side (a 1x1 shaft): cut an opening into the wall at the feet and the head first, as a
+  // player cuts a niche. Recording 43's bot, at the foot of its shaft with no slot free, failed at 5
+  // gravel in 1 s, "There are no defined chest locations!", with 63 cobbled deepslate in its bag.
+  const at = junkHoleSpot(bot) ?? junkHoleSpot(bot, true);
   if (!at) return undefined;
+  for (const p of [at.offset(0, 2, 0), at.offset(0, 3, 0)]) if (!isPassable(bot.blockAt(p))) await digAt(ctx, p);
   const top = at.offset(0, 1, 0);
   await digAt(ctx, top);
   await digAt(ctx, at);

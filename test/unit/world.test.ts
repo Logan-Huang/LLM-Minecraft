@@ -375,3 +375,71 @@ test('the scripted provider goes back through the portal for gear dropped in the
   // At night with no armour the night comes first: the items' clock stands still meanwhile.
   assert.equal(JSON.parse(demoScript(req(p(`${dropped}\n\n${places}`, 15000)), 8)).subgoal, 'wait out the night');
 });
+
+test('the scripted provider keeps going back for dropped gear while it lasts', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const dropped = "# Items you dropped when you died\n- At (3100026, -26, 2200287), 88 blocks away: about 3 min before they despawn (they age only while you are within about 128 blocks of them). recoverItems() walks back for them.";
+  const fail = (n: number, label = 'recover items') => `Turn ${n} [${label}] FAILED in 1.2s → SkillError: Could not find a way to the death spot (3100026, -26, 2200287) (88 blocks away) | inventory: no change`;
+  const ok = (n: number, label: string) => `Turn ${n} [${label}] OK in 28.8s → Mined 3/3 log | inventory: +3 oak_log`;
+  const p = (recent: string[], time = 6000) =>
+    `[milestone:stone_pickaxe]\nTime: day (${time}/24000)\nPosition: x=3099990 y=64 z=2200250 (overworld)\nEquipped: hand=none, offhand=none, armor=\nInventory (1 kinds): oak_log x3\n\n${dropped}\n\n# Recent actions (oldest first)\n${recent.join('\n')}\n\n# Your learned skills\nNone yet.`;
+  // Recording 42: one failed try, then logs, then the night while its diamond pickaxe despawned.
+  assert.equal(JSON.parse(demoScript(req(p([fail(155)])), 8)).subgoal, 'recover items');
+  assert.equal(JSON.parse(demoScript(req(p([fail(155), ok(156, 'collect logs')], 13111)), 8)).subgoal, 'recover items', 'before the night');
+  // Two failed tries in a row: something else for a turn.
+  assert.notEqual(JSON.parse(demoScript(req(p([fail(155), fail(156)])), 8)).subgoal, 'recover items');
+  // Given up on in recoverItems: not again.
+  const gaveUp = `Turn 157 [recover items] FAILED in 0.1s → SkillError: The death spot (3100026, -26, 2200287) is 300 blocks away: too far to get there before the items despawn | inventory: no change\nLAST ACTION FAILED: SkillError: The death spot (3100026, -26, 2200287) is 300 blocks away: too far to get there before the items despawn`;
+  assert.notEqual(JSON.parse(demoScript(req(p([gaveUp])), 8)).subgoal, 'recover items');
+});
+
+test('the scripted provider keeps at the leggings and boots when a call runs out of time with iron gained', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const timedOut = 'Turn 41 [leggings and boots] FAILED in 60.0s → ActionTimeoutError: Action timed out after 60s and was stopped. Split the work into smaller steps.';
+  const p = (recent: string[], failure = '') =>
+    `[milestone:obsidian]\nPosition: x=10 y=15 z=10 (overworld)\nEquipped: hand=diamond_pickaxe, offhand=shield, armor=iron_chestplate\nInventory (6 kinds): diamond_pickaxe x1, iron_sword x1, water_bucket x1, bucket x1, raw_iron x7, cobblestone x27\n\n# Recent actions (oldest first)\n${recent.join('\n')}\n${failure ? `LAST ACTION FAILED: ${failure}\n` : ''}\n# Your learned skills\nNone yet.`;
+  // Recording 43: 7 raw iron mined, out of time putting a furnace down; it went on to the obsidian.
+  const gained = `${timedOut} | inventory: +27 cobblestone, +7 raw_iron, +1 furnace`;
+  const again = JSON.parse(demoScript(req(p([gained], 'ActionTimeoutError: Action timed out after 60s and was stopped. Split the work into smaller steps.')), 8));
+  assert.equal(again.subgoal, 'leggings and boots');
+  // Nothing gained: a real failure, left for a while.
+  const none = `${timedOut} | inventory: +27 cobblestone`;
+  assert.notEqual(JSON.parse(demoScript(req(p([none], 'ActionTimeoutError: Action timed out after 60s and was stopped.')), 8)).subgoal, 'leggings and boots');
+  // Twice out of time: left for a while too.
+  assert.notEqual(JSON.parse(demoScript(req(p([gained, gained.replace('Turn 41', 'Turn 42')], 'ActionTimeoutError: Action timed out after 60s and was stopped.')), 8)).subgoal, 'leggings and boots');
+});
+
+test('the scripted provider stocks food for the Nether while animals are about', async () => {
+  const { foodPointsCarried } = await import('../../src/llm/scripted.js');
+  assert.equal(foodPointsCarried('diamond_pickaxe x1, cooked_beef x3, bread x2, chicken x4, mutton x1'), 8 * 3 + 5 * 2 + 2);
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (o: { inv: string; y?: number; ents?: string; milestone?: string; dim?: string; failure?: string }) =>
+    `[milestone:${o.milestone ?? 'diamond_pickaxe'}]\nPosition: x=10 y=${o.y ?? 70} z=10 (${o.dim ?? 'overworld'}, standing on grass_block)\nEquipped: hand=iron_pickaxe, offhand=shield, armor=iron_chestplate iron_leggings iron_boots\nInventory (8 kinds): ${o.inv}\nEntities within 32: ${o.ents ?? 'sheep 12m, sheep 15m'}\n${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}\n# Your learned skills\nNone yet.`;
+  const subgoal = (o: Parameters<typeof p>[0]) => JSON.parse(demoScript(req(p(o)), 8)).subgoal as string;
+  const kit = 'iron_pickaxe x1, iron_sword x1, water_bucket x1, furnace x1, coal x6, cobblestone x40';
+  // Recording 43: 2 cooked chicken and some mutton when it went in.
+  assert.equal(subgoal({ inv: `${kit}, cooked_chicken x2, mutton x2` }), 'food for the Nether');
+  // Enough carried, no animals in sight, down a mine, in the Nether, or after a failure: no.
+  assert.notEqual(subgoal({ inv: `${kit}, cooked_beef x5` }), 'food for the Nether');
+  assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, ents: 'zombie(hostile) 20m' }), 'food for the Nether');
+  assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, y: 12 }), 'food for the Nether');
+  assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, milestone: 'blaze_rods', dim: 'the_nether' }), 'food for the Nether');
+  assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, failure: 'SkillError: No fuel to smelt with' }), 'food for the Nether');
+});
+
+test('the scripted provider goes back through the portal for food when it runs out in the Nether', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (o: { inv: string; health?: number; food?: number; notes?: boolean; dim?: string }) =>
+    `[milestone:blaze_rods]\nPosition: x=-300222 y=87 z=-262853 (${o.dim ?? 'the_nether'}, standing on nether_bricks)\nHealth: ${o.health ?? 6}/20  Food: ${o.food ?? 17}/20  Saturation: 0\nEquipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate\nInventory (6 kinds): ${o.inv}\nEntities within 32: blaze(hostile) 14m\n\n${o.notes === false ? '' : '# Your notes\n- nether portal (the_nether): (-300003, 58, -262495)\n- nether fortress: (-300077, 58, -262803)\n\n'}# Your learned skills\nNone yet.`;
+  const plan = (o: Parameters<typeof p>[0]) => JSON.parse(demoScript(req(p(o)), 8)) as { subgoal: string; code: string };
+  const kit = 'diamond_pickaxe x1, iron_sword x1, cobblestone x40, flint_and_steel x1';
+  // Recording 43: no food left, 6 health and 17 food, in a hole by a blaze spawner for 8 minutes.
+  const back = plan({ inv: kit });
+  assert.equal(back.subgoal, 'back for food');
+  assert.match(back.code, /recall\('nether portal \(the_nether\)'\)/);
+  // Food carried, or at full health and fed, or no portal known, or in the Overworld: not this.
+  assert.notEqual(plan({ inv: `${kit}, cooked_beef x3` }).subgoal, 'back for food');
+  assert.notEqual(plan({ inv: kit, health: 20, food: 20 }).subgoal, 'back for food');
+  assert.notEqual(plan({ inv: kit, notes: false }).subgoal, 'back for food');
+  assert.notEqual(plan({ inv: kit, dim: 'overworld' }).subgoal, 'back for food');
+});

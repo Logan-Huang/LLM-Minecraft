@@ -15,7 +15,7 @@ import { Vec3 } from 'vec3';
 import type { ControlLock } from '../agent/control.js';
 import { breathAt, onPillar } from '../bot/breath.js';
 import { claimed } from '../bot/claims.js';
-import { bestFood } from '../bot/gear.js';
+import { bestFood, mildBadFood } from '../bot/gear.js';
 import { ShieldGuard } from '../bot/combat.js';
 import { haltBot } from '../bot/halt.js';
 import { ageDeathSpot } from '../bot/deathSpot.js';
@@ -1262,9 +1262,16 @@ export class Reflexes {
           if (s.health - s.withering <= 10 && s.food < 20 && hasFood(false)) {
             return `low health (${Math.round(s.health)}/20${s.withering ? ', withering' : ''}) and food ${s.food}/20`;
           }
+          // Nothing better, and food under 18, where health does not come back at all: rotten flesh or
+          // raw chicken (a hunger effect at worst) lifts it to 18 or more, as a player eats it in a
+          // pinch. Recording 43's bot sat at 6 health and food 17 by a fortress for 9 minutes with 2
+          // rotten flesh in its bag.
+          if (s.health - s.withering <= 10 && s.food < 18 && !hasFood(false) && mildBadFood(bot, mcData)) {
+            return `low health (${Math.round(s.health)}/20) and food ${s.food}/20, too low to heal: ${mildBadFood(bot, mcData)!.name} will do`;
+          }
           return undefined;
         },
-        run: (c, s) => eat(c, s.food <= 6),
+        run: (c, s) => eat(c, s.food <= 6 ? true : s.food < 18 ? 'mild' : false),
       },
       {
         name: 'snack',
@@ -1463,8 +1470,13 @@ export class Reflexes {
           }
           // Getting down or out takes a few seconds; zombies circling at 6 blocks are back by then.
           // After 90 s come out anyway, but not at night still badly hurt (no food to heal with).
+          // Nor in the Nether with nothing to eat and food under 18: no day comes there, health never
+          // will, and staying in only waits; out, it can go back through the portal for food. Today
+          // mineflayer reads the Nether's time as day anyway (a 26.1 server sends it no clock for
+          // it), so this only keeps it so if that changes.
           const waited = s.now - sh.since > 90_000;
-          const recovered = s.health >= 14 || (waited && (s.health >= 8 || this.bot.time.isDay));
+          const hopeless = s.food < 18 && !hasFood(false) && !mildBadFood(this.bot, this.mcData) && /nether/.test(String(this.bot.game?.dimension ?? ''));
+          const recovered = s.health >= 14 || (waited && (s.health >= 8 || this.bot.time.isDay || hopeless));
           // A polar bear or wolf next to the shelter only attacks if provoked, but a bot coming down
           // at 3 health can't take the one hit if it is.
           // Archers are no reason to stay in, but blazes and ghasts shoot from 20 blocks: walls that

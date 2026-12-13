@@ -45,8 +45,13 @@ test('junk hole: behind the bot, two deep in solid ground, where it can toss int
   const lavaBehind = world((x, y, z) => (x === 0 && y === 62 && z === 2 ? { name: 'lava', boundingBox: 'empty' } : undefined));
   const spot = junkHoleSpot(lavaBehind);
   assert.ok(spot && !(spot.x === 0 && spot.z === 1), `not beside the lava, got ${spot}`);
-  // In a 1x1 shaft there is no cell beside the feet to toss through.
-  assert.equal(junkHoleSpot(world((x, y, z) => (y >= 64 && (x !== 0 || z !== 0) ? STONE : undefined))), undefined);
+  // In a 1x1 shaft there is no cell beside the feet to toss through: none, unless an opening may be
+  // cut (then behind the bot), and not under gravel that would fall into it.
+  const shaft = world((x, y, z) => (y >= 64 && (x !== 0 || z !== 0) ? STONE : undefined));
+  assert.equal(junkHoleSpot(shaft), undefined);
+  assert.deepEqual(junkHoleSpot(shaft, true), new Vec3(0, 62, 1));
+  const gravelOver = world((x, y, z) => (y === 66 && x !== 0 ? { name: 'gravel', boundingBox: 'block', hardness: 0.6 } : y === 66 && z !== 0 ? { name: 'gravel', boundingBox: 'block', hardness: 0.6 } : y >= 64 && (x !== 0 || z !== 0) ? STONE : undefined));
+  assert.equal(junkHoleSpot(gravelOver, true), undefined);
 });
 
 test('openRun: as far as the cells at the feet and the head are open', () => {
