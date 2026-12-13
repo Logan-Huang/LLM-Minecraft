@@ -11,7 +11,7 @@ import { dimensionOf } from '../goals/curriculum.js';
 import { log } from '../log/logger.js';
 import { eat, fightEntity } from './base.js';
 import { launcher } from './end.js';
-import { canSee, feetCell, isOnFire, seals } from '../reflex/senses.js';
+import { canSee, feetCell, isOnFire, netherCrowd, seals } from '../reflex/senses.js';
 import { CAMP_MS, campWalls, handOverShelter, shelterOf, walkingCovered, walkingToCamp } from '../reflex/index.js';
 import { boxPlan } from '../reflex/behaviours.js';
 import { restUp } from './survival.js';
@@ -593,7 +593,8 @@ async function backOff(ctx: SkillContext, range: number): Promise<void> {
 export async function slipAway(ctx: SkillContext, blocks = 24): Promise<number> {
   const { bot } = ctx;
   const me = bot.entity.position.clone();
-  const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(me) < 24);
+  // Away from the wither skeletons about as much as the blazes.
+  const blazes = Object.values(bot.entities).filter((e) => (e.name === 'blaze' || e.name === 'wither_skeleton') && e.position.distanceTo(me) < 24);
   if (!blazes.length) return 0;
   const cx = blazes.reduce((n, e) => n + e.position.x, 0) / blazes.length;
   const cz = blazes.reduce((n, e) => n + e.position.z, 0) / blazes.length;
@@ -622,7 +623,10 @@ export async function slipAway(ctx: SkillContext, blocks = 24): Promise<number> 
     .filter((o) => o.rock >= 3)
     .sort((a, b) => b.dot - a.dot)[0];
   if (!way) return 0;
-  ctx.log(`${blazes.length} blazes round the ${shelterOf(bot)?.type === 'hole' ? 'hole' : 'walls'}: tunnelling off ${way.name} through the rock`);
+  const nb = blazes.filter((e) => e.name === 'blaze').length;
+  const nw = blazes.length - nb;
+  const who = [nb ? `${nb} blaze${nb > 1 ? 's' : ''}` : '', nw ? `${nw} wither skeleton${nw > 1 ? 's' : ''}` : ''].filter(Boolean).join(' and ');
+  ctx.log(`${who} round the ${shelterOf(bot)?.type === 'hole' ? 'hole' : 'walls'}: tunnelling off ${way.name} through the rock`);
   await tunnel(ctx, way.name, 3).catch(() => '');
   const back = bot.entity.position.floored().minus(way.d);
   const filler = () => bot.inventory.items().find((i) => FILLER_BLOCKS.test(i.name));
@@ -1282,8 +1286,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           if (!shelterOf(bot)) continue;
         }
       }
-      if ((hidIn === 'box' || hidIn === 'hole') && crowdNow() >= 4 && bot.health >= 16) {
+      // Wither skeletons count with the blazes (see netherCrowd): recording 55's bot came out of its
+      // walls to 2 of each and was killed.
+      if ((hidIn === 'box' || hidIn === 'hole') && netherCrowd(bot) >= 4 && bot.health >= 16) {
         const n0 = crowdNow();
+        const w0 = netherCrowd(bot) - n0;
+        const them = `${n0} blazes${w0 > 0 ? ` and ${w0} wither skeleton${w0 > 1 ? 's' : ''}` : ''}`;
         release();
         const went = await slipAway(ctx).catch((err) => {
           checkAbort(ctx);
@@ -1305,7 +1313,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           if (way.steps > 0) {
             if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
             crowdsLeftOf(bot).push({ p: from.clone(), at: Date.now() });
-            note = `; boxed a way out ${way.steps} steps from ${n0} blazes round the reflexes' walls${home ? ` by the spawner at ${fmt(home)}` : ''}, walled in as it went (${way.why}; too many at once, and they despawn with the bot 32 blocks off)${way.why === 'the time limit' ? ': call again to go on along it' : ': another spawner 40 blocks or more from them, or this one in 5 minutes'}`;
+            note = `; boxed a way out ${way.steps} steps from ${them} round the reflexes' walls${home ? ` by the spawner at ${fmt(home)}` : ''}, walled in as it went (${way.why}; too many at once, and they despawn with the bot 32 blocks off)${way.why === 'the time limit' ? ': call again to go on along it' : ': another spawner 40 blocks or more from them, or this one in 5 minutes'}`;
             break;
           }
           release();
@@ -1315,7 +1323,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           const home = pickSpawner(32);
           if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
           crowdsLeftOf(bot).push({ p: (home ?? bot.entity.position).clone(), at: Date.now() });
-          note = `; tunnelled ${went} blocks away from ${n0} blazes round the reflexes' ${hidIn === 'hole' ? 'hole' : 'walls'}${home ? ` by the spawner at ${fmt(home)}` : ''} (too many at once; they despawn with the bot 32 blocks off): another spawner 40 blocks or more from them, or this one in 5 minutes`;
+          note = `; tunnelled ${went} blocks away from ${them} round the reflexes' ${hidIn === 'hole' ? 'hole' : 'walls'}${home ? ` by the spawner at ${fmt(home)}` : ''} (too many at once; they despawn with the bot 32 blocks off): another spawner 40 blocks or more from them, or this one in 5 minutes`;
           break;
         }
         if (!shelterOf(bot)) continue;

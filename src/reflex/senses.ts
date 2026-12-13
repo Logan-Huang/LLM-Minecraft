@@ -181,6 +181,17 @@ export function aimedAt(from: Vec3, vel: Vec3, feet: Vec3): boolean {
  * goes by its size: a big one splits into small ones that die to one sword hit (4 health) and tiny
  * ones (1), and running from a swarm of those cost one bot its last seven turns at a fortress.
  */
+/**
+ * Blazes and wither skeletons within 20 blocks: four or more of them together is a crowd that walls
+ * stay up against, and that a healed bot in its walls tunnels away from (see slipAway), as with four
+ * blazes. Recording 55's bot, walled in at a fortress, took its walls down at 19 health with 2 blazes
+ * and 2 wither skeletons outside and was killed 14 s later.
+ */
+export function netherCrowd(bot: Bot, range = 20): number {
+  const me = bot.entity.position;
+  return Object.values(bot.entities).filter((e) => (e.name === 'blaze' || e.name === 'wither_skeleton') && e.position.distanceTo(me) < range).length;
+}
+
 export function threatWeight(t: { name: string; entity: { metadata?: unknown[] } }): number {
   if (t.name === 'blaze' || t.name === 'wither_skeleton') return 2;
   if (t.name === 'magma_cube' || t.name === 'slime') {

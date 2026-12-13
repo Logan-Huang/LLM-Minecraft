@@ -432,3 +432,13 @@ test('spiderToHunt: not one down in a cave under a bot on the surface; one behin
   // Down in the cave itself: the cave's spiders are fair game.
   assert.equal(spiderToHunt(bot(new Vec3(0.5, 40, 0.5)), spider(new Vec3(8, 40, 8))), true);
 });
+
+test('netherCrowd: wither skeletons count with blazes (recording 55: 2 of each outside its walls)', async () => {
+  const { netherCrowd } = await import('../../src/reflex/senses.js');
+  const me = { position: new Vec3(0, 64, 0) };
+  const mob = (name: string, x: number) => ({ name, position: new Vec3(x, 64, 0) });
+  const bot = (mobs: Array<{ name: string; position: Vec3 }>) => ({ entity: me, entities: Object.fromEntries(mobs.map((m, i) => [i + 1, m])) }) as unknown as Bot;
+  assert.equal(netherCrowd(bot([mob('blaze', 4), mob('blaze', 6), mob('wither_skeleton', 3), mob('wither_skeleton', 7)])), 4);
+  assert.equal(netherCrowd(bot([mob('blaze', 4), mob('blaze', 6), mob('skeleton', 3), mob('magma_cube', 2)])), 2, 'skeletons and magma cubes are not counted');
+  assert.equal(netherCrowd(bot([mob('blaze', 4), mob('wither_skeleton', 25)])), 1, 'not past 20 blocks');
+});

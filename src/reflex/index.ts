@@ -78,7 +78,7 @@ import type { SkillContext } from '../skills/types.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
 import { FireballGuard } from '../bot/deflect.js';
-import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
+import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, netherCrowd, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -913,10 +913,12 @@ export class Reflexes {
     return now - this.campBlazeAt < 60_000;
   }
 
-  /** Four or more blazes within 20 blocks: a crowd, as `killBlazes` counts one. */
+  /**
+   * Four or more blazes within 20 blocks: a crowd, as `killBlazes` counts one; or four of blazes and
+   * wither skeletons together (see netherCrowd).
+   */
   private blazeCrowd(): boolean {
-    const me = this.bot.entity.position;
-    return Object.values(this.bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(me) < 20).length >= 4;
+    return netherCrowd(this.bot) >= 4;
   }
 
   /**
@@ -2051,7 +2053,10 @@ export class Reflexes {
           // With a crowd of blazes round walls or over a hole, not for 90 s: the agent's next turn, 20 s
           // in (see waitForCalm), tunnels off through the rock (slipAway). A stage bot came out of its
           // walls at full health twice in a minute to 3 or 4 blazes, dug in, came out of the hole to 7
-          // blazes and a skeleton, ran into wither skeletons, and died among them.
+          // blazes and a skeleton, ran into wither skeletons, and died among them. Wither skeletons
+          // count with the blazes: recording 55's bot took its walls down at 19 health 30 s after they
+          // went up, 2 blazes and 2 wither skeletons outside, went from 19.7 to 6 in 3 s, and was
+          // dead 14 s later.
           const crowd = (sh.type === 'box' || sh.type === 'hole') && this.blazeCrowd();
           if (s.health >= 18 && s.now - sh.since > (crowd ? 90_000 : 30_000) && !(sh.type === 'pillar' && this.pillarShots(s.now).length)) return `healed up (${Math.round(s.health)}/20); mobs still around`;
           return undefined;
