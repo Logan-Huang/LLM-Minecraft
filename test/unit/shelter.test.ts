@@ -97,13 +97,14 @@ test('pillarPlan: high enough to stand over the heads of the mobs, counting from
   assert.equal(h([]), 3);
   // The rim block beside the bot is ground a block up that a walker steps onto (recording 45's
   // zombie walked up onto the floor round a pillar built in a dip, and hit the bot on top of three):
-  // three over that ground, wherever the mobs stand now.
+  // three over that ground, wherever the mobs stand now; four over it for a wither skeleton, whose
+  // jump reaches the top of three.
   assert.equal(h([zombie]), 4);
-  assert.equal(h([wither(64)]), 4);
-  // In a hole one deep with wither skeletons round the rim: one more.
-  assert.equal(h([wither(64), wither(65)]), 4);
+  assert.equal(h([wither(64)]), 5);
+  // In a hole one deep with wither skeletons round the rim: the same.
+  assert.equal(h([wither(64), wither(65)]), 5);
   const plan = pillarPlan(bot, mcData, feet, [wither(65)]);
-  assert.ok(plan.ok && plan.plan.topY === 68);
+  assert.ok(plan.ok && plan.plan.topY === 69);
   // Three blocks will not do over a wither skeleton a block up; two do over a zombie on its level.
   const three = bridgeBot([{ name: 'netherrack', count: 3 }], rim);
   const r = pillarPlan(three.bot, three.mcData, feet, [wither(65)]);
@@ -111,12 +112,12 @@ test('pillarPlan: high enough to stand over the heads of the mobs, counting from
   const two = bridgeBot([{ name: 'netherrack', count: 2 }]);
   const z = pillarPlan(two.bot, two.mcData, feet, [zombie]);
   assert.ok(z.ok && z.plan.height === 2);
-  // One caught mid-jump on the bot's level (no block under it at 65) counts from the ground: three
-  // blocks, low enough to hit it from, not four.
+  // One caught mid-jump on the bot's level (no block under it at 65) counts from the ground: four
+  // blocks, low enough to hit it from the edge of the top, not five.
   const level = bridgeBot([{ name: 'netherrack', count: 10 }]);
   const jumping = { position: new Vec3(1.5, 65.1, 0.5), height: 2.4 };
   const j = pillarPlan(level.bot, level.mcData, feet, [jumping]);
-  assert.ok(j.ok && j.plan.height === 3, JSON.stringify(j));
+  assert.ok(j.ok && j.plan.height === 4, JSON.stringify(j));
 });
 
 test('pillarPlan: against an enderman, over the ground beside the pillar too (it teleports up there)', () => {
@@ -142,6 +143,18 @@ test('pillarPlan: against an enderman, over the ground beside the pillar too (it
   // A zombie walks up onto the same step: three over it, four in all.
   const z = pillarPlan(step.bot, step.mcData, feet, [{ position: new Vec3(0.5, 64, 2.5), height: 1.95 }]);
   assert.ok(z.ok && z.plan.height === 4, JSON.stringify(z));
+});
+
+test('pillarPlan: a wall beside the bot is no ground for a walker, only for an enderman', () => {
+  // Cornered by wither skeletons against a wall four high: nothing that walks gets up onto it, so
+  // four blocks, as on open ground. An enderman can teleport up there: more.
+  const feet = new Vec3(0, 64, 0);
+  const wall = [-1, 0, 1].flatMap((z) => [64, 65, 66, 67].map((y) => new Vec3(1, y, z)));
+  const walled = bridgeBot([{ name: 'netherrack', count: 10 }], wall);
+  const w = pillarPlan(walled.bot, walled.mcData, feet, [{ position: new Vec3(-1.5, 64, 0.5), height: 2.4 }]);
+  assert.ok(w.ok && w.plan.height === 4, JSON.stringify(w));
+  const e = pillarPlan(walled.bot, walled.mcData, feet, [{ position: new Vec3(-1.5, 64, 0.5), height: 2.9 }]);
+  assert.ok(!e.ok || e.plan.height > 5, JSON.stringify(e));
 });
 
 test('pillarPlan: in a dip under a low roof, no pillar against zombies (recording 45)', () => {

@@ -377,6 +377,30 @@ test('from the top of a pillar, a spider that climbed up to the bot is in reach 
   assert.deepEqual(inReachBelow(bot, threats, 2.9, true).map((t) => t.name), ['zombie', 'spider']);
 });
 
+test('four blocks over a wither skeleton, the bot reaches it only from the edge of the top, crouched', async () => {
+  const { inReachBelow, leanSpot, standMid } = await import('../../src/reflex/behaviours.js');
+  // Feet 4 over the ground at 64, on a pillar at x 0, z 0; the skeleton (2.4 tall) against the
+  // pillar's east side, and one a block further off, diagonally.
+  const pillar = (at: Vec3) => (at.x === 0 && at.z === 0 && at.y <= 67 ? { name: 'netherrack', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' });
+  const bot = { entity: { position: new Vec3(0.5, 68, 0.5) }, getControlState: () => true, blockAt: pillar } as unknown as Bot;
+  const threat = (at: Vec3) => ({ name: 'wither_skeleton', kind: 'melee', dist: at.distanceTo(new Vec3(0.5, 68, 0.5)), entity: { position: at, height: 2.4, width: 0.7 } });
+  const close = threat(new Vec3(1.4, 64, 0.5));
+  const far = threat(new Vec3(2.9, 64, 2.9));
+  const threats = [close, far] as never;
+  assert.deepEqual(inReachBelow(bot, threats, 2.9), []);
+  assert.deepEqual(inReachBelow(bot, threats, 2.9, false, true).map((t) => t.entity.position.x), [1.4]);
+  // The spot leaned out to: east, as far as the edge allows, not off the block.
+  const spot = leanSpot(bot, close.entity);
+  assert.ok(Math.abs(spot.x - 1.05) < 1e-9 && Math.abs(spot.z - 0.5) < 1e-9, spot.toString());
+  const corner = leanSpot(bot, far.entity);
+  assert.ok(Math.abs(corner.x - 1.25) < 1e-9 && Math.abs(corner.z - 1.25) < 1e-9, corner.toString());
+  // Leaning out east already, its feet over the next column: still the pillar's edge, not past it.
+  bot.entity.position = new Vec3(1.2, 68, 0.5);
+  assert.equal(standMid(bot).x, 0.5);
+  const again = leanSpot(bot, far.entity);
+  assert.ok(Math.abs(again.x - 1.25) < 1e-9 && Math.abs(again.z - 1.25) < 1e-9, again.toString());
+});
+
 test('the spot to shoot from is not the one the bot stands on when its own eye sees nothing from there', async () => {
   const { vantage, shotInSight } = await import('../../src/bot/combat.js');
   // Flat stone floor at y 63, air above; the blaze 3 blocks east, a block up. A ray from the bot's own

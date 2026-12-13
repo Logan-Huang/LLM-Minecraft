@@ -42,6 +42,9 @@ import {
   fireAround,
   flee,
   hitFromAbove,
+  HARD_HITTERS,
+  shootFromPillar,
+  standMid,
   holeSafeDistance,
   inReachBelow,
   sleep,
@@ -536,11 +539,39 @@ export class Reflexes {
     return over && p.y >= sh.cover.y + 0.9 && !this.meleeHitWithin(3000, sh.since, (n) => REACH_UP.has(n) && !CLIMBERS.has(n));
   }
 
+  /** What hit the bot lately on its pillar, for the debug log: why it does not count as holding it. */
+  private pillarHits(): string {
+    const now = Date.now();
+    const hits = [...this.attackers].filter(([, at]) => now - at < 3000).map(([id, at]) => `${this.bot.entities[id]?.name ?? this.attackerNames.get(id) ?? `#${id}`} ${((now - at) / 1000).toFixed(1)} s ago`);
+    const p = this.bot.entity.position;
+    return `holding ${this.holdingPillar()}, in shelter ${this.inShelter()}, at ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)}, hits: ${hits.join(', ') || 'none'}`;
+  }
+
   /** The nearest archer in sight that has shot at the bot in the last 4 s. */
   private shootingArcher(now = Date.now()): Threat | undefined {
     return this.threatsNow()
       .filter((t) => ARCHERS.has(t.name) && t.visible && t.dist < 24 && (this.shooters.get(t.entity.id) ?? 0) > now - 4000)
       .sort((a, b) => a.dist - b.dist)[0];
+  }
+
+  /**
+   * What to shoot at from the pillar with a bow and arrows: a blaze that shot at the bot lately,
+   * first, then wither skeletons (and the like) round it out of sword reach. Nothing while anything
+   * is in sword reach, from the middle of the top or its edge: the sword is quicker (hit-from-pillar).
+   */
+  private pillarShots(now = Date.now()): Threat[] {
+    const bot = this.bot;
+    const items = bot.inventory.items();
+    if (!items.some((i) => i.name === 'bow' || i.name === 'crossbow') || !items.some((i) => i.name === 'arrow')) return [];
+    const threats = this.threatsNow();
+    if (inReachBelow(bot, threats, 2.9, true).length || inReachBelow(bot, threats, 2.9, false, true).length) return [];
+    const shooting = (t: Threat) => t.name === 'blaze' && (this.shooters.get(t.entity.id) ?? 0) > now - 6000;
+    // One at the pillar's foot is out of sight behind its top block until the bot leans out to it.
+    const me = bot.entity.position;
+    const atFoot = (t: Threat) => t.entity.position.y < me.y - 2 && Math.hypot(t.entity.position.x - me.x, t.entity.position.z - me.z) < 2;
+    return threats
+      .filter((t) => (t.visible || atFoot(t)) && ((HARD_HITTERS.has(t.name) && t.dist < 16) || (shooting(t) && t.dist < 24)))
+      .sort((a, b) => Number(shooting(b)) - Number(shooting(a)) || a.dist - b.dist);
   }
 
   /**
@@ -550,11 +581,16 @@ export class Reflexes {
    */
   private crouchOnPillar(s: Sense): void {
     const bot = this.bot;
+    // Off the middle of the top (leant out over the edge to hit or shoot down), crouched whatever
+    // else: let go there, the next step goes over the edge.
+    const mid = this.onPillar() ? standMid(bot) : undefined;
+    const atEdge = Boolean(mid && Math.hypot(bot.entity.position.x - mid.x, bot.entity.position.z - mid.z) > 0.3);
     const want =
       this.onPillar() &&
-      !s.acting &&
-      (!this.current || this.current.reflex.name === 'hit-from-pillar' || this.current.reflex.name === 'raise-pillar' || this.current.reflex.name === 'eat') &&
-      this.threatsNow().some((t) => t.dist < 10 && t.kind !== 'ranged');
+      (atEdge ||
+        (!s.acting &&
+          (!this.current || ['hit-from-pillar', 'shoot-from-pillar', 'raise-pillar', 'eat'].includes(this.current.reflex.name)) &&
+          this.threatsNow().some((t) => t.dist < 10 && t.kind !== 'ranged')));
     if (want && !bot.getControlState('sneak')) bot.setControlState('sneak', true);
     else if (!want && this.crouching && bot.getControlState('sneak')) bot.setControlState('sneak', false);
     this.crouching = want;
@@ -653,7 +689,13 @@ export class Reflexes {
     if (melee.every((t) => CLIMBERS.has(t.name))) return undefined;
     // Nor with blazes or ghasts about: up there it is in plain view of their fireballs (a bot built
     // one from a wither skeleton with blazes round a spawner and was fireballed from 13 health to 0).
-    if ((archers && !horde) || fireballers) return undefined;
+    // Two or more wither skeletons are worse than a blaze or two, though: they can't be outrun, and
+    // on the ground they come at it from all sides. Recording 49's bot, a blaze in the air near by,
+    // had the pillar turned down for it, ran, was caught, and three skeletons took it from 13 health
+    // to dead in 4 s. Up there it is out of their reach and the shield takes the fireballs.
+    const skelCrowd = threats.filter((t) => t.name === 'wither_skeleton' && t.dist < 8).length >= 2;
+    const ghast = threats.some((t) => t.name === 'ghast' && t.dist < 48);
+    if ((archers && !horde) || (fireballers && !(skelCrowd && fireballers <= 2 && !ghast))) return undefined;
     const pillar = pillarPlan(bot, this.mcData, feet, melee.map((t) => t.entity));
     if (pillar.ok) return { type: 'pillar', plan: pillar.plan };
     // Endermen alone, and no hole or pillar here (a huge fungus's cap, air under it and caps over
@@ -969,8 +1011,15 @@ export class Reflexes {
           // One is a fight at full health (no health lost in 3 of 3), but under 10, counting the
           // withering still to come, a hit or two from dead, and it can't be outrun: up out of its
           // reach too. A bot at 7 withering turned to fight a second one, ran at 5, and died running.
+          // Three at once at any health: they took recording 49's bot from 13 health to dead in 4 s.
+          // Two with a blaze about at any health too: the blaze makes the fight one to run from, and
+          // there is no running from wither skeletons (test bots at full health ran from such a pair
+          // into a corner, were caught, and died there in two runs of six).
+          // (Blazes in the air as well: up all the same with no more than two of them, see hidePlan.)
           const skels = s.engaged.filter((t) => t.name === 'wither_skeleton' && t.dist <= 8).length;
-          const witherPair = ((skels >= 2 && s.health - s.withering < 16) || (skels >= 1 && s.health - s.withering < 10)) && flyers.length < 2;
+          const witherPair =
+            (skels >= 3 || (skels >= 2 && (s.health - s.withering < 16 || flyers.length > 0)) || (skels >= 1 && s.health - s.withering < 10)) &&
+            (flyers.length < 2 || (skels >= 2 && flyers.length <= 2));
           if (this.shelter || !s.onGround || s.inWater || s.inLava) return undefined;
           const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
           // A horde of mobs on the ground (a load of five or more within 8 blocks): up out of their
@@ -1001,6 +1050,13 @@ export class Reflexes {
           this.hideBurning = burningDown;
           const plan = this.hidePlan(horde, burningDown);
           if (!plan) {
+            if (witherPair && Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) {
+              const feet = feetCell(bot);
+              const hole = shelterPlan(bot, mcData, feet);
+              const melee = this.threatsNow().filter((t) => t.kind === 'melee' && t.dist < 10);
+              const pillar = pillarPlan(bot, mcData, feet, melee.map((t) => t.entity));
+              log.debug(`hide: ${skels} wither skeletons (health ${Math.round(s.health)}) and no plan: hole ${hole.ok ? 'ok' : hole.why}; pillar ${pillar.ok ? `ok (${pillar.plan.height})` : pillar.why}; threats ${this.threatsNow().map((t) => `${t.name}@${t.dist.toFixed(1)}${t.visible ? '' : '?'}`).join(',')}`);
+            }
             if (burningDown && Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) {
               const feet = feetCell(bot);
               const hole = shelterPlan(bot, mcData, feet);
@@ -1072,10 +1128,26 @@ export class Reflexes {
         maxMs: 15_000,
         check: () => {
           if (!this.holdingPillar()) return undefined;
-          const t = inReachBelow(bot, this.threatsNow(), 2.9, true)[0];
-          return t ? `${t.name} ${t.entity.position.y < bot.entity.position.y - 1 ? 'below' : 'up'} the pillar` : undefined;
+          const threats = this.threatsNow();
+          const t = inReachBelow(bot, threats, 2.9, true)[0];
+          if (t) return `${t.name} ${t.entity.position.y < bot.entity.position.y - 1 ? 'below' : 'up'} the pillar`;
+          const out = inReachBelow(bot, threats, 2.9, false, true)[0];
+          return out ? `${out.name} below the pillar, in reach from its edge` : undefined;
         },
-        run: async (c) => (await hitFromAbove(c, (reach) => (this.holdingPillar() ? inReachBelow(bot, this.threatsNow(), reach, true) : []))).note,
+        run: async (c) => (await hitFromAbove(c, (reach, lean) => (this.holdingPillar() ? inReachBelow(bot, this.threatsNow(), reach, !lean, lean) : []))).note,
+      },
+      {
+        // Below hitting what is in sword reach, and below the shield against an archer.
+        name: 'shoot-from-pillar',
+        priority: 43,
+        urgent: true,
+        maxMs: 15_000,
+        check: (s) => {
+          if (!this.holdingPillar()) return undefined;
+          const t = this.pillarShots(s.now)[0];
+          return t ? `${t.name} ${Math.round(t.dist)} blocks off, out of sword reach: the bow from the pillar` : undefined;
+        },
+        run: async (c) => (await shootFromPillar(c, () => (this.holdingPillar() ? this.pillarShots() : []))).note,
       },
       {
         // Above eating: a mob that reaches the bot up there keeps hitting while it eats.
@@ -1109,6 +1181,12 @@ export class Reflexes {
         check: (s) => {
           if (this.inShelter() || this.holdingPillar()) return undefined;
           if (s.pvpBusy && s.acting && s.health > 6) return undefined;
+          // Not off the top of its pillar from mobs that can't get up there: down among them is what
+          // it went up from (test bots on top with wither skeletons below ran off at 2 and 3 health).
+          if (this.onPillar() && !s.engaged.some((t) => REACH_UP.has(t.name))) {
+            if (Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000) && this.combatChoice(s)?.action === 'flee') log.debug(`flee: not off the top of the pillar (${this.pillarHits()})`);
+            return undefined;
+          }
           const ch = this.combatChoice(s);
           if (ch?.action === 'flee' && ch.load !== undefined && this.current?.reflex.name !== 'flee') log.debug(`flee: load ${ch.load.toFixed(2)} from ${s.engaged.map((t) => `${t.name}:${threatWeight(t)}`).join(',')}`);
           return ch?.action === 'flee' ? ch.why : undefined;
@@ -1143,6 +1221,14 @@ export class Reflexes {
           if (this.inShelter() || this.holdingPillar()) return undefined; // mobs on the roof can't get in; don't dig out to them
           if (s.pvpBusy && s.acting) return undefined; // the LLM's code is already fighting
           const ch = this.combatChoice(s);
+          // On top of its pillar, nothing that can't get up there: the fight walks (to shoot, or to close
+          // in) and up there a step goes over the edge. A test bot on its pillar four high, a blaze
+          // shooting at it, turned to fight it with the bow and walked off the top. The shield and the
+          // bow from the pillar deal with what shoots from below or the air.
+          if (ch?.action === 'fight' && this.onPillar() && !REACH_UP.has(ch.target.name)) {
+            if (Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) log.debug(`fight: not from the top of the pillar at a ${ch.target.name} (${ch.why}; ${this.pillarHits()})`);
+            return undefined;
+          }
           return ch?.action === 'fight' ? ch.why : undefined;
         },
         run: async (c, s) => {
@@ -1545,8 +1631,10 @@ export class Reflexes {
             log.debug(`dig-out: staying in at health ${Math.round(s.health)}: ${archer ? `a ${archer.name} ${Math.round(archer.dist)} blocks off` : `an archer about ${Math.round((s.now - this.archerSeenAt) / 1000)} s ago`}`);
           }
           if (recovered && clear && !archerNear) return `safe to come out (${Math.round(s.health)}/20)`;
-          // Mobs that won't leave: at full health, come out and let fight/flee deal with them.
-          if (s.health >= 18 && s.now - sh.since > 30_000) return `healed up (${Math.round(s.health)}/20); mobs still around`;
+          // Mobs that won't leave: at full health, come out and let fight/flee deal with them. Not
+          // off a pillar with wither skeletons round it to shoot: down among them is what it went up
+          // from (a test bot came down to three at full health, and they came at it again).
+          if (s.health >= 18 && s.now - sh.since > 30_000 && !(sh.type === 'pillar' && this.pillarShots(s.now).length)) return `healed up (${Math.round(s.health)}/20); mobs still around`;
           return undefined;
         },
         run: async (c, _s, reason) => {

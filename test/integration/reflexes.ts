@@ -496,7 +496,14 @@ async function witherPair(c: Ctx, dist: number, count = 2, damage = 9, hole = fa
   const up = damage ? await waitFor(() => c.reflexes.sheltered?.type === 'pillar', 15_000) : true;
   const hUp = c.bot.health;
   const yUp = c.bot.entity.position.y;
-  const killed = await waitFor(() => skels() === 0 || died, 60_000);
+  let traced = 0;
+  const killed = await waitFor(() => {
+    if (Date.now() - traced >= 500) {
+      traced = Date.now();
+      traceLine(c);
+    }
+    return skels() === 0 || died;
+  }, 60_000);
   c.bot.removeListener('death', onDeath);
   const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
   // On top, the feet over the skeletons' heads (2.4 tall, standing at P + 1).
@@ -507,6 +514,67 @@ async function witherPair(c: Ctx, dist: number, count = 2, damage = 9, hole = fa
     // recorded, passed).
     ok: seen && up && killed && skels() === 0 && !died && c.bot.health > 0 && high,
     detail: `${notes.join(' / ')} | health ${h0}→${hUp} on the pillar (feet at ${yUp.toFixed(1)})→${c.bot.health}, food ${c.bot.food}`,
+  };
+}
+
+async function witherTrio(c: Ctx, blaze: 'none' | 'still' | 'live'): Promise<{ ok: boolean; detail: string }> {
+  // Recording 49 in a fortress: a bot at full health in iron armour and a gold helmet, iron sword,
+  // shield, a bow with 25 arrows and 72 blocks, two wither skeletons walking up from 5 and 7 blocks and a third a few
+  // seconds later, a blaze hovering 6 blocks over the fortress near by. It fought, ran, was caught
+  // ("still cornered", 13 health) and fought the three from there to dead in 4 s, its hits spread
+  // over all of them. A player builds up out of their reach and hits them from there.
+  const y = P + 24;
+  const x = CX + 30;
+  const z = CZ + 30;
+  // A walled yard of nether bricks, open to the sky, so that nobody falls off it running.
+  cmd(`fill ${x - 6} ${y} ${z - 11} ${x + 6} ${y + 4} ${z + 11} nether_bricks hollow`);
+  cmd(`fill ${x - 5} ${y + 4} ${z - 10} ${x + 5} ${y + 4} ${z + 10} air`);
+  for (const item of ['iron_sword', 'shield', 'cobbled_deepslate 60', 'cooked_chicken 5', 'bow', 'arrow 25']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  // Food under 18, so it can't heal its way out of the scenario.
+  cmd(`effect give ${c.name} hunger 10 255 true`);
+  await waitFor(() => c.bot.food <= 17, 10_000);
+  cmd(`effect clear ${c.name} hunger`);
+  await waitFor(() => countItem(c.bot, 'cobbled_deepslate') === 60 && countItem(c.bot, 'shield') === 1, 3000);
+  await tp(c, x + 0.5, y + 1, z + 0.5);
+  await sleep(500);
+  const mobs = (name: string) => Object.values(c.bot.entities).filter((e) => e.name === name).length;
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  const t0 = Date.now();
+  if (blaze !== 'none') cmd(`summon blaze ${x - 3.5} ${y + 7} ${z - 6.5}${blaze === 'still' ? ' {NoAI:1b}' : ''}`);
+  cmd(`summon wither_skeleton ${x + 0.5} ${y + 1} ${z + 5.5}`);
+  cmd(`summon wither_skeleton ${x + 1.5} ${y + 1} ${z + 7.5}`);
+  const seen = await waitFor(() => mobs('wither_skeleton') === 2, 5000);
+  await sleep(4000);
+  cmd(`summon wither_skeleton ${x - 1.5} ${y + 1} ${z + 8.5}`);
+  let low = c.bot.health;
+  let traced = 0;
+  const done = await waitFor(() => {
+    low = Math.min(low, c.bot.health);
+    if (Date.now() - traced >= 500) {
+      traced = Date.now();
+      traceLine(c);
+    }
+    return mobs('wither_skeleton') === 0 || died;
+  }, 75_000);
+  c.bot.removeListener('death', onDeath);
+  await waitFor(() => !c.reflexes.busy, 3000);
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+  const left = mobs('wither_skeleton');
+  const at = c.bot.entity.position;
+  cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+  cmd(`kill @e[type=wither_skeleton,x=${x},y=${y},z=${z},distance=..40]`);
+  cmd(`fill ${x - 6} ${y} ${z - 11} ${x + 6} ${y + 9} ${z + 11} air`);
+  await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+  return {
+    ok: seen && done && left === 0 && !died && c.bot.health > 0,
+    detail: `${notes.join(' / ')} | ${left} skeletons left after ${((Date.now() - t0) / 1000).toFixed(0)} s | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)} | at ${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)}`,
   };
 }
 
@@ -599,14 +667,20 @@ async function pillarArcher(c: Ctx, shield: boolean): Promise<Check> {
 async function trace(c: Ctx, ms: number): Promise<void> {
   const end = Date.now() + ms;
   while (Date.now() < end && c.host.deaths.length === 0) {
-  await sleep(500);
-  if (!process.env.DEBUG) continue;
+    await sleep(500);
+    traceLine(c);
+  }
+}
+
+/** One trace line (with DEBUG=1): the bot, its shelter, and the mobs within 16 blocks. */
+function traceLine(c: Ctx): void {
+  if (!process.env.DEBUG) return;
   const sh = c.reflexes.sheltered;
   const mobs = Object.values(c.bot.entities)
     .filter((e) => e !== c.bot.entity && e.type !== 'player' && e.name !== 'item' && e.position.distanceTo(c.bot.entity.position) < 16)
     .map((e) => `${e.name}(${e.position.x.toFixed(1)},${e.position.y.toFixed(1)},${e.position.z.toFixed(1)})`);
-  log.debug(`trace: bot ${c.bot.entity.position.toString()} hp ${c.bot.health.toFixed(1)} shelter ${sh ? `${sh.type}@${sh.cover}` : '-'} busy ${c.reflexes.busy} ${mobs.join(' ')}`);
-  }
+  const p = c.bot.entity.position;
+  log.debug(`trace: bot (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) hp ${c.bot.health.toFixed(1)} shelter ${sh ? `${sh.type}@${sh.cover}` : '-'} busy ${c.reflexes.busy}${c.bot.getControlState('sneak') ? ' crouched' : ''} ${mobs.join(' ')}`);
 }
 
 type Check = { ok: boolean; detail: string };
@@ -2274,6 +2348,19 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
       ok: seen && killed && skels() === 0 && c.host.deaths.length === 0,
       detail: `${notes.join(' / ')} | health ${c.bot.health} | at ${at.toString()}`,
     };
+  },
+
+  async 'wither-trio'(c) {
+    return witherTrio(c, 'none');
+  },
+
+  async 'wither-trio-blaze'(c) {
+    // The same with a blaze held in place over it: it doesn't shoot, but it counted against building up.
+    return witherTrio(c, 'still');
+  },
+
+  async 'wither-trio-live-blaze'(c) {
+    return witherTrio(c, 'live');
   },
 
   async 'wither-and-blaze'(c) {

@@ -1313,7 +1313,7 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
 }
 
 /** Mobs that hit hard up close, fought shield up rather than by mineflayer-pvp's swing-and-chase. */
-const HARD_HITTERS = new Set(['wither_skeleton', 'piglin_brute', 'vindicator']);
+export const HARD_HITTERS = new Set(['wither_skeleton', 'piglin_brute', 'vindicator']);
 
 export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]): Promise<{ note: string; killed: number; lost: number; targets: Entity[]; outOfReach?: Entity }> {
   if (first.name === 'creeper') return duelCreeper(c, first.entity);
@@ -1331,6 +1331,7 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
   const alive = (e: Entity) => Boolean(bot.entities[e.id]) && (e as unknown as { isValid?: boolean }).isValid !== false && !isDying(e);
   let target = first.entity;
   const targeted = new Set<Entity>([target]);
+  const hitsOn = new Map<number, number>();
   // On a bridge or beside lava one knock-back ends it all: step onto firm ground first and let the
   // mob come (melee mobs do).
   if (riskyFooting(bot)) {
@@ -1388,10 +1389,16 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
       // wither skeleton in reach comes first, whatever else is closer: at a fortress a bot traded
       // sword hits with a blaze 2 blocks off while a wither skeleton walked up and took it from 12
       // health to 4 in three seconds, and the withering did the rest.
-      const hard = near.find((t) => HARD_HITTERS.has(t.name) && t.dist <= 4);
+      // Among several of them, the one already hit most, if in reach: a hit spread over three wither
+      // skeletons kills none (recording 49's bot hit three in turn, the nearest each time, and died
+      // with all three alive). And one in reach stays the target while it lives.
+      const hards = near.filter((t) => HARD_HITTERS.has(t.name) && t.dist <= 4);
+      const inReach = hards.filter((t) => t.dist <= 3.2).sort((a, b) => (hitsOn.get(b.entity.id) ?? 0) - (hitsOn.get(a.entity.id) ?? 0) || a.dist - b.dist);
+      const hard = inReach[0] ?? hards[0];
       const best = hard ?? near.find((t) => t.attackedUs && t.dist <= 3.5) ?? near[0]!;
       const cur = near.find((t) => t.entity === target);
-      if (!alive(target) || !cur || best.dist + 1.5 < cur.dist || (hard && !HARD_HITTERS.has(target.name ?? ''))) {
+      const holding = Boolean(cur && HARD_HITTERS.has(target.name ?? '') && cur.dist <= 3.2);
+      if (!alive(target) || !cur || (!holding && best.dist + 1.5 < cur.dist) || (hard && !HARD_HITTERS.has(target.name ?? ''))) {
         if (best.entity !== target) {
           target = best.entity;
           targeted.add(target);
@@ -1483,6 +1490,7 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
           if (w && bot.heldItem?.name !== w.name) await guard(bot.equip(w, 'hand'), c.signal).catch(() => {});
           await bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
           bot.attack(target);
+          hitsOn.set(target.id, (hitsOn.get(target.id) ?? 0) + 1);
           lastSwing = Date.now();
           watch.swung();
           if (guarding) guardShield.raise(target);
@@ -1898,8 +1906,8 @@ export function standingY(bot: Bot, p: Vec3): number {
 
 /**
  * Can the bot jump-place blocks straight up from here, high enough to stand over the heads of
- * `mobs` (the melee ones after it)? Three blocks clear a zombie with room for its jumps, and just
- * clear a wither skeleton (2.4 tall) on the same level; mobs standing higher take more. A bot that
+ * `mobs` (the melee ones after it)? Three blocks clear a zombie with room for its jumps, and four a
+ * wither skeleton (2.4 tall) on the same level; mobs standing higher take more. A bot that
  * fell into a hole 1 deep built three up from its floor, two over the wither skeletons round the
  * rim, and they kept hitting it on top.
  */
@@ -1969,8 +1977,11 @@ function besideNeed(bot: Bot, feet: Vec3, mobs: Array<{ height?: number }>): { n
   for (let dx = -1; dx <= 1; dx++) {
     for (let dz = -1; dz <= 1; dz++) {
       if (!dx && !dz) continue;
-      // The highest ground in that column within 4 blocks up, with room above it for the mob.
-      for (let dy = 4; dy >= -1; dy--) {
+      // The highest ground in that column with room above it for the mob: within 4 blocks up for an
+      // enderman, but a step up at most for one that walks. The top of a wall beside the bot is no
+      // ground a skeleton gets onto: a test bot cornered by three wither skeletons by a fortress
+      // wall four high had the pillar turned down ("the mobs stand too high", 7 blocks), and died.
+      for (let dy = ender ? 4 : 1; dy >= -1; dy--) {
         const g = feet.offset(dx, dy - 1, dz);
         if (!isStandable(bot.blockAt(g))) continue;
         const room = Math.ceil(tall - 1e-6);
@@ -1978,8 +1989,11 @@ function besideNeed(bot: Bot, feet: Vec3, mobs: Array<{ height?: number }>): { n
         for (let k = 1; k <= room && clear; k++) clear = isPassable(bot.blockAt(g.offset(0, k, 0)));
         if (clear) {
           need = Math.max(need, Math.ceil(dy + tall - 1e-6));
-          // Over flat ground three clear a zombie with its jumps (and a wither skeleton, just).
-          enough = Math.max(enough, ender ? Math.ceil(dy + tall - 1e-6) : dy + Math.max(3, Math.ceil(tall - 1e-6)));
+          // Over flat ground three clear a zombie with its jumps. Not a wither skeleton's (2.4 tall, 3.65
+          // with a jump): its jumps hit a bot three up, mostly within a second or two of getting up
+          // there, in 10 test runs of 16. Four up the bot reaches it only from the edge of the top,
+          // crouched (see hitFromAbove), but it can't reach the bot at all.
+          enough = Math.max(enough, ender ? Math.ceil(dy + tall - 1e-6) : dy + (tall > 2.2 ? 4 : Math.max(3, Math.ceil(tall - 1e-6))));
           break;
         }
       }
@@ -2160,16 +2174,52 @@ export async function raisePillar(c: ReflexCtx, sh: Shelter): Promise<{ note: st
 }
 
 /**
- * Mobs below the bot that it can hit from the top of a pillar; with `climbers`, also a spider that
- * has climbed up the side to it.
+ * How far the bot's middle gets past the middle of the block under it, crouched at its edge: crouching
+ * keeps it on the block while any of its 0.6-wide box is over it (0.8 at most).
  */
-export function inReachBelow(bot: Bot, threats: Threat[], reach: number, climbers = false): Threat[] {
+export const LEAN = 0.75;
+
+/**
+ * The middle of the top of the block the bot stands on. Leaning out over an edge, its feet are over
+ * the next column (0.75 past the middle is past the block's side), so not the block under them.
+ */
+export function standMid(bot: Bot): Vec3 {
+  const p = bot.entity.position;
+  const y = Math.floor(p.y + 1e-6) - 1;
+  let best: Vec3 | undefined;
+  for (const dx of [-0.3, 0.3]) {
+    for (const dz of [-0.3, 0.3]) {
+      const m = new Vec3(Math.floor(p.x + dx) + 0.5, p.y, Math.floor(p.z + dz) + 0.5);
+      if (!isStandable(bot.blockAt(new Vec3(m.x - 0.5, y, m.z - 0.5)))) continue;
+      if (!best || Math.hypot(m.x - p.x, m.z - p.z) < Math.hypot(best.x - p.x, best.z - p.z)) best = m;
+    }
+  }
+  return best ?? new Vec3(Math.floor(p.x) + 0.5, p.y, Math.floor(p.z) + 0.5);
+}
+
+/** The spot on top of the bot's block, crouched at its edge, nearest to `e`'s box. */
+export function leanSpot(bot: Bot, e: { position: Vec3; width?: number }): Vec3 {
+  const p = bot.entity.position;
+  const { x: mx, z: mz } = standMid(bot);
+  const w = (e.width ?? 0.6) / 2;
+  const toward = (m: number, c: number) => Math.min(m + LEAN, Math.max(m - LEAN, Math.min(Math.max(m, c - w), c + w)));
+  return new Vec3(toward(mx, e.position.x), p.y, toward(mz, e.position.z));
+}
+
+/**
+ * Mobs below the bot that it can hit from the top of a pillar; with `climbers`, also a spider that
+ * has climbed up the side to it. With `lean`, those below it can hit from the edge of its block,
+ * crouched, leaning out toward them.
+ */
+export function inReachBelow(bot: Bot, threats: Threat[], reach: number, climbers = false, lean = false): Threat[] {
   // Crouching (as it does up there), the eyes are lower: 1.27 over the feet, not 1.62.
-  const eye = bot.entity.position.offset(0, bot.getControlState?.('sneak') ? 1.27 : 1.62, 0);
+  const eyeY = bot.entity.position.y + (lean || bot.getControlState?.('sneak') ? 1.27 : 1.62);
   return threats
-    .filter((t) => t.kind !== 'explosive' && (t.entity.position.y < bot.entity.position.y - 1 || (climbers && CLIMBERS.has(t.name))))
+    .filter((t) => t.kind !== 'explosive' && (t.entity.position.y < bot.entity.position.y - 1 || (!lean && climbers && CLIMBERS.has(t.name))))
     .filter((t) => {
       const e = t.entity;
+      const from = lean ? leanSpot(bot, e) : bot.entity.position;
+      const eye = new Vec3(from.x, eyeY, from.z);
       const w = (e.width ?? 0.6) / 2;
       const h = e.height ?? 1.8;
       const dx = Math.max(e.position.x - w - eye.x, 0, eye.x - (e.position.x + w));
@@ -2181,9 +2231,13 @@ export function inReachBelow(bot: Bot, threats: Threat[], reach: number, climber
 
 /**
  * Hit mobs below for up to 10 s (from a pillar they can't hit back), waiting while they circle
- * just out of reach.
+ * just out of reach. One out of reach from the middle of the top but not from its edge: crouched, out
+ * to the edge toward it, as a player leans over to hit down. Four blocks up, over a wither skeleton's
+ * jump, that is the only way to reach one (its head 2.87 below the crouched eyes, against 3.2 from
+ * the middle): a pair stood round a test bot's pillar that high, out of its reach, until it died of
+ * the withering.
  */
-export async function hitFromAbove(c: ReflexCtx, targets: (reach: number) => Threat[]): Promise<{ note?: string }> {
+export async function hitFromAbove(c: ReflexCtx, targets: (reach: number, lean?: boolean) => Threat[]): Promise<{ note?: string }> {
   const { bot } = c;
   const weapon = bestWeapon(bot);
   if (weapon && bot.heldItem?.type !== weapon.type) await guard(bot.equip(weapon, 'hand'), c.signal).catch(() => {});
@@ -2191,21 +2245,119 @@ export async function hitFromAbove(c: ReflexCtx, targets: (reach: number) => Thr
   const cooldown = !weapon ? 300 : weapon.name.endsWith('_axe') ? 1100 : 650;
   const hit = new Map<number, string>();
   const end = Date.now() + 10_000;
-  while (Date.now() < end) {
-    const t = targets(2.9)[0];
-    if (!t) {
-      if (!targets(4.5).length) break;
-      await sleep(100, c.signal);
-      continue;
+  let back: (() => Promise<void>) | undefined;
+  try {
+    while (Date.now() < end) {
+      const t = targets(2.9)[0];
+      if (!t) {
+        const out = targets(2.9, true)[0];
+        if (out) {
+          // Every way back leads to the middle of the same block: the first one also uncrouches if
+          // the bot wasn't crouching before.
+          const ret = await edgeToward(c, leanSpot(bot, out.entity));
+          back ??= ret;
+          log.debug(`hit-from-pillar: out to the edge toward ${out.name}: ${targets(2.9).length ? 'in reach' : 'still out of reach'}`);
+          if (targets(2.9).length) continue;
+        }
+        if (!targets(4.5).length) break;
+        await sleep(100, c.signal);
+        continue;
+      }
+      hit.set(t.entity.id, t.name);
+      await guard(bot.lookAt(t.entity.position.offset(0, (t.entity.height ?? 1.8) * 0.8, 0), true), c.signal);
+      bot.attack(t.entity);
+      await sleep(cooldown, c.signal);
     }
-    hit.set(t.entity.id, t.name);
-    await guard(bot.lookAt(t.entity.position.offset(0, (t.entity.height ?? 1.8) * 0.8, 0), true), c.signal);
-    bot.attack(t.entity);
-    await sleep(cooldown, c.signal);
+  } finally {
+    // Back to the middle of the top, for building it higher or coming down.
+    if (back) await back().catch(() => {});
   }
   const killed = [...hit].filter(([id]) => !bot.entities[id] || !bot.entities[id]!.isValid || isDying(bot.entities[id])).map(([, n]) => n);
   if (!killed.length) return {};
   return { note: `From the pillar, killed ${count(killed)} that could not hit back (${hp(bot)}).` };
+}
+
+/**
+ * On its pillar with a wither skeleton below it out of sword reach, or a blaze shooting at it: the
+ * bow, as a player shoots down from a pillar. Four blocks up, out of reach of a wither skeleton's
+ * jump, the sword doesn't reach the skeletons either: three of them stood round a test bot's pillar
+ * for a minute and a half and it killed none, then came down to them at full health.
+ */
+export async function shootFromPillar(c: ReflexCtx, targets: () => Threat[]): Promise<{ note?: string }> {
+  const { bot } = c;
+  const shotAt = new Map<number, string>();
+  let shots = 0;
+  const end = Date.now() + 12_000;
+  try {
+    while (Date.now() < end) {
+      const t = targets()[0];
+      if (!t || !launcher(skillCtx(c, 5000))) break;
+      // One at the pillar's foot: from the middle of the top the arrow would hit the pillar's own top
+      // block. Crouched (so as not to walk off), step to the edge on its side, as a player leans out
+      // to shoot down, and aim at its head; then back to the middle.
+      const pos = bot.entity.position;
+      const below = t.entity.position.y < pos.y - 2 && Math.hypot(t.entity.position.x - pos.x, t.entity.position.z - pos.z) < 2;
+      const back = below ? await edgeToward(c, leanSpot(bot, t.entity)) : undefined;
+      const aim = new Vec3(0, (t.entity.height ?? 1.8) * (below ? 0.85 : 0.5), 0);
+      const fired = await shootMoving(skillCtx(c, 5000), t.entity, aim)
+        .catch((err) => {
+          if (c.signal.aborted) throw err;
+          return false;
+        })
+        .finally(() => back?.());
+      log.debug(`shoot-from-pillar: ${t.name} ${t.dist.toFixed(1)} off${below ? ', from the edge' : ''}: ${fired ? 'shot' : 'held'}`);
+      if (fired) {
+        shots++;
+        shotAt.set(t.entity.id, t.name);
+      } else await sleep(400, c.signal);
+    }
+  } finally {
+    // The sword back in hand for whatever climbs up or comes next.
+    const w = bestWeapon(bot);
+    if (w && bot.heldItem?.name !== w.name) bot.equip(w, 'hand').catch(() => {});
+  }
+  if (!shots) return {};
+  await sleep(1000, c.signal).catch(() => {}); // the last arrow still in flight
+  const killed = [...shotAt].filter(([id]) => !bot.entities[id] || !bot.entities[id]!.isValid || isDying(bot.entities[id])).map(([, n]) => n);
+  return { note: `From the pillar, shot ${shots} arrow${shots === 1 ? '' : 's'}: ${killed.length ? `killed ${count(killed)}` : 'killed nothing yet'} (${hp(bot)}).` };
+}
+
+/**
+ * Crouched, step out to `spot` on top of the block underfoot (crouching keeps the bot on it, up to
+ * 0.8 past its middle: see LEAN). Resolves to a step back to the middle of the block, which is taken
+ * even when the reflex has been stopped (whatever comes next starts from the middle, not the edge),
+ * crouched all the way: a bot whose crouch was let go at the edge, as the last of two wither
+ * skeletons died, walked off its pillar four high.
+ */
+async function edgeToward(c: ReflexCtx, spot: Vec3): Promise<() => Promise<void>> {
+  const { bot } = c;
+  const mid = standMid(bot);
+  if (!bot.entity.onGround) return async () => {};
+  const wasSneaking = bot.getControlState('sneak');
+  const walk = async (to: Vec3, signal?: AbortSignal) => {
+    const end = Date.now() + 900;
+    try {
+      while (Date.now() < end) {
+        // Again at every step: anything else may have let go of it meanwhile.
+        bot.setControlState('sneak', true);
+        const q = bot.entity.position;
+        if (Math.hypot(to.x - q.x, to.z - q.z) < 0.1) break;
+        await bot.look(Math.atan2(-(to.x - q.x), -(to.z - q.z)), bot.entity.pitch, true);
+        bot.setControlState('forward', true);
+        if (signal) await sleep(50, signal);
+        else await new Promise((r) => setTimeout(r, 50));
+      }
+    } finally {
+      bot.setControlState('forward', false);
+    }
+  };
+  await walk(spot, c.signal);
+  return async () => {
+    await walk(mid).catch(() => {});
+    const q = bot.entity.position;
+    // Still at the edge (it couldn't get back): still crouched.
+    if (!wasSneaking && Math.hypot(mid.x - q.x, mid.z - q.z) < 0.25) bot.setControlState('sneak', false);
+  };
 }
 
 function count(names: string[]): string {
