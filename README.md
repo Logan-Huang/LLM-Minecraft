@@ -551,6 +551,22 @@ drives four deaths on a stand-in bot (iron gear; nothing; a wooden pickaxe, plan
 sword and food): the spot stays at the first for the second and third and moves for the fourth. The
 code before moved it to the empty second spot (fail); the new code passes.
 
+At 8 health or less at night in the Overworld, the scripted plan now calls `hideAndHeal(14)`
+before anything that walks, going back for dropped items included: two hits from a zombie or one
+creeper's blast kill at 8. The agent then rests between turns as for `waitOutNight()`, the dig-in
+reflex makes the covered hole, and the rest ends once health is back to 14. With nothing to eat,
+it ends once health has stopped coming back for 20 s with food under 18 (health only regenerates
+from food 18 up). A unit test checks the choice: with dropped items 68 blocks off and 7 health at
+night, the code before went for them (`recoverItems()`) and the new code hides. On the test
+servers, at midnight on random ground at 6 health with 4 cooked beef, the bot healed to 14 or more
+within 10 s, eating, in 4 runs of 4: once inside the hole, three times before the hole was dug (the
+rest then ends at once). With no food at all, health only came back from 6 to 8 (food fell to 17).
+A first version waited for 14 regardless, and two runs stood in their holes at 8 health for 3
+minutes until stopped by hand; now the rest ends after half a minute, "health stopped coming back
+at 8 (food 17/20, nothing left to eat)" (4 runs of 4), and the next turn chose `waitOutNight()` as
+before (three dug in again; one, beside the hole it had just climbed out of, could not). This rule is general play, not a fix for recording 48's second death: that came at
+dawn, with food 17 and nothing to eat, when resting could not have healed it.
+
 ### Base skills
 
 `mineBlock(name, count)`, `craftItem(name, count)`, `smeltItem(input, fuel, count)`,
@@ -833,6 +849,7 @@ Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/neth
 | `travelTo(x, y, z)` | Goes to a far place (a remembered portal, a base) in legs of up to 64 blocks, walking where it can and tunnelling where it can't; says how far is left when a call runs out of time. A place within 32 blocks across and 24 or more below it digs down to first, straight or by stairs, and then goes across: recording 40, 114 blocks over its portal and 7 across, took 2½ minutes to get back to it, two minutes of that on walks through the rock (one leg of 7 blocks, one of 3, then a 20 s plan that found no way). The other way, a place within 32 blocks across and 24 or more above, with rock over the bot, it climbs up to first, as `climbUp` leaves a mine: recording 42, at y -31 with sheep seen at y 93 and 16 blocks across, spent 6 minutes on walks through the rock, 2 to 7 blocks a turn, and met a skeleton on the way at 8 health. |
 | `restUp(health)` | Stands still and lets health come back, eating to keep food at 18 or more (health only regenerates then); stops if a hostile mob comes close. The hunting skills rest like this between fights instead of giving up. |
 | `waitOutNight()` | At night on the surface with no bed and no armour: once the action ends the agent waits between turns, paused, while the dig-in reflex makes a covered hole three deep where it stands (or within 5 blocks), and the reflexes climb out at daybreak. Throws by day, in the Nether or the End, and where there is no spot to dig in close by. The agent gives up the wait after 40 s with no shelter up, when the bot leaves the shelter, or after 12 minutes. As a player does on the first nights, rather than hunt or chop in the dark. |
+| `hideAndHeal(health)` | Badly hurt with monsters about: the same covered hole as `waitOutNight()`, day or night, but the wait ends once health is back to `health` (14 by default) and no hostile mob is within 10 blocks (or 30 s after it healed), at morning, or after 4 minutes. The reflexes eat in there. Throws when health is already that high, with food under 18 and nothing to eat (health would not come back), and where there is no spot to dig in. The scripted plan calls it at 8 health or less at night in the Overworld, before going back for dropped items. |
 | `goToSeen(kind)` | Walks back to where animals of that kind (or `'food'`, `'wool'`, `'feathers'`) were seen in the last 20 minutes, up to 400 blocks off, and says whether they are still there. |
 | `recoverItems()` | After a death: walks back to where it died and picks the dropped items up before they despawn (5 minutes near them: items age only in ticking chunks, so gear left in the Nether keeps while the bot is in the Overworld, and it goes back through a nether portal within 32 blocks for it), over several calls if it is far; says so when they burned in lava or lie out of reach (in a flooded cave under rock, unless the way out to air is 10 blocks of swimming or less, a dive a player makes for an iron pickaxe and a bed). An item it has twice failed to get to (down a hole, bobbing in a flooded cave) is left, so the bot doesn't spend minutes on a few cobblestone. To a spot underground, or far above or below it, it goes back the way it came: the bot keeps a trail (a point every 3 blocks it walks, the last 1200), and walks it in short legs from where joining it is cheapest, loops cut out, down its own stairs; one path from the surface to a mine 60 blocks down is more than the pathfinder can plan in time (recording 20 lost its iron gear at y 6 that way). Failing that, over the spot first, then down. With no pickaxe and the drops under rock or 3 or more blocks down, it makes one first, as a player knocks one together: stone if it carries 3 cobblestone, wood otherwise (from the wood it carries, or logs within 48 blocks), and another when that one wears out on the way. The death note in the next prompt suggests it, and the scripted planner goes back again after one failed try while the items last. |
 

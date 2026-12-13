@@ -334,6 +334,28 @@ const demoRules: Script = (req, callIndex) => {
   const since = /# Since your last turn\n([\s\S]*?)\n\n# /.exec(req.prompt)?.[1] ?? '';
   const recentActions = /# Recent actions[^\n]*\n([\s\S]*?)(?:\n\n# |\nLAST ACTION|\nIts log|$)/.exec(req.prompt)?.[1] ?? '';
   const lastAction = recentActions.trim().split('\n').at(-1) ?? '';
+  // Badly hurt at night in the Overworld: hole up and heal first, as a player does, before anything
+  // that walks among the monsters, going back for dropped items included (at 8 health two hits from a
+  // zombie, or a creeper's blast, kill). Health only comes back with food 18 or more: not with less
+  // and nothing to eat. Not again when the last try found nowhere to dig in or the hole did not hold.
+  {
+    const hp = Number(/Health: ([\d.]+)\/20/.exec(req.prompt)?.[1] ?? 20);
+    const foodNow = Number(/Food: (\d+)\/20/.exec(req.prompt)?.[1] ?? 20);
+    const tickNow = Number(/Time: \w+ \((\d+)\/24000\)/.exec(req.prompt)?.[1] ?? 0);
+    const bag = /Inventory \([^)]*\): ([^\n]*)/.exec(req.prompt)?.[1] ?? '';
+    const canHeal = foodNow >= 18 || foodPointsCarried(bag) > 0 || /\brotten_flesh x/.test(bag);
+    const hideFailed =
+      /hideAndHeal|No spot to dig in|nothing to eat/i.test(lastFailure) ||
+      /Hid in a covered hole[^\n]*(could not dig in|came out of the shelter|the bot died)/.test(since) ||
+      recentActions.trim().split('\n').slice(-3).some((l) => /\[hide and heal\] FAILED/.test(l));
+    if (hp <= 8 && tickNow >= 13000 && tickNow <= 22800 && inOverworld(req.prompt) && canHeal && !hideFailed) {
+      return reply(
+        `Health ${Math.round(hp)}/20 at night with monsters about: dig in and heal before walking anywhere.`,
+        'hide and heal',
+        `return await hideAndHeal(14);`,
+      );
+    }
+  }
   if (/recoverItems\(\) walks back/.test(since) || /recoverItems\(\) again/.test(lastAction)) {
     return reply('I died with items on me: go back for them before they despawn.', 'recover items', `return await recoverItems();`);
   }

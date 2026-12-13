@@ -5,7 +5,7 @@ import type { Bot } from 'mineflayer';
 import type { IndexedData } from 'minecraft-data';
 import { demoScript, failureBeforeInterruption } from '../../src/llm/scripted.js';
 import type { LLMRequest } from '../../src/llm/types.js';
-import { isNightTime, waitOutNight } from '../../src/skills/survival.js';
+import { hideAndHeal, isNightTime, waitOutNight } from '../../src/skills/survival.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
 const req = (prompt: string): LLMRequest => ({ system: '', prompt, purpose: 'plan' });
@@ -68,7 +68,7 @@ function flatBot(timeOfDay: number, dimension = 'overworld') {
     digTime: () => 750,
     inventory: { items: () => [{ name: 'dirt', type: 1, count: 10 }] },
   } as unknown as Bot;
-  const mcData = { blocks: { 1: { drops: [1] } }, items: { 1: { name: 'dirt' } }, blocksByName: { dirt: { boundingBox: 'block' } } } as unknown as IndexedData;
+  const mcData = { blocks: { 1: { drops: [1] } }, items: { 1: { name: 'dirt' } }, blocksByName: { dirt: { boundingBox: 'block' } }, foodsByName: {} } as unknown as IndexedData;
   return { bot, mcData };
 }
 
@@ -294,3 +294,62 @@ test('scripted: told to try explore() at a stage with no rule for it, it explore
   assert.notEqual(code(food(prompt({ tick: 6000, inventory: 'oak_planks x4, dirt x3' }))), "return await explore('random', 48);");
 });
 
+
+test('scripted: badly hurt at night, hide and heal before going back for dropped items', () => {
+  const dropped =
+    '# Items you dropped when you died\n- At (-1500349, 64, -899626), 68 blocks away: about 3 min before they despawn (they age only while you are within about 128 blocks of them). recoverItems() walks back for them.';
+  const p = (o: { hp: number; food?: number; tick?: number; inventory?: string; dim?: string; failure?: string; since?: string }) =>
+    prompt({ tick: o.tick ?? 18000, inventory: o.inventory ?? 'dirt x9', dim: o.dim, failure: o.failure, since: o.since })
+      .replace('Health: 20/20  Food: 20/20', `Health: ${o.hp}/20  Food: ${o.food ?? 20}/20`)
+      .replace('# Observation', `${dropped}\n\n# Observation`);
+  const hide = 'return await hideAndHeal(14);';
+  assert.equal(code(p({ hp: 7 })), hide);
+  assert.equal(code(p({ hp: 1 })), hide);
+  // Healthy enough: back for the items as before.
+  assert.equal(code(p({ hp: 11 })), 'return await recoverItems();');
+  // By day: back for them as before.
+  assert.equal(code(p({ hp: 7, tick: 6000 })), 'return await recoverItems();');
+  // Not in the Nether (no night there).
+  assert.notEqual(code(p({ hp: 7, dim: 'the_nether' })), hide);
+  // Food under 18 and nothing to eat: hiding would not heal.
+  assert.notEqual(code(p({ hp: 7, food: 15 })), hide);
+  assert.equal(code(p({ hp: 7, food: 15, inventory: 'dirt x9, cooked_beef x2' })), hide);
+  assert.equal(code(p({ hp: 7, food: 15, inventory: 'dirt x9, rotten_flesh x3' })), hide);
+  // The last try found nowhere to dig in, or the hole did not hold: not again at once.
+  assert.notEqual(code(p({ hp: 7, failure: 'SkillError: No spot to dig in within 5 blocks of (1, 2, 3): liquid next to the hole.' })), hide);
+  assert.notEqual(code(p({ hp: 7, since: '- Hid in a covered hole near (1, 64, 3) to heal (0.7 min; it could not dig in there); health 7 → 8/20.' })), hide);
+});
+
+test('hideAndHeal: asks the loop to rest until healed; refuses when healthy, with no food, or nowhere to dig', async () => {
+  const hurt = flatBot(15000);
+  (hurt.bot as unknown as { health: number; food: number }).health = 6;
+  (hurt.bot as unknown as { health: number; food: number }).food = 20;
+  const asked: number[] = [];
+  const ctx = (b: ReturnType<typeof flatBot>, rest = true): SkillContext => ({
+    ...ctxFor(b.bot, b.mcData),
+    restUntilHealed: rest ? (h: number) => asked.push(h) : undefined,
+  });
+  assert.match(await hideAndHeal(ctx(hurt)), /Hiding to heal \(health 6\/20, food 20\/20\).*covered hole here.*back to 14/);
+  assert.deepEqual(asked, [14]);
+  // By day too.
+  const dayHurt = flatBot(3000);
+  Object.assign(dayHurt.bot, { health: 5, food: 19 });
+  await hideAndHeal(ctx(dayHurt), 16);
+  assert.deepEqual(asked, [14, 16]);
+  // Healthy already.
+  const fine = flatBot(15000);
+  Object.assign(fine.bot, { health: 18, food: 20 });
+  await assert.rejects(hideAndHeal(ctx(fine)), /no need to hide/);
+  // Food under 18 and nothing to eat (only dirt): health would not come back.
+  const hungry = flatBot(15000);
+  Object.assign(hungry.bot, { health: 6, food: 12 });
+  await assert.rejects(hideAndHeal(ctx(hungry)), /nothing to eat.*waitOutNight/);
+  await assert.rejects(hideAndHeal(ctx(hurt, false)), /needs the agent loop/);
+  // Floating platform: nowhere to dig.
+  const platform = flatBot(15000);
+  Object.assign(platform.bot, { health: 6, food: 20 });
+  (platform.bot as unknown as { blockAt: (p: Vec3) => unknown }).blockAt = (p: Vec3) =>
+    p.y === 63 ? { name: 'dirt', type: 1, boundingBox: 'block', diggable: true, position: p } : { name: 'air', type: 0, boundingBox: 'empty', position: p };
+  await assert.rejects(hideAndHeal(ctx(platform)), /No spot to dig in within 5 blocks/);
+  assert.deepEqual(asked, [14, 16]);
+});

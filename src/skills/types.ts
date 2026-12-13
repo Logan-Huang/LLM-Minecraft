@@ -14,6 +14,8 @@ export interface SkillContext {
    * keep the bot in a covered hole. Only set inside the agent loop.
    */
   restUntilDay?: () => void;
+  /** Ask the agent to rest in a covered hole once this action ends until health is back to this. */
+  restUntilHealed?: (health: number) => void;
 }
 
 export interface SkillDef {

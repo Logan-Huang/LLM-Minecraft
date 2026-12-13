@@ -9,7 +9,7 @@ import { countItem, inventoryCounts } from '../bot/inventory.js';
 import { log } from '../log/logger.js';
 import { isHostile } from '../bot/observe.js';
 import { dimensionOf } from '../goals/curriculum.js';
-import { eat } from './base.js';
+import { bestFood, eat } from './base.js';
 import { checkAbort, gotoGoal, sleepCtx, timeLeft } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 import { dangerAt, geared } from '../bot/danger.js';
@@ -345,6 +345,40 @@ export async function waitOutNight(ctx: SkillContext): Promise<string> {
 }
 
 /**
+ * hideAndHeal(health = 14): badly hurt with monsters about, hole up as a player does: once this
+ * action ends the bot digs a covered hole (three deep, roofed) where it stands, or close by, and
+ * stays in it, eating, until health is back to that and no monster waits within 10 blocks (or 30 s
+ * more), morning comes, or 4 minutes pass. Health only comes back with food 18 or more, so it throws
+ * with food under 18 and nothing to eat (waitOutNight() at night then), and where there is nowhere
+ * to dig in within 5 blocks.
+ */
+export async function hideAndHeal(ctx: SkillContext, health: unknown = 14): Promise<string> {
+  const { bot, mcData } = ctx;
+  const want = Math.min(20, Math.max(4, Math.round(Number(health) || 14)));
+  if (bot.health >= want) throw new SkillError(`Health is ${Math.round(bot.health)}/20 already, at or over ${want}: no need to hide.`);
+  if (bot.food < 18 && !bestFood(ctx, true)) {
+    throw new SkillError(
+      `Food is ${bot.food}/20 with nothing to eat: health only comes back with food 18 or more, so hiding would not heal.` +
+        (isNightTime(bot) ? ' waitOutNight() to wait for morning in a hole instead, then get food.' : ' Get food first.'),
+    );
+  }
+  if (!ctx.restUntilHealed) throw new SkillError('Hiding to heal needs the agent loop, which is not running here.');
+  const feet = bot.entity.position.floored();
+  const here = shelterPlan(bot, mcData, feet);
+  if (!here.ok && !candidateSpots(bot, 5).some((p) => shelterPlan(bot, mcData, p).ok)) {
+    throw new SkillError(
+      `No spot to dig in within 5 blocks of (${feet.x}, ${feet.y}, ${feet.z}): ${here.why}. ` +
+        'Walk onto plain ground (dirt or stone with no water close, and some dirt or cobblestone for the roof), then call hideAndHeal() again.',
+    );
+  }
+  ctx.restUntilHealed(want);
+  return (
+    `Hiding to heal (health ${Math.round(bot.health)}/20, food ${bot.food}/20): when this action ends the bot digs a covered hole ${here.ok ? 'here' : 'close by'} ` +
+    `and stays in it until health is back to ${want}. The reflexes still eat, and fight anything that gets in.`
+  );
+}
+
+/**
  * goToSeen(kind = 'food', maxDistance = 400): walk back to where animals of that kind were seen in
  * the last 20 minutes ("food" is any animal with meat, "wool" sheep, "feathers" chickens), as a
  * player heads back to the flock they passed, instead of exploring at random for one.
@@ -409,6 +443,15 @@ export const SURVIVAL_SKILLS: SkillDef[] = [
     keywords: ['rest', 'heal', 'health', 'regenerate', 'wait', 'low'],
     source: 'base',
     run: (ctx, health, maxSeconds) => restUp(ctx, health, maxSeconds),
+  },
+  {
+    name: 'hideAndHeal',
+    signature: 'hideAndHeal(health = 14)',
+    description:
+      'Badly hurt with monsters about (at night, say): after this action the bot digs a covered hole where it stands and stays in it, eating, until health is back to that, then comes out. Throws with food under 18 and nothing to eat.',
+    keywords: ['heal', 'health', 'hurt', 'low', 'hide', 'shelter', 'hole', 'night', 'monsters', 'rest'],
+    source: 'base',
+    run: (ctx, health) => hideAndHeal(ctx, health),
   },
   {
     name: 'waitOutNight',

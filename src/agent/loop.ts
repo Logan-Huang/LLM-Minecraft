@@ -79,8 +79,12 @@ export class Agent {
   paused = false;
   /** waitOutNight() asked for it: before the next turn, wait for morning in a covered hole. */
   private nightRestWanted = false;
+  /** Set by hideAndHeal(): the next shelter rest ends once health is back to this (and no mob is close). */
+  private healRestTo?: number;
   /** Waiting out a night between turns (the reflexes dig in as for a pause). */
   private resting = false;
+  /** While resting: the health the rest ends at (hideAndHeal), else it waits for morning. */
+  private restHealTo?: number;
   private shelterProbe?: () => boolean;
   readonly pauseListeners = new Set<(paused: boolean) => void>();
   /** Held by the running action, or by a reflex while it steers the bot. */
@@ -119,7 +123,8 @@ export class Agent {
   }
 
   pauseReason(): string | undefined {
-    return this.resting && !this.paused ? 'night with no bed or armour: waiting for morning in a covered hole' : undefined;
+    if (!this.resting || this.paused) return undefined;
+    return this.restHealTo ? `low health: healing in a covered hole until ${this.restHealTo}/20` : 'night with no bed or armour: waiting for morning in a covered hole';
   }
 
   /** The reflex layer says whether the bot is in a shelter it made (see Reflexes.sheltered). */
@@ -365,7 +370,7 @@ export class Agent {
         if (!milestone) return { reason: 'complete', turns };
         if (turns >= this.d.config.maxTurns) return { reason: 'max-turns', turns };
         await this.waitUntilAlive();
-        if (this.nightRestWanted) {
+        if (this.nightRestWanted || this.healRestTo) {
           await this.restUntilDay();
           await this.waitUntilAlive();
         }
@@ -394,23 +399,56 @@ export class Agent {
    * Wait for morning between turns, as asked by waitOutNight(): paused, so the reflexes dig a covered
    * hole and stay in it (fighting only what gets in); they climb out once this ends. Gives up when
    * no shelter is up after 40 s (nowhere to dig), the bot leaves it, or after 12 minutes.
+   * As asked by hideAndHeal(health): the same hole, day or night, until health is back to that with
+   * no hostile mob within 10 blocks (or 30 s more), or morning, or 4 minutes.
    */
   private async restUntilDay(): Promise<void> {
-    const { bot } = this.d;
+    const { bot, mcData } = this.d;
+    const healTo = this.healRestTo;
     this.nightRestWanted = false;
-    if (!(bot.entity && bot.health > 0) || !isNightTime(bot)) return;
+    this.healRestTo = undefined;
+    if (!(bot.entity && bot.health > 0) || (!healTo && !isNightTime(bot))) return;
     const start = Date.now();
     const from = bot.time.timeOfDay;
     const p = bot.entity.position;
     const where = `(${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})`;
     const hp0 = bot.health;
-    this.d.turnLog.event('night_rest', { timeOfDay: from, position: where, health: hp0 });
-    log.info(`Waiting out the night near ${where} (time ${from})`);
+    this.d.turnLog.event('night_rest', { timeOfDay: from, position: where, health: hp0, healTo });
+    log.info(healTo ? `Hiding to heal near ${where} until health ${healTo} (now ${Math.round(hp0)})` : `Waiting out the night near ${where} (time ${from})`);
     this.resting = true;
+    this.restHealTo = healTo;
     let inside = false;
-    let why = 'morning came';
+    let why = healTo ? `it waited 4 minutes` : 'morning came';
+    let healedAt = 0;
+    // Health only comes back with food 18 or more: with nothing left to eat it stops a few points
+    // up (two runs with no food stood in their holes at 8 health for 3 minutes, until stopped by hand).
+    let best = bot.health;
+    let bestAt = Date.now();
+    const night0 = isNightTime(bot);
     try {
-      while (isNightTime(bot)) {
+      while (healTo ? Date.now() - start < 4 * 60_000 : isNightTime(bot)) {
+        if (healTo && night0 && !isNightTime(bot)) {
+          why = 'morning came';
+          break;
+        }
+        if (healTo && bot.health >= healTo) {
+          // Healed: out once no mob waits close by (they come back to the hole), or 30 s on anyway.
+          // Healed before any hole was dug (eating brings health back fast): on at once.
+          healedAt ||= Date.now();
+          const me = bot.entity.position;
+          const close = Object.values(bot.entities).some((e) => e !== bot.entity && isHostile(e, mcData) && e.position.distanceTo(me) < 10);
+          if (!close || !inside || Date.now() - healedAt > 30_000) {
+            why = `healed${inside ? '' : ' before a hole was dug'}${close && inside ? ', a mob still close' : ''}`;
+            break;
+          }
+        }
+        if (healTo && bot.health > best + 0.4) {
+          best = bot.health;
+          bestAt = Date.now();
+        } else if (healTo && bot.food < 18 && Date.now() - bestAt > 20_000) {
+          why = `health stopped coming back at ${Math.round(bot.health)} (food ${bot.food}/20, nothing left to eat)`;
+          break;
+        }
         if (this.stopRequested) {
           why = 'the run was stopped';
           break;
@@ -436,12 +474,15 @@ export class Agent {
       }
     } finally {
       this.resting = false;
+      this.restHealTo = undefined;
     }
     const mins = ((Date.now() - start) / 60_000).toFixed(1);
     this.d.turnLog.event('night_rest_end', { timeOfDay: bot.time.timeOfDay, why, minutes: Number(mins), health: bot.health });
-    log.info(`Night rest over: ${why} (${mins} min)`);
+    log.info(`${healTo ? 'Heal' : 'Night'} rest over: ${why} (${mins} min)`);
     this.note(
-      `Waited out the night near ${where} from time ${from} to ${bot.time.timeOfDay} (${mins} min; ${why}); health ${Math.round(hp0)} → ${Math.round(bot.health)}/20.`,
+      healTo
+        ? `Hid in a covered hole near ${where} to heal (${mins} min; ${why}); health ${Math.round(hp0)} → ${Math.round(bot.health)}/20.`
+        : `Waited out the night near ${where} from time ${from} to ${bot.time.timeOfDay} (${mins} min; ${why}); health ${Math.round(hp0)} → ${Math.round(bot.health)}/20.`,
     );
     await this.sleep(1000); // give the reflexes a tick to start climbing out
   }
@@ -837,6 +878,9 @@ export class Agent {
             log: rt.log,
             restUntilDay: () => {
               this.nightRestWanted = true;
+            },
+            restUntilHealed: (health: number) => {
+              this.healRestTo = health;
             },
           };
           const bound = skills.bind(ctx);
