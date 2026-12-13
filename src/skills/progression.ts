@@ -15,7 +15,7 @@ import { dropJunk, freeSlots } from '../bot/housekeeping.js';
 import { log } from '../log/logger.js';
 import { explore, mineBlock, placeAt } from './base.js';
 import { markAvoid, zonesToAvoid } from '../bot/danger.js';
-import { abortable, abortableWithin, checkAbort, FALLS, gotoGoal, headUnderWater, resolveBlockNames, blockIds, sleepCtx, surface, timeLeft } from './helpers.js';
+import { abortable, abortableWithin, checkAbort, FALLS, gotoGoal, headUnderWater, resolveBlockNames, blockIds, sleepCtx, surface, timeLeft, watchPlans } from './helpers.js';
 import { readAir } from '../bot/water.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -67,7 +67,7 @@ export function standable(b: Block | null): boolean {
  * Can the block at p be broken without letting lava or water in, or digging out something that must
  * stay (bedrock, portals, spawners)? Lava anywhere next to it, or water above or beside it, says no.
  */
-export function digSafety(bot: Bot, p: Vec3): { ok: boolean; why?: string } {
+export function digSafety(bot: Bot, p: Vec3, opts: { water?: boolean } = {}): { ok: boolean; why?: string } {
   const b = bot.blockAt(p);
   if (!b) return { ok: false, why: `${fmt(p)} is not loaded` };
   if (FLUIDS.has(b.name)) return { ok: false, why: `${b.name} at ${fmt(p)}` };
@@ -75,28 +75,33 @@ export function digSafety(bot: Bot, p: Vec3): { ok: boolean; why?: string } {
   for (const d of SIX) {
     const n = nameAt(bot, p.plus(d));
     if (n === 'lava') return { ok: false, why: `lava next to ${fmt(p)}` };
-    if ((n === 'water' || n === 'bubble_column') && d.y >= 0) return { ok: false, why: `water next to ${fmt(p)}` };
+    if ((n === 'water' || n === 'bubble_column') && d.y >= 0 && !opts.water) return { ok: false, why: `water next to ${fmt(p)}` };
   }
   return { ok: true };
 }
 
 /**
- * A free slot for what is about to be mined, if the bag has none: junk into lava, into a hole, or on
- * the floor (the auto-drop reflex waits for a free moment, and may have found nowhere to put it: in
+ * Two free slots for what is about to be mined, if the bag has fewer (one fills with the stone dug
+ * on the way): junk into lava, into a hole, or on the floor (the auto-drop reflex waits for a free moment, and may have found nowhere to put it: in
  * recording 28 five obsidian, cast and mined over two turns, were left on the ground for want of a
  * slot). Returns what went.
  */
-export async function makeRoom(ctx: SkillContext, item?: string): Promise<string[]> {
+export async function makeRoom(ctx: SkillContext, item?: string, spare: string[] = []): Promise<string[]> {
   const { bot } = ctx;
-  if (freeSlots(bot) > 0) return [];
+  if (freeSlots(bot) >= 2) return [];
   // Room on a stack of it already: nothing to do.
   if (item && bot.inventory.items().some((i) => i.name === item && i.count < (i.stackSize ?? 64))) return [];
   const { digJunkHole } = await import('../reflex/behaviours.js');
-  const dropped = await dropJunk(bot, 2, { hole: () => digJunkHole(ctx), pile: true }).catch((e: Error) => {
-    checkAbort(ctx);
-    log.debug(`makeRoom: ${e.message}`);
-    return [] as string[];
-  });
+  const drop = (tight: boolean) =>
+    dropJunk(bot, 2, { hole: () => digJunkHole(ctx), pile: true, tight, spare: item ? [item, ...spare] : spare }).catch((e: Error) => {
+      checkAbort(ctx);
+      log.debug(`makeRoom: ${e.message}`);
+      return [] as string[];
+    });
+  const dropped = await drop(false);
+  // Still under 2 free (the junk was a few over what is kept): a stack of the bulk as well, or the
+  // stone dug on the way to the block fills the one slot freed (see TIGHT_KEEP).
+  if (freeSlots(bot) < 2) dropped.push(...(await drop(true)));
   if (dropped.length) log.debug(`makeRoom: dropped ${dropped.join(', ')}`);
   return dropped;
 }
@@ -105,14 +110,15 @@ export async function makeRoom(ctx: SkillContext, item?: string): Promise<string
  * Dig the block at p (with the best tool), again if sand or gravel falls into its place. Throws if
  * it is not safe to dig (see digSafety). Air and walk-through blocks are left as they are.
  */
-export async function digAt(ctx: SkillContext, p: Vec3): Promise<void> {
+export async function digAt(ctx: SkillContext, p: Vec3, opts: { water?: boolean } = {}): Promise<void> {
   const { bot } = ctx;
   for (let i = 0; i < 12; i++) {
     checkAbort(ctx);
     const b = bot.blockAt(p);
     if (!b) throw new SkillError(`${fmt(p)} is not loaded`);
     if (passable(b) && b.name !== 'scaffolding') return;
-    const safe = digSafety(bot, p);
+    if (opts.water && b.name === 'water') return;
+    const safe = digSafety(bot, p, opts);
     if (!safe.ok) throw new SkillError(`Not digging ${b.name} at ${fmt(p)}: ${safe.why}`);
     // A step or two short (water from the mould pushed the bot back; recording 33 failed a turn on
     // obsidian 5.1 blocks off): step up to it, as a player does, before calling it out of reach.
@@ -1619,17 +1625,28 @@ export async function enterPortal(ctx: SkillContext): Promise<string> {
   const portal = bot.findBlock({ matching: ids, maxDistance: 32 });
   if (!portal) throw new SkillError('No portal within 32 blocks');
   const p = portal.position;
+  // Taken off again however the call ends: a call that failed left both on, and recording 46's bot,
+  // 18 failed calls at its portal, had Node warning of a leak at 11.
+  let check = () => {};
   const changed = new Promise<void>((resolve) => {
-    const check = () => {
-      if (String(bot.game.dimension) !== from) {
-        bot.removeListener('spawn', check);
-        bot.removeListener('respawn', check);
-        resolve();
-      }
+    check = () => {
+      if (String(bot.game.dimension) !== from) resolve();
     };
     bot.on('spawn', check);
     bot.on('respawn', check);
   });
+  try {
+    return await throughPortal(ctx, portal, from, changed);
+  } finally {
+    bot.removeListener('spawn', check);
+    bot.removeListener('respawn', check);
+  }
+}
+
+async function throughPortal(ctx: SkillContext, portal: Block, from: string, changed: Promise<void>): Promise<string> {
+  const { bot, mcData } = ctx;
+  const ids = [mcData.blocksByName.nether_portal!.id, mcData.blocksByName.end_portal!.id];
+  const p = portal.position;
   if (portal.name === 'end_portal') {
     // It lies over the room's lava pit, where the pathfinder won't step: stand on a frame beside it
     // and walk forward off the frame into it, as a player jumps in.
@@ -1658,17 +1675,85 @@ export async function enterPortal(ctx: SkillContext): Promise<string> {
       .filter((q) => bot.blockAt(q.offset(0, -1, 0))?.type !== ids[0])
       .sort((a, b) => a.offset(0.5, 0, 0.5).distanceTo(me) - b.offset(0.5, 0, 0.5).distanceTo(me))[0];
     const q = bottom ?? p;
-    await gotoGoal(ctx, new goals.GoalBlock(q.x, q.y, q.z), 20_000).catch((err) => {
+    const plans = watchPlans(bot);
+    try {
+      await gotoGoal(ctx, new goals.GoalBlock(q.x, q.y, q.z), 12_000);
+    } catch (err) {
       // The pathfinder counts the portal as reached only when standing in it; being whisked away first is fine.
-      if (String(bot.game.dimension) === from) throw err;
-    });
+      if (String(bot.game.dimension) !== from) return arrived(ctx);
+      checkAbort(ctx);
+      // Walk in another way, as a player does. Recording 46's bot came back to its portal deep down
+      // and stood beside it, 20 s a call, "pathfinder: 6 plans, the last success with 4 moves;
+      // standing", for 12 minutes. The same spot, copied into a test server with the same bag, let
+      // a fresh bot in within 10 s, so why its pathfinder never set off is not known.
+      log.debug(`enterPortal: the walk to ${fmt(q)} failed (${(err as Error).message}); at ${fmt(bot.entity.position)} on ground ${bot.entity.onGround}, in water ${Boolean((bot.entity as unknown as { isInWater?: boolean }).isInWater)}; ${plans.describe()}`);
+      await stepInto(ctx, q, ids[0]!, from);
+    } finally {
+      plans.stop();
+    }
   }
   if (String(bot.game.dimension) === from) {
     await abortableWithin(ctx, changed, Math.min(15_000, timeLeft(ctx) - 2000), 'waiting in the portal');
   }
+  return arrived(ctx);
+}
+
+async function arrived(ctx: SkillContext): Promise<string> {
+  const { bot } = ctx;
   await sleepCtx(ctx, 3000); // chunks of the new dimension arrive
   const at = bot.entity.position.floored();
   return `Went through the portal: now in ${String(bot.game.dimension).replace('minecraft:', '')} at ${fmt(at)}`;
+}
+
+/**
+ * Into the nether portal's bottom row at q without the pathfinder: through a doorway beside it,
+ * across the portal, opened up two high if it is not (water beside it may run in: it does no harm
+ * here), then a step in, the jump key held where the floor is lower. The nearest doorway first.
+ */
+async function stepInto(ctx: SkillContext, q: Vec3, portalId: number, from: string): Promise<void> {
+  const { bot } = ctx;
+  const isPortal = (c: Vec3) => bot.blockAt(c)?.type === portalId;
+  const along = isPortal(q.offset(1, 0, 0)) || isPortal(q.offset(-1, 0, 0)) ? new Vec3(1, 0, 0) : new Vec3(0, 0, 1);
+  const across = along.x ? new Vec3(0, 0, 1) : new Vec3(1, 0, 0);
+  const bottoms = [q, q.plus(along), q.minus(along)].filter(isPortal);
+  const me = bot.entity.position;
+  const doors = bottoms
+    .flatMap((b) => [b.plus(across), b.minus(across)].map((s) => ({ b, s })))
+    .sort((u, v) => u.s.offset(0.5, 0, 0.5).distanceTo(me) - v.s.offset(0.5, 0, 0.5).distanceTo(me));
+  const tried: string[] = [];
+  for (const { b, s } of doors) {
+    checkAbort(ctx);
+    if (timeLeft(ctx) < 8000) break;
+    try {
+      // Head height first: the bot may be standing on it, and drops into the doorway.
+      for (const c of [s.offset(0, 1, 0), s]) await digAt(ctx, c, { water: true });
+      await gotoGoal(ctx, new goals.GoalBlock(s.x, s.y, s.z), 6000).catch((e: Error) => log.debug(`enterPortal: to the doorway ${fmt(s)}: ${e.message}`));
+      if (String(bot.game.dimension) !== from) return;
+      const target = b.offset(0.5, 0, 0.5);
+      const until = Date.now() + 5000;
+      try {
+        while (Date.now() < until && String(bot.game.dimension) === from && !bot.entity.position.floored().equals(b)) {
+          checkAbort(ctx);
+          await bot.lookAt(new Vec3(target.x, bot.entity.position.y + 1.6, target.z), true);
+          bot.setControlState('forward', true);
+          bot.setControlState('jump', bot.entity.position.y < b.y - 0.1);
+          await sleepCtx(ctx, 100);
+        }
+      } finally {
+        bot.setControlState('forward', false);
+        bot.setControlState('jump', false);
+      }
+      if (bot.entity.position.floored().equals(b) || String(bot.game.dimension) !== from) {
+        log.debug(`enterPortal: in through the doorway at ${fmt(s)}`);
+        return;
+      }
+      tried.push(`${fmt(s)}: did not get in (at ${fmt(bot.entity.position)})`);
+    } catch (err) {
+      checkAbort(ctx);
+      tried.push(`${fmt(s)}: ${(err as Error).message}`);
+    }
+  }
+  throw new SkillError(`Could not get into the portal at ${fmt(q)}: ${tried.join('; ') || 'no time left'}`);
 }
 
 export const PROGRESSION_SKILLS: SkillDef[] = [

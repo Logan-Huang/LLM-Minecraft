@@ -48,6 +48,20 @@ test('junk: keeps useful amounts and drops the rest, never valuables', () => {
   assert.deepEqual(out, { dirt: 8, andesite: 5, poisonous_potato: 3, oak_sapling: 6 });
 });
 
+test('junk, tight: a bag full of what is kept gives up a stack of the bulk, never tools or food (recording 46)', () => {
+  // Recording 46's bag at the gravel, no slot free: all of it within what is kept but a little.
+  const bag: Array<[string, number]> = [
+    ['cobblestone', 64], ['cobblestone', 64], ['cobblestone', 48], ['cobbled_deepslate', 63], ['gravel', 18], ['coal', 10],
+    ['dirt', 9], ['flint', 9], ['arrow', 8], ['torch', 6], ['raw_copper', 5], ['cooked_mutton', 5], ['rotten_flesh', 4],
+    ['diamond', 3], ['raw_gold', 3], ['cooked_chicken', 2], ['bone', 2], ['oak_log', 2], ['stone_sword', 1], ['iron_sword', 1],
+    ['stone_pickaxe', 1], ['iron_pickaxe', 1], ['diamond_pickaxe', 1], ['white_bed', 1],
+  ];
+  const usual = Object.fromEntries(junk(botWith(bag)).map((j) => [j.name, j.count]));
+  assert.deepEqual(usual, { cobblestone: 48, gravel: 2, flint: 1 });
+  const tight = Object.fromEntries(junk(botWith(bag), true).map((j) => [j.name, j.count]));
+  assert.deepEqual(tight, { cobblestone: 112, cobbled_deepslate: 31, gravel: 10, dirt: 9, raw_copper: 5, bone: 2, flint: 1, stone_sword: 1 });
+});
+
 test('saplings: each log names the sapling that grows it', () => {
   assert.equal(saplingFor('oak_log'), 'oak_sapling');
   assert.equal(saplingFor('dark_oak_log'), 'dark_oak_sapling');

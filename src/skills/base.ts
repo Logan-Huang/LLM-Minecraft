@@ -15,7 +15,7 @@ import { craftRecipe, enoughWithAnyPlanks, type CraftRecipe } from '../bot/craft
 import { ARMOR_SLOTS, ARMOR_TIERS, bestFood as bestFoodFor, bestOf, TIERS } from '../bot/gear.js';
 import { isHostile, isNotableBlock, scanBlocks } from '../bot/observe.js';
 import { slowDigsBarred, withSlowDigs } from '../bot/slowDigs.js';
-import { abortable, abortableWithin, blockedByEntity, blockIds, checkAbort, findGround, findPlacementSpots, goNear, gotoGoal, have, isPlaceableAt, isSolid, nearestBlock, resolveBlockNames, resolveItemName, sleepCtx, stopMotion, surface, timeLeft, toVec3, watchDeath, watchPlans } from './helpers.js';
+import { abortable, abortableWithin, blockedByEntity, blockIds, checkAbort, FALLS, findGround, findPlacementSpots, goNear, gotoGoal, have, isPlaceableAt, isSolid, nearestBlock, resolveBlockNames, resolveItemName, sleepCtx, stopMotion, surface, timeLeft, toVec3, watchDeath, watchPlans } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
 import { cliffEdge, isFlyer, lavaNear, PvpWatch, riskyFooting, safeFooting, ShieldGuard, shotInSight, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
@@ -417,6 +417,10 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
   // Progress is what reaches the inventory (stone → cobblestone), not blocks broken: drops that
   // fall into water or lava don't count. Blocks with no fixed drop (leaves) count as broken.
   const dropIds = new Set<number>(ids.flatMap((id) => (ctx.mcData.blocks[id]?.drops ?? []).filter((d): d is number => typeof d === 'number')));
+  // Gravel breaks into flint now and then; the data lists gravel alone. Counted only as gravel, a
+  // gravel that gave flint was not one mined, and the full-bag test's bot, with both gravel in front
+  // of it dug, went off to gravel 49 blocks away for its second and lost its way.
+  if (names.some((n) => n.endsWith('gravel')) && ctx.mcData.itemsByName.flint) dropIds.add(ctx.mcData.itemsByName.flint.id);
   const held = () => bot.inventory.items().reduce((n, i) => (dropIds.has(i.type) ? n + i.count : n), 0);
   const heldAtStart = held();
   let broken = 0;
@@ -538,14 +542,20 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       continue;
     }
     const before = got();
+    // Gravel or sand on top of the one dug falls into its place a few ticks later.
+    const above = bot.blockAt(block.position.offset(0, 1, 0));
+    const fallsIn = !!above && ids.includes(above.type) && FALLS.test(above.name);
     // A full bag: room first, or the ore stays on the ground (and collectBlock, with nowhere to put
     // it, gives up with "There are no defined chest locations!": recording 28, 5 times in one turn).
     // An empty slot, even with room on a stack of what drops: collectBlock gives up whenever none is
     // empty. Recording 41's bot, with 2 raw iron in a stack and no empty slot, failed so at four iron
-    // ores in 13 s and lost the turn.
-    if (freeSlots(bot) === 0) {
+    // ores in 13 s and lost the turn. And one more: stone dug on the way fills a single free slot
+    // (recording 46, at gravel).
+    if (freeSlots(bot) < 2) {
       const { makeRoom } = await import('./progression.js');
-      await makeRoom(ctx);
+      // Not what is being mined: the flint from the gravel was thrown out as over the 8 kept.
+      const drops = [...dropIds].map((id) => ctx.mcData.items[id]?.name ?? '');
+      await makeRoom(ctx, undefined, [block.name, ...drops, ...(block.name === 'gravel' ? ['flint'] : [])]);
     }
     // At the block, under water: one whose only open sides are under water (the top of a shipwreck)
     // would keep the bot down, digging and gathering, until the drowning reflex hauls it up.
@@ -619,6 +629,11 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       const sapling = saplingFor(block.name);
       if (sapling && DIRT.has(bot.blockAt(block.position.offset(0, -1, 0))?.name ?? '')) trunkBases.push({ pos: block.position.clone(), sapling });
       if (dropIds.size && got() <= before) lostDrops++;
+      // A player waits for it to land and takes it next (it is next to the one just dug). Searched for
+      // while it was still falling, the second of two gravel in the full-bag test was a block in the
+      // air, and mineBlock went off to gravel 49 blocks away, dug out through the stone and lost
+      // its way there.
+      if (fallsIn) await landed(ctx, block.position);
     } catch (err) {
       // Out of air under water, whatever stopped it (the drowning reflex too): not that block, nor the
       // rest of the vein under the same water, again this session.
@@ -704,6 +719,20 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
 
 /** At most this many blocks of a vein past the count asked for. */
 const VEIN_MAX = 8;
+
+/** Waits, up to 1.5 s, for the block over `pos` to stop falling (no falling block near it). */
+async function landed(ctx: SkillContext, pos: Vec3): Promise<void> {
+  const { bot } = ctx;
+  const centre = pos.offset(0.5, 0.5, 0.5);
+  const start = Date.now();
+  await sleepCtx(ctx, 150);
+  while (Date.now() - start < 1500) {
+    const falling = Object.values(bot.entities).some((e) => e.name === 'falling_block' && e.position.distanceTo(centre) < 4);
+    if (!falling && !FALLS.test(bot.blockAt(pos.offset(0, 1, 0))?.name ?? '')) return;
+    if (!falling && FALLS.test(bot.blockAt(pos)?.name ?? '')) return;
+    await sleepCtx(ctx, 100);
+  }
+}
 
 /**
  * The rest of a vein: of the ore positions found, those touching a block mined in this call (by a

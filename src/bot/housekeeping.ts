@@ -105,6 +105,26 @@ const KEEP: Record<string, number> = {
   kelp: 0,
   seagrass: 0,
 };
+/**
+ * A bag with no room for what is being mined: less of the bulk, as a player throws out a stack of
+ * cobblestone to pick up the ore. At the gravel, recording 46's bag had no slot free, nearly all of it
+ * within what is kept (123 cobblestone, 63 cobbled deepslate, 11 dirt among it); each makeRoom dropped
+ * the few cobblestone over (1, 3, then 2), which freed one slot, the stone dug on the way to the
+ * gravel filled it, and the gravel had nowhere to go (5 failures in one turn, the last "There are no
+ * defined chest locations!").
+ */
+const TIGHT_KEEP: Record<string, number> = {
+  dirt: 0,
+  gravel: 8,
+  cobbled_deepslate: 32,
+  cobblestone: 64,
+  netherrack: 32,
+  blackstone: 0,
+  basalt: 0,
+  rotten_flesh: 4,
+  bone: 0,
+  raw_copper: 0,
+};
 const isFlowerOrSapling = (n: string) =>
   /_sapling$|^(dandelion|poppy|blue_orchid|allium|azure_bluet|\w+_tulip|oxeye_daisy|cornflower|lily_of_the_valley|torchflower|wildflowers|pink_petals|cactus_flower|\w+_eyeblossom)$/.test(n);
 
@@ -125,7 +145,7 @@ function supersededTools(names: Set<string>): Set<string> {
 }
 
 /** What to drop to make room: item name and how many. */
-export function junk(bot: Bot): Array<{ name: string; type: number; count: number }> {
+export function junk(bot: Bot, tight = false): Array<{ name: string; type: number; count: number }> {
   const totals = new Map<string, { type: number; count: number }>();
   for (const i of bot.inventory.items()) {
     const t = totals.get(i.name) ?? { type: i.type, count: 0 };
@@ -134,8 +154,19 @@ export function junk(bot: Bot): Array<{ name: string; type: number; count: numbe
   }
   const out: Array<{ name: string; type: number; count: number }> = [];
   const superseded = supersededTools(new Set(totals.keys()));
+  // Tight: a stone sword beside an iron or better one too (the spare stone pickaxe stays).
+  if (tight && ['iron', 'diamond', 'netherite'].some((t) => totals.has(`${t}_sword`))) superseded.add('stone_sword');
   for (const [name, t] of totals) {
-    const keep = ALWAYS_JUNK.has(name) || superseded.has(name) ? 0 : isFlowerOrSapling(name) ? (name.endsWith('_sapling') ? 4 : 0) : KEEP[name];
+    const keep =
+      ALWAYS_JUNK.has(name) || superseded.has(name)
+        ? 0
+        : isFlowerOrSapling(name)
+          ? name.endsWith('_sapling')
+            ? 4
+            : 0
+          : tight && TIGHT_KEEP[name] !== undefined
+            ? TIGHT_KEEP[name]
+            : KEEP[name];
     if (keep === undefined) continue;
     if (t.count > keep) out.push({ name, type: t.type, count: t.count - keep });
   }
@@ -216,6 +247,10 @@ export interface DropOptions {
    * mined over the next two turns on the ground.
    */
   pile?: boolean;
+  /** Keep less of the bulk (TIGHT_KEEP), for a bag the usual junk leaves full. */
+  tight?: boolean;
+  /** Never these this time: what is being mined, and what it drops. */
+  spare?: string[];
 }
 
 /** Yaws (mineflayer's: 0 looks towards -z) a toss can go along, behind the bot first. */
@@ -260,7 +295,7 @@ const key = (p: Vec3) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z
  */
 export async function dropJunk(bot: Bot, want = 4, opts: DropOptions = {}): Promise<string[]> {
   const dropped: string[] = [];
-  const list = junk(bot);
+  const list = junk(bot, opts.tight).filter((j) => !opts.spare?.includes(j.name));
   if (!list.length) return dropped;
   const now = Date.now();
   const missed = missedLava.get(bot) ?? new Map<string, number>();

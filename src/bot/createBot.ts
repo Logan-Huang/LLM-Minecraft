@@ -105,6 +105,14 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   // Rock too slow to dig with what the bot carries is no way through (see slowDigs.ts).
   const breaks = (m as unknown as { exclusionAreasBreak: Array<(b: Block) => number> }).exclusionAreasBreak;
   breaks.push(slowDigCost(bot));
+  // Never through a lit portal's frame: one obsidian block of it gone puts the portal out. A walk
+  // let into slow digs when there is no other way (gotoGoal) would take it, 9.4 s with a diamond pickaxe.
+  const portal = mcData.blocksByName.nether_portal?.id;
+  const obsidian = mcData.blocksByName.obsidian?.id;
+  if (portal !== undefined && obsidian !== undefined) {
+    const six = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const;
+    breaks.push((b) => (b?.type === obsidian && b.position && six.some(([dx, dy, dz]) => bot.blockAt(b.position.offset(dx, dy, dz))?.type === portal) ? 100 : 0));
+  }
   // Keep a block's width from lava where there is any other way: a knock-back, a fireball or a
   // flow out of a dug block next to it is death, with everything carried. Bridges over lava count.
   const lava = mcData.blocksByName.lava?.id;
