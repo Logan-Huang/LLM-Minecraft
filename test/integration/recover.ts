@@ -122,9 +122,10 @@ async function valley(): Promise<void> {
   await bot.waitForChunksToLoad();
   await sleep(1500);
 
-  // Down through the tunnel to the pond, leaving a trail.
+  // Down through the tunnel to the pond, leaving a trail: through it, not up out of it and over the
+  // hill (noClimb), as recording 49's bot went by its own tunnels.
   for (const [x, y, z] of [[V.x1 - 15, G + 1, TZ], [HX - 2, G + 1, TZ], [POND.x, G - 1, POND.z]] as const) {
-    await gotoGoal(ctx(40_000), new goals.GoalNear(x, y, z, 1), 30_000).catch((e) => log.warn(`walk in to ${x} ${y} ${z}: ${(e as Error).message}`));
+    await gotoGoal(ctx(40_000), new goals.GoalNear(x, y, z, 1), 30_000, { noClimb: true }).catch((e) => log.warn(`walk in to ${x} ${y} ${z}: ${(e as Error).message}`));
   }
   const inPond = bot.entity.position.distanceTo(new Vec3(POND.x + 0.5, G - 1, POND.z + 0.5)) < 2.5;
   log.info(`walked in: at ${bot.entity.position.floored()} (pond ${inPond ? 'reached' : 'NOT reached'})`);
@@ -208,7 +209,7 @@ async function main() {
   await bot.waitForChunksToLoad();
   await sleep(1500);
   const carried = inventoryCounts(bot);
-  await gotoGoal(ctx(60_000), new goals.GoalBlock(ROOM.x + 1, ROOM.y, ROOM.z), 50_000).catch((e) => log.warn(`walk in: ${(e as Error).message}`));
+  await gotoGoal(ctx(60_000), new goals.GoalBlock(ROOM.x + 1, ROOM.y, ROOM.z), 50_000, { noClimb: true }).catch((e) => log.warn(`walk in: ${(e as Error).message}`));
   const inRoom = bot.entity.position.distanceTo(new Vec3(ROOM.x + 1.5, ROOM.y, ROOM.z + 0.5)) < 3;
   log.info(`walked in: at ${bot.entity.position.floored()} (room ${inRoom ? 'reached' : 'NOT reached'}), carrying ${Object.keys(carried).length} kinds`);
   await sleep(1000);

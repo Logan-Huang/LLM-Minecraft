@@ -265,7 +265,10 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
   let note = '';
   const barred0 = slowDigsBarred(bot);
   try {
-    await gotoGoal(ctx, new goals.GoalXZ(tx, tz));
+    // Within 2 blocks of the spot, not on it: the exact column can be one the last step can't take
+    // (beside a trunk, under a branch): 5 of 8 explores in the mine-out test, a block short of it,
+    // stood at the foot of an acacia until the walk was stopped as stuck or out of time.
+    await gotoGoal(ctx, new goals.GoalNearXZ(tx, tz, 2));
   } catch (err) {
     checkAbort(ctx);
     note = ` (stopped early: ${(err as Error).message})`;
@@ -299,7 +302,7 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
     // fails outright never tried. The cavex test's bot, a block short of the top with a pit wall to
     // climb, had its last three calls "No path to the goal!" at once.
     try {
-      await withSlowDigs(bot, () => gotoGoal(ctx, new goals.GoalXZ(tx, tz), Math.min(50_000, timeLeft(ctx) - 4000), { slowDigs: true }));
+      await withSlowDigs(bot, () => gotoGoal(ctx, new goals.GoalNearXZ(tx, tz, 2), Math.min(50_000, timeLeft(ctx) - 4000), { slowDigs: true }));
       note = ' (no way but through rock by hand: dug through)';
     } catch (err) {
       checkAbort(ctx);

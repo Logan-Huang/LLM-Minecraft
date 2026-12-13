@@ -308,21 +308,71 @@ export async function withDrops<T>(bot: Bot, fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** A climb out of the ground under way (no second one from its own steps), or when the last one gave up. */
+const climbingOut = new WeakSet<Bot>();
+const climbFailedAt = new WeakMap<Bot, number>();
+
+/**
+ * Down a hole the bot dug (a shaft for ore, a low tunnel off its foot; see dugIn) with the place it is
+ * going to out under the sky and further across than it is deep: up and out first, then over the
+ * top, as a player leaves a mine, even to a place well below the hilltop (water down in a valley).
+ * Left to the pathfinder, the walk digs on at the bot's own level, and every block dug starts its
+ * search over: recording 49's bot, 20 blocks down its iron mine, tunnelled 9 blocks towards water in
+ * the valley 35 blocks off in 15 s, then 39 blocks of an explore in 57 s. A goal with no height (a
+ * heading) counts as out under the sky. The Overworld only.
+ */
+async function outOfTheGround(ctx: SkillContext, goal: Goal): Promise<void> {
+  const { bot } = ctx;
+  if (climbingOut.has(bot) || !/overworld/.test(String(bot.game?.dimension ?? ''))) return;
+  if (Date.now() - (climbFailedAt.get(bot) ?? 0) < 60_000 || timeLeft(ctx) < 20_000) return;
+  // With a pickaxe only. By hand the walk finds no way through stone at once, and the skills that
+  // called it climb out themselves, a few blocks a call (7.5 s a block): started here, the climb ran
+  // out a whole call for a block in the cavex test and left the walk none.
+  if (!bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'))) return;
+  const to = goalPoint(bot, goal);
+  if (!to) return;
+  const me = bot.entity.position;
+  const across = Math.hypot(to.x - me.x, to.z - me.z);
+  if (across < 8) return;
+  const g = goal as { y?: unknown };
+  const heading = typeof g.y !== 'number';
+  // Further down than across: that way is down (stairs, a shaft), not up and over.
+  if (!heading && me.y - to.y > across) return;
+  const { dugIn, skyOver, climbUp } = await import('./progression.js');
+  const hole = dugIn(bot);
+  if (!hole || hole.depth < 4 || hole.depth > 32 || across < hole.depth) return;
+  if (!heading && !skyOver(bot, to)) return;
+  climbingOut.add(bot);
+  const y0 = me.y;
+  try {
+    const r = await climbUp(ctx, hole.top + 4).catch((err: Error) => {
+      checkAbort(ctx);
+      return `could not climb: ${err.message}`;
+    });
+    log.debug(`gotoGoal: ${hole.depth} blocks down in the ground, ${Math.round(across)} across to (${Math.round(to.x)}, ${Math.round(to.y)}, ${Math.round(to.z)}); out first: ${r}`);
+  } finally {
+    climbingOut.delete(bot);
+  }
+  if (bot.entity.position.y - y0 < 2) climbFailedAt.set(bot, Date.now());
+}
+
 /**
  * Walk to a pathfinder goal. Stops 3 s before the action's deadline (SkillError) if not there yet,
  * and stops and swims up if the route runs under water and the bot is running out of air.
  * `stopIf` is checked four times a second: a reason from it stops the walk (SkillError). With no
  * way there and fire within reach, it puts the fire out and tries once more. `forAir`: the walk is
  * itself the way to air (swimming through a flooded cave to a pocket), so low air doesn't stop it.
+ * Down a hole it dug, it climbs out first (see outOfTheGround) unless `noClimb`.
  */
 export async function gotoGoal(
   ctx: SkillContext,
   goal: Goal,
   maxMs = Infinity,
-  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean; slowDigs?: boolean; drops?: boolean; swum?: boolean } = {},
+  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean; slowDigs?: boolean; drops?: boolean; swum?: boolean; noClimb?: boolean } = {},
 ): Promise<void> {
   checkAbort(ctx);
   const { bot } = ctx;
+  if (!opts.forAir && !opts.noClimb) await outOfTheGround(ctx, goal);
   const started = Date.now();
   const barred0 = slowDigsBarred(bot);
   refreshScaffolding(bot, ctx.mcData);

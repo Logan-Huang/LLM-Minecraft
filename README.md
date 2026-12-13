@@ -729,6 +729,24 @@ Neither reached the log. A walk that times out or stalls now says in its error w
 was doing: how many plans it made, whether the last was partial and how many moves it had, and
 whether the bot was standing, digging or placing a block.
 
+Down a hole it dug, with a pickaxe, `gotoGoal` climbs out first when the place it is going to is out
+under the sky (nothing but trees over it for 30 blocks) and further across than the hole is deep:
+`climbUp` to the open sky, then the walk over the top, as a player leaves a mine. A hole is the foot
+of a shaft open to the sky whose first place to step out on is 4 to 32 blocks up, or a low tunnel
+under rock with the ground 4 to 32 blocks over it (`dugIn`, `src/skills/progression.ts`). Left to
+the pathfinder, the walk tunnelled at the bot's own level, and every block it dug started its search
+over. Recording 49's bot, at y 63 at the foot of the stairs it had dug down for iron under a hill
+whose top is at y 82, went for water in the valley 35 blocks west and tunnelled 9 blocks in 15 s,
+then the same again for a second source beside it; its next turn, an explore, dug 39 blocks in 57 s.
+With bare hands the rule stays out of it (the walk finds no way through stone at once, and the skills
+that called it climb out themselves, 7.5 s a block), and so it does for a place further down than
+across. At the top of a shaft open to the sky `climbUp` now also pillars the step that leaves the
+bot flush with the ground, where it used to start a staircase into the wall a block lower. And
+`explore` stops within 2 blocks of the spot it heads for:
+5 of 8 explores in the check below, a block short of it, stood at the foot of an acacia until the
+walk was stopped as stuck or out of time. Checked against the server (`npm run test:mine-out`,
+below).
+
 The pathfinder drops 3 blocks at most (a fourth costs health). Recording 28 came back from a death
 onto the crown of a tree whose trunk it had cut at the start, 6 blocks over the ground with nothing
 under the leaves, and spent 450 turns in 7 minutes there: every walk, for logs, stone or anywhere,
@@ -1375,6 +1393,41 @@ the dig cost was left as it was.
 
 ```bash
 npm run test:hill-walk -- --from 2199736,73,-1800663
+```
+
+The mine-out check puts the bot back in recording 49's mine on ground fresh from the seed (the job
+deletes the region files before each run), with what it carried: a stone pickaxe, 40 cobblestone,
+3 dirt, a bucket, a sword and food. `pocket`: shut in a pocket of the rock at the spot where it mined
+its iron, 20 blocks under the hilltop; `shaft`: at the foot of a shaft 6 deep from the hilltop, open
+to the sky. Each run is one turn of 57 s, `fillBucket` (the water is 35 blocks west in the valley) or
+`explore('northeast', 48)`, which passes if the bot gets 40 blocks across.
+
+| Start, turn | Code before | Now |
+| --- | --- | --- |
+| pocket, fillBucket | failed 2 of 2: 30 s, 17 and 18 blocks across, tunnelling | 2 of 2, 38 and 41 s |
+| pocket, explore | failed 2 of 2: 22 and 20 blocks in 54 s | 2 of 2, 46 blocks in 34 and 49 s |
+| shaft, fillBucket | 1 of 2: 18 s, and 30 s with 5 blocks across | 3 of 3, 19 to 24 s |
+| shaft, explore | 1 of 1, 16 s | 2 of 2, 14 and 30 s |
+
+From the pocket the climb took 23 to 25 s (20 blocks, 18 of them straight up), and the walks after
+it started over at most once for a block dug; the code before started over 37 to 59 times a run. From
+the shaft it took 4 s. With the versions on the way (the climb before the last-step change, explore
+to the exact spot) it passed all 14 runs more, the pocket's water in 41 to 47 s. The shaft is a
+toss-up for the code before: the pathfinder plans a tower up out of it, but placing the blocks often
+fails ("place error", 1 to 31 times a run), and in 4 runs of an earlier version of the check it got
+the water once, in 15 s, and failed 3 times at 30 s. The checks that climb (`pit-out` up,
+down, ore, vein, aquifer and lake, `far-up`, `climb-gravel`, `climb-bare`, `deep-ore`, `fetch-drops`,
+`build-down`) and the recovery checks (plain, valley, and sealed, 2 of 3 with the known miss of the
+third log) still pass. The valley check's walk in now keeps to its tunnel (`noClimb`): the new rule
+had taken it up out of the tunnel and over the hill, so the trail no longer went underground. Kept
+to the tunnel, it passed 2 of 2 (14 and 17 s, one call, nothing dug). `cavex`, bare-handed, which the
+rule leaves alone but which explores, passed in 4 calls, 208 s.
+
+```bash
+npm run test:mine-out -- --case pocket --action bucket
+npm run test:mine-out -- --case pocket --action explore
+npm run test:mine-out -- --case shaft --action bucket
+npm run test:mine-out -- --case shaft --action explore
 ```
 
 The Nether-gear check builds a glass platform with a lit portal in the Overworld sky at x/z 7000 and a

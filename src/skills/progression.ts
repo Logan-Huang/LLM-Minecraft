@@ -552,12 +552,66 @@ function canStepOut(bot: Bot, feet: Vec3): boolean {
   return SIDES.some((d) => passable(bot.blockAt(feet.plus(d))) && passable(bot.blockAt(feet.plus(d).offset(0, 1, 0))) && standable(bot.blockAt(feet.plus(d).offset(0, -1, 0))));
 }
 
+const WOOD = /_log$|_wood$|_leaves$|_stem$|_hyphae$|mushroom_block$|^vine$|^mangrove_roots$/;
+const rock = (b: Block | null) => b?.boundingBox === 'block' && !WOOD.test(b.name);
+
+/** Nothing solid but trees over `p` for 30 blocks, all of it loaded: out under the sky. */
+export function skyOver(bot: Pick<Bot, 'blockAt'>, p: Vec3): boolean {
+  const q = p.floored();
+  for (let dy = 1; dy <= 30; dy++) {
+    const b = bot.blockAt(q.offset(0, dy, 0));
+    if (!b) return q.y + dy > 319;
+    if (rock(b)) return false;
+  }
+  return true;
+}
+
+/**
+ * How far down in the ground the bot stands: at the foot of a shaft open to the sky, or in a low
+ * tunnel under rock, with the ground it came down from `depth` blocks over its feet (`top`: the level
+ * to stand at up there). Undefined out in the open, under a roof or a tree, in water, in a pit under
+ * 3 deep, or in a cave with a high roof (a climb there is a staircase, and a walk may find the way
+ * out). Recording 49's bot, 20 blocks down its own iron mine under a hill, tunnelled for the water in
+ * the valley 35 blocks off and then for 39 blocks of an explore, 57 s, both at its own level.
+ */
+export function dugIn(bot: Pick<Bot, 'blockAt' | 'entity'>): { top: number; depth: number } | undefined {
+  const feet = bot.entity.position.floored();
+  const at = (dx: number, dy: number, dz: number) => bot.blockAt(feet.offset(dx, dy, dz));
+  if (FLUIDS.has(at(0, 0, 0)?.name ?? '') || FLUIDS.has(at(0, 1, 0)?.name ?? '')) return undefined;
+  let over = 0;
+  let highest = 0;
+  for (let dy = 2; dy <= 40; dy++) {
+    const b = at(0, dy, 0);
+    if (!b) break;
+    if (rock(b)) {
+      over++;
+      highest = dy;
+    }
+  }
+  if (over >= 3) {
+    if (![2, 3, 4].some((dy) => rock(at(0, dy, 0)))) return undefined;
+    return { top: feet.y + highest + 1, depth: highest + 1 };
+  }
+  if (over > 0) return undefined;
+  // Open overhead: a shaft, if the first place beside it to step out on under the sky is 3 or more up.
+  for (let dy = 0; dy <= 32; dy++) {
+    for (const d of SIDES) {
+      const q = feet.offset(d.x, dy, d.z);
+      if (!standable(bot.blockAt(q.offset(0, -1, 0))) || !passable(bot.blockAt(q)) || !passable(bot.blockAt(q.offset(0, 1, 0)))) continue;
+      if (!skyOver(bot, q.offset(0, 1, 0))) continue;
+      return dy >= 3 ? { top: feet.y + dy, depth: dy } : undefined;
+    }
+  }
+  return undefined;
+}
+
 /**
  * One block straight up, as a player gets out of a deep mine: dig the block over the head, jump,
  * and put a block under the feet at the top of the jump. One block dug a step where the staircase
  * digs three (recording 28 took four turns to climb from y -58 to y 3 by the staircase). Only in a
  * shaft of solid rock, with every side of the block overhead solid (nothing walks in, nothing to
- * fall off), nothing over it that falls, and no lava or water beside it. 'no' if it is not the place
+ * fall off) or, at the top of a shaft open to the sky, every side of the one the feet go up into,
+ * nothing over it that falls, and no lava or water beside it. 'no' if it is not the place
  * for it (nothing was done), 'failed' if the dig or the jump did not take.
  */
 export async function pillarStep(ctx: SkillContext, feet: Vec3): Promise<'up' | 'no' | 'failed'> {
@@ -568,7 +622,11 @@ export async function pillarStep(ctx: SkillContext, feet: Vec3): Promise<'up' | 
   if (!block || !bot.entity.onGround || !standable(below)) return 'no';
   if (!passable(bot.blockAt(feet)) || !passable(bot.blockAt(feet.offset(0, 1, 0)))) return 'no';
   if (FALLS.test(nameAt(bot, head)) || FALLS.test(nameAt(bot, head.offset(0, 1, 0)))) return 'no';
-  if (!SIDES.every((d) => bot.blockAt(head.plus(d))?.boundingBox === 'block')) return 'no';
+  const walled = (p: Vec3) => SIDES.every((d) => bot.blockAt(p.plus(d))?.boundingBox === 'block');
+  // The top of a shaft open to the sky: the last step up leaves the bot flush with the ground round
+  // it (walls at its new feet), with nothing to fall off. Without it the climb started a staircase
+  // into the wall a block lower (the mine-out test).
+  if (!walled(head) && !(walled(feet.offset(0, 1, 0)) && skyOver(bot, head))) return 'no';
   if (!digSafety(bot, head).ok) return 'no';
   try {
     await digAt(ctx, head);
