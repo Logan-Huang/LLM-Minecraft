@@ -2002,6 +2002,8 @@ async function throughPortal(ctx: SkillContext, portal: Block, from: string, cha
     // would be in the frame, or it falls), and the pathfinder finds no way there. Recording 40, back
     // from a death, stood by the middle row of its portal (the nearest portal block) for three and a
     // half minutes, every try "Found no way there", then went off up to the surface.
+    await leavePortal(ctx, ids[0]!, from);
+    if (String(bot.game.dimension) !== from) return arrived(ctx);
     const me = bot.entity.position;
     const bottom = bot
       .findBlocks({ matching: ids[0]!, maxDistance: 32, count: 64 })
@@ -2039,6 +2041,54 @@ async function arrived(ctx: SkillContext): Promise<string> {
 }
 
 /**
+ * Out of the nether portal the bot stands in, for a second, before it walks back in. A player who
+ * has come through a portal is not taken again while it stays in it: each tick inside starts the
+ * game's half-second portal cooldown over, so it has to step out first. Recording 55's bot, back in
+ * the Overworld through its portal for food, called for the Nether again from where it came out and
+ * stood there three turns running ("waiting in the portal took longer than 15s"), then climbed away.
+ */
+async function leavePortal(ctx: SkillContext, portalId: number, from: string): Promise<void> {
+  const { bot } = ctx;
+  const isPortal = (c: Vec3) => bot.blockAt(c)?.type === portalId;
+  const f = bot.entity.position.floored();
+  const cell = isPortal(f) ? f : isPortal(f.offset(0, 1, 0)) ? f.offset(0, 1, 0) : null;
+  if (!cell) return;
+  const across = isPortal(cell.offset(1, 0, 0)) || isPortal(cell.offset(-1, 0, 0)) ? new Vec3(0, 0, 1) : new Vec3(1, 0, 0);
+  const me = bot.entity.position;
+  const outs = [f.plus(across), f.minus(across)].sort((a, b) => a.offset(0.5, 0, 0.5).distanceTo(me) - b.offset(0.5, 0, 0.5).distanceTo(me));
+  const tried: string[] = [];
+  for (const s of outs) {
+    checkAbort(ctx);
+    try {
+      for (const c of [s.offset(0, 1, 0), s]) await digAt(ctx, c, { water: true });
+      const until = Date.now() + 2500;
+      const target = s.offset(0.5, 0, 0.5);
+      try {
+        while (Date.now() < until && String(bot.game.dimension) === from && isPortal(bot.entity.position.floored())) {
+          checkAbort(ctx);
+          await bot.lookAt(new Vec3(target.x, bot.entity.position.y + 1.6, target.z), true);
+          bot.setControlState('forward', true);
+          await sleepCtx(ctx, 100);
+        }
+      } finally {
+        bot.setControlState('forward', false);
+      }
+      const at = bot.entity.position.floored();
+      if (!isPortal(at) && !isPortal(at.offset(0, 1, 0))) {
+        await sleepCtx(ctx, 1000);
+        log.debug(`enterPortal: stepped out of the portal to ${fmt(at)} first`);
+        return;
+      }
+      tried.push(`${fmt(s)}: still in it`);
+    } catch (err) {
+      checkAbort(ctx);
+      tried.push(`${fmt(s)}: ${(err as Error).message}`);
+    }
+  }
+  log.debug(`enterPortal: could not step out of the portal at ${fmt(cell)} (${tried.join('; ')})`);
+}
+
+/**
  * Into the nether portal's bottom row at q without the pathfinder: through a doorway beside it,
  * across the portal, opened up two high if it is not (water beside it may run in: it does no harm
  * here), then a step in, the jump key held where the floor is lower. The nearest doorway first.
@@ -2058,6 +2108,12 @@ async function stepInto(ctx: SkillContext, q: Vec3, portalId: number, from: stri
     checkAbort(ctx);
     if (timeLeft(ctx) < 8000) break;
     try {
+      // Near enough to dig first: recording 55's bot, up a staircase 12 blocks over its portal,
+      // failed three turns with "out of reach" on every doorway.
+      if (bot.entity.position.offset(0, 1.62, 0).distanceTo(s.offset(0.5, 1, 0.5)) > 4) {
+        await gotoGoal(ctx, new goals.GoalNear(s.x, s.y, s.z, 2), 10_000).catch((e: Error) => log.debug(`enterPortal: near the doorway ${fmt(s)}: ${e.message}`));
+        if (String(bot.game.dimension) !== from) return;
+      }
       // Head height first: the bot may be standing on it, and drops into the doorway.
       for (const c of [s.offset(0, 1, 0), s]) await digAt(ctx, c, { water: true });
       await gotoGoal(ctx, new goals.GoalBlock(s.x, s.y, s.z), 6000).catch((e: Error) => log.debug(`enterPortal: to the doorway ${fmt(s)}: ${e.message}`));
