@@ -977,6 +977,12 @@ async function ensureCraftingTable(ctx: SkillContext, reservePlanks = 0): Promis
       ctx.log(`Could not get to the crafting table at ${known}: ${(err as Error).message}`);
     }
     if (withinReach(bot, known)) return bot.blockAt(known)!;
+    // The action's time ran out on the way, not the way: say so, and keep the table. Recording 58's
+    // bot, 3 steps from its table with a second left, was told the table was out of reach and there
+    // were no planks, and climbed 75 blocks to the surface for wood.
+    if (timeLeft(ctx) < 5000) {
+      throw new SkillError(`Ran out of time on the way to the crafting table at ${known} (${Math.round(known.distanceTo(bot.entity.position))} blocks off): call again to craft there`);
+    }
     // Left up a tree or behind a cliff: make a new one here rather than fail on it every turn.
     skip.add(known.toString());
   }

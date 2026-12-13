@@ -535,10 +535,18 @@ const demoRules: Script = (req, callIndex) => {
   // make them again, as a player would not walk the Nether bare. Over there the lost milestones come
   // first (regearTarget). Recording 50's bot, killed by a piglin brute, came back through with nothing
   // and searched for a fortress for 20 minutes holding a crafting table.
+  // For the blazes, a sword is not enough: no chestplate, and back for one too, as a player does not
+  // stand at a spawner unarmoured. Side run 2's bot, killed by 12 blazes and with its iron chestplate
+  // and shield lying among them, came back through the portal with a stone sword, failed to reach the
+  // spot, and set off for the same spawner in no armour.
   const bareFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[back to re-arm\] FAILED/.test(l));
-  if (dimHere === 'the_nether' && armour === 0 && !goodWeapon && portalHere && !bareFailed) {
+  const chestplate = /\b(?:iron|diamond|netherite)_chestplate\b/.test(`${inventory} ${equipped}`);
+  const unarmouredForBlazes = milestone === 'blaze_rods' && !chestplate;
+  if (dimHere === 'the_nether' && ((armour === 0 && !goodWeapon) || unarmouredForBlazes) && portalHere && !bareFailed) {
     return reply(
-      'In the Nether with no weapon and no armour: back through the portal to make them again before going on.',
+      unarmouredForBlazes && goodWeapon
+        ? 'In the Nether for blazes with no chestplate: back through the portal to make armour again before going near a spawner.'
+        : 'In the Nether with no weapon and no armour: back through the portal to make them again before going on.',
       'back to re-arm',
       [
         `if (findBlocks('nether_portal', 32, 1).length) return await enterPortal();`,

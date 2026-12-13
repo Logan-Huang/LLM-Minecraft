@@ -68,6 +68,8 @@ function gained(before: Record<string, number>, after: Record<string, number>): 
  * last 5 minutes; a long walk is split over several calls ("call recoverItems() again").
  */
 /** Dropped items the bot has failed to get to, by entity id: how many times. */
+/** Walks to the death spot that found no way there, for the spot they were for. */
+const noWay = new WeakMap<Bot, { at: number; n: number }>();
 const dropMisses = new WeakMap<Bot, Map<number, number>>();
 
 const dimName = (d: string) => (d === 'the_nether' ? 'Nether' : d === 'the_end' ? 'End' : d === 'overworld' ? 'Overworld' : d);
@@ -262,6 +264,14 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
     if (leg >= 6 || now > prev - 2) {
       if (now <= 12) break;
       if (now < startDist - 8) return `Walked ${Math.round(startDist - now)} blocks towards the death spot ${where}, ${Math.round(now)} to go: call recoverItems() again`;
+      // A third time with no way there: leave them, as a player gives up on gear behind lava and
+      // goes to make more. Side run 2's bot was stuck on the same spot 22 blocks short three times.
+      const n = noWay.get(bot)?.at === spot.at ? noWay.get(bot)!.n + 1 : 1;
+      noWay.set(bot, { at: spot.at, n });
+      if (n >= 3) {
+        clearDeathSpot(bot);
+        throw new SkillError(`Could not find a way to the death spot ${where} (${Math.round(now)} blocks away) for the third time${why ? ` (${why})` : ''}: left the items. Make new gear.`);
+      }
       throw new SkillError(`Could not find a way to the death spot ${where} (${Math.round(now)} blocks away)${why ? `: ${why}` : ''}`);
     }
     prev = now;

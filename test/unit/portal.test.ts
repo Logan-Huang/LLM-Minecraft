@@ -201,9 +201,19 @@ test('scripted: in the Nether with no weapon and no armour: back through the por
   const back = plan(bare);
   assert.equal(back.subgoal, 'back to re-arm');
   assert.match(back.code, /recall\('nether portal \(the_nether\)'\)/);
-  // A sword, or one piece of armour: on with the search.
-  assert.notEqual(plan(bare.replace('cobblestone x34', 'cobblestone x34, stone_sword x1')).subgoal, 'back to re-arm');
-  assert.notEqual(plan(bare.replace('armor=none', 'armor=golden_helmet')).subgoal, 'back to re-arm');
+  // A sword, or one piece of armour, for any other stage: on with it.
+  const pearls = bare.replace('[milestone:blaze_rods]', '[milestone:ender_pearls]');
+  assert.notEqual(plan(pearls.replace('cobblestone x34', 'cobblestone x34, stone_sword x1')).subgoal, 'back to re-arm');
+  assert.notEqual(plan(pearls.replace('armor=none', 'armor=golden_helmet')).subgoal, 'back to re-arm');
+  assert.equal(plan(pearls).subgoal, 'back to re-arm', 'nothing at all: back, whatever the stage');
+  // For the blazes, though, a sword or a gold helmet is not enough: a chestplate first (side run 2:
+  // a stone sword and nothing worn, back off to the spawner where 12 blazes had killed it).
+  const sword = plan(bare.replace('cobblestone x34', 'cobblestone x34, stone_sword x1'));
+  assert.equal(sword.subgoal, 'back to re-arm');
+  assert.match(sword.code, /recall\('nether portal \(the_nether\)'\)/);
+  assert.equal(plan(bare.replace('armor=none', 'armor=golden_helmet')).subgoal, 'back to re-arm');
+  assert.notEqual(plan(bare.replace('armor=none', 'armor=golden_helmet iron_chestplate').replace('cobblestone x34', 'cobblestone x34, stone_sword x1')).subgoal, 'back to re-arm');
+  assert.notEqual(plan(bare.replace('cobblestone x34', 'cobblestone x34, stone_sword x1, iron_chestplate x1')).subgoal, 'back to re-arm', 'one carried counts: it is put on');
   // The way back failed lately: something else.
   const failed = bare.replace('# Observation', '# Recent actions (oldest first)\nTurn 40 [back to re-arm] FAILED: No path\n\n# Observation');
   assert.notEqual(plan(failed).subgoal, 'back to re-arm');
