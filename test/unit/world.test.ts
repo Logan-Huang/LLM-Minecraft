@@ -455,6 +455,26 @@ test('the scripted provider stocks food for the Nether while animals are about',
   assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, failure: 'SkillError: No fuel to smelt with' }), 'food for the Nether');
 });
 
+test('the scripted provider cooks the raw meat it carries before the Nether', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (o: { inv: string; milestone?: string; dim?: string; failure?: string; recent?: string }) =>
+    `[milestone:${o.milestone ?? 'enter_nether'}]\nPosition: x=10 y=70 z=10 (${o.dim ?? 'overworld'}, standing on grass_block)\nEquipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate iron_leggings iron_boots\nInventory (8 kinds): ${o.inv}\nEntities within 32: none\n${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}${o.recent ? `\n# Recent actions (oldest first)\n${o.recent}\n` : ''}\n# Your learned skills\nNone yet.`;
+  const plan = (o: Parameters<typeof p>[0]) => JSON.parse(demoScript(req(p(o)), 8)) as { subgoal: string; code: string };
+  const kit = 'diamond_pickaxe x1, iron_sword x1, flint_and_steel x1, cobblestone x38';
+  // Recording 53's bag as it went through: 13 raw chicken, 3 raw mutton, a furnace and 15 coal.
+  const cook = plan({ inv: `${kit}, coal x15, chicken x13, cooked_beef x3, mutton x3, cooked_mutton x2, furnace x1` });
+  assert.equal(cook.subgoal, 'cook for the Nether');
+  assert.equal(cook.code, "return await smeltItem('mutton', 'auto', 3);");
+  assert.equal(plan({ inv: `${kit}, coal x15, chicken x13, furnace x1`, milestone: 'gold_helmet' }).code, "return await smeltItem('chicken', 'auto', 4);");
+  // No furnace or no fuel in the bag, two raw only, in the Nether, after a failure, or after a failed cook: no.
+  assert.notEqual(plan({ inv: `${kit}, coal x15, chicken x13` }).subgoal, 'cook for the Nether');
+  assert.notEqual(plan({ inv: `${kit}, chicken x13, furnace x1` }).subgoal, 'cook for the Nether');
+  assert.notEqual(plan({ inv: `${kit}, coal x15, chicken x2, furnace x1` }).subgoal, 'cook for the Nether');
+  assert.notEqual(plan({ inv: `${kit}, coal x15, chicken x13, furnace x1`, milestone: 'blaze_rods', dim: 'the_nether' }).subgoal, 'cook for the Nether');
+  assert.notEqual(plan({ inv: `${kit}, coal x15, chicken x13, furnace x1`, failure: 'SkillError: something' }).subgoal, 'cook for the Nether');
+  assert.notEqual(plan({ inv: `${kit}, coal x15, chicken x13, furnace x1`, recent: 'Turn 40 [cook for the Nether] FAILED: No furnace here' }).subgoal, 'cook for the Nether');
+});
+
 test('the scripted provider goes back through the portal for food when it runs out in the Nether', () => {
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
   const p = (o: { inv: string; health?: number; food?: number; notes?: boolean; dim?: string }) =>

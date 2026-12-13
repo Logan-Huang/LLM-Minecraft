@@ -664,6 +664,29 @@ const demoRules: Script = (req, callIndex) => {
   ) {
     return viaSkill(req, 'Iron leggings and boots before the Nether: a chestplate alone leaves most hits to land in full.', 'leggings and boots', S.makeIronLegsBoots, 'makeIronLegsBoots()');
   }
+  // Raw meat cooked before the Nether, as a player cooks the lot at the furnace before going through:
+  // in there it is eaten raw (raw chicken can poison). Recording 53's bot went in with 13 raw chicken
+  // and 3 raw mutton, a furnace and 15 coal in its bag besides 6 cooked, and ate 10 raw ones in there,
+  // 6 of them chicken. Four at a time (40 s of cooking a turn).
+  const cookAllFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[cook for the Nether\] FAILED/.test(l));
+  const rawNow = rawMeatCarried(inventory);
+  if (
+    !lastFailure &&
+    ['gold_helmet', 'enter_nether', 'blaze_rods'].includes(milestone) &&
+    inOverworld(req.prompt) &&
+    rawNow &&
+    rawNow.count >= 3 &&
+    /\bfurnace x\d/.test(inventory) &&
+    fuelCarried(inventory) &&
+    !cookAllFailed
+  ) {
+    const n = Math.min(rawNow.count, 4);
+    return reply(
+      `Cook the raw ${rawNow.name} I carry before the Nether (${rawNow.count} of it): there it would be eaten raw.`,
+      'cook for the Nether',
+      `return await smeltItem('${rawNow.name}', 'auto', ${n});`,
+    );
+  }
   // Food for the Nether, as a player stocks up before going in: there is nothing to hunt there, and
   // health comes back only on a full stomach. On the surface with animals in sight, up to 40 hunger
   // points. Recording 43 went in with less, ate its last raw mutton at a blaze spawner, and sat 5

@@ -1036,8 +1036,8 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
     const check = () => cells.map((c) => (passable(bot.blockAt(c)) ? { ok: true } : digSafety(bot, c))).find((s) => !s.ok);
     let unsafe = check();
     // Lava beside the next cells: a block put into it first, as a player stops it before digging
-    // on. Recording 53's bot, deep under the lava sea, set off for its portal 78 times in 22 minutes
-    // and each time stopped at once, "lava next to" the first cell of its tunnel.
+    // on. Recording 53's bot, on its way back to its portal for food, set off for it 78 times in 22
+    // minutes and each time stopped at once, "lava next to" the first cell of its tunnel.
     if (unsafe && /^lava /.test(unsafe.why ?? '') && (await plugLava(ctx, cells, [feet, feet.offset(0, 1, 0)]))) unsafe = check();
     if (unsafe) {
       note = ` (stopped: ${unsafe.why})`;
