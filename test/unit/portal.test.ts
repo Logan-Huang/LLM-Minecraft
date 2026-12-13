@@ -191,3 +191,22 @@ test('bucketCell / pourAim: recording 50 poured lava at its own feet, aiming mid
   // Nothing in reach: no cell.
   assert.equal(bucketCell(() => false, landed, new Vec3(0, -1, 0)), undefined);
 });
+
+test('scripted: in the Nether with no weapon and no armour: back through the portal to re-arm (recording 50)', () => {
+  const plan = (p: string) => JSON.parse(demoScript(req(p), 0)) as { subgoal: string; code: string };
+  // Recording 50's bot after the piglin brute: a crafting table in hand, nothing worn.
+  const bare = netherPrompt({ health: 20 })
+    .replace(/Equipped: [^\n]*/, 'Equipped: hand=crafting_table, offhand=empty, armor=none')
+    .replace(/Inventory [^\n]*/, 'Inventory (21 empty slots): netherrack x316, cobbled_deepslate x48, cobblestone x34, cooked_beef x6, oak_log x2, crafting_table x1');
+  const back = plan(bare);
+  assert.equal(back.subgoal, 'back to re-arm');
+  assert.match(back.code, /recall\('nether portal \(the_nether\)'\)/);
+  // A sword, or one piece of armour: on with the search.
+  assert.notEqual(plan(bare.replace('cobblestone x34', 'cobblestone x34, stone_sword x1')).subgoal, 'back to re-arm');
+  assert.notEqual(plan(bare.replace('armor=none', 'armor=golden_helmet')).subgoal, 'back to re-arm');
+  // The way back failed lately: something else.
+  const failed = bare.replace('# Observation', '# Recent actions (oldest first)\nTurn 40 [back to re-arm] FAILED: No path\n\n# Observation');
+  assert.notEqual(plan(failed).subgoal, 'back to re-arm');
+  // In the Overworld: not this rule.
+  assert.notEqual(plan(bare.replace('(the_nether, standing on soul_sand)', '(overworld, standing on grass_block)')).subgoal, 'back to re-arm');
+});

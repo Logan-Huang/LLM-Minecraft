@@ -490,6 +490,23 @@ const demoRules: Script = (req, callIndex) => {
       ].join('\n'),
     );
   }
+  // In the Nether with no weapon and no armour (lost in a death there): back through the portal to
+  // make them again, as a player would not walk the Nether bare. Over there the lost milestones come
+  // first (regearTarget). Recording 50's bot, killed by a piglin brute, came back through with nothing
+  // and searched for a fortress for 20 minutes holding a crafting table.
+  const bareFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[back to re-arm\] FAILED/.test(l));
+  if (dimHere === 'the_nether' && armour === 0 && !goodWeapon && portalHere && !bareFailed) {
+    return reply(
+      'In the Nether with no weapon and no armour: back through the portal to make them again before going on.',
+      'back to re-arm',
+      [
+        `if (findBlocks('nether_portal', 32, 1).length) return await enterPortal();`,
+        `const p = recall('nether portal (the_nether)');`,
+        `if (p && typeof p === 'object') return bot.entity.position.distanceTo(p) > 6 ? await travelTo(p.x, p.y, p.z) : await enterPortal();`,
+        `throw new Error('No weapon or armour, and no portal known this side');`,
+      ].join('\n'),
+    );
+  }
   // Short of wood for it: the wood rule below first (a bot with 6 planks and no logs called this nine
   // times, each "Need 1 more planks: mine a log first", wandering between).
   const woodShort = /No fuel|No (?:\w+_)?log within|more (?:\w+_)?(?:planks|log)\b|no planks to make one|Could not mine any (?:\w+_)?log/i;

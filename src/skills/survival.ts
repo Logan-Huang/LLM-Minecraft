@@ -157,6 +157,18 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
     clearDeathSpot(bot);
     throw new SkillError('Too late: the dropped items despawn after 5 minutes near them');
   }
+  // Where they lie decides it before any walk: from this side of the portal too. Recording 50's bot,
+  // killed by a piglin brute in a bastion, went back through the portal with no sword, armour or
+  // pickaxe, found there that the items lay among the brutes, and then searched the Nether bare.
+  const den = dangerAt(bot, spot.pos, spot.dimension);
+  if (den?.always) {
+    clearDeathSpot(bot);
+    throw new SkillError(`The items lie where ${den.why}: no gear stands up to that, so they stay there. Make new tools.`);
+  }
+  if (den && !geared(bot)) {
+    clearDeathSpot(bot);
+    throw new SkillError(`The items lie in a dangerous place (${den.why}): not going back there without a sword and armour. Left them.`);
+  }
   const dim = dimensionOf(bot);
   if (dim !== spot.dimension) {
     // Died in the Nether, respawned in the Overworld: their clock stands still until the bot is near
@@ -172,15 +184,6 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
         ? `The items are in the ${dimName(spot.dimension)}; you are in the ${dimName(dim)}. Their 5 minutes stand still while you are away: go back to the portal (recall('nether portal (${dim})')), then call recoverItems() by it`
         : `The items are in the ${dimName(spot.dimension)}; you are in the ${dimName(dim)}`,
     );
-  }
-  const den = dangerAt(bot, spot.pos, spot.dimension);
-  if (den?.always) {
-    clearDeathSpot(bot);
-    throw new SkillError(`The items lie where ${den.why}: no gear stands up to that, so they stay there. Make new tools.`);
-  }
-  if (den && !geared(bot)) {
-    clearDeathSpot(bot);
-    throw new SkillError(`The items lie in a dangerous place (${den.why}): not going back there without a sword and armour. Left them.`);
   }
   const before = inventoryCounts(bot);
   const where = `(${Math.floor(spot.pos.x)}, ${Math.floor(spot.pos.y)}, ${Math.floor(spot.pos.z)})`;
