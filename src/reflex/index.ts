@@ -33,6 +33,8 @@ import {
   lootAfterFight,
   digOut,
   fightFromCover,
+  rodSortie,
+  rodToDashFor,
   sealCell,
   shutWindow,
   eat,
@@ -170,6 +172,8 @@ export class Reflexes {
   private readonly leaveAlone = new Map<number, number>();
   /** Flyers a fight could neither reach nor shoot: not fought again for a while unless in sword reach. */
   private readonly untouchable = new Map<number, number>();
+  /** Rods on the ground the bot has dashed out of its walls for, and how often (see rod-sortie). */
+  private readonly dashedFor = new Map<number, number>();
   /** When the reflexes last stopped the agent's code (newest last). */
   private readonly interruptedAt: number[] = [];
   private readonly list: Reflex[];
@@ -1244,6 +1248,9 @@ export class Reflexes {
           // A creeper duel that did not end in a kill: run from creepers for a while, as before.
           if (ch.target.name === 'creeper' && !r.killed) this.creeperDuelBan = Date.now() + 60_000;
           if (r.outOfReach) this.untouchable.set(r.outOfReach.id, Date.now() + 30_000);
+          // One it could not get at while something else hurt it: on to what is hurting it, not back
+          // to the same one (it counts again the moment it comes close or hits).
+          if (r.stalled && r.lost > 0) this.leaveAlone.set(r.stalled.id, Date.now() + 20_000);
           if (!r.killed && r.lost === 0) {
             // Couldn't get at it (across water, up a cliff) and it isn't hurting us: stop chasing it.
             for (const e of r.targets) this.leaveAlone.set(e.id, Date.now() + 20_000);
@@ -1548,6 +1555,38 @@ export class Reflexes {
         },
       },
       {
+        // Walled in with blazes about and a rod lying a few steps off on the same floor (one shot from
+        // the window): out for it and back in, at full health (see rodSortie). Urgent, as killBlazes
+        // only waits in the walls; and once out, nothing short of the hide gets in its way.
+        name: 'rod-sortie',
+        priority: 31,
+        priorityNow: () => 74,
+        urgent: true,
+        maxMs: 15_000,
+        check: (s) => {
+          const sh = this.shelter;
+          if (!sh || s.paused || sh.kind !== 'emergency' || sh.type !== 'box' || !this.inShelter()) return undefined;
+          if (s.health < 18 || s.onFire || s.inLava || s.now - sh.since < 3000) return undefined;
+          // Nothing out there that walks up and hits (a wither skeleton by the door).
+          if (this.threatsNow().some((t) => t.name !== 'blaze' && t.kind !== 'avoid' && t.dist < 10)) return undefined;
+          const rod = rodToDashFor(bot, sh);
+          if (!rod || (this.dashedFor.get(rod.id) ?? 0) >= 2) return undefined;
+          return `a blaze rod ${Math.round(rod.position.distanceTo(bot.entity.position))} blocks off outside the walls (health ${Math.round(s.health)}/20): out for it and back in`;
+        },
+        run: async (c) => {
+          const sh = this.shelter;
+          if (!sh) return undefined;
+          const rod = rodToDashFor(bot, sh);
+          if (!rod) return undefined;
+          this.dashedFor.set(rod.id, (this.dashedFor.get(rod.id) ?? 0) + 1);
+          if (this.dashedFor.size > 64) this.dashedFor.delete(this.dashedFor.keys().next().value!);
+          const r = await rodSortie(c, sh, rod);
+          // Out and could not get back in: those walls are no shelter now.
+          if (!r.back) this.shelter = undefined;
+          return `Dashed out of the walls at ${sh.origin.x}, ${sh.origin.y}, ${sh.origin.z} for a blaze rod: ${r.note} (health ${Math.round(bot.health)}/20).`;
+        },
+      },
+      {
         // Healed inside its walls with blazes still about: shoot them through a window in the walls,
         // rather than come out to all of them at once (see fightFromCover).
         name: 'cover-fight',
@@ -1569,7 +1608,7 @@ export class Reflexes {
         run: async (c) => {
           const sh = this.shelter;
           if (!sh) return undefined;
-          const note = await fightFromCover(c, sh);
+          const note = await fightFromCover(c, sh, 60_000, () => this.threatsNow().map((t) => t.entity));
           // Closed to heal: a few seconds before opening up again. None in view from it: let the
           // walls come down as usual rather than open windows again at once.
           if (/closed the window/.test(note)) this.cooldown.set('cover-fight', Date.now() + 5000);

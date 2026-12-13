@@ -1087,6 +1087,40 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'fight-stuck-shot'(c) {
+    // A mob it can't get at (a zombie, no AI and invulnerable, on a stone post two high 6 blocks off)
+    // and a skeleton shooting from 9 on the other side. The skeleton's hits are no progress against
+    // the zombie: a test bot in a soul sand valley stood 20 s by a magma cube it could not get to while
+    // two skeletons shot it from 20 health to 11, then ran, burning, and died. Give up on the zombie
+    // in about 8 s and go for the skeleton.
+    cmd(`give ${c.name} iron_sword`);
+    for (const [slot, item] of [['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    cmd(`fill ${CX + 6} ${P + 1} ${CZ} ${CX + 6} ${P + 2} ${CZ} stone`);
+    cmd(`summon zombie ${CX + 6.5} ${P + 3} ${CZ + 0.5} {NoAI:1b,Invulnerable:1b}`);
+    await waitFor(() => Object.values(c.bot.entities).some((e) => e.name === 'zombie'), 5000);
+    await sleep(2500);
+    // 8 to 9 blocks from where the bot stands by the post, the other way.
+    cmd(`summon skeleton ${CX - 3.5} ${P + 1} ${CZ + 0.5}`);
+    const h0 = c.bot.health;
+    let hurtInZombieFight = 0;
+    const onHealth = () => {
+      if (c.reflexes.busy && c.bot.health < h0) hurtInZombieFight = Math.max(hurtInZombieFight, h0 - c.bot.health);
+    };
+    c.bot.on('health', onHealth);
+    const done = await waitFor(() => c.reflexes.history.some((h) => h.name === 'fight' && /killed[^(]*skeleton/.test(h.note ?? '')), 40_000);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    c.bot.removeListener('health', onHealth);
+    const fights = c.reflexes.history.filter((h) => h.name === 'fight');
+    const zombieFight = fights.find((h) => /zombie/.test(h.reason ?? ''));
+    cmd(`kill @e[type=zombie,x=${CX},y=${P},z=${CZ},distance=..20]`);
+    cmd(`kill @e[type=skeleton,x=${CX},y=${P},z=${CZ},distance=..30]`);
+    cmd(`fill ${CX + 6} ${P + 1} ${CZ} ${CX + 6} ${P + 2} ${CZ} air`);
+    return {
+      ok: done && (!zombieFight || zombieFight.ms < 16_000) && c.bot.health > 6,
+      detail: `${fights.map((h) => `fight (${h.reason}) ${(h.ms / 1000).toFixed(1)}s: ${h.note ?? h.error ?? 'gave up'}`).join(' / ') || 'no fight'}; most health lost while a reflex ran ${hurtInZombieFight.toFixed(1)}; health ${Math.round(h0)} -> ${Math.round(c.bot.health)}`,
+    };
+  },
+
   async 'spider-daytime'(c) {
     cmd('time set noon');
     await sleep(500);
@@ -2445,6 +2479,43 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
       detail: `${notes.join(' / ')} | blaze ${gone ? `dead at ${(gone / 1000).toFixed(1)} s` : 'alive'}, ${32 - arrowsLeft} arrows used | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
     };
   },
+
+  async 'rod-outside-walls'(c) {
+    // Walled in from three blazes (no AI: they hang there and never come or go), with no bow, so no
+    // window fight; then a blaze rod lies 3 blocks off on the floor. A player dashes out for it and
+    // back in. Rods of blazes shot from the walls fell 2 to 9 blocks off, and with the crowd about
+    // the walls never came down: a test bot had none after 10 kills and 10 turns.
+    const y = P + 34;
+    const x = CX - 12;
+    const z = CZ - 12;
+    cmd(`fill ${x - 6} ${y} ${z - 6} ${x + 6} ${y} ${z + 6} nether_bricks`);
+    for (const item of ['iron_sword', 'shield', 'cooked_beef 16', 'netherrack 32']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'netherrack') === 32, 3000);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    await sleep(500);
+    const t0 = Date.now();
+    for (const [dx, dz] of [[-5.5, 8.5], [6.5, 7.5], [0.5, -9.5]]) cmd(`summon blaze ${x + dx} ${y + 4} ${z + dz} {NoAI:1b}`);
+    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 12_000);
+    await sleep(3500);
+    cmd(`summon item ${x + 3.5} ${y + 1} ${z + 0.5} {Item:{id:"minecraft:blaze_rod",count:1}}`);
+    const got = await waitFor(() => countItem(c.bot, 'blaze_rod') >= 1, 20_000);
+    await waitFor(() => !c.reflexes.busy, 8000);
+    const p = c.bot.entity.position;
+    const backIn = c.reflexes.sheltered?.type === 'box' && Math.floor(p.x) === x && Math.floor(p.z) === z;
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    cmd(`kill @e[type=item,x=${x},y=${y},z=${z},distance=..20]`);
+    cmd(`fill ${x - 7} ${y} ${z - 7} ${x + 7} ${y + 8} ${z + 7} air`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    return {
+      ok: walled && got && backIn && c.bot.health > 0,
+      detail: `${notes.join(' / ')} | walled ${walled}, rod ${got}, back in ${backIn} after ${((Date.now() - t0) / 1000).toFixed(0)} s | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
 
   async 'blaze-pair-close'(c) {
     // Two blazes at a bot at 13 health in iron with a sword, shield, bow and arrows, one of them 2

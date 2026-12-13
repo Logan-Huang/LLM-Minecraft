@@ -1315,7 +1315,11 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
 /** Mobs that hit hard up close, fought shield up rather than by mineflayer-pvp's swing-and-chase. */
 export const HARD_HITTERS = new Set(['wither_skeleton', 'piglin_brute', 'vindicator']);
 
-export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]): Promise<{ note: string; killed: number; lost: number; targets: Entity[]; outOfReach?: Entity }> {
+export async function fight(
+  c: ReflexCtx,
+  first: Threat,
+  threats: () => Threat[],
+): Promise<{ note: string; killed: number; lost: number; targets: Entity[]; outOfReach?: Entity; stalled?: Entity }> {
   if (first.name === 'creeper') return duelCreeper(c, first.entity);
   const { bot } = c;
   const weapon = bestWeapon(bot);
@@ -1343,11 +1347,19 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
   const guardShield = new ShieldGuard(bot);
   const watch = new PvpWatch(bot);
   let outcome = '';
-  // Hits either way count as progress; none for 8 s means it can't get at the mob (across water,
-  // up a ledge) and the mob isn't getting at the bot either.
+  // Hits either way count as progress, and closing in on the target; none for 8 s means it can't get
+  // at the mob (across water, up a ledge) and the mob isn't getting at the bot either. A hit on the
+  // bot counts only when the server names the target as its dealer: a test bot in a soul sand valley
+  // went for a magma cube it could not get to, 7 to 8 blocks off, and two skeletons shooting it from
+  // 7 to 10 kept that "progress" going for 20 s, from 20 health to 11, without one swing. Being close
+  // to the target is not enough either: under a zombie up on a post, a skeleton's arrows kept the
+  // fight with the zombie going for 18 to 20 s in three tries of four.
   let progress = Date.now();
-  const onHurt = (e: Entity) => {
-    if (e === bot.entity || targeted.has(e)) progress = Date.now();
+  const distTo = (e: Entity) => e.position.distanceTo(bot.entity.position);
+  let closest = distTo(target);
+  const onHurt = (e: Entity, source?: Entity) => {
+    const byUs = !source || source.id === bot.entity.id;
+    if ((targeted.has(e) && byUs) || (e === bot.entity && source && targeted.has(source))) progress = Date.now();
   };
   bot.on('entityHurt', onHurt);
   let stepping = false;
@@ -1356,6 +1368,7 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
   // A blaze or ghast out of sword reach, with nothing to shoot at it and no ground under it to step to.
   let outOfReachSince: number | undefined;
   let outOfReach: Entity | undefined;
+  let stalled: Entity | undefined;
   try {
     const end = Date.now() + 20_000;
     let lastSwing = 0;
@@ -1367,8 +1380,14 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
     while (Date.now() < end) {
       await sleep(tickMs, c.signal);
       tickMs = 150;
+      const d = distTo(target);
+      if (d < closest - 1) {
+        closest = d;
+        progress = Date.now();
+      }
       if (Date.now() - progress > 8000) {
         outcome = 'could not get at it';
+        stalled = target;
         break;
       }
       // Keep after the current target until it is 16 blocks off, even when it ducks out of sight.
@@ -1401,6 +1420,7 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
       if (!alive(target) || !cur || (!holding && best.dist + 1.5 < cur.dist) || (hard && !HARD_HITTERS.has(target.name ?? ''))) {
         if (best.entity !== target) {
           target = best.entity;
+          closest = distTo(target);
           targeted.add(target);
           if (!isFlyer(target)) void bot.pvp.attack(target).catch(() => {});
         }
@@ -1528,6 +1548,7 @@ export async function fight(c: ReflexCtx, first: Threat, threats: () => Threat[]
     lost,
     targets: [...targeted],
     ...(outOfReach ? { outOfReach } : {}),
+    ...(stalled && alive(stalled) ? { stalled } : {}),
   };
 }
 
@@ -2517,6 +2538,85 @@ export async function sealCell(c: ReflexCtx, p: Vec3): Promise<boolean> {
   return seals(bot.blockAt(p));
 }
 
+/**
+ * A blaze rod lying within a few steps of the walls, on the floor they stand on: the rods of blazes
+ * shot from the window fall right outside it. With a crowd still about the walls never come down, and
+ * the rods lie there till they despawn: a test bot walled in for 9 of its 12 turns, with 7 to 12
+ * blazes about, saw 10 die round its walls, 2 to 9 blocks off, and had no rods. A player dashes out for one and back.
+ * Up to 8 blocks: another bot's walls saw 15 blazes die round them, most 4 to 7 blocks off across
+ * the floor, level with it, and it came away with no rods in 25 turns.
+ */
+export function rodToDashFor(bot: Bot, s: Shelter, radius = 8): Entity | undefined {
+  if (s.type !== 'box') return undefined;
+  const o = s.origin;
+  return Object.values(bot.entities)
+    .filter((e) => {
+      if (e.name !== 'item' || !e.position) return false;
+      const item = (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
+      if (item?.name !== 'blaze_rod') return false;
+      const dx = e.position.x - (o.x + 0.5);
+      const dz = e.position.z - (o.z + 0.5);
+      if (Math.hypot(dx, dz) > radius || Math.abs(e.position.y - o.y) > 1.2) return false;
+      const cell = e.position.floored();
+      return isStandable(bot.blockAt(cell.offset(0, -1, 0))) && !isLava(bot.blockAt(cell)) && !lavaAround(bot, cell);
+    })
+    .sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position))[0];
+}
+
+/**
+ * Out through the wall facing the rod, over to it, and back in, the two cells shut again behind the
+ * bot: a few seconds in the open. Back at the first fireball that costs much (health under 12, or 6
+ * down) or once alight. False in the note's place when it could not get back in.
+ */
+export async function rodSortie(c: ReflexCtx, s: Shelter, rod: Entity): Promise<{ note: string; back: boolean; got: boolean }> {
+  const { bot } = c;
+  const o = s.origin;
+  const dx = rod.position.x - (o.x + 0.5);
+  const dz = rod.position.z - (o.z + 0.5);
+  const side = Math.abs(dx) >= Math.abs(dz) ? new Vec3(Math.sign(dx), 0, 0) : new Vec3(0, 0, Math.sign(dz));
+  const door = [o.plus(side), o.plus(side).offset(0, 1, 0)];
+  if (door.some((p) => [new Vec3(0, 0, 0), side, new Vec3(0, -1, 0)].some((d) => isLava(bot.blockAt(p.plus(d)))))) {
+    return { note: 'lava by the wall facing the rod', back: true, got: false };
+  }
+  const h0 = bot.health;
+  const hurt = () => bot.health < Math.max(12, h0 - 6) || isOnFire(bot);
+  const rods0 = countItem(bot, 'blaze_rod');
+  s.leaving = true;
+  let back = false;
+  try {
+    for (const p of door) {
+      const b = bot.blockAt(p);
+      if (!b || b.boundingBox !== 'block') continue;
+      await guard(bot.tool.equipForBlock(b, {}), c.signal).catch((err) => {
+        if (err instanceof ReflexAborted) throw err;
+      });
+      await guard(bot.dig(b, true), c.signal).catch((err) => {
+        if (err instanceof ReflexAborted) throw err;
+      });
+    }
+    if (door.some((p) => bot.blockAt(p)?.boundingBox === 'block')) return { note: 'the wall would not open', back: true, got: false };
+    const at0 = rod.position.floored();
+    if (!hurt()) {
+      await gotoGoal(skillCtx(c, 5000), new goals.GoalNear(at0.x, at0.y, at0.z, 0), 5000, { stopIf: () => (hurt() ? 'hurt' : !bot.entities[rod.id] ? 'picked up' : undefined) }).catch((err) => {
+        if (err instanceof ReflexAborted) throw err;
+      });
+      // A moment for the pick-up to come through.
+      for (let i = 0; i < 6 && bot.entities[rod.id] && !hurt(); i++) await sleep(100, c.signal);
+    }
+    await gotoGoal(skillCtx(c, 5000), new goals.GoalBlock(o.x, o.y, o.z), 5000).catch((err) => {
+      if (err instanceof ReflexAborted) throw err;
+    });
+    const p = bot.entity.position;
+    back = Math.floor(p.x) === o.x && Math.floor(p.z) === o.z && Math.abs(p.y - o.y) < 0.6;
+    if (back) for (const q of door) await sealCell(c, q);
+  } finally {
+    s.leaving = false;
+    if (back && door.every((q) => seals(bot.blockAt(q)))) s.sealedAt = Date.now();
+  }
+  const got = countItem(bot, 'blaze_rod') > rods0;
+  return { note: `${got ? 'picked up a blaze rod' : 'did not get the blaze rod'}${back ? ', and back in' : ', and could not get back in'}`, back, got };
+}
+
 /** Wall the bot in where it stands (see boxPlan): the side facing the shooters first, then the roof, then the rest. */
 export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note: string; shelter?: Shelter }> {
   const { bot, mcData } = c;
@@ -2650,7 +2750,7 @@ function reachTo(bot: Bot, e: Entity): number {
  * bot shoots through it, and only the blazes in that quarter can shoot back. Under 12 health the
  * window closes again; at the end too, so the walls stand for the reflexes to take down as usual.
  */
-export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000): Promise<string> {
+export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, threats?: () => Entity[]): Promise<string> {
   const { bot, mcData } = c;
   if (s.type !== 'box') return `No windows in ${s.type === 'hole' ? 'a hole' : 'a pillar'}.`;
   const feet = s.origin;
@@ -2715,9 +2815,12 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000): 
       const me = bot.entity.position;
       // Anything that hits up close coming over (a wither skeleton, a piglin): shut the window and stay
       // in. One walked up to a bot shooting from its window and hit it through it, 20 → 12 in 20 s, and
-      // its withering drove the bot out of the walls to die.
+      // its withering drove the bot out of the walls to die. Only what the reflexes count as a threat
+      // when they say (a zombified piglin only once it has turned on the bot): one wandering 2 to 4
+      // blocks off had a test bot's window shut 83 times in 18 minutes with blazes about, none shot at.
+      const hostileNow = threats ? new Set(threats()) : undefined;
       const walker = Object.values(bot.entities).find(
-        (e) => e !== bot.entity && isHostile(e, mcData) && !FIREBALLERS.has(e.name ?? '') && e.position.distanceTo(me) < 8,
+        (e) => e !== bot.entity && (hostileNow ? hostileNow.has(e) : isHostile(e, mcData)) && !FIREBALLERS.has(e.name ?? '') && e.position.distanceTo(me) < 8,
       );
       if (walker) {
         await shut();
