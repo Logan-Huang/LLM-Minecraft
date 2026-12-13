@@ -363,6 +363,21 @@ export class FollowCamera {
       const off = this.target.p.minus(p.offset(0, 1.2, 0));
       const n = off.norm();
       if (n > LEASH) this.target.p = p.offset(0, 1.2, 0).plus(off.scaled(LEASH / n));
+      // Nor in rock: lagging behind a bot that steps down and on, the point cut through the corner of
+      // the step, every spot round it was rock, and the camera went into the bot's eyes for the hold,
+      // looking at the rock face a block off (recording 49, two pictures of netherrack in the Nether).
+      const head = p.offset(0, 1.2, 0);
+      const back = this.target.p.minus(head);
+      const len = back.norm();
+      const world = this.bot.world as any;
+      if (len > 1e-3 && typeof world.getBlock === 'function') {
+        try {
+          const entry = rockLine((q) => world.getBlock(q), head, back.scaled(1 / len), len).entry;
+          if (entry < len) this.target.p = head.plus(back.scaled(entry / len));
+        } catch {
+          /* not loaded */
+        }
+      }
     }
     this.lastPos = p;
 
@@ -425,12 +440,21 @@ export class FollowCamera {
         const max = Math.min(len, Math.hypot(this.o.distance, this.o.height) * MAX_STRETCH, this.clearance(head, dir, len));
         if (max < len - 0.05) {
           eye = head.plus(dir.scaled(max));
+          // Pulled in no closer than minDist, it can end up behind the very corner that blocked it (a
+          // bot stepping from a shaft under a tunnel's roof: the camera up the shaft came down to just
+          // behind the roof's edge, a tenth of a block from its face). Then to the spot instead, whose
+          // line from the bot was checked.
+          const near = eye.distanceTo(head);
+          if (this.clearance(head, dir, near, 0) < near - 0.45) eye = want;
           this.eye.snap(eye);
         }
       }
       const look = target.minus(eye);
-      yaw = Math.atan2(-look.x, -look.z);
-      pitch = Math.atan2(look.y, Math.hypot(look.x, look.z));
+      const flat = Math.hypot(look.x, look.z);
+      // Looking nearly straight down (over a shaft), a small sideways drift of the bot or the camera
+      // is a big turn of the yaw: there it keeps to the camera's heading, which it turns to anyway.
+      yaw = this.heading + wrapAngle(Math.atan2(-look.x, -look.z) - this.heading) * Math.min(1, flat / 2.5);
+      pitch = Math.atan2(look.y, flat);
     }
     // A last, short smoothing of the view direction: switching between looking at the bot and
     // looking through its eyes turns the view instead of flicking it.
@@ -466,15 +490,15 @@ export class FollowCamera {
    * How far along `dir` from `from` the camera can be and still see it: short of leaves (and glass),
    * and of rock: under rock not out of it into the air beyond, under the sky not into it.
    */
-  private clearance(from: Vec3, dir: Vec3, len: number): number {
+  private clearance(from: Vec3, dir: Vec3, len: number, floor = this.o.minDist): number {
     const world = this.bot.world as any;
     let free = len;
     try {
       const hit = world.raycast(from, dir, len, hidesBot);
-      if (hit?.intersect) free = Math.max(this.o.minDist, hit.intersect.distanceTo(from) - 0.4);
+      if (hit?.intersect) free = Math.max(floor, hit.intersect.distanceTo(from) - 0.4);
       if (typeof world.getBlock === 'function') {
         const line = rockLine((q) => world.getBlock(q), from, dir, free);
-        free = Math.min(free, Math.max(this.o.minDist, this.under ? line.exit : line.entry));
+        free = Math.min(free, Math.max(floor, this.under ? line.exit : line.entry));
       }
     } catch {
       /* chunk not loaded */

@@ -1,0 +1,136 @@
+// The follow camera (steady, as in the timelapse) over made-up scenes, two pictures a second: how
+// many pictures are nothing but rock with the bot out of them, have the bot hidden behind rock or
+// out of the middle of the picture, and how often the camera jumps or turns sharply between two.
+//   npx tsx scripts/camera-bench.ts [other checkout]   (another checkout: compare its camera code)
+import type { Bot } from 'mineflayer';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Vec3 } from 'vec3';
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const src = resolve(process.argv[2] ?? root);
+const { FollowCamera, STEADY_CAMERA } = await import(`${src}/src/viewer/index.ts`);
+const require = createRequire(`${root}/package.json`);
+const VERSION = '1.21.4';
+const mcData = require('minecraft-data')(VERSION);
+const World = require('prismarine-world')(VERSION);
+const Chunk = require('prismarine-chunk')(VERSION);
+const ROCK = mcData.blocksByName.stone.defaultState;
+async function mkWorld(solid: (x: number, y: number, z: number) => boolean, box: [number, number, number, number, number, number], chunks = 3) {
+  const world = new World(null);
+  for (let cx = -chunks; cx <= chunks; cx++) for (let cz = -chunks; cz <= chunks; cz++) await world.setColumn(cx, cz, new Chunk({ minY: -64, worldHeight: 384 }));
+  const [x0, y0, z0, x1, y1, z1] = box;
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) if (solid(x, y, z)) await world.setBlockStateId(new Vec3(x, y, z), ROCK);
+  return world.sync;
+}
+let seed = 7;
+const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+type Scene = { name: string; world: any; path: Vec3[] }; // path: bot feet positions, one per 0.05 s
+const scenes: Scene[] = [];
+const lerpPath = (pts: Vec3[], speed: number) => {
+  const out: Vec3[] = [];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]!, b = pts[i]!; const n = Math.max(1, Math.round(a.distanceTo(b) / (speed * 0.05)));
+    for (let k = 0; k < n; k++) out.push(a.plus(b.minus(a).scaled(k / n)));
+  }
+  return out;
+};
+// 1. Staircase down from the open surface (top at 64) to y 30, heading +x, then a tunnel at 30. Slow (digging).
+{
+  const dug = new Set<string>();
+  const pts: Vec3[] = [new Vec3(-20.5, 64, 0.5), new Vec3(0.5, 64, 0.5)];
+  let y = 64;
+  for (let x = 1; y > 30; x++) { y -= 1; for (let d = 0; d < 3; d++) dug.add(`${x},${y + d}`); pts.push(new Vec3(x + 0.5, y, 0.5)); }
+  for (let x = 35; x < 60; x++) { dug.add(`${x},30`); dug.add(`${x},31`); pts.push(new Vec3(x + 0.5, 30, 0.5)); }
+  const world = await mkWorld((x, yy, z) => yy < 64 && !(z === 0 && dug.has(`${x},${yy}`)), [-40, 20, -40, 60, 63, 40], 4);
+  scenes.push({ name: 'staircase', world, path: [...lerpPath(pts.slice(0, 2), 4.3), ...lerpPath(pts.slice(1), 1.2)] });
+}
+// 2. Straight 1x1 shaft dug down from the surface (top 64) to 40, then out along a tunnel.
+{
+  const world = await mkWorld((x, y, z) => y < 64 && !((x === 0 && z === 0 && y >= 40) || (z === 0 && x >= 0 && x <= 20 && (y === 40 || y === 41))), [-30, 30, -30, 30, 63, 30]);
+  const pts = [new Vec3(-15.5, 64, 0.5), new Vec3(0.5, 64, 0.5), ...Array.from({ length: 24 }, (_, i) => new Vec3(0.5, 63 - i, 0.5)), new Vec3(0.5, 40, 0.5), new Vec3(20.5, 40, 0.5)];
+  scenes.push({ name: 'shaft', world, path: [...lerpPath(pts.slice(0, 2), 4.3), ...lerpPath(pts.slice(1, -1), 1), ...lerpPath(pts.slice(-2), 3)] });
+}
+// 3. Recording 49's drop: walk on the top, step down two at once into a short trench, then a tunnel.
+{
+  const dug = new Set<string>();
+  for (const y of [63, 64, 65]) dug.add(`1,${y}`);
+  for (const y of [62, 63, 64, 65]) dug.add(`2,${y}`);
+  for (let x = 3; x <= 14; x++) for (const y of [62, 63]) dug.add(`${x},${y}`);
+  const world = await mkWorld((x, y, z) => y <= 65 && !(z === 0 && dug.has(`${x},${y}`)), [-30, 50, -30, 30, 65, 30]);
+  const pts = [new Vec3(-14.5, 66, 0.5), new Vec3(0.5, 66, 0.5), new Vec3(1.5, 64, 0.5), new Vec3(1.5, 63, 0.5), new Vec3(2.5, 62, 0.5), new Vec3(14.5, 62, 0.5)];
+  scenes.push({ name: 'drop', world, path: [...lerpPath(pts.slice(0, 2), 4.3), ...lerpPath(pts.slice(1, 5), 1.6), ...lerpPath(pts.slice(4), 2)] });
+}
+// 4. A winding cave: random air pockets round a tunnel, walked at 3 b/s (deep, rock over everything).
+for (const s of [1, 2, 3]) {
+  seed = s * 977;
+  const air = new Set<string>();
+  const pts: Vec3[] = [];
+  let x = -30, z = 0, dir = 0;
+  for (let i = 0; i < 70; i++) {
+    if (rnd() < 0.2) dir = (dir + (rnd() < 0.5 ? 1 : 3)) % 4;
+    const [dx, dz] = [[1, 0], [0, 1], [-1, 0], [0, -1]][dir]!;
+    if (Math.abs(z + dz) > 25 || x + dx > 30 || x + dx < -35) { dir = 0; continue; }
+    x += dx; z += dz;
+    air.add(`${x},20,${z}`); air.add(`${x},21,${z}`);
+    if (rnd() < 0.35) for (let k = 0; k < 6; k++) air.add(`${x + Math.floor(rnd() * 5) - 2},${20 + Math.floor(rnd() * 4)},${z + Math.floor(rnd() * 5) - 2}`);
+    pts.push(new Vec3(x + 0.5, 20, z + 0.5));
+  }
+  const world = await mkWorld((xx, y, zz) => !air.has(`${xx},${y},${zz}`), [-40, 10, -35, 36, 45, 35]);
+  scenes.push({ name: `cave${s}`, world, path: lerpPath(pts, 3) });
+}
+// 5. Open hilly ground with overhangs: walk across.
+{
+  seed = 4242;
+  const h = (x: number, z: number) => 64 + Math.round(3 * Math.sin(x / 5) + 2 * Math.cos(z / 7));
+  const over = new Set<string>();
+  for (let i = 0; i < 40; i++) { const ox = Math.floor(rnd() * 60) - 30, oz = Math.floor(rnd() * 20) - 10; for (let k = 0; k < 4; k++) over.add(`${ox + k},${h(ox, oz) + 3},${oz}`); }
+  const world = await mkWorld((x, y, z) => y < h(x, z) || over.has(`${x},${y},${z}`), [-40, 55, -30, 40, 72, 30]);
+  const pts: Vec3[] = [];
+  for (let x = -30; x <= 30; x++) { const z = Math.round(6 * Math.sin(x / 9)); pts.push(new Vec3(x + 0.5, h(x, z), z + 0.5)); }
+  scenes.push({ name: 'hills', world, path: lerpPath(pts, 4) });
+}
+const isRock = (b: any) => Boolean(b && b.boundingBox === 'block' && !b.transparent);
+const view = (r: any) => new Vec3(-Math.sin(r.yaw) * Math.cos(r.pitch), Math.sin(r.pitch), -Math.cos(r.yaw) * Math.cos(r.pitch));
+// The first face drawn along a ray: from inside rock, the rock's own faces are culled until the ray is out in air.
+const firstFace = (w: any, from: Vec3, dir: Vec3, len: number) => {
+  let air = !isRock(w.getBlock(from.floored()));
+  for (let s = 0.02; s < len; s += 0.02) { const solid = isRock(w.getBlock(from.plus(dir.scaled(s)).floored())); if (!solid) air = true; else if (air) return s; }
+  return Infinity;
+};
+let tot = { frames: 0, filled: 0, hidden: 0, jumps: 0, turns: 0, off: 0 };
+for (const sc of scenes) {
+  const entity = { position: sc.path[0]!.clone(), yaw: 0, pitch: 0 };
+  const cam = new FollowCamera({ entity, world: sc.world } as unknown as Bot, STEADY_CAMERA);
+  for (let i = 0; i < 60; i++) cam.step(0.05);
+  let frames = 0, filled = 0, hidden = 0, jumps = 0, turns = 0, off = 0;
+  let last: any;
+  const marks: string[] = [];
+  sc.path.forEach((p, i) => {
+    entity.position = p;
+    const r = cam.step(0.05);
+    if (i % 10) return;
+    frames++;
+    const head = p.offset(0, 1.2, 0);
+    const toHead = head.minus(r.eye); const d = toHead.norm();
+    // The picture is nothing but rock: its middle and four corners (75 degrees high, 16:9) all on a face within 2.5 blocks.
+    const corners = [[0, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]].map(([sx, sy]) => {
+      const vy = Math.tan((75 / 2) * Math.PI / 180) * 0.85 * sy!, vx = vy === 0 && sx === 0 ? 0 : Math.tan((75 / 2) * Math.PI / 180) * (16 / 9) * 0.85 * sx!;
+      const fwd = view(r); const right = new Vec3(Math.cos(r.yaw), 0, -Math.sin(r.yaw)); const up = right.cross(fwd).scaled(-1);
+      const dir = fwd.plus(right.scaled(vx)).plus(up.scaled(vy)); return dir.scaled(1 / dir.norm());
+    });
+    const botSeen = d > 0.3 && firstFace(sc.world, r.eye, toHead.scaled(1 / d), d - 0.3) >= d - 0.3 && Math.acos(Math.max(-1, Math.min(1, view(r).dot(toHead.scaled(1 / d))))) < 0.6;
+    if (!botSeen && corners.every((c) => firstFace(sc.world, r.eye, c, 2.5) < 2.5)) { filled++; marks.push(`F@${(i * 0.05).toFixed(1)}`); }
+    if (d > 0.3 && firstFace(sc.world, r.eye, toHead.scaled(1 / d), d - 0.3) < d - 0.3) { hidden++; marks.push(`H@${(i * 0.05).toFixed(1)}`); }
+    if (d > 0.3 && Math.acos(Math.max(-1, Math.min(1, view(r).dot(toHead.scaled(1 / d))))) > 0.55) { off++; marks.push(`O@${(i * 0.05).toFixed(1)}`); }
+    if (last) {
+      if (r.eye.distanceTo(last.eye) > 3) { jumps++; marks.push(`J@${(i * 0.05).toFixed(1)}:${r.eye.distanceTo(last.eye).toFixed(1)}`); }
+      const a = Math.acos(Math.max(-1, Math.min(1, view(r).dot(view(last)))));
+      if (a > 0.5) { turns++; marks.push(`T@${(i * 0.05).toFixed(1)}:${a.toFixed(2)}`); }
+    }
+    last = r;
+  });
+  tot = { frames: tot.frames + frames, filled: tot.filled + filled, hidden: tot.hidden + hidden, jumps: tot.jumps + jumps, turns: tot.turns + turns, off: tot.off + off };
+  console.log(`${sc.name.padEnd(10)} frames ${String(frames).padStart(4)}  face-filled ${String(filled).padStart(3)}  bot hidden ${String(hidden).padStart(3)}  jumps>3 ${String(jumps).padStart(3)}  turns>0.5rad ${String(turns).padStart(3)}  off-frame ${String(off).padStart(3)}  ${marks.slice(0, 14).join(' ')}`);
+}
+console.log(`TOTAL      frames ${tot.frames}  face-filled ${tot.filled}  bot hidden ${tot.hidden}  jumps>3 ${tot.jumps}  turns>0.5rad ${tot.turns}  off-frame ${tot.off}`);

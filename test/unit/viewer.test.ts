@@ -376,6 +376,96 @@ test('steady camera: a bot walking from the open into a tunnel in a hill is neve
   assert.deepEqual(hidden, []);
 });
 
+test('steady camera: stepping down two blocks at once into a trench, it never goes into the bot\'s eyes, and the point it looks at stays out of the rock', async () => {
+  // Recording 49, in the Nether: the bot dug down from the top of the ground into a trench and on
+  // under its roof. The point the camera looks at, lagging behind, cut through the corner of the
+  // step; every spot round it was rock, the camera went into the bot's eyes for the hold, and two
+  // pictures were nothing but netherrack. Ground (y 50..65, top at 66), the bot's way dug at z 8:
+  // x 9 from y 63, x 10 from y 62, then a tunnel two high (y 62, 63) on to x 16.
+  const dug = (x: number, y: number) => (x === 9 && y >= 63) || (x === 10 && y >= 62) || (x >= 11 && x <= 16 && (y === 62 || y === 63));
+  const blocks: Array<[number, number, number, string]> = [];
+  for (let x = -8; x <= 24; x++) for (let y = 50; y <= 65; y++) for (let z = -8; z <= 24; z++) if (!(z === 8 && dug(x, y))) blocks.push([x, y, z, 'netherrack']);
+  const world = await realWorld(blocks, 2);
+  const entity = { position: new Vec3(-6.5, 66, 8.5), yaw: -Math.PI / 2, pitch: 0 };
+  const cam = new FollowCamera({ entity, world } as unknown as Bot, STEADY_CAMERA);
+  const way: Vec3[] = [];
+  for (let x = -6.5; x < 8.5; x += 4.3 * 0.05) way.push(new Vec3(x, 66, 8.5));
+  const steps = [new Vec3(8.5, 66, 8.5), new Vec3(9.5, 64, 8.5), new Vec3(9.5, 63, 8.5), new Vec3(10.5, 62, 8.5), new Vec3(16.5, 62, 8.5)];
+  for (let i = 1; i < steps.length; i++) {
+    const n = i === steps.length - 1 ? 60 : 10; // the steps down half a second each, then on along the tunnel
+    for (let k = 1; k <= n; k++) way.push(steps[i - 1]!.plus(steps[i]!.minus(steps[i - 1]!).scaled(k / n)));
+  }
+  const eyes: string[] = [];
+  const inRock: string[] = [];
+  for (const p of way) {
+    entity.position = p;
+    cam.step(0.05);
+    if (cam.inside) eyes.push(`${p.x.toFixed(1)},${p.y.toFixed(1)}`);
+    const look = (cam as any).target.p as Vec3;
+    const b = world.getBlock(look.floored());
+    if (b.boundingBox === 'block' && !b.transparent) inRock.push(`${p.x.toFixed(1)},${p.y.toFixed(1)}`);
+  }
+  assert.deepEqual(eyes, [], 'through the bot\'s eyes with the bot at');
+  assert.deepEqual(inRock, [], 'looking at a point in the rock with the bot at');
+});
+
+/** Whether a picture from `eye` looking along yaw/pitch is nothing but rock close up: its middle and four corners (75 degrees high, 16:9) all on a face within 2.5 blocks, the bot not in it. */
+function allRock(world: any, eye: Vec3, yaw: number, pitch: number, head: Vec3): boolean {
+  const isRock = (b: any) => Boolean(b && b.boundingBox === 'block' && !b.transparent);
+  // The first face drawn along a ray: from inside rock, the rock's own faces are culled until the ray is out in the air.
+  const face = (dir: Vec3, len: number) => {
+    let air = !isRock(world.getBlock(eye.floored()));
+    for (let s = 0.02; s < len; s += 0.02) {
+      const solid = isRock(world.getBlock(eye.plus(dir.scaled(s)).floored()));
+      if (!solid) air = true;
+      else if (air) return s;
+    }
+    return Infinity;
+  };
+  const fwd = new Vec3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+  const toHead = head.minus(eye);
+  const d = toHead.norm();
+  if (face(toHead.scaled(1 / d), d - 0.3) >= d - 0.3 && fwd.dot(toHead.scaled(1 / d)) > Math.cos(0.6)) return false;
+  const right = new Vec3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const up = right.cross(fwd).scaled(-1);
+  const t = Math.tan((75 / 2) * (Math.PI / 180)) * 0.85;
+  return [[0, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]].every(([sx, sy]) => {
+    const dir = fwd.plus(right.scaled(t * (16 / 9) * sx!)).plus(up.scaled(t * sy!));
+    return face(dir.scaled(1 / dir.norm()), 2.5) < 2.5;
+  });
+}
+
+test('steady camera: as the bot drops into a shaft it has dug, no picture is all rock and the picture does not spin', async () => {
+  // A 1x1 shaft dug down from the top of the ground (top at y 64) to y 40, then a tunnel along x.
+  // The bot walks up to it and goes down a block a second. The code before showed three pictures
+  // of nothing but rock right after the bot went in, then turned the view 0.66 rad and 0.55 rad from
+  // one picture to the next (as in recording 49, two pictures of nothing but netherrack).
+  const open = (x: number, y: number, z: number) => (x === 0 && z === 0 && y >= 40) || (z === 0 && x >= 0 && x <= 20 && (y === 40 || y === 41));
+  const blocks: Array<[number, number, number, string]> = [];
+  for (let x = -30; x <= 30; x++) for (let y = 30; y <= 63; y++) for (let z = -30; z <= 30; z++) if (!open(x, y, z)) blocks.push([x, y, z, 'stone']);
+  const world = await realWorld(blocks, 2);
+  const entity = { position: new Vec3(-15.5, 64, 0.5), yaw: 0, pitch: 0 };
+  const cam = new FollowCamera({ entity, world } as unknown as Bot, STEADY_CAMERA);
+  for (let i = 0; i < 60; i++) cam.step(0.05);
+  const way: Vec3[] = [];
+  for (let x = -15.5; x < 0.5; x += 4.3 * 0.05) way.push(new Vec3(x, 64, 0.5));
+  for (let y = 64; y > 40; y -= 0.05) way.push(new Vec3(0.5, y, 0.5));
+  const rock: string[] = [];
+  const turns: string[] = [];
+  let last: Vec3 | undefined;
+  way.forEach((p, i) => {
+    entity.position = p;
+    const r = cam.step(0.05);
+    if (i % 10) return;
+    if (allRock(world, r.eye, r.yaw, r.pitch, p.offset(0, 1.2, 0))) rock.push(`y ${p.y.toFixed(1)}`);
+    const v = new Vec3(-Math.sin(r.yaw) * Math.cos(r.pitch), Math.sin(r.pitch), -Math.cos(r.yaw) * Math.cos(r.pitch));
+    if (last && Math.acos(Math.max(-1, Math.min(1, v.dot(last)))) > 0.5) turns.push(`y ${p.y.toFixed(1)}`);
+    last = v;
+  });
+  assert.deepEqual(rock, [], 'pictures of nothing but rock, the bot at');
+  assert.deepEqual(turns, [], 'turns of more than 0.5 rad between pictures, the bot at');
+});
+
 test("the viewer's scripts are served with the world's full height (y -64 to 320), not 0 to 256", async () => {
   const { patchedViewerScript } = await import('../../src/viewer/index.js');
   const { readFileSync } = await import('node:fs');
