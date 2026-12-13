@@ -1587,7 +1587,12 @@ export class Reflexes {
           // raw chicken (a hunger effect at worst) lifts it to 18 or more, as a player eats it in a
           // pinch. Recording 43's bot sat at 6 health and food 17 by a fortress for 9 minutes with 2
           // rotten flesh in its bag.
-          if (s.health - s.withering <= 10 && s.food < 18 && !hasFood(false) && mildBadFood(bot, mcData)) {
+          // In cover, up to the 14 the walls wait for: recording 54's bot, walled in by blazes, ate one
+          // raw chicken at 7 health, healed to 10.4 as its food fell back to 17, and stood there 5
+          // minutes with 6 more in its bag, twice, never at 10 again to eat the next.
+          const hp = s.health - s.withering;
+          const pinch = this.shelter && this.inShelter() ? hp < 14 : hp <= 10;
+          if (pinch && s.food < 18 && !hasFood(false) && mildBadFood(bot, mcData)) {
             return `low health (${Math.round(s.health)}/20) and food ${s.food}/20, too low to heal: ${mildBadFood(bot, mcData)!.name} will do`;
           }
           return undefined;
