@@ -125,7 +125,7 @@ export async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<s
     .findBlocks({ matching: (blk: Block) => blk.type === id && Number(blk.getProperties().level ?? blk.metadata) === 0, maxDistance: 48, count: 400 })
     .map((p) => ({ p, open: isOpenAbove(bot, p), side: airSide(p) }));
   // Water it could not get to before (up a cliff, behind a wall) is left out.
-  const sources = rankSources(here, found.filter((s) => !isUnreachable(bot, s.p))).slice(0, 4);
+  const sources = rankSources(here, found.filter((s) => !isUnreachable(bot, s.p)));
   if (!found.length) throw new SkillError(`No ${kind} source block within 48 blocks`);
   if (!sources.length) throw new SkillError(`The ${kind} within 48 blocks could not be reached; explore to find more`);
   const eye = () => bot.entity.position.offset(0, 1.62, 0);
@@ -140,16 +140,26 @@ export async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<s
     return bot.inventory.items().some((it) => it.name === full);
   };
   const errors: string[] = [];
+  let walks = 0;
   for (const { p } of sources) {
-    if (timeLeft(ctx) < 6000) break;
+    if (timeLeft(ctx) < 6000 || errors.length >= 4) break;
+    // A pool a walk found no way to (marked below): not the next source of it either. Recording 47's
+    // bot walked 15 s to one source of a pool down in the rock, then 15 s to the one beside it, in
+    // two turns running.
+    if (isUnreachable(bot, p)) continue;
     try {
       // In sight and reach already: scoop from here, as a player would, before walking anywhere.
       if (scoopAim(blockAt, eye(), p) && (await scoop(p))) return `filled a bucket with ${kind} at ${fmt(p)}`;
+      if (walks >= 2) break;
+      walks++;
       try {
         await gotoGoal(ctx, new GoalScoop(bot, p), 15_000);
       } catch (err) {
         checkAbort(ctx);
-        if (!scoopAim(blockAt, eye(), p)) throw err;
+        if (!scoopAim(blockAt, eye(), p)) {
+          for (const s of found) if (s.p.distanceTo(p) <= 4) markUnreachable(bot, s.p);
+          throw err;
+        }
       }
       if (!scoopAim(blockAt, eye(), p)) {
         markUnreachable(bot, p);

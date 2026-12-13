@@ -1132,6 +1132,23 @@ npm run test:lake-swim -- --case goTo
 npm run test:lake-swim -- --case travelTo
 ```
 
+Recording 47 spent two calls, 57 s each, on one pool down in the rock at y 55 before it filled its
+bucket elsewhere in 5 s: 2 walks of 15 s to sources side by side, then 4 more to the next 4 sources
+of the same pool, each ending "took longer than 15s". A pool that a walk found no way to is now that
+whole pool: the sources within 4 blocks of it are marked out of reach for the next tries, and one
+call walks to at most 2 pools. The bucket check builds a platform in the sky at x/z 6600 with a wall
+of bedrock across it and through it, a pool of 9 sources behind the wall and a pool of 2 in the open
+on the other side. On the code before, the bot tried the walled pool 4 times and gave up ("Could not
+fill the bucket", 3 runs of 3). After, it filled the bucket from the open pool in 5.9 to 8.7 s, 3 of 3.
+
+Those failures each ended "standing", and so did every other walk that timed out: the note was taken
+after the walk had been stopped. It now says what the bot was doing before the stop (on its way,
+digging, placing a block) and how far it got from where it set out.
+
+```bash
+npm run test:bucket-pool
+```
+
 The recovery check builds a block of stone in the sky at x 5880 with stairs down to a room 29 blocks
 under the top, walks the bot down them with iron gear, kills it there and respawns it on a road 72
 blocks east, nearer the room in a straight line than the stairs are; `recoverItems()` has to go back

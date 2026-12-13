@@ -486,13 +486,28 @@ export function watchPlans(bot: Bot): { describe: () => string; stop: () => void
     moves = r.path?.length ?? 0;
   };
   bot.on('path_update', onPath as never);
+  // What it was doing while the walk ran, and how far it got: read after a walk has been stopped,
+  // the pathfinder always says "standing" (recording 46's notes read so on walks that had moved).
+  const doingNow = () => {
+    const pf = bot.pathfinder as Partial<Bot['pathfinder']> | undefined;
+    return pf?.isMining?.() ? `digging ${bot.targetDigBlock?.name ?? '(nothing being dug)'}` : pf?.isBuilding?.() ? 'placing a block' : pf?.isMoving?.() ? 'on its way' : 'standing';
+  };
+  const start = bot.entity.position.clone();
+  let doing = doingNow();
+  let far = 0;
+  const look = setInterval(() => {
+    doing = doingNow();
+    far = Math.max(far, bot.entity.position.distanceTo(start));
+  }, 500);
   return {
     describe: () => {
-      const pf = bot.pathfinder;
-      const doing = pf.isMining() ? `digging ${bot.targetDigBlock?.name ?? '(nothing being dug)'}` : pf.isBuilding() ? 'placing a block' : pf.isMoving() ? 'on its way' : 'standing';
-      return `pathfinder: ${n ? `${n} plan${n === 1 ? '' : 's'}, the last ${status} with ${moves} moves` : 'no plan yet'}; ${doing}`;
+      const moved = Math.max(far, bot.entity.position.distanceTo(start));
+      return `pathfinder: ${n ? `${n} plan${n === 1 ? '' : 's'}, the last ${status} with ${moves} moves` : 'no plan yet'}; ${doing}, ${moved < 1 ? 'had not moved' : `got ${Math.round(moved)} blocks from the start`}`;
     },
-    stop: () => bot.removeListener('path_update', onPath as never),
+    stop: () => {
+      clearInterval(look);
+      bot.removeListener('path_update', onPath as never);
+    },
   };
 }
 
