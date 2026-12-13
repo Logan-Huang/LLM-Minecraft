@@ -102,6 +102,11 @@ test('scripted: no sleeping while the bow waits on string; the night is when the
   const none = 'Turn 9 [spiders for string] OK in 31.0s → String: 2/3 (killed 0 spiders, cut 0 cobwebs); no spiders or cobwebs in sight | inventory: no change';
   const p3 = prompt({ tick: 15000, armour: 'iron_chestplate', inventory: kit }).replace('# Observation', `# Recent actions\n${none}\n${none}\n${none}\n\n# Observation`);
   assert.equal(code(p3), 'return await sleepInBed();');
+  // But three looks by day (for the bow) are no night hunt: after spiders at night all the same
+  // (recording 55's bot, back on its stone pickaxe after its iron one broke, slept so).
+  const day = 'Turn 9 [bow and arrows] OK in 31.0s → String: 0/3 (killed 0 spiders, cut 0 cobwebs); no spiders or cobwebs in sight | inventory: no change';
+  const d3 = prompt({ tick: 15000, armour: 'iron_chestplate', inventory: kit }).replace('# Observation', `# Recent actions\n${day}\n${day}\n${day}\n\n# Observation`);
+  assert.equal(code(d3), 'return await getString(3);');
 });
 
 test('waitOutNight: asks the loop to rest at night, refuses by day or with nowhere to dig', async () => {

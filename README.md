@@ -447,7 +447,8 @@ string and went into the Nether with only the sword. Nor does it sleep through a
 still waits on string, as a player short of string stays up for the spiders. Nor, out under the sky
 in three pieces of armour with a stone sword or better, while the bow is still to make (or was set
 aside) with under 3 string: at night it spends its turns on spiders instead of sleep, until three
-looks round find none. Recording 54 slept through its first night in iron armour with 2 string,
+looks round at night find none (looks by day don't count: recording 55's bot looked three times by
+day, when spiders don't come out, and went to bed at nightfall on the strength of them). Recording 54 slept through its first night in iron armour with 2 string,
 worked on the bow by day, set it aside with no spider found, and went into the Nether with only a
 sword (12 blazes round its walls at a fortress, and none shot). All three are checked by the unit
 tests only so far.

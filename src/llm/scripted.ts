@@ -400,7 +400,9 @@ const demoRules: Script = (req, callIndex) => {
   // spawner, and none shot.
   const stringHeld = Number(/\bstring x(\d+)/.exec(inventory)?.[1] ?? 0);
   const bowWanted = !/\bbow x/.test(inventory) && stringHeld < 3;
-  const noSpiders = recentActions.trim().split('\n').slice(-3).filter((l) => /String: \d+\/\d+ \(killed 0 spiders, cut 0/.test(l)).length;
+  // Night hunts only: recording 55's bot looked for spiders by day for the bow (none: they come out at
+  // night), and those three turns then sent it to bed at nightfall as if it had looked at night.
+  const noSpiders = recentActions.trim().split('\n').slice(-3).filter((l) => /\[spiders for string\][^\n]*String: \d+\/\d+ \(killed 0 spiders, cut 0/.test(l)).length;
   const upForSpiders = bowWanted && surfaceY && armour >= 3 && goodWeapon && noSpiders < 3 && milestone !== 'bow_arrows';
   const nightForString = bowWanted && (milestone === 'bow_arrows' || upForSpiders);
   if (tick >= 13000 && tick <= 22800 && upForSpiders && inOverworld(req.prompt)) {
