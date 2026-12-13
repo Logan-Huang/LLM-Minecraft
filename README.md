@@ -1104,6 +1104,12 @@ the portal itself, water beside it or not, and steps through it. After, the bot 
 npm run test:portal-door
 ```
 
+Recording 47's first tree: with the log 4 blocks over its head out of reach, the bot took the trunk
+and leaves above it for rock, so it set out to climb out of a cave. With nothing to stand on it
+tunnelled 4 blocks west three times, then went to the next tree. It lost only a few seconds, but it
+was not what a player does. Logs, leaves and the like no longer count as rock overhead. The unit test
+"under rock: a trunk and leaves overhead are not rock" fails on the code before and passes after.
+
 The recovery check builds a block of stone in the sky at x 5880 with stairs down to a room 29 blocks
 under the top, walks the bot down them with iron gear, kills it there and respawns it on a road 72
 blocks east, nearer the room in a straight line than the stairs are; `recoverItems()` has to go back

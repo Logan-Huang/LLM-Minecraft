@@ -175,12 +175,21 @@ export function undergroundIn(bot: Bot): boolean {
 }
 
 /** Solid blocks over the bot's head, `n` or more of the 30 above it (3: under rock, not under a roof or leaves). */
-export function underRock(bot: Bot, n = 3): boolean {
+export function underRock(bot: Pick<Bot, 'blockAt' | 'entity'>, n = 3): boolean {
   const p = bot.entity.position.floored();
   let solid = 0;
-  for (let dy = 2; dy <= 30 && solid < n; dy++) if (bot.blockAt(p.offset(0, dy, 0))?.boundingBox === 'block') solid++;
+  for (let dy = 2; dy <= 30 && solid < n; dy++) {
+    const b = bot.blockAt(p.offset(0, dy, 0));
+    if (b?.boundingBox === 'block' && !TREE.test(b.name)) solid++;
+  }
   return solid >= n;
 }
+/**
+ * A tree is not rock: recording 47's bot, at the foot of the trunk it was cutting with two logs and
+ * the leaves over its head, took itself for shut in, found nothing to climb on and tunnelled 12
+ * blocks west before it went to the next tree.
+ */
+const TREE = /_log$|_wood$|_leaves$|_stem$|_hyphae$|mushroom_block$|^vine$|wart_block$|^shroomlight$|^bee_nest$|^mangrove_roots$/;
 
 /**
  * Shut in under rock (a cave dropped into, no pickaxe): straight up, as climbUp leaves a mine, by

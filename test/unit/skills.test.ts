@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import minecraftData from 'minecraft-data';
-import { describeMissing, freshDirection, undergroundIn, type RecipeLike } from '../../src/skills/base.js';
+import { describeMissing, freshDirection, undergroundIn, underRock, type RecipeLike } from '../../src/skills/base.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
 const require = createRequire(import.meta.url);
@@ -279,4 +279,23 @@ test('the crafting table comes along down a mine or in the Nether, wood or no wo
   // Recording 42: by the lava at y -50 with wood to spare, it left the table and later had none.
   assert.equal(tableComesAlong(bot(-50, [['oak_log', 4]]) as never), true);
   assert.equal(tableComesAlong(bot(70, [['oak_log', 4]], 'minecraft:the_nether') as never), true);
+});
+
+test('under rock: a trunk and leaves overhead are not rock (recording 47)', async () => {
+  const { Vec3 } = await import('vec3');
+  // The bot at y 63 by the trunk it cut: logs 66 to 67, leaves 68 to 70; or the same height of stone.
+  const botWith = (top: (y: number) => string) =>
+    ({
+      entity: { position: new Vec3(0.5, 63, 0.5) },
+      blockAt: (p: InstanceType<typeof Vec3>) => {
+        const name = p.y < 63 ? 'dirt' : top(p.y);
+        return { name, boundingBox: name === 'air' ? 'empty' : 'block', position: p };
+      },
+    }) as never;
+  const tree = botWith((y) => (y >= 66 && y <= 67 ? 'oak_log' : y >= 68 && y <= 70 ? 'oak_leaves' : 'air'));
+  const rock = botWith((y) => (y >= 66 && y <= 70 ? 'stone' : 'air'));
+  const both = botWith((y) => (y >= 66 && y <= 67 ? 'oak_log' : y >= 68 && y <= 72 ? 'stone' : 'air'));
+  assert.equal(underRock(tree), false, 'a tree');
+  assert.equal(underRock(rock), true, 'rock');
+  assert.equal(underRock(both), true, 'a tree under an overhang of rock');
 });
