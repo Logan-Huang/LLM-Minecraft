@@ -161,6 +161,16 @@ or more and straight back 3 or more, recording 48's whole video (64 minutes) rev
 moves about as steadily as before. But each step from one frame to the next is half as long, and
 reversals come half as often per second of video (about 1.5 a second against 3.7). The
 ground differs from run to run (caves, fights, water), so these figures are rough.
+Recording 49 (131 minutes) reverses at 634 of its 15928 frame pairs (4.0%), and every second
+picture alone at 547 of 7964 (6.9%), more than recording 48. Two stretches stand out. From 62.6 to
+64.7 minutes the bot dug its way through a swamp's trees: with no room behind it the camera looks
+from the bot's eyes, and it looked where the bot's head pointed, hard up, down and round as the bot
+dug from block to block. Now it looks from the eyes the way it was looking before (along its
+heading, which follows where the bot goes), a little down. In a unit test where the bot, in a tree's
+crown, turns its head every third of a second, the view turned up to 111 degrees from one picture
+to the next (61 on average, pictures half a second apart) and now does not turn. The other, at 83.5
+minutes in the Nether fortress, was the camera up against netherrack for two pictures before it
+pulled in to the bot; that one is not fixed yet.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell

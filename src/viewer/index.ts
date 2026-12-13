@@ -296,7 +296,7 @@ class DampedVec {
  * it looks at follows the bot with a short lag (longer in height, so hops and steps don't bob the
  * picture), the camera glides after its spot, and it swings round behind the direction of travel
  * with an easing turn. Leaves in the way pull it in, or up, or to the side; where there is no room at
- * all (inside a tree's crown) it glides into the bot's eyes and looks where the bot looks, steadied.
+ * all (inside a tree's crown) it glides into the bot's eyes and looks on the way it was looking.
  * Only a jump of many blocks in one step (teleport, respawn) cuts. Under rock it goes into the rock
  * but not out of it: rock is see-through from inside, so it shows the bot in its tunnel like a
  * cutaway, where from outside the rock's face would hide it. Under the sky it stays in front of rock.
@@ -396,12 +396,15 @@ export class FollowCamera {
     let yaw: number;
     let pitch: number;
     if (this.inside) {
-      // Through the bot's eyes, a little steadier than its own head (it looks hard up or down to dig).
+      // From the bot's eyes, but looking the way the camera was looking (along its heading, which
+      // follows where the bot goes), a little down, not where the bot's head points: digging through
+      // leaves, it looks hard up, down and round from block to block, and recording 49's view from
+      // its eyes in a swamp's trees jerked with its head from picture to picture.
       const head = p.offset(0, 1.62, 0);
       eye = cut ? (this.eye.snap(head), head) : this.eye.step(head, this.o.insideLag, this.o.insideLag, dt);
       this.dist = best.free;
-      yaw = e.yaw;
-      pitch = Math.max(-0.6, Math.min(0.35, e.pitch));
+      yaw = this.heading;
+      pitch = INSIDE_PITCH;
     } else {
       // Pull in fast (the bot must not be hidden for long), ease back out slowly, and only once the
       // room has been there for outHold seconds.
@@ -536,6 +539,8 @@ export class FollowCamera {
 const LEASH = 1.5;
 /** Furthest the camera glides from the bot, as a multiple of its distance. */
 const MAX_STRETCH = 1.4;
+/** How far down the camera looks from the bot's eyes (radians) when there is no room behind it. */
+const INSIDE_PITCH = -0.25;
 
 const isRock = (b: { boundingBox?: string; transparent?: boolean } | null | undefined) => Boolean(b && b.boundingBox === 'block' && !b.transparent);
 

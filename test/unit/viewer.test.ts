@@ -197,16 +197,33 @@ test('rockExit: where a line comes out of rock, 0.3 short of it; the full length
   assert.ok(near(down.entry, 5.5 - 0.4) && down.exit === 20, JSON.stringify(down));
 });
 
-test('inside a tree crown, the camera looks through the bot\'s eyes, and backs out once there is room', async () => {
+test('inside a tree crown, the camera looks from the bot\'s eyes the way it was looking, and backs out once there is room', async () => {
   const box: Array<[number, number, number, string]> = [];
   for (let x = 7; x <= 10; x++) for (let y = 63; y <= 67; y++) for (let z = 7; z <= 10; z++) if (x < 8 || x > 8 || z < 8 || z > 8 || y < 64 || y > 65) box.push([x, y, z, 'oak_leaves']);
   const world = await realWorld(box);
   const { bot, entity } = botIn(world);
-  const cam = new FollowCamera(bot);
-  let r = cam.step();
+  const cam = new FollowCamera(bot, STEADY_CAMERA);
+  let r = cam.step(0.05);
   assert.equal(cam.inside, true);
-  assert.ok(near(r.eye.y, 64 + 1.62) && near(r.eye.x, 8.5) && near(r.yaw, 0), 'eye position and the bot\'s yaw');
-  assert.ok(near(r.pitch, -0.6), `pitch limited to -0.6 while it digs down, got ${r.pitch}`);
+  assert.ok(near(r.eye.y, 64 + 1.62) && near(r.eye.x, 8.5) && near(r.yaw, 0), 'eye position, looking north as the camera was');
+  assert.ok(r.pitch < 0 && r.pitch > -0.5, `a little down, got ${r.pitch}`);
+  // Digging its way through, the bot looks hard down, up and round from block to block (recording
+  // 49's view from its eyes in a swamp's trees jerked with its head): the view stays put.
+  const view = (q: { yaw: number; pitch: number }) => new Vec3(-Math.sin(q.yaw) * Math.cos(q.pitch), Math.sin(q.pitch), -Math.cos(q.yaw) * Math.cos(q.pitch));
+  let worst = 0;
+  let last = view(r);
+  for (let i = 1; i <= 20 * 20; i++) {
+    entity.yaw = [0, 1.6, -2.4, 3][Math.floor(i / 7) % 4]!;
+    entity.pitch = [-1.5, 0.9, -0.3][Math.floor(i / 5) % 3]!;
+    r = cam.step(0.05);
+    if (i % 10 === 0) {
+      const v = view(r);
+      worst = Math.max(worst, Math.acos(Math.max(-1, Math.min(1, v.dot(last)))));
+      last = v;
+    }
+  }
+  assert.equal(cam.inside, true);
+  assert.ok(worst < 0.01, `the view turned ${worst.toFixed(2)} rad from one picture to the next`);
   entity.position = new Vec3(8.5, 64, 40.5); // walked out into the open (a jump the heading ignores)
   r = cam.step();
   assert.equal(cam.inside, false);
