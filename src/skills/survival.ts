@@ -194,6 +194,9 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   // One path from far off to deep underground is more than the pathfinder can plan in time (run 14:
   // "took too long to decide path" 47 blocks from its iron gear at y 6, and the gear despawned).
   let prev = Infinity;
+  // Why the last leg's walk failed, for the note: recording 48's bot was told only "Could not find a
+  // way to the death spot (68 blocks away)", three times, each within a second of setting out.
+  let why = '';
   for (let leg = 0; bot.entity.position.distanceTo(centre) > 4; leg++) {
     const me = bot.entity.position;
     const now = me.distanceTo(centre);
@@ -202,7 +205,7 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
     if (leg >= 6 || now > prev - 2) {
       if (now <= 12) break;
       if (now < startDist - 8) return `Walked ${Math.round(startDist - now)} blocks towards the death spot ${where}, ${Math.round(now)} to go: call recoverItems() again`;
-      throw new SkillError(`Could not find a way to the death spot ${where} (${Math.round(now)} blocks away)`);
+      throw new SkillError(`Could not find a way to the death spot ${where} (${Math.round(now)} blocks away)${why ? `: ${why}` : ''}`);
     }
     prev = now;
     try {
@@ -211,6 +214,8 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
       else await gotoGoal(ctx, new goals.GoalNear(centre.x, centre.y, centre.z, 2));
     } catch (err) {
       checkAbort(ctx);
+      why = (err as Error).message.slice(0, 200);
+      log.debug(`recoverItems: leg ${leg} to ${where} failed: ${why}`);
       if (await rearm()) {
         prev = Infinity;
         continue;
