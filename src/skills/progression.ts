@@ -148,9 +148,11 @@ export async function digAt(ctx: SkillContext, p: Vec3, opts: { water?: boolean 
       throw new SkillError(`Digging ${b.name} at ${fmt(p)} would take ${Math.round(expected / 1000)}s (${why})`);
     }
     const limit = Math.max(20_000, expected * 1.5 + 3000);
+    const above = nameAt(bot, p.offset(0, 1, 0));
     await abortableWithin(ctx, bot.dig(b, true), limit, `Digging ${b.name} at ${fmt(p)}`, () => bot.stopDigging());
-    // Sand or gravel above slides down into the hole a tick or two later.
-    await sleepCtx(ctx, 120);
+    // Sand or gravel above slides down into the hole a tick or two later. Only then: a wait after
+    // every block was a fifth of a second for each block of a tunnel through netherrack.
+    if (FALLS.test(above)) await sleepCtx(ctx, 120);
   }
   throw new SkillError(`${fmt(p)} keeps filling up (a column of sand or gravel?)`);
 }
@@ -268,6 +270,8 @@ export async function stairStep(ctx: SkillContext, down: boolean): Promise<strin
 async function lightTheWay(ctx: SkillContext, at: Vec3): Promise<void> {
   const { bot } = ctx;
   if (countItem(bot, 'torch') < 2) return;
+  // Not in the Nether: its mobs come whatever the light, so a torch there costs a stop and a torch for nothing.
+  if (String(bot.game?.dimension).includes('nether')) return;
   const b = bot.blockAt(at);
   if (!b || !AIRS.has(b.name)) return;
   if ((b as unknown as { skyLight?: number }).skyLight && (b as unknown as { skyLight: number }).skyLight > 7) return;
@@ -924,6 +928,37 @@ export async function hopOnto(ctx: SkillContext, floor: Vec3): Promise<boolean> 
 }
 
 /**
+ * One straight step into the cleared block ahead, on the same level with a floor under it, as a
+ * player walks on down a tunnel: face its middle and walk until standing in it. Not through the
+ * pathfinder: a path worked out for every block held the Nether search to about a block a second
+ * (benchmark job588: 36 to 69 blocks a 55-second turn with a diamond pickaxe in netherrack). False
+ * when it did not get there in time (soul sand, a mob in the way), for the caller to walk it.
+ */
+export async function stepAhead(ctx: SkillContext, to: Vec3, ms = 1500): Promise<boolean> {
+  const { bot } = ctx;
+  bot.pathfinder.setGoal(null);
+  const mid = to.offset(0.5, 0, 0.5);
+  const t0 = Date.now();
+  try {
+    while (Date.now() - t0 < ms) {
+      checkAbort(ctx);
+      const p = bot.entity.position;
+      const dx = mid.x - p.x;
+      const dz = mid.z - p.z;
+      if (Math.floor(p.x) === to.x && Math.floor(p.z) === to.z && Math.abs(p.y - to.y) < 0.5 && Math.hypot(dx, dz) < 0.35) return true;
+      // Off the level (a fall, a hop onto something): not a straight step any more.
+      if (Math.abs(p.y - to.y) > 1.2) return false;
+      await bot.look(Math.atan2(-dx, -dz), 0, true);
+      bot.setControlState('forward', true);
+      await sleepCtx(ctx, 50);
+    }
+    return false;
+  } finally {
+    bot.setControlState('forward', false);
+  }
+}
+
+/**
  * tunnel(direction, length): dig a 1x2 tunnel straight on (north, east, south, west or 'ahead'),
  * bridging small gaps with throwaway blocks, lighting it with torches, and stopping at lava, water
  * or deep drops. Returns how far it got.
@@ -976,7 +1011,7 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
     }
     for (const c of cells) await digAt(ctx, c);
     try {
-      await gotoGoal(ctx, new goals.GoalBlock(front.x, front.y, front.z), 6000);
+      if (!(await stepAhead(ctx, front))) await gotoGoal(ctx, new goals.GoalBlock(front.x, front.y, front.z), 6000);
     } catch (err) {
       // The step did not take: say how far the tunnel got rather than lose it in the error.
       checkAbort(ctx);
