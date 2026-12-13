@@ -5,7 +5,7 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import type { Vec3 } from 'vec3';
 import { inventoryCounts } from '../bot/inventory.js';
-import { clearDeathSpot, deathSpot, setDeathSpot, waterSurfaceAbove, underRock } from '../bot/deathSpot.js';
+import { clearDeathSpot, deathSpot, itemTimeLeft, setDeathSpot, waterSurfaceAbove, underRock } from '../bot/deathSpot.js';
 import { dangerAt, markAvoid, noteMobDeath } from '../bot/danger.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { swimRoute } from './senses.js';
@@ -27,7 +27,7 @@ const total = (c: Counts) => Object.values(c).reduce((a, b) => a + b, 0);
 export class DeathTracker {
   private samples: Counts[] = [{}, {}];
   private lastHurt?: { at: number; by?: string };
-  private pending?: { at: Date; pos: Vec3; inv: Counts; message?: string; context: string };
+  private pending?: { at: Date; pos: Vec3; inv: Counts; message?: string; context: string; keptEarlier?: boolean };
   private readonly toText: (msg: unknown) => string;
 
   constructor(
@@ -92,7 +92,12 @@ export class DeathTracker {
       const route = swimRoute(bot, 12);
       if (!route || route.length - 1 > 10) lostForGood = 'they sank in a flooded cave, under rock with no air over the water: going back would mean drowning again';
     }
-    setDeathSpot(bot, { at: Date.now(), pos, dimension: dimensionOf(bot), lostForGood, items: inv, ...(surface ? { surface } : {}) });
+    // Died again with nothing worth the walk while the gear from the death before still lies there:
+    // that is the spot to go back to. Recording 48 died at night with its iron pickaxe and chestplate,
+    // then died again empty-handed, and recoverItems walked to the second, empty spot.
+    const prev = deathSpot(bot);
+    if (prev && !prev.lostForGood && itemTimeLeft(bot) > 0 && !worthFetching(inv)) this.pending.keptEarlier = true;
+    else setDeathSpot(bot, { at: Date.now(), pos, dimension: dimensionOf(bot), lostForGood, items: inv, ...(surface ? { surface } : {}) });
     this.earlyMessage = undefined;
   }
 
@@ -124,7 +129,12 @@ export class DeathTracker {
     else if (mobDeath(cause, p.context)) noteMobDeath(bot, p.pos, cause.replace(/^was /, ''));
     const den = dangerAt(bot, p.pos);
     const worth = Object.keys(p.inv).some((n) => (p.inv[n] ?? 0) > (after[n] ?? 0) && !junk(n));
-    if (lostParts.length && (den || !worth)) clearDeathSpot(bot);
+    if (lostParts.length && (den || !worth) && !p.keptEarlier) clearDeathSpot(bot);
+    const earlier = p.keptEarlier ? deathSpot(bot) : undefined;
+    const earlierNote = earlier
+      ? ` The items from the death before still lie at (${Math.floor(earlier.pos.x)}, ${Math.floor(earlier.pos.y)}, ${Math.floor(earlier.pos.z)}), ` +
+        `about ${Math.max(0, Math.round(itemTimeLeft(bot) / 60_000))} min before they despawn: recoverItems() goes back for them.`
+      : '';
     this.hooks.note(
       `You died: ${cause}, at ${position}. Lost: ${lost}. ` +
         `You respawned at (${Math.floor(here.x)}, ${Math.floor(here.y)}, ${Math.floor(here.z)}). ` +
@@ -142,7 +152,8 @@ export class DeathTracker {
                     'they do not age while you are away (they despawn after about 5 minutes near them). Go back through the portal for them; recoverItems() fetches them from there.'
                   : 'The dropped items lie where you died and despawn about 5 minutes after death. recoverItems() walks back and picks them up ' +
                     '(if it is not far); do it first unless whatever killed you is still there.'
-          : ''),
+          : '') +
+        earlierNote,
     );
   }
 }
@@ -157,4 +168,12 @@ const JUNK = /^(dirt|coarse_dirt|cobblestone|cobbled_deepslate|stone|andesite|di
 /** Common stuff a player wouldn't walk back for. */
 export function junk(name: string): boolean {
   return JUNK.test(name);
+}
+
+/** What a fresh start makes in a minute: worth less than any gear left at an earlier death. */
+const STARTER = /^(wooden_\w+|\w+_planks|\w+_log|crafting_table|torch|dirt)$/;
+
+/** Anything in a bag worth walking back for, past common blocks and a fresh start's wood. */
+export function worthFetching(inv: Record<string, number>): boolean {
+  return Object.entries(inv).some(([n, c]) => c > 0 && !junk(n) && !STARTER.test(n));
 }

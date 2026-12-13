@@ -730,6 +730,13 @@ export class Reflexes {
         return { action: 'fight', why: `creeper ${Math.round(scary.dist)} blocks away and no way back from it`, target: scary };
       }
     }
+    // A zombie or the like that keeps up with the bot as it runs from a creeper, hitting it all the
+    // way, with the creeper not yet close enough to go off: turn and kill it, as a player does,
+    // rather than run on. Recording 48 ran from a creeper 4 to 6 blocks off for 11 s with a zombie 2
+    // blocks behind it, from 20 health to dead, and never swung. Closer than 3, the creeper first.
+    if (scary?.kind === 'explosive' && armed && cornered && nearest !== scary && nearest.kind === 'melee' && scary.dist > 3) {
+      return { action: 'fight', why: `${nearest.name} keeps up while running from the ${scary.name}`, target: nearest };
+    }
     if (scary && !(cornered && scary.kind !== 'explosive')) return { action: 'flee', why: `${scary.name} nearby`, target: scary };
     // A big neutral mob that turned on the bot: fists (or anything against an iron golem) lose.
     const brute = engaged.find((t) => OUTRUN.has(t.name) && (!armed || t.name === 'iron_golem'));

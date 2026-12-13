@@ -135,6 +135,37 @@ test('a skill that claims a mob (killBlazes) keeps the fight and flee reflexes o
   assert.equal(choose(sense({ engaged: [blaze(1, 4)] }))?.action, 'fight');
 });
 
+test('running from a creeper with a zombie that keeps up: turn on the zombie while the creeper is over 3 blocks off (recording 48)', async () => {
+  const { Reflexes } = await import('../../src/reflex/index.js');
+  const mcData = (await import('minecraft-data')).default('1.21.4');
+  const noop = () => {};
+  const bot = {
+    registry: mcData,
+    pathfinder: { movements: {} },
+    on: noop,
+    _client: { on: noop },
+    game: { dimension: 'overworld' },
+    inventory: { items: () => [{ name: 'stone_sword' }], slots: [] },
+  };
+  const host = { control: new ControlLock(), isActing: () => true, isPaused: () => false, interruptAction: noop, note: noop, turnNumber: () => 1, recordDeath: noop };
+  const reflexes = new Reflexes(bot as never, mcData as never, host as never);
+  const choose = (s: object) => (reflexes as unknown as { combatChoice(s: object): { action: string; target: { name: string } } | undefined }).combatChoice(s);
+  const zombie = { entity: { id: 1 }, name: 'zombie', kind: 'melee', dist: 2, visible: true, attackedUs: true, engage: true };
+  const creeper = (dist: number) => ({ entity: { id: 2, metadata: [] }, name: 'creeper', kind: 'explosive', dist, visible: true, attackedUs: false, engage: true });
+  const sense = (over: object = {}) => ({ now: Date.now(), health: 18, withering: 0, onFire: false, inWater: false, acting: false, engaged: [zombie, creeper(4.5)], ...over });
+  // Before any run: away from the creeper.
+  assert.equal(choose(sense())?.action, 'flee');
+  // The run ended with the zombie still on the bot ("still cornered by zombie"): kill the zombie.
+  (reflexes as unknown as { corneredAt: number }).corneredAt = Date.now();
+  const r = choose(sense());
+  assert.equal(r?.action, 'fight');
+  assert.equal(r?.target.name, 'zombie');
+  // The creeper close enough to go off: away from it first.
+  assert.equal(choose(sense({ engaged: [zombie, creeper(2.8)] }))?.action, 'flee');
+  // The zombie fell behind: run on.
+  assert.equal(choose(sense({ engaged: [creeper(4.5), { ...zombie, dist: 5 }] }))?.action, 'flee');
+});
+
 test('alight in the Nether and losing health with nothing in view: hide out of sight', async (t) => {
   const { Reflexes } = await import('../../src/reflex/index.js');
   const mcData = (await import('minecraft-data')).default('1.21.4');

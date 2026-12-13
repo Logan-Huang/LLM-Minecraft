@@ -525,9 +525,31 @@ from the nearest mob before the bot digs in: they shoot rather than drop in afte
 what breaks their line of sight. One bot, boxed in among seven blazes, never dug in because one
 hovered 3 blocks off.
 
+Running from a creeper while a zombie keeps up is the same trap. Recording 48's bot ran from a
+creeper 4 to 6 blocks off for 11 s, at night, with a zombie 2 blocks behind it the whole way, and went
+from 20 health to dead without a swing; the flee kept ending "still cornered by zombie" and starting
+again. Now, once a run has ended cornered in the last 10 s, with a sword or axe, a zombie (or other
+mob on foot) within 3 blocks and the creeper more than 3 blocks off, the bot turns on the zombie; a
+creeper within 3 blocks still means run. A unit test checks the choice: the code before fled in that
+spot (`expected 'fight', got 'flee'`), the new code fights the zombie, and both still flee when the
+creeper is 2.8 blocks off or the zombie 5 blocks off. The reflex scenario `creeper-zombie` (a bedrock
+pen 9 by 9 with a creeper that has no AI, a baby zombie and the bot with a stone sword) did not show
+the difference: both codes killed the zombie, at 14.6 to 17.3 lowest health, 2 runs each (the code
+before fought once its run ended cornered). It stays as a check that the pair is survived.
+
 Deaths are read from the server's death message. Each one is saved in `data/progress.json` (time,
 turn, cause, position, items lost), and the next prompt says what happened:
 `You died: was slain by Zombie, at (112, 64, -30). Lost: 3 cobblestone, 1 wooden_pickaxe. ...`
+
+A second death while the first one's things still lie on the ground no longer moves the death spot
+when the bot had nothing worth fetching on it the second time (only junk, or starter things: wooden
+tools, planks, logs, a crafting table, torches, dirt). Recording 48's bot died at night with its iron
+pickaxe, stone pickaxe and iron chestplate, then again 2½ minutes later at 1 health with nothing on
+it; `recoverItems()` walked to the second, empty spot while the first one's items despawned. The note
+after such a death now says where the earlier items lie and how long they have left. A unit test
+drives four deaths on a stand-in bot (iron gear; nothing; a wooden pickaxe, planks and dirt; a stone
+sword and food): the spot stays at the first for the second and third and moves for the fourth. The
+code before moved it to the empty second spot (fail); the new code passes.
 
 ### Base skills
 
@@ -995,7 +1017,7 @@ without a water bucket, a death, hiding at low health (on a pillar from two zomb
 from a skeleton, walled in on a nether-brick bridge with three blazes around, up a pillar in a
 block-for-block copy of the cave recording 45 died in), a creeper met with a shield (on open ground
 and at the end of a dead-end tunnel), one with only a stone sword in that dead end, one that stands
-off and never comes, and a usage-limit
+off and never comes, a creeper with a zombie that keeps up, and a usage-limit
 pause next to zombies and a skeleton. Mob
 spawning and the day/night cycle are switched off while they run and back on at the end.
 

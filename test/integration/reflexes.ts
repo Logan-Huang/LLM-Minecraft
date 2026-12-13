@@ -743,6 +743,43 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'creeper-zombie'(c) {
+    // Recording 48: running from a creeper 4 to 6 blocks off with a zombie 2 blocks behind, hitting
+    // the bot all the way: from 20 health to dead in 11 s without a swing. A player turns and kills
+    // the zombie while the creeper is still more than 3 blocks off. Here in a pen of bedrock 9 across,
+    // so running does not shake the zombie off, with a creeper that holds still (no AI) in the far
+    // half and a baby zombie (it outruns a running player).
+    const x = CX + 20;
+    const z = CZ + 20;
+    cmd(`fill ${x - 5} ${P + 1} ${z - 5} ${x + 5} ${P + 3} ${z + 5} bedrock`);
+    cmd(`fill ${x - 4} ${P + 1} ${z - 4} ${x + 4} ${P + 3} ${z + 4} air`);
+    cmd(`give ${c.name} stone_sword`);
+    cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+    await waitFor(() => countItem(c.bot, 'stone_sword') === 1, 3000);
+    await tp(c, x - 3.5, P + 1, z + 0.5);
+    await sleep(500);
+    const before = new Set(Object.values(c.bot.entities).map((e) => e.id));
+    cmd(`summon creeper ${x + 2.5} ${P + 1} ${z + 0.5} {NoAI:1b}`);
+    cmd(`summon zombie ${x - 0.5} ${P + 1} ${z + 3.5} {IsBaby:1b}`);
+    const mob = (n: string) => Object.values(c.bot.entities).find((e) => e.name === n && !before.has(e.id));
+    const seen = await waitFor(() => Boolean(mob('zombie')), 5000);
+    let low = c.bot.health;
+    const watch = setInterval(() => (low = Math.min(low, c.bot.health)), 50);
+    await waitFor(() => !mob('zombie') || c.host.deaths.length > 0, 40_000);
+    await sleep(1500);
+    clearInterval(watch);
+    const zombieGone = !mob('zombie');
+    const alive = c.host.deaths.length === 0 && c.bot.health > 0;
+    const runs = c.reflexes.history.filter((h) => h.name === 'flee').length;
+    const notes = c.reflexes.history.filter((h) => h.name === 'fight' || h.name === 'flee').map((h) => `${h.name}: ${h.note ?? h.error}`);
+    cmd(`kill @e[type=!player,x=${x},y=${P},z=${z},distance=..20]`);
+    cmd(`fill ${x - 5} ${P + 1} ${z - 5} ${x + 5} ${P + 3} ${z + 5} air`);
+    return {
+      ok: seen && alive && zombieGone && low >= 8,
+      detail: `${seen ? '' : 'zombie never seen | '}zombie ${zombieGone ? 'dead' : 'still there'} | ${runs} flee runs | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)} | ${notes.slice(-4).join(' / ').slice(0, 500)}`,
+    };
+  },
+
   async 'creeper-duel'(c) {
     // In full iron with an iron sword: hit it as it comes, back off while it hisses, rather than run.
     cmd(`give ${c.name} iron_sword`);
