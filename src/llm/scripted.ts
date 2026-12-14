@@ -610,7 +610,7 @@ const demoRules: Script = (req, callIndex) => {
   // minutes); with 13 cobblestone, 3 sticks and a crafting table carried it went on without one for
   // 15 minutes, its walks there timing out where the way needed digging.
   const carried = (re: RegExp) => [...inventory.matchAll(re)].reduce((n, m) => n + Number(m[1]), 0);
-  const toolStone = carried(/\b(?:cobblestone|cobbled_deepslate) x(\d+)/g);
+  const toolStone = carried(/\b(?:cobblestone|cobbled_deepslate|blackstone) x(\d+)/g);
   const stickMakings = carried(/\bstick x(\d+)/g) + Math.floor(carried(/_planks x(\d+)/g) / 2) * 4;
   const pickCount = carried(/_pickaxe x(\d+)/g);
   const lastPickLeft = Number(/Wearing out: [^\n]*?_pickaxe \((\d+)\//.exec(req.prompt)?.[1] ?? Infinity);
@@ -623,6 +623,21 @@ const demoRules: Script = (req, callIndex) => {
       pickCount ? 'My last pickaxe is nearly worn out, and I carry the makings of a stone one: make a spare now.' : 'My pickaxe is worn out, and I carry the makings of a stone one: make it now.',
       pickCount ? 'spare pickaxe' : 'remake pickaxe',
       [`if (countItem('stick') < 2) await craftItem('stick', 4);`, `return await craftItem('stone_pickaxe', 1);`].join('\n'),
+    );
+  }
+  // Out of the Overworld with no pickaxe and no stone for one: a wooden one from the wood carried, as
+  // netherrack gives nothing dug by hand. Side run 6's last stone pickaxe wore out on a Nether ledge
+  // between two drops; with 4 planks and 2 logs in the bag it went on without one, out of blocks, every
+  // walk back to rock digging none.
+  const woodPlanks = carried(/_planks x(\d+)/g) + carried(/_(?:log|stem) x(\d+)/g) * 4;
+  if (
+    !inOverworld(req.prompt) && inventory !== '' && pickCount === 0 && toolStone < 3 && !pickFailed &&
+    woodPlanks >= (carried(/\bstick x(\d+)/g) >= 2 ? 3 : 5)
+  ) {
+    return reply(
+      'No pickaxe, and no stone here for one: make a wooden one from the wood I carry, to dig netherrack for blocks again.',
+      'remake pickaxe',
+      [`if (countItem('stick') < 2) await craftItem('stick', 4);`, `return await craftItem('wooden_pickaxe', 1);`].join('\n'),
     );
   }
   const wantPick = /without the right tool \(e\.g\. (\w+)_pickaxe\)/i.exec(lastFailure)?.[1];

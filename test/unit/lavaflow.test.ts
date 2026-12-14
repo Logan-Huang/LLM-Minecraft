@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { lavaRunsIn } from '../../src/bot/lavaFlow.js';
-import { findMould } from '../../src/skills/progression.js';
+import { findMould, openSafety } from '../../src/skills/progression.js';
 
 /** Named blocks with a lava level: the given cells, stone up to y 63, air above. */
 function world(cells: Map<string, string>) {
@@ -41,4 +41,17 @@ test('findMould: not the cell the bucket was just filled from, at the edge of a 
   assert.deepEqual(findMould(scooped(false))?.stand, new Vec3(2, 63, 0));
   // With a source beside it the lava runs back in the moment the bot is down there.
   assert.equal(findMould(scooped(true)), undefined);
+});
+
+test('openSafety: an open cell with lava in it, beside it or over it is no place to step (side run 6)', () => {
+  const at = (extra: Array<[string, string]>) => {
+    const w = world(new Map([['0,64,0', 'air'], ...extra])) as unknown as Bot;
+    return openSafety(w, new Vec3(0, 64, 0));
+  };
+  assert.equal(at([]).ok, true);
+  assert.match(at([['0,64,0', 'lava:3']]).why ?? '', /^lava in/);
+  assert.match(at([['1,64,0', 'lava:7']]).why ?? '', /^lava next to/); // flowing, at the end of its run
+  assert.match(at([['0,65,0', 'lava:2']]).why ?? '', /^lava next to/); // over it
+  assert.equal(at([['0,63,0', 'lava']]).ok, true); // under it: lava does not run up
+  assert.equal(at([['1,65,0', 'lava']]).ok, true); // corner to corner
 });

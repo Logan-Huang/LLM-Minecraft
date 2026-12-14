@@ -234,9 +234,24 @@ export async function escapeLava(c: ReflexCtx): Promise<string> {
   let escaped = !inLava();
   if (!escaped) {
     noteBurn(bot);
-    let spots = findSafeSpots(bot, 5, {}, 4);
-    if (!spots.length) spots = findSafeSpots(bot, 5, { avoidLava: false }, 4);
-    const out = () => !inLava() && bot.entity.onGround;
+    // The nearest ways out with no lava round them, further off if there are none close (a tunnel
+    // filling with lava behind the bot), else any.
+    const pick = (): Vec3[] => {
+      for (const [r, avoidLava] of [[5, true], [8, true], [5, false]] as const) {
+        const s = findSafeSpots(bot, r, { avoidLava }, 4);
+        if (s.length) return s;
+      }
+      return [];
+    };
+    let spots = pick();
+    let repicks = 0;
+    // Out only with its middle over dry ground: on the very lip, its middle over the lava (it stood
+    // so in the lava-escape test, a hair from the way out), the next step back drops it in again.
+    const overLava = () => {
+      const on = bot.entity.position.offset(0, -0.01, 0).floored();
+      return isLava(bot.blockAt(on)) || (isPassable(bot.blockAt(on)) && isLava(bot.blockAt(on.offset(0, -1, 0))));
+    };
+    const out = () => !inLava() && bot.entity.onGround && !overLava();
     const end = Date.now() + 9000;
     // Floating in lava a full block below the way out, no push gets the bot over the lip (it bobbed
     // there for 4 s and burned, and lava takes 8 health a second): dig the lip out first, at once.
@@ -251,6 +266,19 @@ export async function escapeLava(c: ReflexCtx): Promise<string> {
     // At the edge already, it may just need another hop: give it a second push there first.
     for (let i = 0, stalls = 0; i < spots.length && !escaped && Date.now() < end; ) {
       const spot = spots[i]!;
+      // Lava has run into the way out since it was picked: other ways out, from here. Side run 6's
+      // bot, in a tunnel the lava was running down, made for the cell behind it, got there as the
+      // lava did, and pushed on at it for 2 s more until it died.
+      const repick = () => {
+        repicks++;
+        spots = pick().filter((s) => !s.equals(spot));
+        i = 0;
+        stalls = 0;
+      };
+      if (repicks < 4 && (isLava(bot.blockAt(spot)) || isLava(bot.blockAt(spot.offset(0, 1, 0))))) {
+        repick();
+        continue;
+      }
       if (predug < 2 && lipTooHigh(spot)) {
         if (!lipInReach(spot)) escaped = await scramble(c, spot, () => out() || lipInReach(spot), Math.min(2000, end - Date.now())) && out();
         if (!escaped && lipInReach(spot) && (await digLip(c, spot))) {
@@ -266,6 +294,11 @@ export async function escapeLava(c: ReflexCtx): Promise<string> {
       escaped = await scramble(c, spot, out, Math.min(2000, end - Date.now()));
       const after = flat(bot.entity.position);
       log.debug(`escape-lava: toward ${spot} ${before.toFixed(1)} -> ${after.toFixed(1)}, at ${bot.entity.position.toString()}`);
+      // There and still in lava: it has come here too.
+      if (!escaped && after < 0.5 && repicks < 4) {
+        repick();
+        continue;
+      }
       stalls = before - after < 0.3 ? stalls + 1 : 0;
       // Walled in (its own box, a tunnel): dig the block in the way, if it comes away quickly.
       if (!escaped && stalls && after >= 1.3 && (await digToward(c, spot))) stalls = 0;

@@ -87,6 +87,19 @@ export function digSafety(bot: Bot, p: Vec3, opts: { water?: boolean } = {}): { 
 }
 
 /**
+ * Can the bot step into the open cell at p without lava running in on it? Lava in it, beside it or
+ * over it says no (not under it: lava does not run up). digSafety looks at cells to be dug; an open
+ * one, a pocket in the rock, was taken as it was, and side run 6's tunnel in the Nether went on into
+ * one by a lava pool and the lava ran in on it (dead, with its bow, its diamond and its flint and
+ * steel).
+ */
+export function openSafety(bot: Bot, p: Vec3): { ok: boolean; why?: string } {
+  if (nameAt(bot, p) === 'lava') return { ok: false, why: `lava in ${fmt(p)}` };
+  for (const d of SIX) if (d.y >= 0 && nameAt(bot, p.plus(d)) === 'lava') return { ok: false, why: `lava next to ${fmt(p)}` };
+  return { ok: true };
+}
+
+/**
  * Two free slots for what is about to be mined, if the bag has fewer (one fills with the stone dug
  * on the way): junk into lava, into a hole, or on the floor (the auto-drop reflex waits for a free moment, and may have found nowhere to put it: in
  * recording 28 five obsidian, cast and mined over two turns, were left on the ground for want of a
@@ -1164,12 +1177,16 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
     const feet = bot.entity.position.floored();
     const front = feet.plus(d);
     const cells = [front.offset(0, 1, 0), front];
-    const check = () => cells.map((c) => (passable(bot.blockAt(c)) ? { ok: true } : digSafety(bot, c))).find((s) => !s.ok);
+    const own = [feet, feet.offset(0, 1, 0)];
+    // The cells ahead, dug or open, and the bot's own: lava that has come over or beside the cells it
+    // stands in since the last step (a pool in a cave over the tunnel spilling down) is stopped too.
+    const check = () =>
+      [...cells.map((c) => (passable(bot.blockAt(c)) ? openSafety(bot, c) : digSafety(bot, c))), ...own.map((c) => openSafety(bot, c))].find((s) => !s.ok);
     let unsafe = check();
     // Lava beside the next cells: a block put into it first, as a player stops it before digging
     // on. Recording 53's bot, on its way back to its portal for food, set off for it 78 times in 22
     // minutes and each time stopped at once, "lava next to" the first cell of its tunnel.
-    if (unsafe && /^lava /.test(unsafe.why ?? '') && (await plugLava(ctx, cells, [feet, feet.offset(0, 1, 0)]))) unsafe = check();
+    if (unsafe && /^lava /.test(unsafe.why ?? '') && (await plugLava(ctx, [...cells, ...own], own))) unsafe = check();
     if (unsafe) {
       note = ` (stopped: ${unsafe.why})`;
       break;

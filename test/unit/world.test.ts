@@ -415,6 +415,15 @@ test('the scripted provider makes a stone pickaxe from what it carries when the 
   // Tried and failed lately: not again at once.
   const failed = `# Recent actions (oldest first)\nTurn 146 [remake pickaxe] FAILED in 0.4s → SkillError: no crafting table | inventory: no change\n`;
   assert.notEqual(JSON.parse(demoScript(req(p(bag146, failed)), 8)).subgoal, 'remake pickaxe');
+  // Blackstone makes one too.
+  assert.match(JSON.parse(demoScript(req(p(bag146.replace(/cobbled_deepslate x63, |cobblestone x13, /g, '').replace('netherrack x75', 'blackstone x9'))), 8)).code, /stone_pickaxe/);
+  // Side run 6, on a Nether ledge with no stone at all: a wooden one from the planks and logs carried.
+  const side6 = 'gravel x13, gold_nugget x13, soul_sand x8, magma_block x3, string x3, birch_planks x3, cooked_beef x3, arrow x2, birch_log x2, cooked_mutton x2, coal x2, stone_axe x2, stone_sword x1, crafting_table x1, oak_planks x1, iron_chestplate x1, shield x1';
+  const wooden = JSON.parse(demoScript(req(p(side6)), 8));
+  assert.equal(wooden.subgoal, 'remake pickaxe');
+  assert.match(wooden.code, /craftItem\('wooden_pickaxe', 1\)/);
+  assert.notEqual(JSON.parse(demoScript(req(p(side6.replace(/birch_planks x3, |birch_log x2, |oak_planks x1, /g, ''))), 8)).subgoal, 'remake pickaxe');
+  assert.notEqual(JSON.parse(demoScript(req(p(side6, failed)), 8)).subgoal, 'remake pickaxe');
 });
 
 test('the scripted provider keeps going back for dropped gear while it lasts', () => {
