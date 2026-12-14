@@ -662,15 +662,16 @@ export async function gotoGoal(
   // the background: a walk that "found no way there" then set off on its own a moment later and dug
   // while the next skill dug, each dig cancelling the other ("Digging aborted" every block or two
   // down a shaft beside a ravine). Drop the goal as soon as the walk is over, before any retry.
+  const walkGoal = grounded(bot, goal);
   const dropGoal = () => {
     try {
-      if (bot.pathfinder.goal === goal) bot.pathfinder.setGoal(null);
+      if (bot.pathfinder.goal === walkGoal) bot.pathfinder.setGoal(null);
     } catch {
       /* plugin not loaded */
     }
   };
   try {
-    const walk = abortableWithin(ctx, pathGoto(bot, goal), budget, 'Walking there', () => stopMotion(ctx));
+    const walk = abortableWithin(ctx, pathGoto(bot, walkGoal), budget, 'Walking there', () => stopMotion(ctx));
     await Promise.race([walk, watchStop]);
     dropGoal();
   } catch (err) {
@@ -787,6 +788,27 @@ export function watchPlans(bot: Bot): { describe: () => string; stop: () => void
       bot.removeListener('path_reset', onReset as never);
     },
   };
+}
+
+/**
+ * The goal as the pathfinder is given it: the cell the bot is in while in the air is not the end.
+ * The pathfinder counts the goal reached by that cell, and a plan made mid-jump starts there: a walk
+ * up out of a one-block hole in the bridge-up test's deck, the cell over the hole within the goal's
+ * range, was "reached" at the top of the jump with no plan left, the keys let go, and the bot fell
+ * back in; the next walk did the same. Now the plan from mid-jump goes on to the deck beside it.
+ */
+export function grounded(bot: Bot, goal: Goal): Goal {
+  const isEnd = (goal as { isEnd?: (p: Vec3) => boolean }).isEnd;
+  if (typeof isEnd !== 'function') return goal;
+  const g = Object.create(goal) as Goal & { isEnd: (p: Vec3) => boolean };
+  g.isEnd = (node: Vec3) => {
+    if (!isEnd.call(g, node)) return false;
+    if (steady(bot)) return true;
+    const p = bot.entity.position.floored();
+    const f = feetCell(bot);
+    return !((node.x === p.x && node.y === p.y && node.z === p.z) || (node.x === f.x && node.y === f.y && node.z === f.z));
+  };
+  return g;
 }
 
 const CLIMBABLE = new Set(['ladder', 'vine', 'scaffolding', 'twisting_vines', 'twisting_vines_plant', 'weeping_vines', 'weeping_vines_plant', 'cave_vines', 'cave_vines_plant']);

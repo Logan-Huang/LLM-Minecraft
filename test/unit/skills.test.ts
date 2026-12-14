@@ -132,6 +132,20 @@ test('gotoGoal: "reached" mid-jump out of a hole, back down in it: walks again (
   assert.equal(ctx.bot.entity.position.y, 65);
 });
 
+test('grounded: the cell the bot is in mid-jump is not the end, the deck beside it is (bridge-up)', async () => {
+  const { grounded } = await import('../../src/skills/helpers.js');
+  const { goals } = (await import('mineflayer-pathfinder')).default;
+  const { Vec3 } = require('vec3') as typeof import('vec3');
+  const entity = { position: new Vec3(0.5, 65.3, 0.5), onGround: false };
+  const bot = { entity, blockAt: () => null } as unknown as SkillContext['bot'];
+  const goal = grounded(bot, new goals.GoalNear(0, 65, 0, 2)) as unknown as { isEnd: (p: InstanceType<typeof Vec3>) => boolean };
+  assert.equal(goal.isEnd(new Vec3(0, 65, 0)), false, 'over the hole, in the air');
+  assert.equal(goal.isEnd(new Vec3(1, 65, 0)), true, 'on the deck beside it');
+  assert.equal(goal.isEnd(new Vec3(5, 65, 0)), false, 'out of range');
+  entity.onGround = true;
+  assert.equal(goal.isEnd(new Vec3(0, 65, 0)), true, 'standing there');
+});
+
 test('gotoGoal gives up on one block put down or dug far past its time (recording 65)', async () => {
   const { gotoGoal } = await import('../../src/skills/helpers.js');
   const { goals } = (await import('mineflayer-pathfinder')).default;
