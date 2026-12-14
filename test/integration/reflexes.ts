@@ -2928,6 +2928,47 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'lavafall-by-bridge'(c) {
+    // The fortress benchmark's death (job762, run 3): on its own bridge one wide beside a lavafall
+    // down a cliff, the bot put a block in the fall at head height; the fall spread over the bridge
+    // and it burned to death. Here a fall down a cliff face, passing the bridge's side a block off: it
+    // falls on past, and the bot leaves it be and stays dry.
+    const x0 = CX + 60;
+    const z0 = CZ - 60;
+    const y = P + 12;
+    const box = `${x0 - 6} ${P} ${z0 - 6} ${x0 + 6} ${y + 10} ${z0 + 6}`;
+    cmd(`fill ${box} air`);
+    cmd(`fill ${x0 - 6} ${P} ${z0 - 6} ${x0 + 6} ${P} ${z0 + 6} stone`);
+    cmd(`fill ${x0} ${y} ${z0 - 4} ${x0} ${y} ${z0 + 4} stone`);
+    cmd(`fill ${x0 - 2} ${P + 1} ${z0 - 2} ${x0 - 2} ${y + 8} ${z0 + 2} stone`);
+    // The source in a notch in the cliff (stone on its three open sides), so it only falls.
+    cmd(`fill ${x0 - 1} ${y + 8} ${z0 - 1} ${x0} ${y + 9} ${z0 + 1} stone`);
+    cmd(`fill ${x0 - 1} ${P + 1} ${z0} ${x0 - 1} ${y + 7} ${z0} lava[level=8]`);
+    cmd(`setblock ${x0 - 1} ${y + 8} ${z0} lava`);
+    cmd(`give ${c.name} cobblestone 32`);
+    await sleep(2000);
+    await tp(c, x0 + 0.5, y + 1, z0 + 0.5);
+    const h0 = c.bot.health;
+    let low = h0;
+    const watch = () => {
+      low = Math.min(low, c.bot.health);
+    };
+    c.bot.on('health', watch);
+    const n0 = c.reflexes.history.length;
+    await sleep(15_000);
+    c.bot.removeListener('health', watch);
+    const fired = c.reflexes.history.slice(n0).map((h) => h.name);
+    const lavaOnBridge = [-2, -1, 0, 1, 2].some((dz) => [1, 2].some((dy) => c.bot.blockAt(new Vec3(x0, y + dy, z0 + dz))?.name === 'lava'));
+    const fall = [1, 2].map((dy) => c.bot.blockAt(new Vec3(x0 - 1, y + dy, z0))?.name ?? '?').join('/');
+    const at = c.bot.entity.position.clone();
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${box} air`);
+    return {
+      ok: !fired.includes('block-lava') && !fired.includes('escape-lava') && low >= h0 && !lavaOnBridge,
+      detail: `reflexes ${fired.join(',') || 'none'} | fall beside feet/head ${fall} | lava on the bridge ${lavaOnBridge} | health ${h0}, lowest ${low} | bot at ${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)}`,
+    };
+  },
+
   async 'junk-in-shaft'(c) {
     // A full bag at the foot of a 1x1 shaft (recording 43's bot, digging down to gravel for flint with
     // 63 cobbled deepslate, failed at 5 gravel in 1 s: "There are no defined chest locations!"). No

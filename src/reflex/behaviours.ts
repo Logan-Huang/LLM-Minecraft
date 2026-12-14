@@ -678,14 +678,21 @@ export async function blockLava(c: ReflexCtx): Promise<string | undefined> {
   const cells = lavaComing(bot);
   if (!cells.length) return undefined;
   const shut: Vec3[] = [];
-  for (const p of cells.slice(0, 4)) {
-    const item = coverItem(bot, mcData);
-    if (!item) break;
-    await placeAt(skillCtx(c, 2500), item, p).catch((err) => {
-      if (err instanceof ReflexAborted) throw err;
-      log.debug(`block-lava: could not put ${item} at ${at(p)}: ${(err as Error).message}`);
-    });
-    if (!isLava(bot.blockAt(p))) shut.push(p);
+  // Twice round: a cell with nothing to put a block against may have one once its neighbour is filled.
+  const todo = cells.slice(0, 4);
+  for (let pass = 0; pass < 2 && todo.length; pass++) {
+    for (const p of [...todo]) {
+      const item = coverItem(bot, mcData);
+      if (!item) break;
+      await placeAt(skillCtx(c, 2500), item, p).catch((err) => {
+        if (err instanceof ReflexAborted) throw err;
+        log.debug(`block-lava: could not put ${item} at ${at(p)}: ${(err as Error).message}`);
+      });
+      if (!isLava(bot.blockAt(p))) {
+        shut.push(p);
+        todo.splice(todo.indexOf(p), 1);
+      }
+    }
   }
   const left = lavaComing(bot);
   if (!left.length) return `Put ${shut.length === 1 ? 'a block' : `${shut.length} blocks`} in the way of lava running at the bot (${shut.map(at).join(', ')}).`;

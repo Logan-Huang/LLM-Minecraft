@@ -105,15 +105,33 @@ export function touchingLava(bot: Bot, at?: Vec3): boolean {
 
 /**
  * Lava about to run onto the bot: beside its feet or head (the cells it stands in are air, so lava
- * level with them runs in), or just over its head (it falls in). Diagonal cells do not run in.
+ * level with them runs in), or just over its head (it falls in). Diagonal cells do not run in. Nor
+ * does lava falling past its side with nothing under it down to the bot's floor (a lavafall beside a
+ * bridge): flowing lava that can go down goes down, not sideways, and a block put in such a fall
+ * spreads it at that height instead. The fortress benchmark's bot (job762, run 3), on its own bridge
+ * one wide beside a lavafall, put a block in the fall at head height; the fall spread over the bridge,
+ * ran into the walls the bot then put up round itself, and it burned to death in them.
  */
 export function lavaComing(bot: Bot): Vec3[] {
   const feet = bot.entity.position.floored();
   const cells: Vec3[] = [];
   for (const dy of [0, 1])
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) cells.push(feet.offset(dx, dy, dz));
-  cells.push(feet.offset(0, 2, 0));
-  return cells.filter((q) => isLava(bot.blockAt(q)));
+  const over = feet.offset(0, 2, 0);
+  cells.push(over);
+  return cells.filter((q) => isLava(bot.blockAt(q)) && (q === over || !fallsPast(bot, q, feet.y)));
+}
+
+/** Flowing (not source) lava at q with only air or lava under it down to the level under floorY: it falls on past. */
+export function fallsPast(bot: Bot, q: Vec3, floorY: number): boolean {
+  const b = bot.blockAt(q) as (Block & { getProperties?: () => Record<string, unknown> }) | null;
+  const level = Number(b?.getProperties?.().level ?? 0);
+  if (!level) return false; // a source (or not known): it spreads every way
+  for (let y = q.y - 1; y >= floorY - 1; y--) {
+    const u = bot.blockAt(new Vec3(q.x, y, q.z));
+    if (!u || !(isLava(u) || u.boundingBox === 'empty')) return false;
+  }
+  return true;
 }
 
 /** Entity flag 0x01 in metadata index 0 means "on fire". */

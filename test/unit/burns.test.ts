@@ -47,3 +47,27 @@ test('lavaComing: lava level with the feet or head runs in, as does lava over th
   // A mould's lava, a block below the feet beside it, and a pool a block below: not running in.
   assert.deepEqual(lavaComing(at(['11,63,10', '12,63,10', '11,64,11'])), []);
 });
+
+test('lavaComing: a lavafall past the side of a bridge falls on past; lava with a floor under it runs in', () => {
+  // Lava cells given as "x,y,z:level" (0 a source, 8 falling); solid cells as "x,y,z".
+  const world = (lava: string[], solid: string[]) => {
+    const levels = new Map(lava.map((l) => [l.split(':')[0]!, Number(l.split(':')[1] ?? 0)]));
+    const rock = new Set(solid);
+    const blockAt = (p: Vec3) => {
+      const k = `${p.x},${p.y},${p.z}`;
+      if (levels.has(k)) return { name: 'lava', position: p, boundingBox: 'empty', getProperties: () => ({ level: levels.get(k) }) };
+      return rock.has(k) ? { name: 'netherrack', position: p, boundingBox: 'block' } : { name: 'air', position: p, boundingBox: 'empty' };
+    };
+    return { entity: { position: new Vec3(10.5, 64, 10.5) }, blockAt } as unknown as Bot;
+  };
+  // The bridge under the bot only (10, 63, 10). The benchmark's fall: falling lava beside the feet and head, air under.
+  const fall = ['9,66,10:8', '9,65,10:8', '9,64,10:8', '9,63,10:8', '9,62,10:8'];
+  assert.deepEqual(lavaComing(world(fall, ['10,63,10'])), []);
+  // The same fall onto a floor level with the bridge: it lands beside the feet and spreads in.
+  assert.deepEqual(lavaComing(world(fall.slice(0, 3), ['10,63,10', '9,63,10'])).map(String), ['(9, 64, 10)', '(9, 65, 10)']);
+  // A source beside the feet spreads every way, floor or none; so does flowing lava with a floor under it.
+  assert.deepEqual(lavaComing(world(['9,64,10:0'], ['10,63,10'])).map(String), ['(9, 64, 10)']);
+  assert.deepEqual(lavaComing(world(['9,64,10:3'], ['10,63,10', '9,63,10'])).map(String), ['(9, 64, 10)']);
+  // Over the head it falls in, whatever its level.
+  assert.deepEqual(lavaComing(world(['10,66,10:8'], ['10,63,10'])).map(String), ['(10, 66, 10)']);
+});
