@@ -1,7 +1,7 @@
 // killBlazes at a blaze spawner against a real server, no LLM: how many rods a bot in iron gear with
 // a sword, a shield and a bow gets per turn, and what it costs in health.
 //
-//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar] [--sword | --snowballs] [--leave N]
+//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N]
 //
 // Builds, in the Nether at x/z 7000 (y 70), a nether-brick floor 31 x 31 with a spawner of blazes on
 // a pedestal in the middle, as in a fortress, open to the sky (the Nether's) on every side. The bot
@@ -46,6 +46,13 @@ const { values } = parseArgs({
     // back to its portal for food): it should leave the walls and the crowd under cover, never out
     // among them. Passes when it ends 16 or more blocks from the spawner, alive.
     leave: { type: 'string' },
+    // N netherrack to build with instead of 64 cobblestone and 64 netherrack, and a lump of
+    // netherrack 4 x 4 x 4 on a corner of the floor, 12 to 15 blocks from the spawner, to get more
+    // from, as the rock round a fortress is.
+    blocks: { type: 'string' },
+    // End the run this many minutes in, stopping the turn under way, and print the result line
+    // (a timeout from outside ends it with none).
+    minutes: { type: 'string' },
   },
 });
 const cmdFile = path.resolve(values['server-cmd']!);
@@ -65,6 +72,8 @@ const PILLAR = values.case === 'pillar';
 const SWORD = Boolean(values.sword);
 // --snowballs: no bow, 32 snowballs instead, as recording 67's bot came to its fortress.
 const SNOW = Boolean(values.snowballs);
+const BLOCKS = values.blocks === undefined ? undefined : Math.max(0, Number(values.blocks) || 0);
+const MINUTES = values.minutes ? Math.max(1, Number(values.minutes) || 1) : 0;
 
 function build(): void {
   inNether(`forceload add ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
@@ -97,6 +106,7 @@ function build(): void {
     inNether(`fill ${C - 24} ${F - 14} ${C - 24} ${C + 24} ${F - 12} ${C + 24} netherrack`);
     inNether(`fill ${C - R} ${F - 11} ${C - R} ${C + R} ${F - 2} ${C + R} netherrack`);
   }
+  if (BLOCKS !== undefined) inNether(`fill ${C + 12} ${F + 1} ${C - 15} ${C + 15} ${F + 4} ${C - 12} netherrack`);
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
 }
 
@@ -142,7 +152,7 @@ async function main() {
   // bot shot 5 blazes so and had none), and the crowd grows as it did there.
   for (const item of [
     'iron_sword', 'shield', ...(PILLAR || SWORD || SNOW ? [] : ['bow', 'arrow 64']), ...(SNOW ? ['snowball 32'] : []), 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots',
-    'cooked_beef 24', 'cobblestone 64', 'netherrack 64', 'iron_pickaxe',
+    'cooked_beef 24', ...(BLOCKS === undefined ? ['cobblestone 64', 'netherrack 64'] : BLOCKS ? [`netherrack ${BLOCKS}`] : []), 'iron_pickaxe',
   ]) cmd(`give ${name} ${item}`);
   const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
   inNether(BELOW ? `tp ${name} ${C + 21.5} ${F - 11} ${C + 0.5}` : PILLAR ? `tp ${name} ${C - 3.5} ${F + 2} ${C - 3.5}` : `tp ${name} ${C + 10.5} ${F + 1} ${C + 0.5}`);
@@ -180,12 +190,20 @@ async function main() {
   const healthWatch = setInterval(() => {
     if (bot.health > 0) lowest = Math.min(lowest, bot.health);
   }, 250);
+  let timeUp = false;
+  const timer = MINUTES
+    ? setTimeout(() => {
+        timeUp = true;
+        host.abort?.abort(new Error(`the test's ${MINUTES} minutes are up`));
+      }, MINUTES * 60_000)
+    : undefined;
   const turns: string[] = [];
   for (let turn = 1; turn <= TURNS; turn++) {
-    if ((!LEAVE && countItem(bot, 'blaze_rod') >= 7) || deaths) break;
+    if ((!LEAVE && countItem(bot, 'blaze_rod') >= 7) || deaths || timeUp) break;
     if (LEAVE && turn > LEAVE && spawnerAt() >= 24) break;
     // As the agent does before each turn: let the reflexes finish (a hide waits for its shelter).
     await reflexes.waitForCalm(30_000);
+    if (timeUp) break;
     const release = await host.control.acquire('action');
     host.acting = true;
     host.abort = new AbortController();
@@ -209,16 +227,18 @@ async function main() {
     const line = `turn ${turn} (${Math.round((Date.now() - t0) / 1000)} s): +${countItem(bot, 'blaze_rod') - before} rods (have ${countItem(bot, 'blaze_rod')}), health ${bot.health.toFixed(1)}, ${blazeCount()} blazes, ${spawnerAt().toFixed(1)} from the spawner at ${bot.entity.position.floored()} | ${result.slice(0, 260)}`;
     turns.push(line);
     log.info(line);
+    if (timeUp) break;
     // Let a reflex that took over finish, as the agent's next turn would wait for it.
     await sleep(1500);
   }
+  clearTimeout(timer);
   clearInterval(healthWatch);
   reflexes.stop();
   const rods = countItem(bot, 'blaze_rod');
   const secs = Math.round((Date.now() - t0) / 1000);
   const away = spawnerAt();
   const ok = PILLAR || LEAVE ? deaths === 0 && away >= 16 : rods >= 7 && deaths === 0;
-  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : SNOW ? ' (snowballs, no bow)' : ''}${LEAVE ? `, leaving from turn ${LEAVE}` : ''}: ${rods} rods in ${turns.length} turns (${secs} s), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view`);
+  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : SNOW ? ' (snowballs, no bow)' : ''}${LEAVE ? `, leaving from turn ${LEAVE}` : ''}${BLOCKS !== undefined ? `, ${BLOCKS} blocks` : ''}: ${rods} rods in ${turns.length} turns (${secs} s${timeUp ? `, stopped at ${MINUTES} minutes` : ''}), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view, ${countItem(bot, 'netherrack') + countItem(bot, 'cobblestone')} blocks left`);
   for (const n of host.interrupts) log.info(`  interrupt: ${n}`);
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
   inNether(`forceload remove ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);

@@ -26,6 +26,7 @@ import { watchHurts } from './hurtLog.js';
 import {
   boxIn,
   boxPlan,
+  coverItem,
   ARCHERS,
   CLIMBERS,
   digIn,
@@ -2026,6 +2027,9 @@ export class Reflexes {
           // With a bow and arrows, cover-fight shoots them, and hits the ones in reach too.
           if (bot.inventory.items().some((i) => i.name === 'bow' || i.name === 'crossbow') && bot.inventory.items().some((i) => i.name === 'arrow')) return undefined;
           if (!bestWeapon(bot) || s.health < 12 || (s.onFire && s.health < 14) || s.inLava || s.now - sh.since < 2000) return undefined;
+          // No window with no block to shut it again: a camp bot out of blocks opened three at blazes
+          // in reach and shut none of them, and burned to death in its walls (see strikeFromCover).
+          if (!coverItem(bot, this.mcData)) return undefined;
           // Not a tiny or small magma cube (see smallCube): that is hit through a window too.
           const walker = this.threatsNow().find((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < 16 && !smallCube(t.entity));
           const t = strikeTarget(bot, sh);

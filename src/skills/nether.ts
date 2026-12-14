@@ -128,6 +128,19 @@ export async function keepPickaxe(ctx: SkillContext, below = 48): Promise<string
 }
 
 /**
+ * A block of the shelter the bot is in: one it put there, its cover, or the rock beside its feet and
+ * head and over it. Not dug for blocks (see restockFiller): that opens the shelter to what it hid from.
+ */
+function shelterWall(bot: Bot, p: Vec3): boolean {
+  const sh = shelterOf(bot);
+  if (!sh) return false;
+  if (sh.cover.equals(p) || sh.placed?.some((q) => q.equals(p))) return true;
+  const f = feetCell(bot);
+  const dy = p.y - f.y;
+  return dy >= 0 && dy <= 2 && Math.abs(p.x - f.x) + Math.abs(p.z - f.z) <= 1;
+}
+
+/**
  * Low on blocks to bridge with: dig netherrack (or basalt, or blackstone) out of the rock round about,
  * as a player tops up before going on over open lava. Only walls and ceiling, never the floor it
  * stands or walks on (on a bridge that is the bridge); when none is in reach it walks to the nearest
@@ -154,7 +167,7 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
     const eye = bot.entity.position.offset(0, 1.62, 0);
     const spots = bot
       .findBlocks({ matching: ids, maxDistance: 32, count: 300 })
-      .filter((p) => p.y >= feet.y && digSafety(bot, p).ok)
+      .filter((p) => p.y >= feet.y && digSafety(bot, p).ok && !shelterWall(bot, p))
       .sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet));
     const inReach = spots.filter((p) => eye.distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4.3);
     const t = inReach.length ? undefined : spots.find((p) => tried.every((q) => q.distanceTo(p) > 8));
@@ -1370,6 +1383,11 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
 export const COVER_RESERVE = 24;
 /** Blocks each covered step leaves behind on open ground: two walls a side, a roof, and the front pair dug out again for the next. */
 export const COVER_STEP_BLOCKS = 5;
+/**
+ * Reflex walls kept as a camp where they stand, with too few blocks to wall in again beside the
+ * spawner (see killBlazes): no further from it than this.
+ */
+const CAMP_KEEP_RANGE = 11;
 /** Steps (across and along) to the nearest rod lying among a crowd that a covered fetch goes for. */
 export const COVER_FETCH_STEPS = 8;
 
@@ -1707,7 +1725,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   /**
    * A bow with arrows, to hold a spawner's blazes off from the open. Snowballs hit blazes too (3 a
    * hit, seven to a blaze), but too few and too short for that: with only those, walls by the spawner
-   * as with a sword (see campBy), the reflexes throwing them through the window. Recording 67 carried
+   * as with a sword (see campBy), the reflexes striking through a window with the sword. Recording 67 carried
    * 32 snowballs, left the spawner's crowd as a bot with a bow does, sat in perch walls for 7 of its 10
    * minutes at the fortress and killed no blaze; bots with a sword in camp walls got 10 and 9 rods.
    */
@@ -1743,6 +1761,31 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
    * the walls (see campWalls). The note to end the turn on, or undefined if no walls went up.
    */
   async function campBy(sp: Vec3, fromWalls = false): Promise<string | undefined> {
+    // Not without the blocks to keep the walls up: 10 to 13 for them, one for each window shut and
+    // wall mended, and a covered way out (COVER_RESERVE in all). A test bot boxed its way out from 21
+    // blazes, came back to camp with too few, opened windows at three blazes it could not shut, and
+    // burned to death in its walls, the mend failing for want of a block. More from the rock first,
+    // away from the blazes, as a player tops up before going back in.
+    if (fillerCount(ctx) < COVER_RESERVE) {
+      const had = fillerCount(ctx);
+      // Not out of walls it is in for more, whoever calls: a test bot walled in by the reflexes on
+      // the rock 21 blocks from the spawner, with 5 blocks, dug a block out of its own walls for
+      // more, was in the open on the rock 30 s later and burned to death there.
+      if (fromWalls) {
+        ctx.log(`${had} blocks: too few to camp by the spawner at ${fmt(sp)}; staying in these walls`);
+        return undefined;
+      }
+      if (shelterOf(bot)) {
+        ctx.log(`${had} blocks: too few to camp by the spawner at ${fmt(sp)}; staying in the reflexes' ${shelterOf(bot)?.type === 'hole' ? 'hole' : 'walls'} till they come out`);
+        return `; ${had} blocks, too few to wall in by the spawner at ${fmt(sp)} (the walls take 10 to 13, and windows, mends and a covered way out more): staying in the reflexes' ${shelterOf(bot)?.type === 'hole' ? 'hole' : 'walls'} till they come out, then more from the rock away from the blazes`;
+      }
+      ctx.log(`${had} blocks: too few to camp by the spawner at ${fmt(sp)}; more from the rock first, away from the blazes`);
+      if (nearestBlaze(ctx, 24)) await backOff(ctx, 40);
+      if (!nearestBlaze(ctx, 16)) await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 12)), (c) => restockFiller(c, COVER_RESERVE + 16)).catch(() => {});
+      if (fillerCount(ctx) < COVER_RESERVE) {
+        return `; ${fillerCount(ctx)} blocks, too few to wall in by the spawner at ${fmt(sp)} (the walls take 10 to 13, and windows, mends and a covered way out more): more from the rock away from the blazes first`;
+      }
+    }
     const stand = campStand(sp);
     if (!stand) {
       ctx.log(`no spot to wall in beside the spawner at ${fmt(sp)}`);
@@ -1929,10 +1972,25 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // up beside it, rather than off through the rock as with a bow.
       if (hidIn === 'box' && !hasBow() && !shelterOf(bot)?.camp) {
         const sp = spawnerNear(24);
-        if (sp && feetCell(bot).distanceTo(sp) <= 5) {
+        // Or a little further off with too few blocks to wall in again beside it (see campBy): blazes
+        // come up to walls there as well, making for where they last saw the bot, and these walls
+        // cost nothing more to keep (a window's block comes back as it is opened). Left to the
+        // reflexes, they come down at full health 90 s on, the crowd still outside: a test bot with
+        // 16 blocks, walled in 10 blocks from the spawner, came out to 11 blazes and two wither
+        // skeletons, was walled in again at 3 health, came out again and burned to death.
+        const off = sp ? feetCell(bot).distanceTo(sp) : Infinity;
+        // However few: a window's block comes back as it is opened, and with none in hand the reflexes
+        // open no window. A test bot with 3 left after the reflexes' walls went up 10 blocks from the
+        // spawner was walked out of them for more, lost 5 health to the blazes on the way, and burned
+        // to death on the rock.
+        const few = fillerCount(ctx) < COVER_RESERVE;
+        if (sp && (off <= 5 || (few && off <= CAMP_KEEP_RANGE))) {
           const r = await campWalls(bot, ctx.signal);
           if (r.ok) {
-            note = `; kept the reflexes' walls at ${fmt(feetCell(bot))}, beside the spawner at ${fmt(sp)}, as a camp with no bow: the reflexes hit each blaze that comes within reach of them through a window; call again to go on`;
+            note =
+              off <= 5
+                ? `; kept the reflexes' walls at ${fmt(feetCell(bot))}, beside the spawner at ${fmt(sp)}, as a camp with no bow: the reflexes hit each blaze that comes within reach of them through a window; call again to go on`
+                : `; ${fillerCount(ctx)} blocks, too few to wall in again beside the spawner at ${fmt(sp)}: kept the reflexes' walls at ${fmt(feetCell(bot))}, ${Math.round(off)} blocks from it, as a camp with no bow: the reflexes hit each blaze that comes within reach of them through a window; call again to go on`;
             break;
           }
         } else if (sp && bot.health >= 16 && !witherSkeletonWithin(20) && !angryPiglins(bot).length && !nearCrowdLeft(crowdsLeftOf(bot), sp)) {

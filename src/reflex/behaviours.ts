@@ -18,7 +18,7 @@ import { lastBreath } from '../bot/water.js';
 import { log } from '../log/logger.js';
 import { isHostile } from '../bot/observe.js';
 import { placeAt } from '../skills/base.js';
-import { buildBlock, centre, digAt, digSafety, FILLER_BLOCKS, pillarStep, standable } from '../skills/progression.js';
+import { buildBlock, buildBlockCount, centre, digAt, digSafety, FILLER_BLOCKS, pillarStep, standable } from '../skills/progression.js';
 import { countItem } from '../bot/inventory.js';
 import type { JunkHole } from '../bot/housekeeping.js';
 import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
@@ -2831,9 +2831,7 @@ export async function sealCell(c: ReflexCtx, p: Vec3): Promise<boolean> {
   const item = coverItem(bot, mcData);
   if (!item) return false;
   if (!isPassable(bot.blockAt(p)) && bot.blockAt(p)?.name !== 'fire') return false;
-  await placeAt(skillCtx(c, 3000), item, p).catch((err) => {
-    if (err instanceof ReflexAborted) throw err;
-  });
+  await placeThroughMob(c, item, p);
   return seals(bot.blockAt(p));
 }
 
@@ -3096,11 +3094,7 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
     win = undefined;
     if (!w || bot.blockAt(w)?.boundingBox === 'block') return;
     const item = coverItem(bot, mcData);
-    if (item) {
-      await placeAt(skillCtx(c, 3000), item, w).catch((err) => {
-        if (err instanceof ReflexAborted) throw err;
-      });
-    }
+    if (item) await placeThroughMob(c, item, w);
     if (bot.blockAt(w)?.boundingBox === 'block') {
       s.sealedAt = Date.now();
       if (s.window?.equals(w)) s.window = undefined;
@@ -3288,22 +3282,29 @@ export async function strikeFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, 
   let opened = 0;
   let swings = 0;
   let crits = 0;
-  const shut = async () => {
+  // True once the window is shut (or none is open). One it could not shut stays the window, struck
+  // through and tried again, not left behind for another (see placeThroughMob).
+  const shut = async (): Promise<boolean> => {
     const w = win;
-    win = undefined;
-    if (!w || bot.blockAt(w)?.boundingBox === 'block') return;
-    const item = coverItem(bot, mcData);
-    if (item) {
-      await placeAt(skillCtx(c, 3000), item, w).catch((err) => {
-        if (err instanceof ReflexAborted) throw err;
-      });
+    if (!w || bot.blockAt(w)?.boundingBox === 'block') {
+      win = undefined;
+      return true;
     }
-    if (bot.blockAt(w)?.boundingBox === 'block') {
+    const item = coverItem(bot, mcData);
+    if (item) await placeThroughMob(c, item, w);
+    const done = bot.blockAt(w)?.boundingBox === 'block';
+    if (done) {
+      win = undefined;
       s.sealedAt = Date.now();
       if (s.window?.equals(w)) s.window = undefined;
-    }
+    } else s.window = w;
+    log.debug(`strike: ${done ? 'shut' : 'could not shut'} ${at(w)} (${buildBlockCount(bot)} blocks to build with)`);
+    return done;
   };
   const open = async (cell: Vec3): Promise<boolean> => {
+    // Not without a block to shut it with: a camp bot with none left opened windows at three blazes
+    // in its blaze test, shut none of them, and burned to death in its walls as blazes shot in.
+    if (!coverItem(bot, mcData)) return false;
     const side = new Vec3(cell.x - s.origin.x, 0, cell.z - s.origin.z);
     if ([side, new Vec3(0, 1, 0), new Vec3(0, -1, 0)].some((d) => isLava(bot.blockAt(cell.plus(d))))) return false;
     const b = bot.blockAt(cell);
@@ -3320,7 +3321,7 @@ export async function strikeFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, 
     win = cell;
     s.window = cell;
     opened++;
-    log.debug(`strike: opened ${at(cell)} (${cell.y > s.origin.y ? 'head' : 'feet'} height)`);
+    log.debug(`strike: opened ${at(cell)} (${cell.y > s.origin.y ? 'head' : 'feet'} height, ${buildBlockCount(bot)} blocks to build with)`);
     const sword = bestWeapon(bot);
     if (sword && bot.heldItem?.name !== sword.name) {
       await guard(bot.equip(sword, 'hand'), c.signal).catch(() => {});
@@ -3373,8 +3374,7 @@ export async function strikeFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, 
       if (t) {
         lastTarget = Date.now();
         if (!win?.equals(t.cell)) {
-          await shut();
-          if (!(await open(t.cell))) {
+          if (!(await shut()) || !(await open(t.cell))) {
             await sleep(300, c.signal);
             continue;
           }
@@ -3490,6 +3490,45 @@ function seesThrough(bot: Bot, e: Entity, cell: Vec3): boolean {
 }
 
 /**
+ * Put a block in a wall cell of the shelter, hitting out of the way any mob that stands in it (a
+ * blaze hovering in a window), as a player does: the hits (up to six tries). A blaze that stayed in
+ * a window kept it open after a fight from the walls, a fireball left fire in the cell, and the bot,
+ * at 11 health, burned to death through it in 17 s with no reflex acting. Another drifted into a
+ * window the strike reflex was shutting: the block could not go in, the window was left open, and
+ * the mend reflex tried the cell every 5 s for 25 s, a blaze 1.5 blocks off shooting the bot from
+ * 20 health to dead through it.
+ */
+async function placeThroughMob(c: ReflexCtx, item: string, w: Vec3, rethrow = false): Promise<number> {
+  const { bot } = c;
+  let hits = 0;
+  for (let i = 0; i < 6; i++) {
+    if (bot.blockAt(w)?.boundingBox === 'block') break;
+    const mob = blockedByEntity(bot, w);
+    if (mob && mob !== bot.entity) {
+      const eye = bot.entity.position.offset(0, 1.62, 0);
+      const weapon = bestWeapon(bot);
+      if (eye.distanceTo(mob.position.offset(0, (mob.height || 1.8) / 2, 0)) <= 3.6) {
+        if (weapon && bot.heldItem?.name !== weapon.name) await guard(bot.equip(weapon, 'hand'), c.signal).catch(() => {});
+        await guard(bot.lookAt(mob.position.offset(0, (mob.height || 1.8) / 2, 0), true), c.signal);
+        bot.attack(mob);
+        hits++;
+      }
+      await waitUntil(c, () => !blockedByEntity(bot, w), 600);
+      continue;
+    }
+    try {
+      await placeAt(skillCtx(c, 3000), item, w);
+      break;
+    } catch (err) {
+      if (err instanceof ReflexAborted || (rethrow && i === 5)) throw err;
+      if (i === 5) break;
+      await waitUntil(c, () => false, 250);
+    }
+  }
+  return hits;
+}
+
+/**
  * Put back the wall block of a window left open in a box shelter (the window fight was cut short by
  * another reflex): blazes go on shooting in through it. A bot whose window fight gave way to a fight
  * stood in its walls with the window open, waiting for calm, and was shot alight through it from 14
@@ -3505,32 +3544,7 @@ export async function shutWindow(c: ReflexCtx, s: Shelter): Promise<string> {
       s.window = undefined;
       return `Nothing to shut the window at ${at(w)} with.`;
     }
-    // A blaze hovering in the window: hit it out of the way, as a player does, then the block. One
-    // that stayed in it kept the window open after a fight from the walls, a fireball left fire in
-    // the cell, and the bot, at 11 health, burned to death through it in 17 s with no reflex acting.
-    let hits = 0;
-    for (let i = 0; i < 6; i++) {
-      const mob = blockedByEntity(bot, w);
-      if (mob && mob !== bot.entity) {
-        const eye = bot.entity.position.offset(0, 1.62, 0);
-        const weapon = bestWeapon(bot);
-        if (eye.distanceTo(mob.position.offset(0, (mob.height || 1.8) / 2, 0)) <= 3.6) {
-          if (weapon && bot.heldItem?.name !== weapon.name) await guard(bot.equip(weapon, 'hand'), c.signal).catch(() => {});
-          await guard(bot.lookAt(mob.position.offset(0, (mob.height || 1.8) / 2, 0), true), c.signal);
-          bot.attack(mob);
-          hits++;
-        }
-        await waitUntil(c, () => !blockedByEntity(bot, w), 600);
-        continue;
-      }
-      try {
-        await placeAt(skillCtx(c, 3000), item, w);
-        break;
-      } catch (err) {
-        if (err instanceof ReflexAborted || i === 5) throw err;
-        await waitUntil(c, () => false, 250);
-      }
-    }
+    const hits = await placeThroughMob(c, item, w, true);
     if (hits && bot.blockAt(w)?.boundingBox === 'block') {
       s.window = undefined;
       s.sealedAt = Date.now();
