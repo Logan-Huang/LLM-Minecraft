@@ -81,7 +81,7 @@ import { DONT_HIT } from '../skills/end.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
 import { FireballGuard } from '../bot/deflect.js';
-import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, netherCrowd, noteHitBy, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
+import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, netherCrowd, noteHitBy, OUTRUN, seals, senseAll, senseThreats, SHOTS, smallCube, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -905,6 +905,8 @@ export class Reflexes {
 
   /** When a blaze was last within 24 blocks of camp walls (see campHolds). */
   private campBlazeAt = 0;
+  /** When the cover-strike check last said what kept its windows shut (a debug line, at most every 30 s). */
+  private strikeHeldSaid = 0;
 
   /** Walls put up where the bot stands, for the agent's code (see campWalls). */
   async campIn(signal: AbortSignal): Promise<{ ok: boolean; note: string }> {
@@ -1993,7 +1995,8 @@ export class Reflexes {
           // Blazes and ghasts (see coverTargets) only: anything on the ground walks up to the window and
           // hits through it.
           const targets = coverTargets(bot);
-          if (!targets.length || threats.some((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < 16)) return undefined;
+          // Not a tiny or small magma cube: one hit, if it comes to the window (see smallCube).
+          if (!targets.length || threats.some((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < 16 && !smallCube(t.entity))) return undefined;
           const blazes = targets.filter((e) => e.name === 'blaze').length;
           const ghasts = targets.length - blazes;
           const what = [blazes ? `${blazes} blaze${blazes === 1 ? '' : 's'}` : '', ghasts ? `${ghasts} ghast${ghasts === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
@@ -2023,10 +2026,18 @@ export class Reflexes {
           // With a bow and arrows, cover-fight shoots them, and hits the ones in reach too.
           if (bot.inventory.items().some((i) => i.name === 'bow' || i.name === 'crossbow') && bot.inventory.items().some((i) => i.name === 'arrow')) return undefined;
           if (!bestWeapon(bot) || s.health < 12 || (s.onFire && s.health < 14) || s.inLava || s.now - sh.since < 2000) return undefined;
-          if (this.threatsNow().some((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < 16)) return undefined;
+          // Not a tiny or small magma cube (see smallCube): that is hit through a window too.
+          const walker = this.threatsNow().find((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < 16 && !smallCube(t.entity));
           const t = strikeTarget(bot, sh);
           if (!t) return undefined;
-          return `a blaze ${t.e.position.distanceTo(bot.entity.position).toFixed(1)} blocks off, in reach of the walls (health ${Math.round(s.health)}/20): hitting it through a window`;
+          if (walker) {
+            if (s.now - this.strikeHeldSaid > 30_000) {
+              this.strikeHeldSaid = s.now;
+              log.debug(`cover-strike: a ${t.e.name} in reach of the walls, windows kept shut for a ${walker.name} ${walker.dist.toFixed(1)} blocks off`);
+            }
+            return undefined;
+          }
+          return `a ${t.e.name} ${t.e.position.distanceTo(bot.entity.position).toFixed(1)} blocks off, in reach of the walls (health ${Math.round(s.health)}/20): hitting it through a window`;
         },
         run: async (c) => {
           const sh = this.shelter;

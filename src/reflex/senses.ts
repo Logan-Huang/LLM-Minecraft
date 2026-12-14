@@ -237,14 +237,29 @@ export function angryPiglins(bot: Bot, range = 24, ms = 60_000, now = Date.now()
 export function threatWeight(t: { name: string; entity: { metadata?: unknown[] } }): number {
   if (t.name === 'blaze' || t.name === 'wither_skeleton') return 2;
   if (t.name === 'magma_cube' || t.name === 'slime') {
-    // By their health: a small one has 4 (one sword hit), a tiny one 1, a big one 16. The server
-    // sends the size only where it differs from the default, 1: no size at all is a tiny one.
-    const raw = t.entity.metadata?.[16];
-    const size = raw === undefined || raw === null ? 1 : Number(raw);
+    // By their health: a small one has 4 (one sword hit), a tiny one 1, a big one 16.
+    const size = cubeSize(t.entity);
     if (size === 1) return 0.1;
     if (size === 2) return 0.25;
   }
   return 1;
+}
+
+/** A slime's or magma cube's size. The server sends it only where it differs from the default, 1: none at all is a tiny one. */
+export function cubeSize(e: { metadata?: unknown[] }): number {
+  const raw = e.metadata?.[16];
+  return raw === undefined || raw === null ? 1 : Number(raw);
+}
+
+/**
+ * A tiny or small magma cube or slime (1 or 4 health): dead at one sword hit. From inside walls, one
+ * is hit through a window like a blaze, not waited out with the windows shut (fortresses spawn them
+ * too): a stage bot in camp walls by a spawner struck no blaze in 8 minutes, two of them 2 to 3 blocks
+ * off, with a small magma cube 2.4 blocks off as the walls went up, and any hostile but a blaze or
+ * ghast within 16 blocks kept the windows shut.
+ */
+export function smallCube(e: { name?: string; metadata?: unknown[] }): boolean {
+  return (e.name === 'magma_cube' || e.name === 'slime') && cubeSize(e) <= 2;
 }
 
 export function classify(name: string): ThreatKind {

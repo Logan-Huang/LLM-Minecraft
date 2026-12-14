@@ -208,6 +208,17 @@ test('threat weight: blazes and wither skeletons count double, small slimes and 
   assert.equal(threatWeight(m('magma_cube')), 0.1, 'no size sent: the default, a tiny one');
 });
 
+test('small cube: a tiny or small magma cube or slime, struck through a window rather than waited out', async () => {
+  const { smallCube } = await import('../../src/reflex/senses.js');
+  const m = (name: string, size?: number) => ({ name, metadata: size === undefined ? [] : Object.assign([], { 16: size }) });
+  assert.equal(smallCube(m('magma_cube')), true, 'no size sent: a tiny one');
+  assert.equal(smallCube(m('magma_cube', 2)), true);
+  assert.equal(smallCube(m('slime', 1)), true);
+  assert.equal(smallCube(m('magma_cube', 4)), false, 'a big one: 16 health, and it splits');
+  assert.equal(smallCube(m('wither_skeleton')), false);
+  assert.equal(smallCube(m('blaze')), false);
+});
+
 test('lava beside the bot counts once the edge of its body box is in it', async () => {
   const { touchingLava } = await import('../../src/reflex/senses.js');
   // Water under the bot's centre at x 58; lava in the next column west, at feet height.

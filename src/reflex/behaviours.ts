@@ -24,7 +24,7 @@ import type { JunkHole } from '../bot/housekeeping.js';
 import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { launcher, shootMoving } from '../skills/end.js';
-import { canSee, feetCell, findSafeSpots, headInWater, isDying, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
+import { canSee, feetCell, findSafeSpots, headInWater, isDying, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, smallCube, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
 
@@ -3245,8 +3245,11 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
 export function strikeTarget(bot: Bot, s: Shelter, open?: Vec3): { e: Entity; cell: Vec3 } | undefined {
   if (s.type !== 'box') return undefined;
   const me = bot.entity.position;
-  const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.isValid !== false && e.position.distanceTo(me) < 5 && reachTo(bot, e) <= STRIKE_REACH);
-  if (!blazes.length) return undefined;
+  const inReach = (e: Entity) => e.isValid !== false && !isDying(e) && e.position.distanceTo(me) < 5 && reachTo(bot, e) <= STRIKE_REACH;
+  const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && inReach(e));
+  // A tiny or small magma cube by the walls: one hit, rather than the windows kept shut for it (see smallCube).
+  const cubes = Object.values(bot.entities).filter((e) => smallCube(e) && inReach(e));
+  if (!blazes.length && !cubes.length) return undefined;
   const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
   const cells = [...(open ? [open] : []), ...sides.map((d) => s.origin.plus(d).offset(0, 1, 0)), ...sides.map((d) => s.origin.plus(d))];
   // The most hurt first, then the nearest: blazes about a spawner never despawn, and hits spread over a
@@ -3254,7 +3257,7 @@ export function strikeTarget(bot: Bot, s: Shelter, open?: Vec3): { e: Entity; ce
   blazes.sort((a, b) => (mobHealth(bot, a) ?? 20) - (mobHealth(bot, b) ?? 20) || reachTo(bot, a) - reachTo(bot, b));
   // Never the spawner's cage, when the walls stand against it.
   const ok = cells.filter((p) => bot.blockAt(p)?.name !== 'spawner');
-  for (const e of blazes) for (const cell of ok) if (seesThrough(bot, e, cell)) return { e, cell };
+  for (const e of [...blazes, ...cubes]) for (const cell of ok) if (seesThrough(bot, e, cell)) return { e, cell };
   return undefined;
 }
 
@@ -3351,8 +3354,9 @@ export async function strikeFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, 
       }
       const me = bot.entity.position;
       const hostileNow = threats ? new Set(threats()) : undefined;
+      // Not a tiny or small magma cube: struck through the window like a blaze (see strikeTarget).
       const walker = Object.values(bot.entities).find(
-        (e) => e !== bot.entity && (hostileNow ? hostileNow.has(e) : isHostile(e, mcData)) && !FIREBALLERS.has(e.name ?? '') && e.position.distanceTo(me) < 8,
+        (e) => e !== bot.entity && (hostileNow ? hostileNow.has(e) : isHostile(e, mcData)) && !FIREBALLERS.has(e.name ?? '') && !smallCube(e) && e.position.distanceTo(me) < 8,
       );
       if (walker) {
         shield.lower();
