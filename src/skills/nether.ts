@@ -1383,11 +1383,6 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
 export const COVER_RESERVE = 24;
 /** Blocks each covered step leaves behind on open ground: two walls a side, a roof, and the front pair dug out again for the next. */
 export const COVER_STEP_BLOCKS = 5;
-/**
- * Reflex walls kept as a camp where they stand, with too few blocks to wall in again beside the
- * spawner (see killBlazes): no further from it than this.
- */
-const CAMP_KEEP_RANGE = 11;
 /** Steps (across and along) to the nearest rod lying among a crowd that a covered fetch goes for. */
 export const COVER_FETCH_STEPS = 8;
 
@@ -1975,7 +1970,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // up beside it, rather than off through the rock as with a bow.
       if (hidIn === 'box' && !hasBow() && !shelterOf(bot)?.camp) {
         const sp = spawnerNear(24);
-        // Or a little further off with too few blocks to wall in again beside it (see campBy): blazes
+        // Or further off with too few blocks to wall in again beside it (see campBy): blazes
         // come up to walls there as well, making for where they last saw the bot, and these walls
         // cost nothing more to keep (a window's block comes back as it is opened). Left to the
         // reflexes, they come down at full health 90 s on, the crowd still outside: a test bot with
@@ -1985,9 +1980,11 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // However few: a window's block comes back as it is opened, and with none in hand the reflexes
         // open no window. A test bot with 3 left after the reflexes' walls went up 10 blocks from the
         // spawner was walked out of them for more, lost 5 health to the blazes on the way, and burned
-        // to death on the rock.
+        // to death on the rock. And however far, within 24 blocks: another, walled in by the reflexes
+        // 21 blocks off with 12, had them taken down at full health 30 s later with blazes about, was
+        // walled in again at once, and had 7 left; kept as a camp, they stay up while blazes are near.
         const few = fillerCount(ctx) < COVER_RESERVE;
-        if (sp && (off <= 5 || (few && off <= CAMP_KEEP_RANGE))) {
+        if (sp && (off <= 5 || few)) {
           const r = await campWalls(bot, ctx.signal);
           if (r.ok) {
             note =
