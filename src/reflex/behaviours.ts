@@ -3,7 +3,7 @@
 // the LLM sees on its next turn.
 
 import type { Bot } from 'mineflayer';
-import { cliffEdge, holdChaseMoves, isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
+import { cliffEdge, dropNear, holdChaseMoves, isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import type { IndexedData } from 'minecraft-data';
 import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
@@ -24,7 +24,7 @@ import type { JunkHole } from '../bot/housekeeping.js';
 import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { launcher, shootMoving } from '../skills/end.js';
-import { canSee, feetCell, findSafeSpots, headInWater, isDying, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, smallCube, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
+import { angryPiglins, canSee, feetCell, findSafeSpots, headInWater, isDying, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, smallCube, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
 
@@ -1759,6 +1759,16 @@ export async function fight(
             stepping = true;
           }
         }
+        // Pushed to an edge while holding ground (a drop of 3 beside it): back onto firm ground, as a
+        // player keeps the drop behind the mob, not behind himself (see dropNear).
+        if (Date.now() - lastStep > 1500 && cliffEdge(bot, bot.entity.position.floored(), 3)) {
+          lastStep = Date.now();
+          const spot = safeFooting(bot, 4);
+          if (spot && spot.distanceTo(bot.entity.position.floored()) >= 1) {
+            bot.pathfinder.setGoal(new goals.GoalBlock(spot.x, spot.y, spot.z));
+            stepping = true;
+          }
+        }
         // A full-strength hit once the weapon has recharged (a sword takes about 0.6 s). Guarding,
         // every 0.8 s, so the shield is up and blocking for most of each round, and on the way down
         // from a jump: a critical hit, half as hard again (three hits kill a wither skeleton, not four).
@@ -1766,7 +1776,8 @@ export async function fight(
         const since = Date.now() - lastSwing;
         const now = Date.now();
         const e = bot.entity as unknown as { onGround: boolean; velocity: Vec3; isInWater?: boolean };
-        if (guarding && reach <= 3.2 && since >= every - 400 && now - jumpedAt > 900 && e.onGround && !e.isInWater && bot.blockAt(bot.entity.position.offset(0, 2.1, 0))?.boundingBox !== 'block') {
+        // Not within 3 blocks of a drop (see dropNear).
+        if (guarding && reach <= 3.2 && since >= every - 400 && now - jumpedAt > 900 && e.onGround && !e.isInWater && bot.blockAt(bot.entity.position.offset(0, 2.1, 0))?.boundingBox !== 'block' && !dropNear(bot, bot.entity.position.floored())) {
           jumpedAt = now;
           bot.setControlState('jump', true);
           setTimeout(() => bot.setControlState('jump', false), 80);
@@ -2344,6 +2355,18 @@ export function pressedAll(bot: Bot, cell: Vec3): Entity[] {
 }
 
 /**
+ * Not to be hit to clear a cell of: a zombified piglin while none of them is after the bot (one hit
+ * turns every one about on it, and they stay angry long after), or a piglin (neutral to a bot in a
+ * gold helmet). A player waits for one to step out of the way. Side run 10's bot, walling in by a
+ * fortress at 12 health, knocked a zombified piglin out of a wall cell; they turned on it, and with
+ * the blazes and magma cubes about killed it 50 s later.
+ */
+export function spareMob(bot: Bot, e: Entity): boolean {
+  if (e.name === 'zombified_piglin') return !angryPiglins(bot).includes(e);
+  return e.name === 'piglin';
+}
+
+/**
  * A cell beside `from` to step into and build the pillar from instead, when a mob stands in the
  * bot's own: floor under it, room for the jump (three open cells), no mob in it, and the furthest
  * from the mobs in the way.
@@ -2395,7 +2418,7 @@ export async function pillarUp(c: ReflexCtx, plan: PillarPlan, kind: Shelter['ki
         // back at the top of the jump and place the block the tick after, as a player does: hit
         // before the jump, it walked back in before the bot was up, and a mob just hit shrugs off
         // another hit (and its knock-back) for half a second.
-        const pressed = pressedAll(bot, cell);
+        const pressed = pressedAll(bot, cell).filter((m) => !spareMob(bot, m));
         if (pressed.length) {
           for (const m of pressed) bot.attack(m);
           await sleep(60, c.signal);
@@ -2952,9 +2975,10 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
         // in on a fungus cap left both cells of that side open, 5 times in 6, and killed it): knock
         // it back, as the pillar does, and place the moment it is out of the cell (3 or 4 ticks; 60 ms
         // was too soon). A mob just hit shrugs off another hit for half a second: tries 0.6 s apart.
+        // Not one to spare (see spareMob): waited out instead.
         const pressed = pressedAll(bot, p);
         if (pressed.length) {
-          for (const m of pressed) bot.attack(m);
+          for (const m of pressed) if (!spareMob(bot, m)) bot.attack(m);
           await waitUntil(c, () => pressedAll(bot, p).length === 0, 500);
         }
         // A fence or the like in the cell: break it first (see thinToClear).
@@ -3507,7 +3531,7 @@ async function placeThroughMob(c: ReflexCtx, item: string, w: Vec3, rethrow = fa
     if (mob && mob !== bot.entity) {
       const eye = bot.entity.position.offset(0, 1.62, 0);
       const weapon = bestWeapon(bot);
-      if (eye.distanceTo(mob.position.offset(0, (mob.height || 1.8) / 2, 0)) <= 3.6) {
+      if (eye.distanceTo(mob.position.offset(0, (mob.height || 1.8) / 2, 0)) <= 3.6 && !spareMob(bot, mob)) {
         if (weapon && bot.heldItem?.name !== weapon.name) await guard(bot.equip(weapon, 'hand'), c.signal).catch(() => {});
         await guard(bot.lookAt(mob.position.offset(0, (mob.height || 1.8) / 2, 0), true), c.signal);
         bot.attack(mob);

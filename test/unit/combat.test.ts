@@ -213,6 +213,11 @@ test('a cliff edge is a drop under the feet or beside them, not one behind a wal
   assert.equal(cliffEdge(world(false) as never, new Vec3(-2, 64, 0)), false, 'two blocks back');
   assert.equal(cliffEdge(world(true) as never, new Vec3(0, 64, 0)), false, 'a wall along the edge');
   assert.equal(riskyAt(world(false) as never, new Vec3(0, 64, 0)), true);
+  // Too near to jump for a critical hit: within 3 blocks of the drop, not 4 back or behind the wall.
+  const { dropNear } = await import('../../src/bot/combat.js');
+  assert.equal(dropNear(world(false) as never, new Vec3(-2, 64, 0)), true, 'three blocks from the drop');
+  assert.equal(dropNear(world(false) as never, new Vec3(-3, 64, 0)), false, 'four blocks from it');
+  assert.equal(dropNear(world(true) as never, new Vec3(-2, 64, 0)), false, 'a wall along the edge');
 });
 
 test('a lava drop edge: open air down to lava, under the feet or beside them; not a drop onto rock', async () => {
@@ -459,6 +464,25 @@ test('angryPiglins: all those about once one hit the bot in the last minute (sid
   noteHitBy(bot, { id: 1, name: 'zombified_piglin' }, 1000);
   assert.deepEqual(angryPiglins(bot, 24, 60_000, 35_000).map((e) => e.id), [1, 2], 'the one that hit and the other within 24 blocks');
   assert.deepEqual(angryPiglins(bot, 24, 60_000, 62_000), [], 'over a minute since');
+});
+
+// Side run 10: walling in by a fortress, the bot knocked a zombified piglin out of a wall cell; they
+// turned on it and killed it. One is waited out unless they are after the bot already.
+test('spareMob: a zombified piglin or piglin is not hit out of a cell while none is after the bot', async () => {
+  const { spareMob } = await import('../../src/reflex/behaviours.js');
+  const { noteHitBy } = await import('../../src/reflex/senses.js');
+  const me = { position: new Vec3(0, 64, 0) };
+  const mobs = [
+    { id: 1, name: 'zombified_piglin', position: new Vec3(1, 64, 0) },
+    { id: 2, name: 'piglin', position: new Vec3(0, 64, 1) },
+    { id: 3, name: 'blaze', position: new Vec3(-1, 65, 0) },
+  ];
+  const bot = { entity: me, entities: Object.fromEntries(mobs.map((m) => [m.id, m])) } as unknown as Bot;
+  assert.equal(spareMob(bot, mobs[0] as never), true, 'a zombified piglin minding its own business');
+  assert.equal(spareMob(bot, mobs[1] as never), true, 'a piglin');
+  assert.equal(spareMob(bot, mobs[2] as never), false, 'a blaze');
+  noteHitBy(bot, { id: 1, name: 'zombified_piglin' });
+  assert.equal(spareMob(bot, mobs[0] as never), false, 'one that is after the bot');
 });
 
 // A fight's chase walks with no digging, towers or blocks put down (each would take the sword out

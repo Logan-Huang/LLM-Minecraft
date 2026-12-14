@@ -59,7 +59,7 @@ export function startCriticalHits(bot: Bot): () => void {
     // Room to jump: nothing solid above the head.
     if (bot.blockAt(bot.entity.position.offset(0, 2.1, 0))?.boundingBox === 'block') return;
     // Not where a jump could carry it into lava or off an edge.
-    if (riskyFooting(bot)) return;
+    if (riskyFooting(bot) || dropNear(bot, bot.entity.position.floored())) return;
     jumping = true;
     bot.setControlState('jump', true);
     setTimeout(() => {
@@ -104,6 +104,31 @@ export function cliffEdge(bot: Bot, feet: Vec3, depth = 4): boolean {
   for (let dx = -1; dx <= 1; dx++) {
     for (let dz = -1; dz <= 1; dz++) {
       if ((dx || dz) && bot.blockAt(feet.offset(dx, 0, dz))?.boundingBox !== 'empty') continue; // a wall: nothing to fall into
+      let open = 0;
+      for (let dy = -1; dy >= -depth; dy--) {
+        const b = bot.blockAt(feet.offset(dx, dy, dz));
+        if (b?.boundingBox !== 'empty' || b.name === 'water') break;
+        open++;
+      }
+      if (open === depth) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * A drop of `depth` or more within `r` blocks across of the feet block (cells with a wall at feet
+ * level left out): too near an edge to jump for a critical hit. A knock-back's 0.4 blocks a tick
+ * fades to nothing in under a block on the ground, but in the air, through a jump's dozen ticks, it
+ * carries about three. A bot holding ground against two wither skeletons on a floor 15 blocks up,
+ * jumping for critical hits with its shield up, was hit 3 blocks from the edge and went over it 2 s
+ * later, a critical hit's jump the last thing logged; it fell to 8 health among magma cubes, which
+ * killed it.
+ */
+export function dropNear(bot: Bot, feet: Vec3, r = 3, depth = 3): boolean {
+  for (let dx = -r; dx <= r; dx++) {
+    for (let dz = -r; dz <= r; dz++) {
+      if ((dx || dz) && bot.blockAt(feet.offset(dx, 0, dz))?.boundingBox !== 'empty') continue;
       let open = 0;
       for (let dy = -1; dy >= -depth; dy--) {
         const b = bot.blockAt(feet.offset(dx, dy, dz));
