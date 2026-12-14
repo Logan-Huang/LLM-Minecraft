@@ -44,6 +44,7 @@
     "test:aquifer": "tsx test/integration/aquifer.ts",
     "test:lava-mould": "tsx test/integration/lava-mould.ts",
     "test:flint": "tsx test/integration/flint.ts",
+    "test:lake-flint": "tsx test/integration/lake-flint.ts",
     "test:snow": "tsx test/integration/snow.ts",
     "test:stalactite": "tsx test/integration/stalactite.ts",
     "test:portal-relight": "tsx test/integration/portal-relight.ts",

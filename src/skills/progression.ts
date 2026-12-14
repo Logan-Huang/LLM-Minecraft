@@ -17,7 +17,7 @@ import { log } from '../log/logger.js';
 import { explore, mineBlock, placeAt } from './base.js';
 import { markAvoid, zonesToAvoid } from '../bot/danger.js';
 import { abortable, abortableWithin, checkAbort, FALLS, fallsSettled, gotoGoal, headUnderWater, resolveBlockNames, blockIds, sleepCtx, surface, timeLeft, watchPlans } from './helpers.js';
-import { readAir } from '../bot/water.js';
+import { isWaterBlock, readAir } from '../bot/water.js';
 import { lavaRunsIn } from '../bot/lavaFlow.js';
 import { burnAhead } from '../bot/burns.js';
 import { feetCell } from '../reflex/senses.js';
@@ -1456,7 +1456,23 @@ export async function breakGravelOnce(ctx: SkillContext, fetch = true): Promise<
 export async function spotBesideOrMove(ctx: SkillContext): Promise<Vec3 | undefined> {
   const { bot } = ctx;
   const here = spotBeside(bot);
-  if (here && !(bot.entity as unknown as { isInWater?: boolean }).isInWater) return here;
+  if (here && !inWater(bot)) return here;
+  // In the water, out onto dry ground first, as a player swims to the bank and steps out: a walk
+  // to a spot on the bank finds no way up out of the water (the pathfinder swims but won't climb out
+  // onto one), and from deeper down the search below, 4 up or down, misses the bank altogether. Side
+  // run 12's bot, flint wanted, was in a lake 5 blocks under its bank twice and failed its turn there
+  // with "no free spot" each time, the air reflex taking it out after.
+  if (inWater(bot) && timeLeft(ctx) > 12_000) {
+    const out = await toDryLand(ctx, 24).catch((err: Error) => {
+      checkAbort(ctx);
+      return `not out: ${err.message}`;
+    });
+    log.debug(`spotBesideOrMove: in the water: ${out}`);
+    if (!inWater(bot)) {
+      const dry = spotBeside(bot);
+      if (dry) return dry;
+    }
+  }
   const feet = bot.entity.position.floored();
   const free = (p: Vec3) => !refused(bot, p) && AIRS.has(nameAt(bot, p)) && AIRS.has(nameAt(bot, p.offset(0, 1, 0))) && standable(bot.blockAt(p.offset(0, -1, 0)));
   let best: Vec3 | undefined;
@@ -1513,12 +1529,25 @@ export async function digSpotBeside(ctx: SkillContext): Promise<Vec3 | undefined
 export async function pickUpNearby(ctx: SkillContext, radius = 4, names?: string[], opts: { noBuild?: boolean } = {}): Promise<void> {
   const { bot } = ctx;
   const me = bot.entity.position;
+  // Not one afloat over water two or more deep, from dry ground: a player does not swim out after a
+  // flint (the walk sinks the bot, the drop drifts). Side run 12's bot, breaking gravel by a lake, was
+  // at the lake's bottom five turns running; in the lake flint check the code before walked in after
+  // drops that had fallen into the lake as soon as its gravel ran out.
+  const water = (p: Vec3) => isWaterBlock(bot.blockAt(p));
+  const dry = !inWater(bot);
+  let afloat = 0;
   const drops = Object.values(bot.entities).filter((e) => {
     if (e.name !== 'item' || e.position.distanceTo(me) > radius) return false;
-    if (!names) return true;
-    const item = (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
-    return !item || names.includes(item.name);
+    const item = names && (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
+    if (names && item && !names.includes(item.name)) return false;
+    const c = e.position.floored();
+    if (dry && water(c) && water(c.offset(0, -1, 0))) {
+      afloat++;
+      return false;
+    }
+    return true;
   });
+  if (afloat) log.debug(`pickUpNearby: ${afloat} drop(s) afloat on deep water left be`);
   for (const d of drops.slice(0, 6)) {
     if (timeLeft(ctx) < 4000) break;
     await gotoGoal(ctx, new goals.GoalNear(d.position.x, d.position.y, d.position.z, 0.3), 5000, { noBuild: opts.noBuild }).catch(() => {});

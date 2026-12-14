@@ -1489,7 +1489,7 @@ A bow and arrows for the End (`src/skills/ranged.ts`):
 
 | Skill | What it does |
 | --- | --- |
-| `makeArrows(n)` | Flint from gravel (it places a gravel block beside it and breaks it again until flint drops, mining gravel when it carries none; in water or with no free spot beside it, it walks to the nearest dry one first, and boxed in with none within 12 blocks it digs one out beside its feet), feathers from chickens (any it can see, out to 96 blocks; with none in sight, back to ones it saw on the way, else out over the grass, the way most of it lies, 64 blocks a look while the call has time: two looks of 40 blocks in random directions found none in 3 of 4 runs), sticks, then arrows, 4 to a craft. A full stack takes several calls; each says how far it got. Gravel goes down and is broken again at about 1 s a block, with a stone shovel made first from stone in the bag (by hand, 2.4 to 2.8 s; recording 41's bot broke 12 to 22 a turn of 51 s). |
+| `makeArrows(n)` | Flint from gravel (it places a gravel block beside it and breaks it again until flint drops, mining gravel when it carries none; in water it swims out onto dry ground first, with no free spot beside it it walks to the nearest dry one, and boxed in with none within 12 blocks it digs one out beside its feet; drops afloat on water two or more deep are left be, not swum out after), feathers from chickens (any it can see, out to 96 blocks; with none in sight, back to ones it saw on the way, else out over the grass, the way most of it lies, 64 blocks a look while the call has time: two looks of 40 blocks in random directions found none in 3 of 4 runs), sticks, then arrows, 4 to a craft. A full stack takes several calls; each says how far it got. Gravel goes down and is broken again at about 1 s a block, with a stone shovel made first from stone in the bag (by hand, 2.4 to 2.8 s; recording 41's bot broke 12 to 22 a turn of 51 s). |
 | `getString(n)` | String for a bow: cuts cobwebs within 24 blocks with a sword, or kills spiders, which roam at night (the plan works on the arrows by day and the string at night). |
 
 Eyes of ender, the stronghold and the dragon (`src/skills/endgame.ts`, `src/skills/end.ts`):
@@ -2170,6 +2170,37 @@ npm run test:flint
 
 ```bash
 npm run test:flint -- --shaft
+```
+
+The lake flint check (side run 12) cuts a lake 9 blocks across and 6 deep into a slab of grass at
+x/z 6600, with 6 gravel blocks set in the ground of the west bank, and has `flintFromGravel(8)` run
+for up to 90 s with a stone shovel and 6 gravel in the bag. Side run 12's bot, wanting flint by a
+lake it had just filled its bucket at, was at the lake's bottom at the end of five turns running,
+the air reflex taking it out at 7 to 10 air each time, and failed two of those turns there on "No
+free spot next to the bot, or dry ground within 12 blocks, to place gravel on" from 5 blocks under
+the bank: the search for a spot looks only 4 blocks up or down. About 4 minutes went before it gave
+up and explored. From the lake's floor (`--case bottom`) the code before failed 2 of 2 runs that way
+in a tenth of a second. Out onto dry ground first (`toDryLand`) only when no spot was found, it got
+out, but in 2 of 3 runs was back in the lake a few seconds later and failed the same way at its
+surface: when its gravel ran out, the sweep for drops walked it in after those that had fallen into
+the lake, and a walk from the water to a spot on the bank finds no way up out of it. Now a bot in
+the water swims out onto dry ground before it looks for a spot, and drops afloat over water two or
+more deep are left be by a bot on dry ground: 3 of 3 runs passed (6, 6 and 8 flint, air down to 14,
+in the water 4 to 5% of the time). With the bag empty at the water's edge and 3 gravel drops afloat
+1 to 2 blocks out (`--case shore`), the code before walked into the lake after them at once (2 of 2
+runs, in the water three quarters of the time until it gave up 4.5 s in); the new code left them and
+dug the gravel in the ground (4 of 4 runs never in the water, 5 or 6 flint each; three of them used up
+the 6 gravel blocks in the ground and ended on "No gravel within 48 blocks", which the first version
+of the check counted as a fail, as it took the gravel broken only from a call that returned). From
+the bank (`--case bank`) both passed (the code before 2 of 2, the new code 1 of 1, never in the
+water), and the flint and `--shaft` checks still pass (8 flint at 1.04 and 0.85 s a block).
+
+```bash
+npm run test:lake-flint -- --case bottom
+```
+
+```bash
+npm run test:lake-flint -- --case shore
 ```
 
 The stalactite check builds a block of stone in the sky at x/z 6700 with a cave 22 blocks deep in
