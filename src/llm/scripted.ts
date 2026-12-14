@@ -433,6 +433,19 @@ const demoRules: Script = (req, callIndex) => {
   if (tick >= 13000 && tick <= 22800 && upForSpiders && inOverworld(req.prompt)) {
     return reply('Night up top, and the bow still wants string: the spiders are out now, so after them rather than sleep.', 'spiders for string', `return await getString(3);`);
   }
+  // Down a mine early in the night, with the Nether next and the bow still wanting string: up to the
+  // surface for the spiders, rather than sleep the night away down there. Recording 65 set the bow
+  // aside by day (no spiders about), slept through its night in its obsidian mine at y -55, built its
+  // portal down there and went into the Nether with only a sword: no blaze killed in its first 15
+  // minutes at a fortress, walled in again and again by their fireballs. Not late in the night (the
+  // climb takes a few minutes), nor after a climb up that failed lately, nor inside a mountain at
+  // y 55 or more (climbUp(64) has nothing to do there).
+  const preNether = ['diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'enter_nether', 'blaze_rods'].includes(milestone);
+  const upClimbFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[up for the spiders\] FAILED/.test(l));
+  const deepY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64) < 50;
+  if (tick >= 13000 && tick <= 18500 && bowWanted && deepY && preNether && armour >= 3 && goodWeapon && noSpiders < 3 && !upClimbFailed && inOverworld(req.prompt)) {
+    return reply('Night, and the bow still wants string before the Nether: up to the surface for the spiders rather than sleep down here.', 'up for the spiders', `return await climbUp(64);`);
+  }
   if (tick >= 12542 && tick <= 23400 && bedHere && !nightForString && inOverworld(req.prompt) && !bedRefused && !/Could not sleep|getting into bed/.test(lastFailure)) {
     return reply('Night has fallen and I have a bed: sleep through it instead of fighting in the dark.', 'sleep', `return await sleepInBed();`);
   }

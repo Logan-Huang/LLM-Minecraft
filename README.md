@@ -598,7 +598,12 @@ looks round at night find none (looks by day don't count: recording 55's bot loo
 day, when spiders don't come out, and went to bed at nightfall on the strength of them). At night `getString(n)` looks for as long as the action has time, and takes spiders out to 64 blocks (40 by day): recording 55's bot looked 40 blocks round and twice 40 blocks off at random each call and found none all night. The spider check (`test/integration/spiders.ts`) puts a bot in iron armour with a sword and shield on the surface at nightfall far from anywhere, reflexes on, and calls `getString(3)` in 55 s turns until it has 3 string, dies, or day comes (14 turns at most). At x/z 12000 the code before had 0 string after 14 turns and the new code 3 after 7; at -9000, -9000 both got there (4 in 12 turns before, 3 in 5 after). At -12000, 8000, which is on top of a giant jungle tree 28 blocks high, the code before got 1 string in 14 turns; after, 3 runs of 7 got there (3 or 4 string in 6 to 12 turns), and of the others one died of a fall off the tree, one fell 19 blocks to 4 health, and one spent three turns stuck on top of its leaves: the pathfinder can't climb down vines, and a bot up such a tree got down only by falling. It now digs down the trunk (see `downFromTree` under Base skills). Recording 54 slept through its first night in iron armour with 2 string,
 worked on the bow by day, set it aside with no spider found, and went into the Nether with only a
 sword (12 blazes round its walls at a fortress, and none shot). All three are checked by the unit
-tests only so far.
+tests only so far. Down a mine early in the night (time 13000 to 18500), below y 50 with the Nether
+next (from the diamond pickaxe on), in three pieces of armour with a stone sword or better and under
+3 string, it climbs to the surface for the spiders (`climbUp(64)`, then the night hunt) instead of
+sleeping, unless such a climb failed in its last six turns: recording 65 slept through its night in
+its obsidian mine at y -55, built its portal down there, went into the Nether with only a sword, and
+killed no blaze in its first 15 minutes at a fortress. That too is checked by the unit tests only.
 It used
 to be put off at once beside a portal just built deep in a mine with no chickens there, so the bot
 went through the portal rather than climb away from it; recording 36 did that, met ten to sixteen

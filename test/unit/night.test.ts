@@ -97,6 +97,22 @@ test('scripted: no sleeping while the bow waits on string; the night is when the
   assert.equal(other(`${kit}, bow x1, arrow x40`), 'return await sleepInBed();');
   // Down a mine, or in less than three pieces of armour: sleep as before.
   assert.equal(other(kit, { y: 20 }), 'return await sleepInBed();');
+  // But down a mine with the Nether next, early in the night: up to the surface for the spiders
+  // (recording 65 slept at y -55 in its obsidian mine and went into the Nether with no bow).
+  const late = (m: string, o: { tick?: number; y?: number; rock?: boolean; inv?: string; recent?: string } = {}) => {
+    const p = prompt({ tick: o.tick ?? 15000, y: o.y ?? -55, rock: o.rock, armour: 'iron_chestplate', inventory: o.inv ?? kit }).replace('[milestone:iron_pickaxe]', `[milestone:${m}]`);
+    return code(o.recent ? p.replace('# Observation', `# Recent actions\n${o.recent}\n\n# Observation`) : p);
+  };
+  for (const m of ['obsidian', 'nether_portal', 'gold_helmet', 'enter_nether']) assert.equal(late(m), 'return await climbUp(64);', m);
+  // Late in the night, inside a mountain, with the string or the bow, or after a failed climb: sleep.
+  assert.equal(late('obsidian', { tick: 20000 }), 'return await sleepInBed();');
+  assert.equal(late('obsidian', { y: 58, rock: true }), 'return await sleepInBed();');
+  assert.equal(late('obsidian', { inv: `${kit}, string x3` }), 'return await sleepInBed();');
+  assert.equal(late('obsidian', { inv: `${kit}, bow x1` }), 'return await sleepInBed();');
+  const failedUp = 'Turn 9 [up for the spiders] FAILED in 40.0s → Stuck: lava overhead | inventory: no change';
+  assert.equal(late('obsidian', { recent: failedUp }), 'return await sleepInBed();');
+  // Up top already: the night hunt itself.
+  assert.equal(late('obsidian', { y: 70 }), 'return await getString(3);');
   assert.equal(other('white_bed x1, iron_sword x1, stone_pickaxe x1', { armour: 'iron_chestplate' }), 'return await sleepInBed();');
   // Three looks round with no spider found: sleep after all.
   const none = 'Turn 9 [spiders for string] OK in 31.0s → String: 2/3 (killed 0 spiders, cut 0 cobwebs); no spiders or cobwebs in sight | inventory: no change';
