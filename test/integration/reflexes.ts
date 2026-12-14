@@ -2658,6 +2658,58 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'raw-chicken-bow-walls'(c) {
+    // Walled in from three blazes (no AI) at 14 to 16 health and food 17, too low for health to come
+    // back, with a bow, 32 arrows and only raw chicken to eat. The window fight waits for 16 health;
+    // eating in the walls stopped at 14. Side run 11's bot sat like that 6 minutes by a spawner at
+    // 15.9 health with 8 raw chicken and 5 blazes round its walls. It should eat, heal to 16 and shoot.
+    const y = P + 44;
+    const x = CX + 30;
+    const z = CZ - 30;
+    cmd(`fill ${x - 8} ${y} ${z - 8} ${x + 8} ${y} ${z + 8} nether_bricks`);
+    for (const item of ['iron_sword', 'shield', 'chicken 6', 'netherrack 32']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'netherrack') === 32 && countItem(c.bot, 'chicken') === 6, 3000);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    await sleep(500);
+    for (const [dx, dy, dz] of [[-6, 4, -4], [-7, 3, 3], [-5, 5, 0]] as const) cmd(`summon blaze ${x + dx} ${y + dy} ${z + dz} {NoAI:1b}`);
+    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 12_000);
+    await waitFor(() => !c.reflexes.busy, 8000);
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 17, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    for (let i = 0; i < 20 && c.bot.health > 15.6; i++) {
+      cmd(`damage ${c.name} 1 minecraft:generic`);
+      await sleep(600);
+    }
+    // The bow only now, so no window fight starts at full health before the test.
+    for (const item of ['bow', 'arrow 32']) cmd(`give ${c.name} ${item}`);
+    await waitFor(() => countItem(c.bot, 'arrow') === 32, 3000);
+    const h0 = c.bot.health;
+    const food0 = c.bot.food;
+    const t0 = Date.now();
+    const start = c.reflexes.history.length;
+    let healedAt = 0;
+    const fought = await waitFor(() => {
+      if (!healedAt && c.bot.health >= 16) healedAt = Date.now();
+      return c.reflexes.busyWith === 'cover-fight' || c.reflexes.history.slice(start).some((h) => h.name === 'cover-fight');
+    }, 90_000);
+    const took = (Date.now() - t0) / 1000;
+    const eaten = 6 - countItem(c.bot, 'chicken');
+    const shots = 32 - countItem(c.bot, 'arrow');
+    const notes = c.reflexes.history.slice(start).map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 80)}`);
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    await waitFor(() => !c.reflexes.busy, 10_000);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 8} ${y} ${z - 8} ${x + 8} ${y + 8} ${z + 8} air`);
+    return {
+      ok: walled && h0 < 16 && h0 >= 14 && food0 < 18 && fought && c.host.deaths.length === 0,
+      detail: `${notes.slice(-3).join(' / ')} | walled ${walled}; health ${h0.toFixed(1)} (food ${food0}); ${healedAt ? `16 at ${((healedAt - t0) / 1000).toFixed(0)} s` : 'never 16'}; window fight ${fought ? `at ${took.toFixed(0)} s` : 'none in 90 s'}; ate ${eaten} raw chicken; ${shots} arrows shot`,
+    };
+  },
+
   async 'mob-in-corner'(c) {
     // Walled in from three blazes (no AI), then a skeleton (no AI) in a corner beside the walls: outside
     // them, as the walls are the four sides and the roof. The evict counted it as in the shelter: a

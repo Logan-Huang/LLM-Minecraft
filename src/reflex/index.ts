@@ -1761,8 +1761,12 @@ export class Reflexes {
           // In cover, up to the 14 the walls wait for: recording 54's bot, walled in by blazes, ate one
           // raw chicken at 7 health, healed to 10.4 as its food fell back to 17, and stood there 5
           // minutes with 6 more in its bag, twice, never at 10 again to eat the next.
+          // With a bow and arrows, up to the 16 the window fight waits for (see cover-fight): side run
+          // 11's bot, walled in by a blaze spawner with 8 raw chicken, sat 6 minutes at 15.9 health and
+          // food 17 with 5 blazes round its walls, too hurt to shoot and too well to eat.
           const hp = s.health - s.withering;
-          const pinch = this.shelter && this.inShelter() ? hp < 14 : hp <= 10;
+          const bowReady = bot.inventory.items().some((i) => i.name === 'bow' || i.name === 'crossbow') && bot.inventory.items().some((i) => i.name === 'arrow');
+          const pinch = this.shelter && this.inShelter() ? hp < (bowReady ? 16 : 14) : hp <= 10;
           if (pinch && s.food < 18 && !hasFood(false) && mildBadFood(bot, mcData)) {
             return `low health (${Math.round(s.health)}/20) and food ${s.food}/20, too low to heal: ${mildBadFood(bot, mcData)!.name} will do`;
           }
