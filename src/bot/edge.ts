@@ -85,7 +85,7 @@ export function guardEdges(bot: Bot): void {
 }
 
 /** One tick of a simulated jump, as prismarine-physics steps it. */
-type Sim = { pos: Vec3; onGround: boolean; isInWater: boolean };
+type Sim = { pos: Vec3; vel?: Vec3; onGround: boolean; isInWater: boolean; isInLava?: boolean; control?: Record<string, boolean> };
 
 /**
  * Whether a tick of a jump is in the air over a deep drop (see deepDropAt), measured from the foot
@@ -101,8 +101,47 @@ type JumpPhysics = {
   bot: Bot;
   getReached(path: Vec3[]): (s: Sim) => boolean;
   getController(next: Vec3, jump: boolean, sprint: boolean, jumpAfter?: number): (s: Sim, tick: number) => void;
-  simulateUntil(goal: (s: Sim) => boolean, controller: (s: Sim, tick: number) => void, ticks: number): Sim;
+  simulateUntil(goal: (s: Sim) => boolean, controller: (s: Sim, tick: number) => void, ticks: number, state?: Sim): Sim;
+  canSprintJump(path: Vec3[], jumpAfter?: number): boolean;
+  canWalkJump(path: Vec3[], jumpAfter?: number): boolean;
 };
+
+/** Nothing pressed: the bot going on through the air at the speed it has. */
+const coast = (s: Sim) => {
+  if (!s.control) return;
+  for (const k of ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak']) s.control[k] = false;
+};
+
+/**
+ * Whether the bot, in the air at a simulated state, ends up deeper than the pathfinder may drop (or in
+ * lava, or still falling after 2 s) when it lets go of the keys there. The pathfinder takes a point of
+ * its path as reached within a block of its height, in the air on the way down a step, and then goes
+ * on to the next point or lets go: either way the bot keeps its speed through the air. Followed until
+ * it comes to rest, not just to where its feet first touch: it can touch the very edge of a step for a
+ * tick and go on over it. Recording 62's bot jumped down a step one block high in its own staircase
+ * (its head against the step's ceiling) with a shaft it had dug just past the step: the step's point
+ * was reached in the air, its feet touched the far edge of the step's floor for a tick, and it went on
+ * 27 blocks down the shaft.
+ */
+export function coastsOverDrop(sim: Pick<JumpPhysics, 'simulateUntil'>, state: Sim, startY: number, maxDrop: number): boolean {
+  if (state.onGround || state.isInWater) return false;
+  let low = state.pos.y;
+  let still = 0;
+  const end = sim.simulateUntil(
+    (s) => {
+      low = Math.min(low, s.pos.y);
+      if (s.isInWater || startY - low > maxDrop + 0.5) return true;
+      still = s.onGround && (!s.vel || Math.hypot(s.vel.x, s.vel.z) < 0.01) ? still + 1 : 0;
+      return still >= 2;
+    },
+    coast,
+    40,
+    state,
+  );
+  if (end.isInLava) return true;
+  if (end.isInWater) return false;
+  return startY - low > maxDrop + 0.5 || !end.onGround;
+}
 
 let jumpsGuarded = false;
 
@@ -145,7 +184,21 @@ export function guardJumps(): void {
         this.getController(path[0]!, true, sprint, jumpAfter),
         20,
       );
-      return reached(state) && !over;
+      return reached(state) && !over && !coastsOverDrop(this, state, startY, maxDrop);
     };
   }
+  // The pathfinder's straight-line test, as it is but for the landing: no sprint (or walk) down a step
+  // whose point is reached in the air with the bot going on past its floor over a drop. It then walks,
+  // and comes down on the step at walking speed, or the pathfinder looks for another way.
+  Physics.prototype.canStraightLine = function (this: JumpPhysics, path: Vec3[], sprint = false): boolean {
+    const reached = this.getReached(path);
+    const startY = this.bot.entity.position.y;
+    const m = this.bot.pathfinder?.movements as unknown as { maxDropDown?: number } | undefined;
+    const maxDrop = Math.max(3, m?.maxDropDown ?? 3);
+    const state = this.simulateUntil(reached, this.getController(path[0]!, false, sprint), 200);
+    if (reached(state)) return !coastsOverDrop(this, state, startY, maxDrop);
+    if (sprint ? this.canSprintJump(path, 0) : this.canWalkJump(path, 0)) return false;
+    for (let i = 1; i < 7; i++) if (sprint ? this.canSprintJump(path, i) : this.canWalkJump(path, i)) return true;
+    return false;
+  };
 }

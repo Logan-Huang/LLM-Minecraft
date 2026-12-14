@@ -40,6 +40,7 @@
     "test:fortress-trail": "tsx test/integration/fortress-trail.ts",
     "test:nether-gear": "tsx test/integration/nether-gear.ts",
     "test:corner-jump": "tsx test/integration/corner-jump.ts",
+    "test:step-shaft": "tsx test/integration/step-shaft.ts",
     "test:flint": "tsx test/integration/flint.ts",
     "test:snow": "tsx test/integration/snow.ts",
     "test:stalactite": "tsx test/integration/stalactite.ts",

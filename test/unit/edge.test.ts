@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import { createRequire } from 'node:module';
-import { airborneOverDrop, deepDropAt, edgeAhead, guardJumps } from '../../src/bot/edge.js';
+import { airborneOverDrop, coastsOverDrop, deepDropAt, edgeAhead, guardJumps } from '../../src/bot/edge.js';
 
 /** A world from a function of the block position to a name ('air' and the like are empty). */
 function world(name: (p: Vec3) => string) {
@@ -102,4 +102,43 @@ test('guardJumps: the pathfinder will not sprint-jump over a crevice, but still 
     [20.5, 74.0, true],
   ]);
   assert.equal(up.canSprintJump([new Vec3(20.5, 74, 0.5)]), true);
+});
+
+test('coastsOverDrop: in the air over a step with a shaft past it, going on down the shaft is; coming to rest on the step, or on the ground, is not', () => {
+  /** A simulation that goes on along a fixed flight (x, y, on the ground, speed across, in lava) from the state it is given. */
+  const sim = (flight: Array<[number, number, boolean, number, boolean?]>) => ({
+    simulateUntil: (goal: (s: never) => boolean) => {
+      let s: { pos: Vec3; vel: Vec3; onGround: boolean; isInWater: boolean; isInLava: boolean } | undefined;
+      for (const [x, y, onGround, speed, lava] of flight) {
+        s = { pos: new Vec3(x, y, 0.5), vel: new Vec3(speed, 0, 0), onGround, isInWater: false, isInLava: Boolean(lava) };
+        if (lava || goal(s as never)) return s;
+      }
+      return s!;
+    },
+  });
+  // Recording 62: the bot took off from y 60 for the step at y 59 and was over the step's floor, in
+  // the air, when its point counted as reached; its feet touched the step's far edge for a tick.
+  const air = { pos: new Vec3(-7299837.3, 59.97, 2900536.5), onGround: false, isInWater: false };
+  const down = sim([
+    [-7299836.9, 59.4, false, 0.2],
+    [-7299836.7, 59, true, 0.15],
+    [-7299836.6, 58.9, false, 0.1],
+    [-7299836.4, 45, false, 0.05],
+    [-7299836.3, 33, true, 0],
+    [-7299836.3, 33, true, 0],
+  ]);
+  assert.equal(coastsOverDrop(down, air, 60, 3), true);
+  const onStep = sim([
+    [-7299837.2, 59.5, false, 0.2],
+    [-7299837.1, 59, true, 0.1],
+    [-7299837.05, 59, true, 0.005],
+    [-7299837.05, 59, true, 0],
+  ]);
+  assert.equal(coastsOverDrop(onStep, air, 60, 3), false);
+  // Into lava, or still falling after the ticks run out.
+  assert.equal(coastsOverDrop(sim([[-7299837.1, 59.2, false, 0.1, true]]), air, 60, 3), true);
+  assert.equal(coastsOverDrop(sim([[-7299836.9, 58, false, 0.1]]), air, 60, 3), true);
+  // A drop the pathfinder may take (3 blocks) is fine; on the ground there is nothing to coast.
+  assert.equal(coastsOverDrop(sim([[-7299837, 57, true, 0], [-7299837, 57, true, 0]]), air, 60, 3), false);
+  assert.equal(coastsOverDrop(down, { ...air, onGround: true }, 60, 3), false);
 });
