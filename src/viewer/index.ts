@@ -361,6 +361,13 @@ export class FollowCamera {
   private pullSince = 0;
   private canopy = false;
   private canopyAsk = 0;
+  /**
+   * In a tight tunnel under rock (see burrow in step): the camera on the bot's own way behind it, as
+   * in a wood, not at a spot round it pulled in to its back or in its eyes. Switched on after a
+   * second of no room, off after 2 modeHolds of room.
+   */
+  private burrow = false;
+  private burrowAsk = 0;
   /** Where the bot's feet have been, a point every quarter block (the last 60 blocks of its way). */
   private trail: Vec3[] = [];
   /** The point of the trail the camera is making for in a wood, and when one last did (see trailSpot). */
@@ -471,8 +478,19 @@ export class FollowCamera {
       this.spotSince = this.clock;
     }
     const best = this.pickSpot(target);
-    // In a wood, from the bot's own way (see trailSpot); else from a spot round it.
-    const trailEye = this.canopy && !cut ? this.trailSpot(p) : undefined;
+    // Tight ways under rock (recording 62's worst minute, the bot in a Nether fortress's corridors and
+    // its own tunnels by them): every spot round the bot came out into the air beyond a block or two
+    // off, so the camera was pulled in to its back, hopped from spot to spot and went into its eyes
+    // and out again. In there, as in a wood, the camera goes along the bot's own way, which is clear
+    // behind it.
+    const narrow = this.under && !this.canopy && best.free < (this.burrow ? 4 : 3);
+    if (narrow === this.burrow) this.burrowAsk = this.clock;
+    else if (cut || this.clock - this.burrowAsk >= (narrow ? Math.min(1, this.o.modeHold) : 2 * this.o.modeHold)) {
+      this.burrow = narrow;
+      this.burrowAsk = this.clock;
+    }
+    // In a wood or a tunnel, from the bot's own way (see trailSpot); else from a spot round it.
+    const trailEye = (this.canopy || this.burrow) && !cut ? this.trailSpot(p) : undefined;
     if (!trailEye) this.trailGoal = undefined;
     const tight = trailEye ? false : this.inside ? best.free < 3 : best.free < 1.8;
     if (tight !== this.inside && (cut || this.clock - this.modeSince > this.o.modeHold)) {
@@ -663,7 +681,8 @@ export class FollowCamera {
     const world = this.bot.world as any;
     try {
       const b = typeof world.getBlock === 'function' ? world.getBlock(eye.floored()) : undefined;
-      if (b && b.boundingBox === 'block') return true;
+      // Under rock, rock round the camera is see-through from inside (a cutaway), not a screen.
+      if (b && b.boundingBox === 'block' && !(this.under && isRock(b))) return true;
       const near = Math.min(len - 0.3, TRAIL_SCREEN);
       const hit = world.raycast(eye, v.scaled(1 / len), near, hidesBot);
       return Boolean(hit);
@@ -850,7 +869,7 @@ export class FollowCamera {
    */
   mode(): string {
     const way = this.inside ? 'eyes' : this.trailGoal ? 'trail' : `spot${this.spot}`;
-    const flags = [this.under && 'under', this.canopy && 'canopy', this.clock - this.lastPulled <= PULL_GAP && 'pulled'].filter(Boolean);
+    const flags = [this.under && 'under', this.canopy && 'canopy', this.burrow && 'burrow', this.clock - this.lastPulled <= PULL_GAP && 'pulled'].filter(Boolean);
     return [way, ...flags].join(' ');
   }
 

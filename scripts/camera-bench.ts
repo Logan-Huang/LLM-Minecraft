@@ -132,7 +132,9 @@ for (const s of [1, 2, 3]) {
 // 14. Recording 62's wood (wood62): 2 min 30 s of its own bot climbing out of a pit by a zombie
 // spawner, up a shaft into a wood of oaks and birches on a hillside, and on through it
 // (12:00-14:30), where its camera was in the leaves.
-for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62']) {
+// 15. Recording 62's Nether fortress (tunnel62): 3 minutes of its own bot in a fortress's corridors and
+// covered ways and its tunnels by them (1:18:42-1:21:42), round its worst minute for shake.
+for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62', 'tunnel62']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());

@@ -349,6 +349,18 @@ dropped: a cut at any leaves between them, however far from the camera (5 pictur
 92 behind them, but 101 jumps), holding still rather than gliding on behind leaves, and keeping to
 spots it could glide to in a clear line (no fewer pictures behind leaves either way: the leaves come
 between as the bot walks). Not yet seen in a recording.
+Recording 62's worst minute for shake (1:19 in) was in a Nether fortress: the bot going along its
+corridors and covered ways and its own tunnels by them, the camera going between its eyes and spots
+1 to 4 blocks behind it. Those 3 minutes (1:18:42 to 1:21:42) are a bench scene, `tunnel62`. Now,
+under rock with less than 3 blocks of room at the best spot round the bot for a second, the camera
+goes along the bot's own way as in a wood, until there are 4 blocks of room for 6 seconds; and
+under rock, rock round the camera no longer counts as a screen in front of the bot. In that scene:
+the picture sliding one way and straight back 2 times against 5, the mean slide 4.9 pixels against
+5.8, the bot hidden in 25 pictures against 29 and far off the middle in 56 against 60. Over the
+eighteen scenes: slides one way and back 184 against 188, turns one way and back 72 against 75,
+no scene worse but `wood62`, with the bot hidden in 26 pictures against 24. Tried and dropped:
+going by the room at the plain spot behind the bot instead (13 slides back in that scene). Not
+yet seen in a recording.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell
