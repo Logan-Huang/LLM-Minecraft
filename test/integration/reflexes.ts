@@ -3405,6 +3405,58 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'pit-pinned-by-archers'(c) {
+    // Recording 59: three minutes in, with a wooden pickaxe and no weapon, the bot dug into a cave's
+    // roof and dropped 5 blocks into it, skeletons and creepers about. It ran on the spot nine times
+    // in 2 minutes ("could not move from here"), from 20 health to 4, and a creeper blew it up there.
+    // No hide came: no hole with a creeper within 10 blocks, and no cover above 10 health. Here a pit
+    // walled with bedrock stands in for whatever kept it from running there (with dirt walls the
+    // flee digs steps out, as it should; what held it there is not known, the blast took the ledge
+    // away), two skeletons shoot in from the rim and a creeper stands on it (held still, so the test
+    // is about the arrows): once running has got it nowhere and an archer has hit it, it digs into
+    // the floor, with health to spare, and stays there until the archers have gone.
+    // Walls 5 high and 3 thick round a 5 by 5 floor, built round the bot where it stands, and down
+    // through the platform as well: with them standing on it, the flee tunnelled out underneath. The
+    // floor is the platform's dirt and stone, rock enough under it for a hole after the flee has dug
+    // down a block or two.
+    const top = P + 5;
+    cmd(`fill ${CX - 5} ${P - 8} ${CZ - 5} ${CX - 3} ${top} ${CZ + 5} bedrock`);
+    cmd(`fill ${CX + 3} ${P - 8} ${CZ - 5} ${CX + 5} ${top} ${CZ + 5} bedrock`);
+    cmd(`fill ${CX - 2} ${P - 8} ${CZ - 5} ${CX + 2} ${top} ${CZ - 3} bedrock`);
+    cmd(`fill ${CX - 2} ${P - 8} ${CZ + 3} ${CX + 2} ${top} ${CZ + 5} bedrock`);
+    cmd(`give ${c.name} wooden_pickaxe`);
+    cmd(`give ${c.name} dirt 2`);
+    await waitFor(() => countItem(c.bot, 'dirt') === 2, 3000);
+    cmd(`effect give ${c.name} resistance 200 2 true`); // hit, but alive long enough to show what it does
+    cmd(`summon creeper ${CX + 4.5} ${top + 1} ${CZ - 3.5} {NoAI:1b}`);
+    cmd(`summon skeleton ${CX + 4.5} ${top + 1} ${CZ + 0.5}`);
+    cmd(`summon skeleton ${CX - 3.5} ${top + 1} ${CZ + 3.5}`);
+    const t0 = Date.now();
+    let low = 20;
+    const hid = await waitFor(() => {
+      low = Math.min(low, c.bot.health);
+      return c.reflexes.sheltered?.type === 'hole' || c.host.deaths.length > 0;
+    }, 75_000);
+    const secs = ((Date.now() - t0) / 1000).toFixed(0);
+    const kind = c.reflexes.sheltered?.type ?? 'none';
+    const feetY = c.bot.entity.position.y;
+    // In it stays while they are about, health or not: out, it is back under their arrows.
+    const stayed = hid && kind === 'hole' && !(await waitFor(() => !c.reflexes.sheltered || c.host.deaths.length > 0, 40_000));
+    const alive = c.host.deaths.length === 0;
+    cmd(`kill @e[type=!player,x=${CX},y=${P},z=${CZ},distance=..40]`);
+    // And out once they have been gone a while (20 s of it, see hole-archer-steps-back). Healed first:
+    // skeletons that drop into the pit can follow it into the hole, and a bot hurt in that fight
+    // waits for health 14 (or 90 s), another rule's business.
+    cmd(`effect give ${c.name} instant_health 1 2 true`);
+    const t1 = Date.now();
+    const out = stayed && (await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 45_000));
+    const notes = c.reflexes.history.filter((h) => ['hide', 'flee', 'fight', 'dig-out'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    return {
+      ok: hid && kind === 'hole' && alive && feetY < P && stayed && out,
+      detail: `${notes.join(' / ')} | shelter ${kind} after ${secs} s, feet y=${feetY.toFixed(1)} | stayed in 40 s: ${stayed} | out: ${out ? `${((Date.now() - t1) / 1000).toFixed(0)} s after the kill` : 'no'} | lowest health ${low.toFixed(1)} | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
   async 'pillar-archer'(c) {
     return pillarArcher(c, true);
   },

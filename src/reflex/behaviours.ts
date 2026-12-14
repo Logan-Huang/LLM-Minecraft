@@ -1788,6 +1788,17 @@ export async function flee(
     hurtAt = Date.now();
   };
   bot.on('entityHurt', onHurt);
+  // Why a run gets nowhere: recording 59's bot stood 12 s at a time in an open cave, "could not
+  // move from here", and nothing in the log said why. Each failed path once, with where it was for.
+  let pathSaid = '';
+  const onPath = (r: { status: string; path: unknown[] }) => {
+    if (r.status === 'success') return;
+    const say = `${r.status}${target ? ` to ${target}` : ''}`;
+    if (say === pathSaid) return;
+    pathSaid = say;
+    log.debug(`flee: path ${say} (${r.path.length} steps, ${digging ? 'digging allowed' : 'on foot'})`);
+  };
+  bot.on('path_update', onPath as never);
   const saved = bot.pathfinder.movements;
   const SAFE = 12;
   const SAFE_RANGED = 22;
@@ -1877,6 +1888,7 @@ export async function flee(
     }
   } finally {
     bot.removeListener('entityHurt', onHurt);
+    bot.removeListener('path_update', onPath as never);
     bot.pathfinder.setGoal(null);
     bot.pathfinder.setMovements(saved);
   }
@@ -2018,6 +2030,11 @@ export interface Shelter {
    * blazes that come within reach of it through windows: kept up while blazes are about.
    */
   camp?: boolean;
+  /**
+   * Hole or box: dug in because arrows found it where it could not run (see the hide reflex): out
+   * only once the archers have gone, at any health.
+   */
+  archers?: boolean;
 }
 
 /** Mobs that climb walls: a pillar is no escape from them. */

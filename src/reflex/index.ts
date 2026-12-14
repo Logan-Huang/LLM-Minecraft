@@ -219,7 +219,7 @@ export class Reflexes {
   private current?: { reflex: Reflex; abort: AbortController; started: number };
   /** A chain of reflexes holds (or is waiting for) the control lock. */
   private chain = false;
-  private lastFlee?: { at: number; safe: boolean; pinned?: boolean };
+  private lastFlee?: { at: number; safe: boolean; pinned?: boolean; stuck?: boolean };
   /** Health over the last 6 s (sampled each tick by the hide check). */
   private hpSamples: Array<{ at: number; health: number }> = [];
   /** Whether the hide last checked in for burning down (its run plans the shelter the same way). */
@@ -398,6 +398,10 @@ export class Reflexes {
     this.cooldown.clear();
     this.untouchable.clear();
     this.pillarRaisedAt = 0;
+    // And the minute without creeper duels after one went off: creeper-holds-back failed after
+    // creeper-shield-tunnel (in that order, on the code before this as well), running from the
+    // creeper it should have walked up to.
+    this.creeperDuelBan = 0;
   }
 
   start(): void {
@@ -756,6 +760,12 @@ export class Reflexes {
     return false;
   }
 
+  /** The last run, in the last 20 s, got nowhere: under 2 blocks in it (hit or not), or 4 health lost on the way. */
+  private couldNotRun(): boolean {
+    const f = this.lastFlee;
+    return Boolean(f && Date.now() - f.at < 20_000 && !f.safe && (f.stuck || f.pinned));
+  }
+
   /**
    * Where to hide when cornered at low health: a covered hole if it can be dug before any melee
    * mob gets there (otherwise they drop in after the bot), else a pillar out of their reach.
@@ -764,8 +774,13 @@ export class Reflexes {
     const bot = this.bot;
     const feet = feetCell(bot);
     const threats = this.threatsNow();
-    // Creepers and the like: running is the only answer.
-    if (threats.some((t) => (t.kind === 'explosive' || t.kind === 'avoid') && t.dist < 10)) return undefined;
+    // Creepers and the like: running is the only answer. Unless it has just tried to run and got
+    // nowhere: then a covered hole beats standing in the open. Recording 59's bot, with no weapon,
+    // dug into a cave's roof and dropped 5 blocks into it, two skeletons shooting and creepers about;
+    // it ran on the spot nine times in 2 minutes, from 20 health to 4 (at 10 and under, the hole that
+    // running and failing calls for was turned down here), and a creeper blew it up there.
+    const explosive = threats.some((t) => (t.kind === 'explosive' || t.kind === 'avoid') && t.dist < 10);
+    if (explosive && !(this.couldNotRun() && shelterPlan(bot, this.mcData, feetCell(bot)).ok)) return undefined;
     // On a perch one block wide with a ghast or blaze in sight (see perchShooter): walls, however far
     // off it is. The rules below count fireballers within 24 blocks only: a stage bot on a bridge one
     // wide with a ghast 51 blocks off had the hide called and then turned down in its run (no plan),
@@ -1319,7 +1334,10 @@ export class Reflexes {
           // running at 8 health with three skeletons and a zombie on it and 186 cobblestone in its bag,
           // ran again, was cornered, and went from 8 to dead in 4 s.
           const coverNow = Boolean(ranAndFailed) && s.engaged.length > 0 && s.health <= 10;
-          if (!burningDown && !enderClose && !horde && !coverNow && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
+          // Could not run a block, and an archer that has hit it is still on it: arrows find it where
+          // it stands, at any health, so into a hole while there is health to spare (see hidePlan).
+          const shotPinned = this.couldNotRun() && s.engaged.some((t) => ARCHERS.has(t.name) && t.attackedUs);
+          if (!burningDown && !enderClose && !horde && !coverNow && !shotPinned && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
           if (!volley && !ranAndFailed && !witherPair && !burningDown && !enderClose && !horde && s.health > 4) return undefined;
           this.hideBurning = burningDown;
@@ -1358,14 +1376,19 @@ export class Reflexes {
             return `${flyers.length} ${flyers[0]!.name}${flyers.length === 1 ? '' : 's'} shooting (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : 'walling in'} out of sight`;
           }
           if (volley) return undefined; // up a pillar is no cover from something that flies
+          if (shotPinned && !horde && !coverNow && s.health > 6) {
+            if (plan.type === 'pillar') return undefined; // up a pillar is only a better target for arrows
+            return `could not run and still shot at (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : 'walling in'}`;
+          }
           if (horde && s.health > 6) return `${hordeMobs.length} mobs ${ranAndFailed ? 'on it and no outrunning them' : 'closing in'} (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
           return `cornered at low health (${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
         },
-        run: async (c) => {
+        run: async (c, _s, reason) => {
           const plan = this.hidePlan(undefined, this.hideBurning, this.hidePerch);
           if (!plan) return undefined;
           const r = plan.type === 'hole' ? await digIn(c, 'emergency') : plan.type === 'box' ? await boxIn(c, 'emergency') : await pillarUp(c, plan.plan, 'emergency');
           if (r.shelter && plan.type === 'box' && this.hidePerch) r.shelter.perch = true;
+          if (r.shelter && /^could not run and still shot at/.test(reason ?? '')) r.shelter.archers = true;
           this.shelter = r.shelter;
           if (!r.shelter) this.cooldown.set('hide', Date.now() + 30_000);
           return r.note;
@@ -1474,7 +1497,7 @@ export class Reflexes {
         run: async (c, _s, reason) => {
           const r = await flee(c, () => this.threatsNow().filter((t) => t.engage || t.dist < 12 || (t.kind === 'ranged' && t.attackedUs)), reason);
           if (r.cornered) this.corneredAt = Date.now();
-          this.lastFlee = { at: Date.now(), safe: r.safe, pinned: r.pinned };
+          this.lastFlee = { at: Date.now(), safe: r.safe, pinned: r.pinned, stuck: r.stuck };
           for (const e of r.targets) {
             if (e.name !== 'creeper') continue;
             const runs = (this.creeperFlees.get(e.id) ?? []).filter((t) => Date.now() - t < 180_000);
@@ -2042,7 +2065,10 @@ export class Reflexes {
           // out and was shot dead 16 s after, the skeleton 5 to 7 blocks off.
           const archer = this.threatsNow().find((t) => t.kind === 'ranged' && !FIREBALLERS.has(t.name) && t.dist <= 24);
           if (archer) this.archerSeenAt = s.now;
-          const archerNear = s.health <= 6 && s.now - sh.since < 300_000 && (archer !== undefined || s.now - this.archerSeenAt < 20_000);
+          // Nor, at any health, out of a hole dug because it could not run from the arrows: out, it is
+          // where it was, shot at with nowhere to go (a test bot dug in at full health and was out
+          // again at once, the skeletons on the rim more than 8 blocks off, past the 8 counted as close).
+          const archerNear = (s.health <= 6 || Boolean(sh.archers)) && s.now - sh.since < 300_000 && (archer !== undefined || s.now - this.archerSeenAt < 20_000);
           if (recovered && clear && archerNear && Math.floor(s.now / 10_000) !== Math.floor((s.now - TICK_MS) / 10_000)) {
             log.debug(`dig-out: staying in at health ${Math.round(s.health)}: ${archer ? `a ${archer.name} ${Math.round(archer.dist)} blocks off` : `an archer about ${Math.round((s.now - this.archerSeenAt) / 1000)} s ago`}`);
           }
@@ -2058,7 +2084,7 @@ export class Reflexes {
           // went up, 2 blazes and 2 wither skeletons outside, went from 19.7 to 6 in 3 s, and was
           // dead 14 s later.
           const crowd = (sh.type === 'box' || sh.type === 'hole') && this.blazeCrowd();
-          if (s.health >= 18 && s.now - sh.since > (crowd ? 90_000 : 30_000) && !(sh.type === 'pillar' && this.pillarShots(s.now).length)) return `healed up (${Math.round(s.health)}/20); mobs still around`;
+          if (s.health >= 18 && s.now - sh.since > (crowd ? 90_000 : 30_000) && !(sh.type === 'pillar' && this.pillarShots(s.now).length) && !(sh.archers && archerNear)) return `healed up (${Math.round(s.health)}/20); mobs still around`;
           return undefined;
         },
         run: async (c, _s, reason) => {
