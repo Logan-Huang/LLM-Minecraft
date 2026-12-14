@@ -137,7 +137,11 @@ for (const s of [1, 2, 3]) {
 // 16. Recording 62's Nether climb (climb62): 2 minutes of its own bot in netherrack under a fortress,
 // digging and pillaring up 10 blocks to the fortress floor (1:42:00-1:44:00); at 1:43 its pictures
 // turned one way and straight back 17 times, more than in any other minute in the Nether but 1:19.
-for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62', 'tunnel62', 'climb62']) {
+// 17. Recording 64's wood (wood64): 1 min 30 s of its own bot on a hillside among birches, running
+// from a creeper and after spiders for string (23:37-25:07), where its pictures turned one way and
+// straight back most (31 times, the most of any 1 min 30 s in its first 45 minutes; the camera on
+// its trail under the leaves).
+for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62', 'tunnel62', 'climb62', 'wood64']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());

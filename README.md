@@ -381,6 +381,20 @@ to 5.6 blocks round the corners of the basalt-column unit test, which allows two
 place of the two (185), the distance counted at 0.2 or 0.6 a block (188 and 189), and each spot's room measured
 from the bot's head as well as from where the camera looks (pictures from its eyes 31 against 7 in
 `climb62`). Not yet seen in a recording.
+Recording 64's pictures turned one way and straight back most on a wooded hillside, the bot
+running from a creeper among birches and on after spiders, 23:37 to 25:07 in (31 times in that
+minute and a half, the most of any in its first 45 minutes). Those 90 seconds are a bench scene,
+`wood64`. There, as the bot ran down the hill, the camera on its trail was up to 7 blocks over its
+head in the birches' crowns, looking 60 degrees down at it: going down a slope the camera's height
+lags as it does going up. Tried and dropped: a ceiling to match the floor (TRAIL_DROP), no more
+than 2, 2.5, 3 or 4 blocks over the bot's eyes as far as the air under the camera goes. At 2
+blocks, over the twenty scenes, the bot was behind leaves in 123 pictures against 143, but hidden
+in 352 against 343, slides one way and back 205 against 195 and jumps of over 3 blocks 68 against
+64; at 4 blocks hardly anything changed. The bench counts 8 slides one way and back in that scene
+(10 with the camera the recording logged), well short of the 31 in the pictures: there the turns
+back look to come mostly from birch trunks close to the camera going past as it follows a bot
+running through them, which the bench's slide (the middle one over the picture) leaves out; and in
+2 of the pictures a mob going by right beside the camera filled the picture.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell
