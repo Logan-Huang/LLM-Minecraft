@@ -1602,6 +1602,44 @@ async function waitFor(ctx: SkillContext, cond: () => boolean, ms: number): Prom
   return cond();
 }
 
+/** Water against p from above or a side (what digSafety holds against digging it). */
+function waterBy(bot: Bot, p: Vec3): boolean {
+  return SIX.some((d) => d.y >= 0 && (nameAt(bot, p.plus(d)) === 'water' || nameAt(bot, p.plus(d)) === 'bubble_column'));
+}
+
+/**
+ * Fill the empty bucket again from the water poured on a cast: the source in the notch first, then
+ * any other within reach, nearest first, looked at from where the bot stands, up to four tries
+ * (back to the stand first if the water pushed it off). True once the water bucket is back.
+ */
+async function scoopWater(ctx: SkillContext, m: Mould): Promise<boolean> {
+  const { bot } = ctx;
+  if (countItem(bot, 'water_bucket') > 0) return true;
+  if (countItem(bot, 'bucket') === 0) return false;
+  const id = ctx.mcData.blocksByName.water!.id;
+  const tried: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    if (i === 2 && bot.entity.position.floored().distanceTo(m.stand) >= 1) {
+      await gotoGoal(ctx, new goals.GoalBlock(m.stand.x, m.stand.y, m.stand.z), 4000).catch(() => {});
+    }
+    if (i) await settle(ctx, 1000);
+    const eye = bot.entity.position.offset(0, 1.62, 0);
+    const sources = bot
+      .findBlocks({ matching: (b: Block) => b.type === id && Number(b.getProperties().level ?? 0) === 0, maxDistance: 6, count: 8 })
+      .filter((p) => eye.distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4.5)
+      .sort((a, b) => (a.equals(m.notch) ? -1 : b.equals(m.notch) ? 1 : eye.distanceTo(a) - eye.distanceTo(b)));
+    const src = sources[i % Math.max(1, sources.length)];
+    if (!src) break;
+    // The top of the water, a little in from its middle: the bucket's line passes flowing water by
+    // and takes the first source it meets.
+    tried.push(`${fmt(src)}${src.equals(m.notch) ? ' (the notch)' : ''}`);
+    await useLookingAt(ctx, 'bucket', src.offset(0.5, i % 2 ? 0.8 : 0.4, 0.5));
+    if (await waitFor(ctx, () => countItem(bot, 'water_bucket') > 0, 800)) return true;
+  }
+  log.debug(`makeObsidian: the water would not go back in the bucket (tried ${tried.join(', ') || 'no source in reach'}; at ${fmt(bot.entity.position)}, held ${bot.heldItem?.name ?? 'nothing'})`);
+  return false;
+}
+
 export interface Mould {
   /** Where the bot stands. */
   stand: Vec3;
@@ -1875,28 +1913,28 @@ export async function makeObsidian(ctx: SkillContext, n = 10): Promise<string> {
     await useLookingAt(ctx, 'water_bucket', m.back.offset(0.5, 0.5, 0.5).minus(m.back.minus(m.notch).scaled(0.5)));
     const set = await waitFor(ctx, () => nameAt(bot, m.cast) === 'obsidian', 2000);
     // Take the water back from the notch (a source block there; flowing water elsewhere drains).
-    if (countItem(bot, 'bucket') > 0 && countItem(bot, 'water_bucket') === 0) {
-      await useLookingAt(ctx, 'bucket', m.notch.offset(0.5, 0.4, 0.5));
-      if (!(await waitFor(ctx, () => countItem(bot, 'water_bucket') > 0, 800))) {
-        // The source may have ended up elsewhere: any water source nearby will do.
-        await sleepCtx(ctx, 400);
-        const id = ctx.mcData.blocksByName.water!.id;
-        const src = bot.findBlocks({ matching: (b: Block) => b.type === id && Number(b.getProperties().level ?? 0) === 0, maxDistance: 5, count: 4 })[0];
-        if (src) await useLookingAt(ctx, 'bucket', src.offset(0.5, 0.4, 0.5));
-      }
-    }
+    await scoopWater(ctx, m);
     if (!set) throw new SkillError(`The lava in the mould at ${fmt(m.cast)} did not set to obsidian (${nameAt(bot, m.cast)})`);
     await waitFor(ctx, () => !FLUIDS.has(nameAt(bot, m.notch)), 2000);
     const before = have();
     const room = await makeRoom(ctx, 'obsidian');
     if (room.length) notes.push(`made room: dropped ${room.join(', ')}`);
-    await digAt(ctx, m.cast);
+    // Water still on it (the bucket would not take it back): dig it all the same. The water runs
+    // into the cup and out towards the bot, and that is all. Recording 61 left two casts in the
+    // ground so ("water next to"), each with its water bucket, and spent 7 minutes on the next.
+    const wet = waterBy(bot, m.cast) && digSafety(bot, m.cast, { water: true }).ok;
+    if (wet) log.debug(`makeObsidian: water still by the cast at ${fmt(m.cast)} (${nameAt(bot, m.notch)} in the notch): digging it wet`);
+    await digAt(ctx, m.cast, { water: wet });
     // The block drops into the cup: step down into it to pick it up, then back out.
     await waitFor(ctx, () => have() > before, 500);
     if (have() <= before) {
       await gotoGoal(ctx, new goals.GoalBlock(m.cast.x, m.cast.y, m.cast.z), 6000).catch(() => {});
       await waitFor(ctx, () => have() > before, 1000);
       await gotoGoal(ctx, new goals.GoalBlock(m.stand.x, m.stand.y, m.stand.z), 6000).catch(() => {});
+    }
+    if (wet) {
+      // One more go at the water, from the stand; if it stays, the next cast goes in a dry mould.
+      if (!(await scoopWater(ctx, m))) mould = undefined;
     }
   }
   const made = have() - start;
