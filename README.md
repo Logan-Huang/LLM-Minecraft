@@ -698,6 +698,12 @@ carried, as netherrack dug by hand gives nothing. Later in side run 6, its last 
 on a Nether ledge between two drops, the stone it had carried gone into its bridges; with 4 planks and
 2 logs in the bag it went on without one, and 15 `findFortress` calls in 7 minutes each ended "out of
 blocks" having dug none, until the run was stopped. Checked by the unit tests only, not yet in a run.
+That stone had gone into bridges: the Nether skills built with the first throwaway block in the bag,
+and its 55 cobbled deepslate and 18 cobblestone went in one call with netherrack beside them. They
+now build with any other throwaway block first, and in the Nether keep back 6 of the stone a stone
+pickaxe is made of (two pickaxes), counting only what is over that as blocks to build with; a
+reflex getting out of danger still takes any block. Checked by the unit tests; the bridge-up, pillar-strand,
+build-down, mine-out and pit-out checks still pass (one run each).
 
 Food for the Nether: from the armour on, in the Overworld above y 50 and under the open sky, with less
 than 60 food points carried (a cooked beef is 8, bread 5) and an animal in sight within 32 blocks, the

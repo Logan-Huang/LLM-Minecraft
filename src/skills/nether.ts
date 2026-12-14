@@ -18,7 +18,7 @@ import { restUp } from './survival.js';
 import { abortable, blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { Vec3 } from 'vec3';
 import { placeAt } from './base.js';
-import { COMPASS, COMPASS_ORDER, FILLER_BLOCKS, digAt, digSafety, digTowards, facing, fmt, heading, passable, pickUpNearby, pillarStep, stairStep, standable, stepAhead, tunnel } from './progression.js';
+import { buildBlock, buildBlockCount, COMPASS, COMPASS_ORDER, digAt, digSafety, digTowards, facing, fmt, heading, passable, pickUpNearby, pillarStep, stairStep, standable, stepAhead, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -44,18 +44,15 @@ function fortressInSight(ctx: SkillContext, range = 128) {
     .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
 }
 
-const FILLER = FILLER_BLOCKS;
 
 /** Throwaway blocks to stand on or bridge with. */
 function filler(ctx: SkillContext) {
-  return ctx.bot.inventory.items().find((i) => FILLER.test(i.name));
+  return buildBlock(ctx.bot);
 }
 
+/** Blocks to build with, less the stone kept for pickaxes (see buildBlock). */
 export function fillerCount(ctx: SkillContext): number {
-  return ctx.bot.inventory
-    .items()
-    .filter((i) => FILLER.test(i.name))
-    .reduce((n, i) => n + i.count, 0);
+  return buildBlockCount(ctx.bot);
 }
 
 /** The Nether's rock that gives back a block to build with when dug (see FILLER_BLOCKS). */
@@ -893,7 +890,7 @@ export async function slipAway(ctx: SkillContext, blocks = 24): Promise<number> 
   ctx.log(`${who} round the ${shelterOf(bot)?.type === 'hole' ? 'hole' : 'walls'}: tunnelling off ${way.name} through the rock`);
   await tunnel(ctx, way.name, 3).catch(() => '');
   const back = bot.entity.position.floored().minus(way.d);
-  const filler = () => bot.inventory.items().find((i) => FILLER_BLOCKS.test(i.name));
+  const filler = () => buildBlock(bot);
   for (const c of [back, back.offset(0, 1, 0)]) {
     const f = filler();
     if (f && passable(bot.blockAt(c))) await placeAt(ctx, f.name, c).catch(() => '');

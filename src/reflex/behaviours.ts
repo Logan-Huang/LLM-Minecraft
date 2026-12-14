@@ -18,7 +18,7 @@ import { lastBreath } from '../bot/water.js';
 import { log } from '../log/logger.js';
 import { isHostile } from '../bot/observe.js';
 import { placeAt } from '../skills/base.js';
-import { centre, digAt, digSafety, FILLER_BLOCKS, pillarStep, standable } from '../skills/progression.js';
+import { buildBlock, centre, digAt, digSafety, FILLER_BLOCKS, pillarStep, standable } from '../skills/progression.js';
 import { countItem } from '../bot/inventory.js';
 import type { JunkHole } from '../bot/housekeeping.js';
 import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
@@ -923,7 +923,7 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
 async function blockUnderCeiling(c: ReflexCtx, p: Vec3): Promise<boolean> {
   const { bot } = c;
   const ceiling = bot.blockAt(p.offset(0, 1, 0));
-  const item = bot.inventory.items().find((i) => FILLER_BLOCKS.test(i.name));
+  const item = buildBlock(bot, true);
   if (!ceiling || !isSolidBlock(ceiling) || !item) return false;
   if (isSolidBlock(bot.blockAt(p))) return true;
   await guard(bot.equip(item, 'hand'), c.signal);
@@ -985,7 +985,7 @@ async function pillarOutOfWater(c: ReflexCtx, step: Vec3, top: number): Promise<
   const p0 = bot.entity.position.floored();
   const cell = new Vec3(p0.x, top, p0.z);
   const ref = bot.blockAt(step);
-  const item = bot.inventory.items().find((i) => FILLER_BLOCKS.test(i.name));
+  const item = buildBlock(bot, true);
   if (!ref || !item) return false;
   await guard(bot.equip(item, 'hand'), c.signal);
   // At the top of a jump out of the water, the feet clear the top water block: the block goes in

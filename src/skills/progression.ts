@@ -586,6 +586,39 @@ export const FILLER_BLOCKS = /^(netherrack|cobblestone|cobbled_deepslate|dirt|bl
 /** Blocks to stand on that a mine gives back as it is dug (stone gives cobblestone, and so on). */
 const STEP_BLOCKS = FILLER_BLOCKS;
 
+/** The stone a stone pickaxe is made of. */
+const TOOL_STONE = /^(cobblestone|cobbled_deepslate|blackstone)$/;
+/** Kept back from the Nether's bridges and steps: enough for two stone pickaxes. */
+export const TOOL_STONE_KEPT = 6;
+
+/**
+ * The block to build with (bridges, steps, plugs): any other throwaway block first, and in the
+ * Nether, where no cobblestone is to be had, the stone a stone pickaxe is made of only beyond
+ * TOOL_STONE_KEPT, unless `any` (out of danger, any block will do). Side run 6's bridges there took
+ * the first block in its bag, 55 cobbled deepslate and 18 cobblestone with netherrack beside them; its
+ * last stone pickaxe then wore out on a ledge with no stone left for another, and netherrack dug by
+ * hand gives nothing.
+ */
+export function buildBlock(bot: Bot, any = false): Item | undefined {
+  const items = bot.inventory.items().filter((i) => FILLER_BLOCKS.test(i.name));
+  const other = items.find((i) => !TOOL_STONE.test(i.name));
+  if (other) return other;
+  if (any || spareBuildStone(bot) > 0) return items.sort((a, b) => b.count - a.count)[0];
+  return undefined;
+}
+
+/** How much of the stone for pickaxes is free to build with (all of it out of the Nether). */
+function spareBuildStone(bot: Bot): number {
+  const stone = bot.inventory.items().reduce((n, i) => n + (TOOL_STONE.test(i.name) ? i.count : 0), 0);
+  return String(bot.game?.dimension ?? '').includes('nether') ? Math.max(0, stone - TOOL_STONE_KEPT) : stone;
+}
+
+/** How many blocks there are to build with, as buildBlock hands them out (not `any`). */
+export function buildBlockCount(bot: Bot): number {
+  const other = bot.inventory.items().reduce((n, i) => n + (FILLER_BLOCKS.test(i.name) && !TOOL_STONE.test(i.name) ? i.count : 0), 0);
+  return other + spareBuildStone(bot);
+}
+
 /** A side the bot could walk out of its cell on: room for feet and head, and a floor under them. */
 function canStepOut(bot: Bot, feet: Vec3): boolean {
   return SIDES.some((d) => passable(bot.blockAt(feet.plus(d))) && passable(bot.blockAt(feet.plus(d).offset(0, 1, 0))) && standable(bot.blockAt(feet.plus(d).offset(0, -1, 0))));
@@ -786,7 +819,7 @@ export async function pillarStep(ctx: SkillContext, feet: Vec3, opts: { open?: b
   const { bot } = ctx;
   const head = feet.offset(0, 2, 0);
   const below = bot.blockAt(feet.offset(0, -1, 0));
-  const block = bot.inventory.items().find((i) => STEP_BLOCKS.test(i.name));
+  const block = buildBlock(bot, true);
   if (!block || !bot.entity.onGround || !standable(below)) return 'no';
   if (!passable(bot.blockAt(feet)) || !passable(bot.blockAt(feet.offset(0, 1, 0)))) return 'no';
   if (FALLS.test(nameAt(bot, head)) || FALLS.test(nameAt(bot, head.offset(0, 1, 0)))) return 'no';
@@ -806,7 +839,7 @@ export async function pillarStep(ctx: SkillContext, feet: Vec3, opts: { open?: b
   if (!passable(bot.blockAt(head))) return 'failed';
   const { placeUnderFeet } = await import('../bot/aim.js');
   try {
-    const item = bot.inventory.items().find((i) => STEP_BLOCKS.test(i.name));
+    const item = buildBlock(bot, true);
     if (!item) return 'no';
     if (bot.heldItem?.type !== item.type) await abortable(ctx, bot.equip(item, 'hand'));
     await abortable(ctx, bot.look(bot.entity.yaw, -Math.PI / 2, true));
@@ -906,7 +939,7 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
     const unsafe =
       (falls ? { ok: false, why: `${nameAt(bot, falls)} over ${fmt(falls.offset(0, -1, 0))}` } : undefined) ??
       cells.map((c) => (passable(bot.blockAt(c)) ? { ok: true, why: '' } : digSafety(bot, c))).find((r) => !r.ok);
-    const filler = bot.inventory.items().find((i) => STEP_BLOCKS.test(i.name));
+    const filler = buildBlock(bot);
     const stepOk = standable(bot.blockAt(floor)) || (Boolean(filler) && passable(bot.blockAt(floor)) && !/lava|water/.test(nameAt(bot, floor)));
     if (unsafe || !stepOk) {
       if (++turns >= 4 && !swamTried && /water/.test(unsafe?.why ?? '')) {
@@ -1135,7 +1168,7 @@ export async function plugLava(ctx: SkillContext, cells: Vec3[], own: Vec3[]): P
   }
   let placed = 0;
   for (const n of [...lava.values()].slice(0, 6)) {
-    const filler = bot.inventory.items().find((i) => FILLER_BLOCKS.test(i.name));
+    const filler = buildBlock(bot, true);
     if (!filler) break;
     if (bot.entity.position.offset(0, 1.62, 0).distanceTo(n.offset(0.5, 0.5, 0.5)) > 4.4) continue;
     await placeAt(ctx, filler.name, n).then(
@@ -1203,7 +1236,7 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
           note = ` (stopped: a drop of ${Number.isFinite(fall.depth) ? fall.depth : 'over 7'} ahead at ${fmt(floor)})`;
           break;
         }
-        const filler = bot.inventory.items().find((i) => FILLER_BLOCKS.test(i.name));
+        const filler = buildBlock(bot);
         if (!filler || fall.onto === 'lava' || nameAt(bot, floor) === 'lava') {
           note = ` (stopped: ${fall.onto === 'lava' ? 'lava' : fall.depth === 0 ? 'water' : 'a gap'} ahead at ${fmt(floor)})`;
           break;
