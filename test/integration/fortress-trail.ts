@@ -1,14 +1,16 @@
 // The fortress search at the end of its own tunnel, against a real server, no LLM: recording 40's bot,
 // blocked at the end of a tunnel through the Nether's rock, turned back along it and went to and fro
 // along one line 190 blocks long for four turns. Here findFortress('west') tunnels west through
-// netherrack until lava 50 blocks on stops it, finds lava north of the tunnel too, and has to turn
+// netherrack until a wall 50 blocks on stops it, finds a wall north of the tunnel too, and has to turn
 // south into rock it has not searched, not back east along its own tunnel.
 //
 //   npm run test:fortress-trail -- [--server-cmd server/cmd.txt]
 //
 // In the Nether, y 60, at the first of a few spots with no fortress bricks within 140 blocks (one
-// stands 90 blocks from x/z 7800): netherrack 97 x 37 x 14, a wall of lava across it 50 blocks west
+// stands 90 blocks from x/z 7800): netherrack 97 x 37 x 14, a wall of bedrock across it 50 blocks west
 // of the bot and one along the north side of the tunnel's line, 2 blocks off it, both shut in rock.
+// The walls were lava until the tunnel learned to put a block in lava beside its way: then it went
+// through the wall, a block thick, and on west (256 blocks), the code before it too (405).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -76,11 +78,11 @@ async function main() {
     return;
   }
   nether(`forceload add ${X - 70} ${Z - 20} ${X + 60} ${Z + 50}`);
-  // Rock, in two fills (one may change at most 32768 blocks), then the lava shut inside it.
+  // Rock, in two fills (one may change at most 32768 blocks), then the walls shut inside it.
   nether(`fill ${X - 54} ${Y - 6} ${Z - 4} ${X + 42} ${Y} ${Z + 32} netherrack`);
   nether(`fill ${X - 54} ${Y + 1} ${Z - 4} ${X + 42} ${Y + 7} ${Z + 32} netherrack`);
-  nether(`fill ${X - 50} ${Y - 5} ${Z - 3} ${X - 50} ${Y + 6} ${Z + 31} lava`);
-  nether(`fill ${X - 53} ${Y - 5} ${Z - 2} ${X + 41} ${Y + 6} ${Z - 2} lava`);
+  nether(`fill ${X - 50} ${Y - 5} ${Z - 3} ${X - 50} ${Y + 6} ${Z + 31} bedrock`);
+  nether(`fill ${X - 53} ${Y - 5} ${Z - 2} ${X + 41} ${Y + 6} ${Z - 2} bedrock`);
   nether(`fill ${X} ${Y} ${Z} ${X} ${Y + 1} ${Z} air`);
   nether(`kill @e[type=!player,x=${X},y=${Y},z=${Z},distance=..80]`);
   cmd(`clear ${name}`);

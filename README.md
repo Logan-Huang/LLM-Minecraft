@@ -2248,11 +2248,15 @@ The fortress-trail check runs `findFortress('west')` for 150 s at the end of its
 recording 40's bot was, blocked at the end of a tunnel through the Nether's rock: it turned back
 along it and went to and fro along one line 190 blocks long for four turns. In the Nether at y 60, at
 the first of a few spots with no fortress bricks within 140 blocks, it builds netherrack 97 x 37 x 14,
-with lava shut in it in a wall across the way 50 blocks west of the bot and in a line along the north
+with a wall shut in it across the way 50 blocks west of the bot and another in a line along the north
 side of the tunnel's way, 2 blocks off it; the bot has a diamond pickaxe and 64 netherrack. The code
 before went back east along its own tunnel in 3 runs of 3, ending 125, 148 and 162 blocks east of
 the start and no more than 7 blocks off its line. Now it turned south into rock it had not searched
-in 3 runs of 3, ending 92, 182 and 181 blocks south (48 and 32 blocks west, and 14 east).
+in 3 runs of 3, ending 92, 182 and 181 blocks south (48 and 32 blocks west, and 14 east). The walls
+were lava then. Once tunnels put a block in lava beside their way (recording 53's fix, in the
+`tunnel` row), the bot went through the west wall, a block thick, and on west: 256 blocks on the
+code that checks a tunnel's open cells and 405 on the commit before it (one run each). The walls are bedrock now, and it turned south in 2
+runs of 2, ending 95 and 96 blocks south (49 and 208 blocks west).
 
 ```bash
 npm run test:fortress-trail
