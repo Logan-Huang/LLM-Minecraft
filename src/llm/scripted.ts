@@ -890,8 +890,10 @@ const demoRules: Script = (req, callIndex) => {
     shortTries.length < 6 &&
     !shortTries.some((l) => /FAILED/.test(l))
   ) {
+    // To the open sky (climbUp stops there): climbUp(64) under a mountain stopped in the rock at y 64,
+    // as recording 67's climbs for the spiders did, and from there this rule's next climb went nowhere.
     if (posY < 50 || /\bunder rock\b/.test(req.prompt)) {
-      return reply('Short of food for the Nether, and there is nothing to hunt down here: up to the surface for it first.', 'up for food', 'return await climbUp(64);');
+      return reply('Short of food for the Nether, and there is nothing to hunt down here: up to the surface for it first.', 'up for food', 'return await climbUp(300);');
     }
     return viaSkill(req, 'Short of food for the way there and back: hunt and cook before going through.', 'food before the Nether', S.huntAndCook, 'huntAndCook(2)');
   }

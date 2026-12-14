@@ -633,7 +633,9 @@ Nether with only a sword, and killed no blaze in its 30 minutes at a fortress. A
 of time goes on at any height while it is still in the rock and the time is 21000 or less: the climb
 used to stop at y 64, and recording 67's bot, mining under a mountain, climbed so three times (from 20,
 34 and 47 minutes in), stopped each time at y 64 still in the rock, and slept there instead
-of looking for spiders. That too is checked by the unit tests only.
+of looking for spiders. The climb up from a mine for food before the Nether (under 32 food points
+carried, about to go through) goes to the open sky the same way: from y 64 in the rock its next
+`climbUp(64)` went nowhere. That too is checked by the unit tests only.
 It used
 to be put off at once beside a portal just built deep in a mine with no chickens there, so the bot
 went through the portal rather than climb away from it; recording 36 did that, met ten to sixteen

@@ -514,14 +514,16 @@ test('the scripted provider stocks food for the Nether while animals are about',
 
 test('the scripted provider gets food before going through to the Nether short of it', () => {
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
-  const p = (o: { inv: string; y?: number; milestone?: string; dim?: string; failure?: string; recent?: string }) =>
-    `[milestone:${o.milestone ?? 'blaze_rods'}]\nPosition: x=10 y=${o.y ?? 70} z=10 (${o.dim ?? 'overworld'}, standing on grass_block)\nEquipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate iron_leggings iron_boots\nInventory (8 kinds): ${o.inv}\nEntities within 32: none\n${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}${o.recent ? `\n# Recent actions (oldest first)\n${o.recent}\n` : ''}\n# Your learned skills\nNone yet.`;
+  const p = (o: { inv: string; y?: number; milestone?: string; dim?: string; failure?: string; recent?: string; rock?: boolean }) =>
+    `[milestone:${o.milestone ?? 'blaze_rods'}]\nPosition: x=10 y=${o.y ?? 70} z=10 (${o.dim ?? 'overworld'}, standing on ${o.rock ? 'stone, under rock' : 'grass_block'})\nEquipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate iron_leggings iron_boots\nInventory (8 kinds): ${o.inv}\nEntities within 32: none\n${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}${o.recent ? `\n# Recent actions (oldest first)\n${o.recent}\n` : ''}\n# Your learned skills\nNone yet.`;
   const plan = (o: Parameters<typeof p>[0]) => JSON.parse(demoScript(req(p(o)), 8)) as { subgoal: string; code: string };
   const kit = 'stone_pickaxe x1, iron_sword x1, cobblestone x40, netherrack x18';
   // Recording 62, back from a death: 3 raw beef, down a mine at y 26, about to go through.
   const down = plan({ inv: `${kit}, beef x3`, y: 26 });
   assert.equal(down.subgoal, 'up for food');
-  assert.equal(down.code, 'return await climbUp(64);');
+  assert.equal(down.code, 'return await climbUp(300);');
+  // In the rock under a mountain at y 64: on up to the open sky (climbUp(64) went nowhere from there).
+  assert.equal(plan({ inv: `${kit}, beef x3`, y: 64, rock: true }).code, 'return await climbUp(300);');
   assert.equal(plan({ inv: `${kit}, beef x3` }).subgoal, 'food before the Nether');
   assert.equal(plan({ inv: `${kit}, cooked_beef x3`, milestone: 'enter_nether' }).subgoal, 'food before the Nether');
   // Enough for the way there and back, in the Nether, after a failure, after a failed try, or six tries: no.
