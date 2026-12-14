@@ -1305,6 +1305,52 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'fight-lull-eat'(c) {
+    // Recording 70: at 9.6 health, its food under 18 (no health coming back), a zombie just killed,
+    // the fight walked 12 blocks after a skeleton into two more zombies, and the bot died with eight
+    // cooked meats in its bag. Here: 9 health, food 15, cooked beef, and a skeleton 12 blocks off that
+    // has just shot it (no AI after that: a test of the choice, not of the arrows). It should eat
+    // while the skeleton is still there, nothing being close enough to hit it, and fight after.
+    cmd(`give ${c.name} stone_sword`);
+    cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+    cmd(`item replace entity ${c.name} weapon.offhand with shield`);
+    cmd(`effect give ${c.name} hunger 8 255 true`);
+    await waitFor(() => c.bot.food <= 15, 12_000);
+    cmd(`effect clear ${c.name} hunger`);
+    const here = `x=${CX},y=${P},z=${CZ},distance=..20`;
+    cmd(`summon skeleton ${CX + 12.5} ${P + 1} ${CZ + 0.5} {NoAI:1b}`);
+    // Not one in its death animation (marked by the reflexes): eating just after the kill is no lull.
+    const sk = () => Object.values(c.bot.entities).find((e) => e.name === 'skeleton' && !(e as { dying?: number }).dying);
+    await waitFor(() => Boolean(sk()), 5000);
+    await sleep(500);
+    // To 10 first (generic damage is not halved on Easy, as a mob's is), then the arrow that makes
+    // it the skeleton's fight; the beef last, or the bot would eat before anything hurt it.
+    cmd(`damage ${c.name} 10 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 10.5, 3000);
+    await sleep(700); // past the half second after a hit in which a smaller one does nothing
+    cmd(`damage ${c.name} 1 minecraft:arrow by @e[type=skeleton,${here},limit=1]`);
+    const shot = await waitFor(() => c.bot.health <= 9.5, 3000);
+    cmd(`give ${c.name} cooked_beef 3`);
+    const food0 = c.bot.food;
+    let ateFirst = false;
+    let low = 20;
+    const watch = setInterval(() => {
+      low = Math.min(low, c.bot.health);
+      if (c.reflexes.busyWith === 'eat' && sk()) ateFirst = true;
+    }, 100);
+    await waitFor(() => !sk() && !c.reflexes.busy, 30_000);
+    clearInterval(watch);
+    await sleep(1500); // a death is only recorded a moment after it happens
+    const alive = c.host.deaths.length === 0 && c.bot.health > 0;
+    const killed = !sk();
+    cmd(`kill @e[type=skeleton,${here}]`);
+    const notes = c.reflexes.history.filter((h) => h.name === 'fight' || h.name === 'eat').map((h) => `${h.name}: ${h.note ?? h.error}`);
+    return {
+      ok: shot && ateFirst && alive && c.bot.health > 9.5,
+      detail: `${shot ? '' : 'NOT SHOT (set-up failed) | '}${notes.join(' / ')} | ate ${ateFirst ? 'with the skeleton still there' : 'only after it'}; skeleton ${killed ? 'killed' : 'left'} | food ${food0}→${c.bot.food}, health low ${low.toFixed(1)} → ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
   async 'fight-no-progress'(c) {
     // A zombie no hit lands on either way (no AI, invulnerable), like a drowned out in deep water:
     // give up after about 8 s instead of 20, then leave it alone for a while.

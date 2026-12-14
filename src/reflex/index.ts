@@ -771,6 +771,25 @@ export class Reflexes {
     return false;
   }
 
+  /**
+   * A lull in a fight: hurt (10 health or less), not full, food in the bag, and nothing to hit up
+   * close: no melee mob within 6 blocks, nothing explosive within 8, no archer within 5, no blaze or
+   * ghast about, and no melee hit in the last 2 s. A player eats then, between waves, rather than go
+   * on to the next one with no health coming back. Recording 70's bot, at 9.6 health with its food
+   * under 18 in a cave, killed a zombie, walked 12 blocks after a skeleton into two more zombies, and
+   * died with three cooked beef and five cooked mutton in its bag.
+   */
+  private lullToEat(s: Sense): boolean {
+    if (!s.engaged.length || s.health - s.withering > 10 || s.food >= 20) return false;
+    if (s.inLava || s.inWater || s.onFire || !bestFood(this.bot, this.mcData)) return false;
+    for (const t of s.threats) {
+      if (FIREBALLERS.has(t.name) && t.dist < 24) return false;
+      const room = t.kind === 'explosive' || t.kind === 'avoid' ? 8 : ARCHERS.has(t.name) ? 5 : 6;
+      if (t.dist < room) return false;
+    }
+    return !this.meleeHitWithin(2000);
+  }
+
   /** The last run, in the last 20 s, got nowhere: under 2 blocks in it (hit or not), or 4 health lost on the way. */
   private couldNotRun(): boolean {
     const f = this.lastFlee;
@@ -1554,10 +1573,13 @@ export class Reflexes {
       {
         name: 'fight',
         priority: 60,
+        // In a lull, below the eat reflex: a fight going on gives way to it (see lullToEat).
+        priorityNow: (s) => (this.lullToEat(s) ? 45 : 60),
         urgent: true,
         maxMs: 25_000,
         check: (s) => {
           if (this.inShelter() || this.holdingPillar()) return undefined; // mobs on the roof can't get in; don't dig out to them
+          if (this.lullToEat(s)) return undefined;
           if (s.pvpBusy && s.acting) return undefined; // the LLM's code is already fighting
           const ch = this.combatChoice(s);
           // On top of its pillar, nothing that can't get up there: the fight walks (to shoot, or to close
@@ -1717,7 +1739,7 @@ export class Reflexes {
           // Up on a pillar, out of reach of what is below, or walled in, there is time to eat. A bot
           // walled in by a blaze spawner at 7 health and food 17 (too low to heal) sat there 4½
           // minutes without eating, a blaze by the wall counted as a fight; fed, it healed in 10 s.
-          if ((s.engaged.length && this.shelter?.type !== 'pillar' && !this.inShelter()) || s.food >= 20 || burningUnderfoot()) return undefined;
+          if ((s.engaged.length && this.shelter?.type !== 'pillar' && !this.inShelter() && !this.lullToEat(s)) || s.food >= 20 || burningUnderfoot()) return undefined;
           // Not while a mob below is hitting it up there (one jumping at a pillar it can just reach, with
           // no room to build higher): hit back from the top first (hit-from-pillar). Recording 45's bot
           // ate twice on a pillar three high under a cave roof while a zombie hit it from 8 to dead.
