@@ -21,4 +21,14 @@ test('pickaxeMakings: the best pickaxe the bag makes, sticks from logs or planks
   assert.equal(pickaxeMakings(bag(side8.filter(([n]) => !/_(?:log|stem|planks)$/.test(n)))), undefined, 'nothing for sticks');
   assert.equal(pickaxeMakings(bag([['stick', 2], ['blackstone', 3]])), 'stone_pickaxe');
   assert.equal(pickaxeMakings(bag([['stick', 2], ['netherrack', 64], ['diamond', 2]])), undefined, 'nothing to make the head of');
+  // Side run 9 at 13:19: no pickaxe, no stone, its wood: a wooden one.
+  const side9: Array<[string, number]> = [['oak_planks', 3], ['warped_stem', 5], ['oak_log', 1], ['birch_log', 1], ['stick', 2], ['diamond', 2], ['crafting_table', 1]];
+  assert.equal(pickaxeMakings(bag(side9)), 'wooden_pickaxe');
+  assert.equal(pickaxeMakings(bag([['oak_planks', 3], ['stick', 2]])), 'wooden_pickaxe');
+  assert.equal(pickaxeMakings(bag([['oak_planks', 4]])), undefined, 'not enough wood for head and sticks');
+  assert.equal(pickaxeMakings(bag([['oak_log', 2]])), 'wooden_pickaxe');
+  assert.equal(pickaxeMakings(bag([['mushroom_stem', 9], ['stick', 2]])), undefined, 'no planks from mushroom stems');
+  // A worn one still carried: a wooden one all the same (keepPickaxe makes one only under 48 uses left),
+  // or the worn one breaks partway along the next stretch and the rest is dug by hand.
+  assert.equal(pickaxeMakings(bag([...side9, ['wooden_pickaxe', 1]])), 'wooden_pickaxe');
 });

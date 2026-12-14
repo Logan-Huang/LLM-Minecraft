@@ -1255,19 +1255,16 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   let wentDown = false;
   let wentUp = false;
   let wentOut = false;
-  let pickTries = 0;
+  let pickFailed = false;
   while (timeLeft(ctx) > 12_000) {
     checkAbort(ctx);
     // The last pickaxe worn out, or all but: the next one from what the bag holds before the next leg
     // (see keepPickaxe), as a player crafts one mid-trip rather than dig on by hand. Side run 9's bot,
     // on its way back to its portal for food some 500 blocks off in the Nether, had worn out a diamond
     // pickaxe and then a stone one, and dug on through the netherrack by hand for 14 calls, mostly 11
-    // to 13 blocks each, with 27 blackstone and 2 sticks in the bag. findFortress and killBlazes kept their pickaxes so;
-    // travelTo did not. Twice a call at most: a craft that fails is not tried on every leg.
-    if (pickTries < 2 && pickaxeUsesLeft(bot) < 48 && pickaxeMakings(bot)) {
-      pickTries++;
-      await keepPickaxe(ctx);
-    }
+    // to 13 blocks each, with 27 blackstone and 2 sticks in the bag. findFortress and killBlazes kept
+    // their pickaxes so; travelTo did not. Not again in this call once a craft has failed.
+    if (!pickFailed && pickaxeUsesLeft(bot) < 48 && pickaxeMakings(bot) && !(await keepPickaxe(ctx))) pickFailed = true;
     const me = bot.entity.position;
     const d = Math.hypot(tx - me.x, tz - me.z);
     // Close across and far down (a portal built down a mine): down to its level first, straight or by
@@ -1318,7 +1315,13 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
       if (await approach(ctx, new Vec3(tx, ty, tz))) return `${pre}Arrived at (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)})`;
       break;
     }
-    const moved = await travel(ctx, (tx - me.x) / d, (tz - me.z) / d, Math.min(64, d - 16), ty);
+    // A leg no longer than the pickaxes carried can dig (two blocks a step through rock, and the 12 of
+    // a tunnel when the walk gives up), so that one worn out is made again before the next leg: in the
+    // walk-pickaxe test a wooden one (59 uses) wore out partway along a leg of 44 blocks through
+    // netherrack, and the rest of the call was dug by hand.
+    const uses = pickaxeUsesLeft(bot);
+    const leg = uses > 0 && uses < 128 ? Math.max(8, Math.floor(uses / 2) - 12) : 64;
+    const moved = await travel(ctx, (tx - me.x) / d, (tz - me.z) / d, Math.min(leg, d - 16), ty);
     stalls = moved < 4 ? stalls + 1 : 0;
     if (stalls >= 2) break;
   }

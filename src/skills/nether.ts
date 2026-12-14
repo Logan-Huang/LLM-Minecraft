@@ -85,15 +85,21 @@ export function pickaxeUsesLeft(bot: Bot): number {
 /**
  * The pickaxe a player would make from what the bag holds, best first, or undefined: three diamonds,
  * iron ingots or cobblestone (cobbled deepslate and blackstone do as well), and the sticks for it from
- * sticks, planks or a log or stem.
+ * sticks, planks or a log or stem. Failing those, a wooden one from the wood carried: it digs
+ * netherrack for blocks and blackstone or stone for a better one. Side run 9's bot, its
+ * blackstone laid in bridges on the way back to its portal and its last pickaxe worn out, stood at a
+ * gap 75 blocks from the portal with no blocks and 3 planks, 2 logs, 5 warped stems and 2 sticks in
+ * the bag, and every call to travelTo went 0 blocks.
  */
 export function pickaxeMakings(bot: Bot): string | undefined {
   const n = (re: RegExp) => bot.inventory.items().reduce((c, i) => (re.test(i.name) ? c + i.count : c), 0);
-  const sticks = n(/^stick$/) + Math.floor(n(/_planks$/) / 2) * 4 + n(/_(?:log|stem)$/) * 8;
+  const sticks = n(/^stick$/) + Math.floor(n(/_planks$/) / 2) * 4 + n(/^(?!mushroom).*_(?:log|stem)$/) * 8;
   if (sticks < 2) return undefined;
   if (n(/^diamond$/) >= 3) return 'diamond_pickaxe';
   if (n(/^iron_ingot$/) >= 3) return 'iron_pickaxe';
   if (n(/^(?:cobblestone|cobbled_deepslate|blackstone)$/) >= 3) return 'stone_pickaxe';
+  const planks = n(/_planks$/) + n(/^(?!mushroom).*_(?:log|stem)$/) * 4;
+  if (planks >= (n(/^stick$/) >= 2 ? 3 : 5)) return 'wooden_pickaxe';
   return undefined;
 }
 
