@@ -352,7 +352,7 @@ function towards(from: Vec3, to: Vec3): string[] {
  * and lava is checked before every block is broken), bridging gaps one block at a time, and keeping
  * between y 40 (the lava sea is at 31) and y 90. Returns how far it got along d.
  */
-async function netherLeg(ctx: SkillContext, dirName: string, blocks: number, wantY?: number): Promise<number> {
+export async function netherLeg(ctx: SkillContext, dirName: string, blocks: number, wantY?: number): Promise<number> {
   const { bot } = ctx;
   const d = COMPASS[dirName]!;
   const from = bot.entity.position.clone();

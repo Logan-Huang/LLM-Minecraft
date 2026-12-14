@@ -1587,7 +1587,7 @@ export class Reflexes {
             return ch.target.name === 'creeper' ? r.note : undefined;
           }
           // The string, feathers or pearls it dropped, where it is safe to step over for them.
-          if (r.killed) r.note += await lootAfterFight(c, r.targets, () => this.threatsNow()).catch(() => '');
+          if (r.killed) r.note += await lootAfterFight(c, r.targets, () => this.threatsNow()).catch((e: Error) => (log.debug(`lootAfterFight: stopped: ${e.message}`), ''));
           return r.note;
         },
       },

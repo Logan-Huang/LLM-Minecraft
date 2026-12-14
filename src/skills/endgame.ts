@@ -17,7 +17,7 @@ import { fightEntity, placeAt, segmentNear } from './base.js';
 import { coverItem, ENDER_HOLDABLE } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { restUp } from './survival.js';
-import { approach, fetchDrops, fillerCount, restockFiller } from './nether.js';
+import { approach, fetchDrops, fillerCount, netherLeg, restockFiller, towerUp } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
 import { centre, climbUp, digAt, digDown, digSafety, digTowards, fmt, pickUpNearby, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
@@ -60,6 +60,20 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number)
           r = await tunnel(ctx, dir, 12, undefined, opts).catch((e: Error) => e.message);
           log.debug(`travel: restocked blocks, tunnel ${dir} 12: ${r}`);
         }
+      }
+      // Lava in the way down by the Nether's lava sea (its top is at y 31): straight up on a pillar of
+      // its own to y 41 and on from there (netherLeg), where a bridge over the lava is a bridge and
+      // not a walled corridor through it. The tunnel bridges no gap with lava in the 8 blocks under
+      // its floor, so from feet at y 40 or more it bridges the sea. Recording 64's bot, on its way back
+      // to its portal for food, walked down out of a fortress onto the lava sea, tunnelled along it at
+      // y 32 with blocks put into the lava on both sides, and when a lava cell in the floor ahead
+      // stopped it every call to travelTo stopped there, 0 blocks. A step up toward the lava finds
+      // nothing to put a block against over open lava; a pillar needs only the floor it stands on.
+      if (!overworld && /stopped: lava/.test(r) && bot.entity.position.y < 41 && timeLeft(ctx) > 20_000) {
+        if (fillerCount(ctx) < 24) await restockFiller(ctx, 32).catch(() => checkAbort(ctx));
+        const up = await towerUp(ctx, 41, Math.min(15_000, timeLeft(ctx) - 12_000)).catch(() => (checkAbort(ctx), 0));
+        const along = bot.entity.position.y >= 40 ? await netherLeg(ctx, dir, 12, 43).catch(() => (checkAbort(ctx), 0)) : 0;
+        log.debug(`travel: lava by the lava sea: up ${up} to y ${Math.floor(bot.entity.position.y)} and on ${dir}, ${Math.round(along)} blocks along`);
       }
     }
   }

@@ -1354,19 +1354,37 @@ export async function lootAfterFight(c: ReflexCtx, dead: Entity[], threats: () =
   const count = () => [...LOOT].reduce((n, name) => n + countItem(bot, name), 0);
   const before = new Map([...LOOT].map((n) => [n, countItem(bot, n)]));
   const tried = new Set<number>();
+  // What a dropped item is. Its contents come in a packet of their own after the item appears, and
+  // until then mineflayer's getDroppedItem() throws: undefined then, and looked at again shortly.
+  const dropped = (e: Entity): string | null | undefined => {
+    try {
+      return (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name ?? null;
+    } catch {
+      return undefined;
+    }
+  };
+  let waited = false;
   for (let i = 0; i < 4 && safe(); i++) {
     const here = bot.entity.position;
+    let unread = 0;
     const drop = Object.values(bot.entities)
       .filter((e) => {
         if (e.name !== 'item' || tried.has(e.id)) return false;
         if (!spots.some((p) => Math.hypot(e.position.x - p.x, e.position.z - p.z) <= 3 && Math.abs(e.position.y - p.y) <= 3)) return false;
         if (e.position.distanceTo(here) > 8 || Math.abs(e.position.y - here.y) > 3) return false;
-        const item = (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
-        return Boolean(item && LOOT.has(item.name));
+        const name = dropped(e);
+        if (name === undefined) unread++;
+        return Boolean(name && LOOT.has(name));
       })
       .sort((a, b) => a.position.distanceTo(here) - b.position.distanceTo(here))[0];
     if (!drop) {
-      if (i === 0) log.debug(`lootAfterFight: nothing worth it lying by ${spots.length} death spot(s)`);
+      if (unread && !waited) {
+        waited = true;
+        i--;
+        await sleep(500, c.signal);
+        continue;
+      }
+      if (i === 0) log.debug(`lootAfterFight: nothing worth it lying by ${spots.length} death spot(s)${unread ? ` (${unread} item(s) not yet known)` : ''}`);
       break;
     }
     tried.add(drop.id);
@@ -1377,8 +1395,14 @@ export async function lootAfterFight(c: ReflexCtx, dead: Entity[], threats: () =
       if (b && (b.name === 'lava' || b.boundingBox === 'block')) floor = b;
     }
     if (!floor || floor.name === 'lava') continue;
-    await gotoGoal(skillCtx(c, 6000), new goals.GoalNear(drop.position.x, floor.position.y + 1, drop.position.z, 1), 5000).catch(() => {});
+    let why = '';
+    await gotoGoal(skillCtx(c, 6000), new goals.GoalNear(drop.position.x, floor.position.y + 1, drop.position.z, 1), 5000).catch((e: Error) => (why = e.message));
     await sleep(250, c.signal);
+    // Why a drop was left, for the log: recording 64's bot killed four spiders by night with the bow
+    // still to make, and its log says no more of three of them than "nothing worth it".
+    if (bot.entities[drop.id]) {
+      log.debug(`lootAfterFight: ${dropped(drop) ?? 'a drop'} still lying ${drop.position.distanceTo(bot.entity.position).toFixed(1)} off after the walk to it${why ? ` (${why.slice(0, 120)})` : ''}`);
+    }
   }
   if (count() === [...before.values()].reduce((a, b) => a + b, 0)) return '';
   const got = [...LOOT].map((n) => [n, countItem(bot, n) - (before.get(n) ?? 0)] as const).filter(([, d]) => d > 0);
