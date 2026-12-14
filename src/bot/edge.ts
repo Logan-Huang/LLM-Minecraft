@@ -38,6 +38,20 @@ export function deepDropAt(blockAt: (p: Vec3) => BlockLike, p: { x: number; z: n
   return true;
 }
 
+/**
+ * The foot level of a bot standing at height `y`, as the pathfinder counts it: on soul sand (7/8
+ * high), mud or a slab the bot stands in the top of its floor's own cell, and that cell's level is the
+ * floor's, not the feet's; its feet are counted a cell up (see feetCell in senses.ts). Measured from
+ * the floor's level, a step up out of soul sand onto the next block of it was a drop: under the step
+ * the floor's level is open. Side run 10's bot, with no pickaxe, stood on a soul sand floor one block
+ * thick over an open cave where two of its tunnels met, the next soul sand a step up ahead; every
+ * jump up it was refused as a jump over the cave, and it stood still through travelTo after travelTo.
+ */
+export function standLevel(y: number): number {
+  const f = Math.floor(y + 0.01);
+  return y - f > 0.3 ? f + 1 : y;
+}
+
 /** How far ahead of the bot's centre to look: past the half-width of its feet, and a tick or two of a sprint. */
 const AHEAD = [0.4, 0.7, 1.0];
 
@@ -47,7 +61,8 @@ const AHEAD = [0.4, 0.7, 1.0];
  */
 export function edgeAhead(blockAt: (p: Vec3) => BlockLike, pos: Vec3, dir: { x: number; z: number }, maxDrop: number): boolean {
   // Standing over the drop already (the centre past the edge), the next step is what counts all the same.
-  return AHEAD.some((a) => deepDropAt(blockAt, { x: pos.x + dir.x * a, z: pos.z + dir.z * a }, pos.y, maxDrop));
+  const feetY = standLevel(pos.y);
+  return AHEAD.some((a) => deepDropAt(blockAt, { x: pos.x + dir.x * a, z: pos.z + dir.z * a }, feetY, maxDrop));
 }
 
 /** Hold sneak at deep edges for as long as the bot runs. */
@@ -93,7 +108,7 @@ type Sim = { pos: Vec3; vel?: Vec3; onGround: boolean; isInWater: boolean; isInL
  * no drop; a crevice crossed on the way is.
  */
 export function airborneOverDrop(blockAt: (p: Vec3) => BlockLike, s: Sim, startY: number, maxDrop: number): boolean {
-  return !s.onGround && !s.isInWater && deepDropAt(blockAt, s.pos, Math.min(s.pos.y, startY), maxDrop);
+  return !s.onGround && !s.isInWater && deepDropAt(blockAt, s.pos, Math.min(s.pos.y, standLevel(startY)), maxDrop);
 }
 
 /** The pathfinder's jump tests, on its physics helper. */
@@ -174,7 +189,7 @@ export function guardJumps(): void {
       const state = this.simulateUntil(
         (s) => {
           if (!over) {
-            const k = `${Math.floor(s.pos.x)},${Math.floor(Math.min(s.pos.y, startY) + 0.01)},${Math.floor(s.pos.z)},${s.onGround || s.isInWater}`;
+            const k = `${Math.floor(s.pos.x)},${Math.floor(Math.min(s.pos.y, standLevel(startY)) + 0.01)},${Math.floor(s.pos.z)},${s.onGround || s.isInWater}`;
             let v = seen.get(k);
             if (v === undefined) seen.set(k, (v = airborneOverDrop(blockAt, s, startY, maxDrop)));
             over = v;

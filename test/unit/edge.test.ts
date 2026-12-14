@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import { createRequire } from 'node:module';
-import { airborneOverDrop, coastsOverDrop, deepDropAt, edgeAhead, guardJumps } from '../../src/bot/edge.js';
+import { airborneOverDrop, coastsOverDrop, deepDropAt, edgeAhead, guardJumps, standLevel } from '../../src/bot/edge.js';
 
 /** A world from a function of the block position to a name ('air' and the like are empty). */
 function world(name: (p: Vec3) => string) {
@@ -65,6 +65,33 @@ test('airborneOverDrop: in the air over the crevice is; on the ground, over the 
   assert.equal(airborneOverDrop(deltas, at(20.5, 74.2), 73, 3), false);
   // With the pathfinder allowed a drop of 30, the crevice is no drop.
   assert.equal(airborneOverDrop(deltas, at(12.5, 73.9), 73, 30), false);
+});
+
+// Side run 10: a soul sand floor one block thick at y 68 (feet at 68.875) for x 0 to 3 and z up to 0,
+// over an open cave down to y 40, and the next soul sand a step up at z 1, y 69.
+const soulCave = world((p) =>
+  p.y <= 40 ? 'netherrack' : p.y === 68 && p.z <= 0 && p.x >= 0 && p.x <= 3 ? 'soul_sand' : p.y === 69 && p.z === 1 && p.x >= 0 && p.x <= 3 ? 'soul_sand' : 'air',
+);
+
+test('standLevel: on soul sand or a slab the feet count a cell up; on a full block, or in the air under it, as they are', () => {
+  assert.equal(standLevel(68.875), 69);
+  assert.equal(standLevel(68.5), 69);
+  assert.equal(standLevel(69), 69);
+  assert.equal(standLevel(68.2), 68.2);
+});
+
+test('airborneOverDrop: up a step of soul sand off soul sand over a cave is no drop; out over the cave is', () => {
+  const at = (x: number, y: number, z: number) => ({ pos: new Vec3(x, y, z), onGround: false, isInWater: false });
+  // Side run 10's flight up the step: over the step's own block at z 1.11, y 70.05.
+  assert.equal(airborneOverDrop(soulCave, at(0.5, 70.05, 1.11), 68.875, 3), false);
+  assert.equal(airborneOverDrop(soulCave, at(0.5, 69.6, 0.6), 68.875, 3), false);
+  // Past the floor's east end, nothing under it down to y 40.
+  assert.equal(airborneOverDrop(soulCave, at(4.3, 69.6, 0.5), 68.875, 3), true);
+});
+
+test('edgeAhead: on soul sand, walking at the step up is no edge; at the end of the floor over the cave is', () => {
+  assert.equal(edgeAhead(soulCave, new Vec3(0.5, 68.875, 0.4), { x: 0, z: 1 }, 3), false);
+  assert.equal(edgeAhead(soulCave, new Vec3(3.5, 68.875, 0.4), { x: 1, z: 0 }, 3), true);
 });
 
 test('guardJumps: the pathfinder will not sprint-jump over a crevice, but still jumps up a step', () => {

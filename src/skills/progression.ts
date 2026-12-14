@@ -20,6 +20,7 @@ import { abortable, abortableWithin, checkAbort, FALLS, fallsSettled, gotoGoal, 
 import { readAir } from '../bot/water.js';
 import { lavaRunsIn } from '../bot/lavaFlow.js';
 import { burnAhead } from '../bot/burns.js';
+import { feetCell } from '../reflex/senses.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -1212,7 +1213,9 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
       note = ` (stopped: the deep dark's sculk at ${fmt(sculk)}; a warden comes when it shrieks)`;
       break;
     }
-    const feet = bot.entity.position.floored();
+    // On soul sand or a slab, the cell over the floor (see feetCell): from the floor's own cell the
+    // tunnel was dug and bridged a block too low.
+    const feet = feetCell(bot);
     const front = feet.plus(d);
     const cells = [front.offset(0, 1, 0), front];
     const own = [feet, feet.offset(0, 1, 0)];
