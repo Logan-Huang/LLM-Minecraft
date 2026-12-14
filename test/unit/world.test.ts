@@ -623,6 +623,11 @@ test('the scripted provider goes back through the portal for food when it runs o
   assert.equal(on.subgoal, 'back for food');
   assert.match(on.code, /travelTo/);
   assert.equal(onWay('Turn 122 [back for food] INTERRUPTED after 4.0s → reflex: fight a piglin | inventory: no change').subgoal, 'back for food');
+  // Side run 11: the walk arrived by the portal, and the next turn went back to the fortress 211
+  // blocks off, to be sent home again from there, five times over. Arrived: in through it.
+  const arrived = plan({ inv: `${kit}, cooked_mutton x2`, health: 20, food: 20, at: byPortal, recent: 'Turn 132 [back for food] OK in 33.5s → Arrived at (-300003, 58, -262495) | inventory: +5 basalt' });
+  assert.equal(arrived.subgoal, 'back for food');
+  assert.match(arrived.code, /enterPortal\(\)/);
   // Not after another kind of turn, and not once the food carried is enough for the way.
   assert.notEqual(onWay('Turn 115 [blaze rods] OK in 52.1s → Travelled 54 blocks south | inventory: no change').subgoal, 'back for food');
   assert.notEqual(plan({ inv: `${kit}, cooked_mutton x3`, health: 20, food: 20, at: near, recent: walked }).subgoal, 'back for food');

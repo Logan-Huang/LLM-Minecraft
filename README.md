@@ -779,7 +779,11 @@ actions; the unit tests check both. With under 16 points carried 64 blocks or mo
 goes back at any health, and once on its way it goes on to the portal even where a walk leaves it
 closer than 64 blocks: recording 67's bot set off back 246 blocks out, and each time a walk left it
 inside that (61 blocks off, then 22) it turned round for the blaze rods, the first time walking back
-out past 64 blocks and being sent home again. And for blaze rods with no fortress in sight but one
+out past 64 blocks and being sent home again. A walk that arrives by the portal counts as on the way
+too, so the next turn goes in: side run 11's bot, its walk ending "Arrived" a few blocks from its
+portal, turned round for the fortress 211 blocks off, was sent home again from there, and went to and
+fro like that, by its portal five times in 6 minutes (a unit test checks that it now goes in; the planner before
+sends it back to the fortress). And for blaze rods with no fortress in sight but one
 found before (saved under "Places you know"), it walks back to that one rather than search anew,
 unless it went round a fortress with no spawner to be got at in its last 10 turns: the same bot, 250
 blocks south of its fortress after that walk, searched on south for a new one. Both checked by the

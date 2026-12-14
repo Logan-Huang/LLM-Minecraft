@@ -603,8 +603,11 @@ const demoRules: Script = (req, callIndex) => {
   // blaze rods, and the first time it walked back out past WAY_BACK_FAR and was sent home again.
   const lastTurn = recentActions.trim().split('\n').filter((l) => /^Turn \d+ \[/.test(l)).slice(-1)[0] ?? '';
   // A failed turn too, once (see backForFoodFailed): recording 69's bot, its last walk 1 block across
-  // and 17 over the portal, failed to get in and turned back out.
-  const goingBack = /\[back for food\] (?:OK[^\n]*call travelTo again|INTERRUPTED|FAILED)/.test(lastTurn) && foodPointsCarried(inventory) < WAY_BACK_FOOD;
+  // and 17 over the portal, failed to get in and turned back out. And a walk that arrived (it ends a
+  // few blocks short of the portal, and the next turn goes in): side run 11's bot, "Arrived" by its
+  // portal, went back 211 blocks to the fortress, was sent home again from there, and went to and
+  // fro like that, by its portal five times in 6 minutes.
+  const goingBack = /\[back for food\] (?:OK|INTERRUPTED|FAILED)/.test(lastTurn) && foodPointsCarried(inventory) < WAY_BACK_FOOD;
   if (dimHere === 'the_nether' && ((foodPointsCarried(inventory) < 6 && (health < 14 || hunger < 18)) || lowForTheWay || goingBack) && portalHere && !backForFoodFailed) {
     return reply(
       goingBack && !lowForTheWay && foodPointsCarried(inventory) >= 6
