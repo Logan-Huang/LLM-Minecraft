@@ -633,7 +633,7 @@ Nether with only a sword, and killed no blaze in its 30 minutes at a fortress. A
 of time goes on at any height while it is still in the rock and the time is 21000 or less: the climb
 used to stop at y 64, and recording 67's bot, mining under a mountain, climbed so three times (from 20,
 34 and 47 minutes in), stopped each time at y 64 still in the rock, and slept there instead
-of looking for spiders. The climb up from a mine for food before the Nether (under 32 food points
+of looking for spiders. The climb up from a mine for food before the Nether (under 48 food points
 carried, about to go through) goes to the open sky the same way: from y 64 in the rock its next
 `climbUp(64)` went nowhere. That too is checked by the unit tests only.
 It used
@@ -789,13 +789,16 @@ kind, a furnace and fuel in the bag, it smelts them four at a time (40 s a turn)
 failure or a failed try among the last 6 actions. Recording 53 went in with 13 raw chicken and 3 raw
 mutton, a furnace and 15 coal in its bag besides 6 cooked, and ate 10 raw ones in there, 6 of them
 chicken (raw chicken can poison); a unit test gives the planner that bag and gets the mutton cooked.
-And with less than 32 food points carried (twice what the way back from far off needs), for the way
+And with less than 48 food points carried (three times what the way back from far off needs: the
+way there, the way back and the time at the fortress), for the way
 in or blaze rods in the Overworld, it gets food before going through wherever it is: down a mine or
 under rock it climbs to the surface first (`up for food`), else it hunts and cooks (`food before the
 Nether`), no more than 6 tries in 10 turns and not after a failed one. Recording 62's bot, back from a
 death, killed one cow, mined iron through the night, went through its portal from the mine with 3 raw
-beef, walked 81 blocks toward a fortress and was sent straight back for food. Checked by the unit
-tests only; not yet seen in a run.
+beef, walked 81 blocks toward a fortress and was sent straight back for food. The floor was 32 points
+until recording 67, whose bot went through from its mine with 42, was down to 12 ten minutes after
+reaching a fortress (fires and fights burn food as health comes back), and walked back with no
+blaze rods. Checked by the unit tests only; not yet seen in a run.
 
 Blocks to build with are stocked the same way (`blocks for the Nether`): for the way in or blaze rods
 in the Overworld, with a pickaxe and fewer than 96 blocks of every building kind together, it

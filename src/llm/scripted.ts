@@ -889,12 +889,16 @@ const demoRules: Script = (req, callIndex) => {
   // bot, back from a death, killed a cow, dug for iron through the night, went through its portal from
   // the mine with 3 raw beef, walked 81 blocks toward a fortress and was sent straight back for food
   // (under WAY_BACK_FOOD that far from the portal), the trip wasted. Six tries at most in ten turns.
+  // Three times WAY_BACK_FOOD: the way there, the way back, and the time at the fortress between.
+  // With twice it, recording 67's bot went through from its mine with 42 points, was down to 12 ten
+  // minutes after reaching a fortress (fires and fights burn food as health comes back), and had to
+  // walk 246 blocks back with no blaze rods.
   const shortTries = recentActions.trim().split('\n').slice(-10).filter((l) => /\[(?:food before the Nether|up for food)\]/.test(l));
   if (
     !lastFailure &&
     ['enter_nether', 'blaze_rods'].includes(milestone) &&
     inOverworld(req.prompt) &&
-    foodPointsCarried(inventory) < 2 * WAY_BACK_FOOD &&
+    foodPointsCarried(inventory) < 3 * WAY_BACK_FOOD &&
     shortTries.length < 6 &&
     !shortTries.some((l) => /FAILED/.test(l))
   ) {

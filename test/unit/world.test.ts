@@ -527,7 +527,10 @@ test('the scripted provider gets food before going through to the Nether short o
   assert.equal(plan({ inv: `${kit}, beef x3` }).subgoal, 'food before the Nether');
   assert.equal(plan({ inv: `${kit}, cooked_beef x3`, milestone: 'enter_nether' }).subgoal, 'food before the Nether');
   // Enough for the way there and back, in the Nether, after a failure, after a failed try, or six tries: no.
-  assert.notEqual(plan({ inv: `${kit}, cooked_beef x4` }).subgoal, 'food before the Nether');
+  assert.notEqual(plan({ inv: `${kit}, cooked_beef x6` }).subgoal, 'food before the Nether');
+  // 32 points is no longer enough (recording 67 went in with 42 and was out 15 minutes later).
+  assert.equal(plan({ inv: `${kit}, cooked_beef x4` }).subgoal, 'food before the Nether');
+  assert.equal(plan({ inv: `${kit}, cooked_chicken x4, cooked_mutton x2, rabbit x1, beef x1` }).subgoal, 'food before the Nether');
   assert.notEqual(plan({ inv: `${kit}, beef x3`, dim: 'the_nether' }).subgoal, 'food before the Nether');
   assert.notEqual(plan({ inv: `${kit}, beef x3`, failure: 'SkillError: something' }).subgoal, 'food before the Nether');
   assert.notEqual(plan({ inv: `${kit}, beef x3`, recent: 'Turn 40 [food before the Nether] FAILED in 3.0s → SkillError: no animals' }).subgoal, 'food before the Nether');
