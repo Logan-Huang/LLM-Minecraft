@@ -1697,6 +1697,50 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     }
   },
 
+  async 'falling-shaft'(c) {
+    // Side run 11: the bot at the foot of a 1-wide shaft it had dug up to an aquifer, the water falling
+    // down the shaft onto it, 14 blocks of water over it capped with rock and no air anywhere near.
+    // It swam up into the aquifer, back down for its last breath at the foot, and drowned. It has to
+    // put a block over its head (it carries cobblestone), and the water round it runs dry.
+    const x0 = CX + 80;
+    const z0 = CZ - 60;
+    const y0 = P + 30;
+    cmd(`forceload add ${x0 - 16} ${z0 - 16} ${x0 + 16} ${z0 + 16}`);
+    cmd(`fill ${x0 - 3} ${y0} ${z0 - 3} ${x0 + 3} ${y0 + 16} ${z0 + 3} bedrock`);
+    cmd(`fill ${x0 - 2} ${y0 + 7} ${z0 - 2} ${x0 + 2} ${y0 + 14} ${z0 + 2} water`);
+    cmd(`fill ${x0} ${y0 + 1} ${z0} ${x0} ${y0 + 5} ${z0} air`);
+    cmd(`setblock ${x0} ${y0 + 6} ${z0} stone`);
+    cmd(`give ${c.name} cobblestone 16`);
+    await sleep(1000);
+    await tp(c, x0 + 0.5, y0 + 1, z0 + 0.5);
+    await sleep(1500);
+    const before = c.reflexes.history.length;
+    let minAir = 20;
+    let low = c.bot.health;
+    const watch = setInterval(() => {
+      minAir = Math.min(minAir, readAir(c.bot));
+      low = Math.min(low, c.bot.health);
+    }, 100);
+    try {
+      cmd(`setblock ${x0} ${y0 + 6} ${z0} water`);
+      const ran = await waitFor(() => c.reflexes.history.slice(before).some((h) => h.name === 'leave-water' || h.name === 'surface'), 40_000);
+      await waitFor(() => !c.reflexes.busy, 30_000);
+      await sleep(3000); // a death is only recorded a moment after it happens; the water runs dry
+      const notes = c.reflexes.history.slice(before).filter((h) => h.name === 'leave-water' || h.name === 'surface').map((h) => `${h.name}: ${h.note ?? h.error}`);
+      const alive = c.host.deaths.length === 0 && c.bot.health > 0;
+      const dry = !headUnderWater(c.bot);
+      return {
+        ok: ran && alive && dry && low >= 18 && notes.some((n) => /over its head/.test(n)),
+        detail: `${notes.slice(-2).join(' / ') || 'no water reflex'} | lowest air ${minAir}, lowest health ${low.toFixed(1)}, ${alive ? 'alive' : 'dead'}, head ${dry ? 'dry' : 'in water'} at ${c.bot.entity.position.floored()}`,
+      };
+    } finally {
+      clearInterval(watch);
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+      cmd(`fill ${x0 - 3} ${y0} ${z0 - 3} ${x0 + 3} ${y0 + 16} ${z0 + 3} air`);
+      cmd(`forceload remove ${x0 - 16} ${z0 - 16} ${x0 + 16} ${z0 + 16}`);
+    }
+  },
+
   async 'bucket-dive'(c) {
     // Recording 48: the only water in reach of fillBucket lay at the end of a flooded passage, and
     // the bot swam in for it 15 turns running; each time the surface reflex called the action off at

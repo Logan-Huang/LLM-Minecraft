@@ -100,7 +100,38 @@ test('roofedOver: rock over the water above the head, before any air', async () 
     }) as never;
   assert.equal(roofedOver(botIn(67, 'stone')), true, 'a cave roof 3 up');
   assert.equal(roofedOver(botIn(67, 'air')), false, 'open water, surface 3 up');
-  assert.equal(roofedOver(botIn(80, 'stone')), false, 'deep water: no roof in sight');
+  assert.equal(roofedOver(botIn(79, 'stone')), true, 'a flooded shaft under an aquifer capped with rock 14 up (side run 11)');
+  assert.equal(roofedOver(botIn(100, 'stone')), false, 'deep water: no roof in sight');
+});
+
+test('plugOverHead: water falling down a shaft onto the head is plugged over it; a lake or a river is not', async () => {
+  const { plugOverHead } = await import('../../src/reflex/behaviours.js');
+  // Side run 11: a 1-wide shaft (x 0, z 0) from y 19 up into an aquifer of source water from y 24;
+  // the water falls down the shaft (level 8) onto the bot standing at its foot.
+  const world = (over: Record<string, ReturnType<typeof Block.fromProperties>> = {}) => (p: Vec3) => {
+    const key = `${p.x},${p.y},${p.z}`;
+    if (key in over) return over[key];
+    if (p.y >= 24 && p.y <= 33) return Block.fromProperties('water', { level: 0 }, 0);
+    if (p.x === 0 && p.z === 0 && p.y >= 19 && p.y <= 23) return Block.fromProperties('water', { level: 8 }, 0);
+    return Block.fromProperties('stone', {}, 0);
+  };
+  const bot = (y: number, blockAt: (p: Vec3) => unknown) => ({ entity: { position: new Vec3(0.5, y, 0.5) }, blockAt }) as never;
+  assert.deepEqual(plugOverHead(bot(19, world())), new Vec3(0, 21, 0), 'standing at the foot: the cell over the head');
+  // Bobbing up, the top of the body is in y 21: the block goes in the one above that.
+  assert.deepEqual(plugOverHead(bot(19.4, world())), new Vec3(0, 22, 0));
+  // The head in still (source) water: a block overhead stops nothing.
+  const pool = (p: Vec3) => (p.y >= 19 && p.y <= 30 ? Block.fromProperties('water', { level: 0 }, 0) : Block.fromProperties('stone', {}, 0));
+  assert.equal(plugOverHead(bot(19, pool)), undefined, 'a flooded cave of source water');
+  // Water running in beside the head (a river flowing over a drop): it would go on coming in.
+  const side = world({ '1,20,0': Block.fromProperties('water', { level: 1 }, 0) });
+  assert.equal(plugOverHead(bot(19, side)), undefined, 'water beside the head');
+  // Nothing solid round the cell over the head to put a block against.
+  const air = Block.fromProperties('air', {}, 0);
+  const open = world({ '1,21,0': air, '-1,21,0': air, '0,21,1': air, '0,21,-1': air, '0,22,0': Block.fromProperties('water', { level: 8 }, 0) });
+  assert.equal(plugOverHead(bot(19, open)), undefined, 'nothing to put it against');
+  // Head out of the water: nothing to do.
+  const dry = world({ '0,20,0': air, '0,19,0': air });
+  assert.equal(plugOverHead(bot(19, dry)), undefined, 'head in the air');
 });
 
 test("swimRoute: out from under a lake's rock roof, round the ledge, to the open water", async () => {

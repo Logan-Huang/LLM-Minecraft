@@ -14,7 +14,7 @@ import { breathAt, breathOver, outOfCloud } from '../bot/breath.js';
 import { bestFood, bestWeapon, mildBadFood } from '../bot/gear.js';
 import { lowerShield } from '../bot/halt.js';
 import { eatHeld } from '../bot/eating.js';
-import { lastBreath } from '../bot/water.js';
+import { lastBreath, readAir } from '../bot/water.js';
 import { log } from '../log/logger.js';
 import { isHostile } from '../bot/observe.js';
 import { placeAt } from '../skills/base.js';
@@ -745,10 +745,15 @@ export async function blockLava(c: ReflexCtx): Promise<string | undefined> {
 
 // ---------------------------------------------------------------- water
 
-/** A solid block over the water in the bot's column, before any air, within 8 blocks of its head. */
+/**
+ * A solid block over the water in the bot's column, before any air, within 20 blocks of its head.
+ * Side run 11's bot, at the foot of a flooded shaft under an aquifer, swam 4 s straight up into 14
+ * blocks of water capped with rock (8 looked at were all water, so it took it for deep open water),
+ * and drowned 9 blocks above the shaft's foot.
+ */
 export function roofedOver(bot: Bot): boolean {
   const head = bot.entity.position.offset(0, 1.62, 0).floored();
-  for (let dy = 1; dy <= 8; dy++) {
+  for (let dy = 1; dy <= 20; dy++) {
     const b = bot.blockAt(head.offset(0, dy, 0));
     if (!b) return false;
     if (isWater(b)) continue;
@@ -757,10 +762,58 @@ export function roofedOver(bot: Bot): boolean {
   return false;
 }
 
+/** Water's level: 0 a source, 1-7 flowing, 8 and up falling; undefined for anything but water. */
+function waterLevel(b: Block | null | undefined): number | undefined {
+  if (b?.name !== 'water') return undefined;
+  const lv = Number(b.getProperties?.().level ?? b.metadata);
+  return Number.isFinite(lv) ? lv : undefined;
+}
+
+/**
+ * Water falling on the bot from above, down a shaft or a gap, with no water beside its head: the
+ * cell over its head to put a block in, which stops it (water that nothing feeds runs dry in a
+ * moment), as a player plugs the hole they opened. The bot's head and any cell between it and that
+ * one are running water (not a source) fed only from above; the cell itself is water, clear of the
+ * bot's body, with something solid beside it to put the block against. Side run 11's bot filled its
+ * bucket at the top of a 1-wide shaft it had dug up to an aquifer; the water came down the shaft
+ * onto it, and it drowned with 161 cobblestone on it.
+ */
+export function plugOverHead(bot: Bot): Vec3 | undefined {
+  const pos = bot.entity?.position;
+  if (!pos) return undefined;
+  const head = pos.offset(0, 1.62, 0).floored();
+  // The first cell wholly over the bot's body (1.8 tall), so the block does not go into it.
+  const above = new Vec3(head.x, Math.ceil(pos.y + 1.8 + 1e-3), head.z);
+  if (above.y - head.y > 2) return undefined;
+  const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  for (let y = head.y; y < above.y; y++) {
+    const cell = new Vec3(head.x, y, head.z);
+    const lv = waterLevel(bot.blockAt(cell));
+    if (lv === undefined || lv === 0) return undefined;
+    if (sides.some((f) => isWater(bot.blockAt(cell.plus(f))))) return undefined;
+  }
+  if (waterLevel(bot.blockAt(above)) === undefined) return undefined;
+  const against = [new Vec3(0, 1, 0), ...sides].some((f) => isSolidBlock(bot.blockAt(above.plus(f))));
+  return against ? above : undefined;
+}
+
 /** Swim up for air, then out of the water to the nearest dry ground. */
 export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
-  const { bot } = c;
+  const { bot, mcData } = c;
   const start = bot.entity.position.clone();
+  // 0. Water pouring down onto the bot: plug it over its head, and the water round it runs dry.
+  const plug = plugOverHead(bot);
+  const plugItem = plug && coverItem(bot, mcData);
+  if (plug && plugItem) {
+    await placeAt(skillCtx(c, 2500), plugItem, plug).catch((err) => {
+      if (err instanceof ReflexAborted) throw err;
+      log.debug(`leave-water: could not put ${plugItem} over the head at ${at(plug)}: ${(err as Error).message}`);
+    });
+    const end = Date.now() + 2500;
+    while (Date.now() < end && headInWater(bot)) await sleep(100, c.signal);
+    if (!headInWater(bot)) return `Put ${plugItem} over its head at ${at(plug)} to stop the water falling on it (${why}); the water ran dry, at ${at(bot.entity.position.floored())} (air ${readAir(bot)}/20, ${hp(bot)}).`;
+    log.debug(`leave-water: plugged ${at(plug)}, head still in water at ${at(bot.entity.position.floored())}`);
+  }
   // 1. Air first: straight up, unless rock or ice roofs the water over the bot (then 4 s of jumping
   // at the roof only spends the breath the way back needs).
   bot.setControlState('jump', true);
@@ -785,7 +838,10 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
       // shaft or passage ahead may go on further than the breath lasts (one bot swam up a flooded
       // shaft for a tree 60 blocks off, found no air within 16 blocks, and drowned with 4 diamonds).
       // Only one it could have swum from in the time since (not from before a teleport or a portal).
-      const breath = lastBreath(bot);
+      // Not one that has flooded since: side run 11's bot swam back down a shaft for the last breath
+      // at its foot, which the water coming down it had filled.
+      const kept = lastBreath(bot);
+      const breath = kept && !isWater(bot.blockAt(kept.pos.offset(0, 1.62, 0))) ? kept : undefined;
       const since = breath ? (Date.now() - breath.at) / 1000 : Infinity;
       const gone = breath ? breath.pos.distanceTo(bot.entity.position) : Infinity;
       const back = !pocket && breath && since < 60 && gone < 32 && gone <= 3 + since * 6 ? breath.pos : undefined;
