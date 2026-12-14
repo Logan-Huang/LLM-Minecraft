@@ -141,7 +141,9 @@ for (const s of [1, 2, 3]) {
 // from a creeper and after spiders for string (23:37-25:07), where its pictures turned one way and
 // straight back most (31 times, the most of any 1 min 30 s in its first 45 minutes; the camera on
 // its trail under the leaves).
-for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62', 'tunnel62', 'climb62', 'wood64']) {
+// 18. Recording 66's jungle (jungle66): 1 min 30 s of its own bot among jungle trees, after sheep for
+// a bed (5:27-6:57), where some of its pictures were nothing but a trunk or leaves at the lens.
+for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62', 'tunnel62', 'climb62', 'wood64', 'jungle66']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());

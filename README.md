@@ -410,6 +410,17 @@ the picture as it follows the bot through the trees. Two answers to that were tr
 dropped: keeping the camera a block clear of any block at its height (`wood52`, `wood53`, `wood58`
 and `wood59`: 232 turns back against 231), and leaving out of the picture the trunk and leaf blocks
 within 1.5 blocks of the lens (`wood64` and `wood58`: 97 against 95).
+Recording 66's jungle is a bench scene too, `jungle66`: 90 seconds of its bot among jungle trees
+after sheep for a bed (5:27 to 6:57 in), where some of its pictures were nothing but a trunk or
+leaves at the lens. The picture bench counts 41 turns back in its 180 pictures (41 again on a second
+run), and 87 pictures with a log or leaf block in sight within 1 block of the lens; the camera on its
+trail was a median 6.4 blocks from the bot's head. Tried there and dropped (turns back, then such
+pictures): the point the trail aims at 2.5 blocks over the bot's feet instead of 1.5 (39, 63), or 3.5
+(50, 57); a check that the way from the lens to the bot's head has room to the sides, 0.9 or 0.5
+blocks (39, 82; 39, 88); both, at 2.5 or 3 (41, 55; 42, 54); the trail 0.7 times as far back (54, 85);
+and the view from the bot's eyes under the canopy (56, 91). Over all eight woods the aim at 2.5 with
+the room check had 425 turns back against 386 and 661 such pictures against 616, and the aim at 2.5
+alone 408 and 724: what helped in the jungle cost more in the other woods.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell
