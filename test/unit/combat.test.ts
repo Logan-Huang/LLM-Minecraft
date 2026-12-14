@@ -442,3 +442,37 @@ test('netherCrowd: wither skeletons count with blazes (recording 55: 2 of each o
   assert.equal(netherCrowd(bot([mob('blaze', 4), mob('blaze', 6), mob('skeleton', 3), mob('magma_cube', 2)])), 2, 'skeletons and magma cubes are not counted');
   assert.equal(netherCrowd(bot([mob('blaze', 4), mob('wither_skeleton', 25)])), 1, 'not past 20 blocks');
 });
+
+// A fight's chase walks with no digging, towers or blocks put down (each would take the sword out
+// of the hand), and puts the walk's ways back after: only those still as it set them, and only when
+// the last fight holding them ends.
+test('holdChaseMoves: no digging or building while a fight chases, put back after', async () => {
+  const { holdChaseMoves } = await import('../../src/bot/combat.js');
+  const blocks = [1, 2, 3];
+  const m = { canDig: true, allow1by1towers: true, scafoldingBlocks: blocks };
+  const bot = { pathfinder: { movements: m } } as never;
+  const a = holdChaseMoves(bot);
+  assert.equal(m.canDig, false);
+  assert.equal(m.allow1by1towers, false);
+  assert.deepEqual(m.scafoldingBlocks, []);
+  // A fight that starts inside another (one preempted by the next): held until both end.
+  const b = holdChaseMoves(bot);
+  a();
+  a();
+  assert.equal(m.canDig, false);
+  b();
+  assert.equal(m.canDig, true);
+  assert.equal(m.allow1by1towers, true);
+  assert.equal(m.scafoldingBlocks, blocks);
+  // A walk cut off by the fight puts back its own blocks and towers: those are left as it put them.
+  const c = holdChaseMoves(bot);
+  const fresh = [4, 5];
+  m.scafoldingBlocks = fresh;
+  m.allow1by1towers = true;
+  c();
+  assert.equal(m.scafoldingBlocks, fresh);
+  assert.equal(m.allow1by1towers, true);
+  assert.equal(m.canDig, true);
+  // No pathfinder: nothing to hold.
+  holdChaseMoves({} as never)();
+});

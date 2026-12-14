@@ -3,7 +3,7 @@
 // the LLM sees on its next turn.
 
 import type { Bot } from 'mineflayer';
-import { cliffEdge, isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
+import { cliffEdge, holdChaseMoves, isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
 import type { IndexedData } from 'minecraft-data';
 import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
@@ -1540,6 +1540,7 @@ export async function fight(
     const spot = safeFooting(bot, 5);
     if (spot) await gotoGoal(skillCtx(c, 3000), new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch(() => {});
   }
+  const releaseMoves = holdChaseMoves(bot);
   if (!isFlyer(target)) void bot.pvp.attack(target).catch(() => {});
   const stopCrits = startCriticalHits(bot);
   const guardShield = new ShieldGuard(bot);
@@ -1735,6 +1736,7 @@ export async function fight(
     stopCrits();
     guardShield.lower();
     bot.pvp.forceStop();
+    releaseMoves();
     if (stepping) bot.pathfinder.setGoal(null);
     // The bow back in the bag, the sword in hand, for whatever comes up next.
     if (lastShotAny && weapon && bot.heldItem?.name !== weapon.name) bot.equip(weapon, 'hand').catch(() => {});
@@ -2793,9 +2795,21 @@ export function rodToDashFor(bot: Bot, s: Shelter, radius = 8): Entity | undefin
 }
 
 /**
+ * How far from the walls (xz, from the middle of the bot's cell) a rod counts as lying a step or two
+ * past them, and the health that is enough to dash out for one. Recording 60's bot, walled in by a
+ * spawner with a sword, killed 15 blazes from its walls in 3 minutes, their rods falling 2 to 3 blocks
+ * off; between blazes the walls healed it only to 12 to 16, so it went out four times in all (at 18)
+ * and came back each time the moment it caught fire: 1 rod.
+ */
+export const SORTIE_NEAR = 3.5;
+export const SORTIE_NEAR_HEALTH = 14;
+
+/**
  * Out through the wall facing the rod, over to it, and back in, the two cells shut again behind the
- * bot: a few seconds in the open. Back at the first fireball that costs much (health under 12, or 6
- * down) or once alight. False in the note's place when it could not get back in.
+ * bot: a few seconds in the open. Back at the first fireball that costs much (6 down, or under 10),
+ * or alight under 12 (a fireball's fire burns 1 a second for a few seconds; turning back at the first
+ * of it, recording 60's bot never got to a rod 2 steps off). False in the note's place when it could
+ * not get back in.
  */
 export async function rodSortie(c: ReflexCtx, s: Shelter, rod: Entity): Promise<{ note: string; back: boolean; got: boolean }> {
   const { bot } = c;
@@ -2808,7 +2822,7 @@ export async function rodSortie(c: ReflexCtx, s: Shelter, rod: Entity): Promise<
     return { note: 'lava by the wall facing the rod', back: true, got: false };
   }
   const h0 = bot.health;
-  const hurt = () => bot.health < Math.max(12, h0 - 6) || isOnFire(bot);
+  const hurt = () => bot.health < Math.max(10, h0 - 6) || (isOnFire(bot) && bot.health < 12);
   const rods0 = countItem(bot, 'blaze_rod');
   s.leaving = true;
   let back = false;
@@ -2828,6 +2842,7 @@ export async function rodSortie(c: ReflexCtx, s: Shelter, rod: Entity): Promise<
     if (!hurt()) {
       await gotoGoal(skillCtx(c, 5000), new goals.GoalNear(at0.x, at0.y, at0.z, 0), 5000, { stopIf: () => (hurt() ? 'hurt' : !bot.entities[rod.id] ? 'picked up' : undefined) }).catch((err) => {
         if (err instanceof ReflexAborted) throw err;
+        log.debug(`rod-sortie: out to ${at0.x}, ${at0.y}, ${at0.z}: ${(err as Error).message} (health ${bot.health.toFixed(1)}${isOnFire(bot) ? ', alight' : ''})`);
       });
       // A moment for the pick-up to come through.
       for (let i = 0; i < 6 && bot.entities[rod.id] && !hurt(); i++) await sleep(100, c.signal);

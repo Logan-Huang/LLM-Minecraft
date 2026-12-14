@@ -142,8 +142,15 @@ for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'min
   }, [x0! - ox, y0!, z0! - oz, x1! - ox, y1!, z1! - oz], Math.max(4, Math.ceil(Math.max(x1! - x0!, z1! - z0!) / 32) + 1));
   scenes.push({ name, world, path: d.path.map(([x, y, z]: number[]) => new Vec3(x! - ox, y!, z! - oz)) });
 }
-const isLeaves = (b: any) => Boolean(b && b.boundingBox === 'block' && b.transparent);
-const isRock = (b: any) => Boolean(b && b.boundingBox === 'block' && !b.transparent);
+// Fences, walls, bars, panes and chains: drawn thin, so neither rock nor a screen here. The viewer
+// draws the faces of the rock beside one: from a camera in a fortress bridge's wall, looking along its
+// railing of bricks and fence posts, a brick face past each post hides the bot (tour56: 27 pictures,
+// not the 6 counted while the posts were rock). The camera itself still takes them for rock: taking
+// them for gaps brought it out of the railings for 29 fewer of these but 10 more turns back and
+// forth and 17 more pictures with the bot off to the side (fortress56 the most).
+const thin = (b: any) => /(?:_fence|_wall|iron_bars|_pane|^chain)$/.test(b?.name ?? '');
+const isLeaves = (b: any) => Boolean(b && b.boundingBox === 'block' && b.transparent && !thin(b));
+const isRock = (b: any) => Boolean(b && b.boundingBox === 'block' && !b.transparent && !thin(b));
 const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const view = (r: any) => new Vec3(-Math.sin(r.yaw) * Math.cos(r.pitch), Math.sin(r.pitch), -Math.cos(r.yaw) * Math.cos(r.pitch));
 // The first face drawn along a ray: from inside rock, the rock's own faces are culled until the ray is out in air.

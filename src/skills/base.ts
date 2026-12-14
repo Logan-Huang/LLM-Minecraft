@@ -17,7 +17,7 @@ import { isHostile, isNotableBlock, scanBlocks } from '../bot/observe.js';
 import { slowDigsBarred, withSlowDigs } from '../bot/slowDigs.js';
 import { abortable, abortableWithin, blockedByEntity, blockIds, checkAbort, FALLS, findGround, findPlacementSpots, goNear, gotoGoal, have, isPlaceableAt, isSolid, nearestBlock, resolveBlockNames, resolveItemName, sleepCtx, stopMotion, surface, timeLeft, toVec3, watchDeath, watchPlans } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
-import { cliffEdge, isFlyer, lavaNear, PvpWatch, riskyFooting, safeFooting, ShieldGuard, shotInSight, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
+import { cliffEdge, holdChaseMoves, isFlyer, lavaNear, PvpWatch, riskyFooting, safeFooting, ShieldGuard, shotInSight, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
 import { eatHeld } from '../bot/eating.js';
 import { dangerAt, geared, zonesToAvoid } from '../bot/danger.js';
@@ -1893,6 +1893,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
     if (spot) await gotoGoal(ctx, new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch(() => {});
   }
   // Flyers (blazes, ghasts) are fought from the ground, shield up: mineflayer-pvp would chase them.
+  const releaseMoves = holdChaseMoves(bot);
   if (!flyer) void bot.pvp.attack(target).catch(() => {});
   const stopCrits = startCriticalHits(bot);
   const shield = new ShieldGuard(bot);
@@ -2016,6 +2017,7 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
     death.stop();
     stopCrits();
     bot.pvp.forceStop();
+    releaseMoves();
     shield.lower();
     lowerShield(bot);
     if (stepping) bot.pathfinder.setGoal(null);

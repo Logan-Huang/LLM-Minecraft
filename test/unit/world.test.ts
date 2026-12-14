@@ -486,7 +486,9 @@ test('the scripted provider stocks food for the Nether while animals are about',
   // Recording 43: 2 cooked chicken and some mutton when it went in.
   assert.equal(subgoal({ inv: `${kit}, cooked_chicken x2, mutton x2` }), 'food for the Nether');
   // Enough carried, no animals in sight, down a mine, in the Nether, or after a failure: no.
-  assert.notEqual(subgoal({ inv: `${kit}, cooked_beef x5` }), 'food for the Nether');
+  assert.notEqual(subgoal({ inv: `${kit}, cooked_beef x8` }), 'food for the Nether');
+  // Recording 60: about 60 points, eaten in 35 minutes at a spawner. Up to 60 now.
+  assert.equal(subgoal({ inv: `${kit}, cooked_beef x5` }), 'food for the Nether');
   assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, ents: 'zombie(hostile) 20m' }), 'food for the Nether');
   assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, y: 12 }), 'food for the Nether');
   assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, milestone: 'blaze_rods', dim: 'the_nether' }), 'food for the Nether');
@@ -515,8 +517,8 @@ test('the scripted provider cooks the raw meat it carries before the Nether', ()
 
 test('the scripted provider goes back through the portal for food when it runs out in the Nether', () => {
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
-  const p = (o: { inv: string; health?: number; food?: number; notes?: boolean; dim?: string }) =>
-    `[milestone:blaze_rods]\nPosition: x=-300222 y=87 z=-262853 (${o.dim ?? 'the_nether'}, standing on nether_bricks)\nHealth: ${o.health ?? 6}/20  Food: ${o.food ?? 17}/20  Saturation: 0\nEquipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate\nInventory (6 kinds): ${o.inv}\nEntities within 32: blaze(hostile) 14m\n\n${o.notes === false ? '' : '# Your notes\n- nether portal (the_nether): (-300003, 58, -262495)\n- nether fortress: (-300077, 58, -262803)\n\n'}# Your learned skills\nNone yet.`;
+  const p = (o: { inv: string; health?: number; food?: number; notes?: boolean; dim?: string; at?: string }) =>
+    `[milestone:blaze_rods]\nPosition: ${o.at ?? 'x=-300222 y=87 z=-262853'} (${o.dim ?? 'the_nether'}, standing on nether_bricks)\nHealth: ${o.health ?? 6}/20  Food: ${o.food ?? 17}/20  Saturation: 0\nEquipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate\nInventory (6 kinds): ${o.inv}\nEntities within 32: blaze(hostile) 14m\n\n${o.notes === false ? '' : '# Your notes\n- nether portal (the_nether): (-300003, 58, -262495)\n- nether fortress: (-300077, 58, -262803)\n\n'}# Your learned skills\nNone yet.`;
   const plan = (o: Parameters<typeof p>[0]) => JSON.parse(demoScript(req(p(o)), 8)) as { subgoal: string; code: string };
   const kit = 'diamond_pickaxe x1, iron_sword x1, cobblestone x40, flint_and_steel x1';
   // Recording 43: no food left, 6 health and 17 food, in a hole by a blaze spawner for 8 minutes.
@@ -524,10 +526,19 @@ test('the scripted provider goes back through the portal for food when it runs o
   assert.equal(back.subgoal, 'back for food');
   assert.match(back.code, /recall\('nether portal \(the_nether\)'\)/);
   // Food carried, or at full health and fed, or no portal known, or in the Overworld: not this.
+  // (Food carried, or at full health and fed by the portal, or no portal known, or in the Overworld: not this.)
   assert.notEqual(plan({ inv: `${kit}, cooked_beef x3` }).subgoal, 'back for food');
-  assert.notEqual(plan({ inv: kit, health: 20, food: 20 }).subgoal, 'back for food');
+  const byPortal = 'x=-300010 y=58 z=-262500';
+  assert.notEqual(plan({ inv: kit, health: 20, food: 20, at: byPortal }).subgoal, 'back for food');
   assert.notEqual(plan({ inv: kit, notes: false }).subgoal, 'back for food');
   assert.notEqual(plan({ inv: kit, dim: 'overworld' }).subgoal, 'back for food');
+  // Recording 60: fought on to its last bite 360 blocks from the portal, set off at 6 health, and
+  // was killed 20 blocks short of it. Under WAY_BACK_FOOD points that far off: back at any health.
+  const margin = plan({ inv: `${kit}, cooked_mutton x2`, health: 20, food: 20 });
+  assert.equal(margin.subgoal, 'back for food');
+  assert.equal(plan({ inv: kit, health: 20, food: 20 }).subgoal, 'back for food');
+  assert.notEqual(plan({ inv: `${kit}, cooked_mutton x2`, health: 20, food: 20, at: byPortal }).subgoal, 'back for food');
+  assert.notEqual(plan({ inv: `${kit}, cooked_mutton x3`, health: 20, food: 20 }).subgoal, 'back for food');
 });
 
 test('the scripted provider goes round a fortress whose floors it cannot get to, as killBlazes says', () => {

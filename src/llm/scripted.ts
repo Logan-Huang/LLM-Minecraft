@@ -292,6 +292,13 @@ const FOOD_POINTS: Record<string, number> = {
   carrot: 3, beef: 3, porkchop: 3, rabbit: 3, mutton: 2, cod: 2, salmon: 2, sweet_berries: 2, glow_berries: 2, melon_slice: 2,
   cookie: 2, potato: 1, beetroot: 1, dried_kelp: 1,
 };
+/**
+ * In the Nether, under WAY_BACK_FOOD food points carried and over WAY_BACK_FAR blocks (xz) from the
+ * portal: back for food then, at any health (see "back for food").
+ */
+export const WAY_BACK_FOOD = 16;
+export const WAY_BACK_FAR = 64;
+
 export function foodPointsCarried(inventory: string): number {
   let n = 0;
   for (const m of inventory.matchAll(/\b([a-z_]+) x(\d+)/g)) n += (FOOD_POINTS[m[1]!] ?? 0) * Number(m[2]);
@@ -519,9 +526,19 @@ const demoRules: Script = (req, callIndex) => {
       `return await smeltItem('${raw.name}', 'auto', ${n});`,
     );
   }
-  if (dimHere === 'the_nether' && foodPointsCarried(inventory) < 6 && (health < 14 || hunger < 18) && portalHere && !backForFoodFailed) {
+  // Or nearly out, far from the portal, at any health: the way back is long, and every fight on it
+  // costs health that only food brings back. Recording 60's bot fought blazes from its walls by a
+  // spawner until its last bite, then set off for its portal 360 blocks off at 6 health, was stopped
+  // by mobs in 10 of 19 turns on the way, and was killed by a piglin brute 20 blocks short of it.
+  const portalAt = new RegExp(`^- nether portal \\(${dimHere}\\): \\((-?\\d+), (-?\\d+), (-?\\d+)\\)`, 'm').exec(req.prompt);
+  const here = /Position: x=(-?[\d.]+) y=(-?[\d.]+) z=(-?[\d.]+)/.exec(req.prompt);
+  const portalDist = portalAt && here ? Math.hypot(Number(portalAt[1]) - Number(here[1]), Number(portalAt[3]) - Number(here[3])) : 0;
+  const lowForTheWay = foodPointsCarried(inventory) < WAY_BACK_FOOD && portalDist > WAY_BACK_FAR;
+  if (dimHere === 'the_nether' && ((foodPointsCarried(inventory) < 6 && (health < 14 || hunger < 18)) || lowForTheWay) && portalHere && !backForFoodFailed) {
     return reply(
-      'Out of food in the Nether, and my health will not come back on an empty stomach: back through the portal to eat.',
+      lowForTheWay && foodPointsCarried(inventory) >= 6
+        ? `Nearly out of food in the Nether, ${Math.round(portalDist)} blocks from the portal: back through it to eat and stock up while I still have some for the way.`
+        : 'Out of food in the Nether, and my health will not come back on an empty stomach: back through the portal to eat.',
       'back for food',
       [
         `if (findBlocks('nether_portal', 32, 1).length) return await enterPortal();`,
@@ -773,15 +790,17 @@ const demoRules: Script = (req, callIndex) => {
     );
   }
   // Food for the Nether, as a player stocks up before going in: there is nothing to hunt there, and
-  // health comes back only on a full stomach. On the surface with animals in sight, up to 40 hunger
+  // health comes back only on a full stomach. On the surface with animals in sight, up to 60 hunger
   // points. Recording 43 went in with less, ate its last raw mutton at a blaze spawner, and sat 5
-  // minutes in a hole at 9 health that went down to 6 instead of up.
+  // minutes in a hole at 9 health that went down to 6 instead of up. Recording 60 went in with about
+  // 60 counting raw meat and a potato, and ate the lot in 35 minutes, 15 blazes killed from walls
+  // with a sword; the last WAY_BACK_FOOD of them are for the way back.
   const foodFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[food for the Nether\] FAILED/.test(l));
   if (
     !lastFailure &&
     ['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether', 'blaze_rods'].includes(milestone) &&
     inOverworld(req.prompt) && posY >= 50 && !/\bunder rock\b/.test(req.prompt) &&
-    foodPointsCarried(inventory) < 40 && !foodFailed &&
+    foodPointsCarried(inventory) < 60 && !foodFailed &&
     /Entities within 32: [^\n]*\b(?:cow|pig|sheep|chicken|rabbit|mooshroom) \d+m/.test(req.prompt) &&
     !(milestone === 'obsidian' && /\bobsidian x/.test(inventory))
   ) {

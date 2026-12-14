@@ -1,7 +1,7 @@
 // killBlazes at a blaze spawner against a real server, no LLM: how many rods a bot in iron gear with
 // a sword, a shield and a bow gets per turn, and what it costs in health.
 //
-//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar] [--sword]
+//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar] [--sword] [--leave N]
 //
 // Builds, in the Nether at x/z 7000 (y 70), a nether-brick floor 31 x 31 with a spawner of blazes on
 // a pedestal in the middle, as in a fortress, open to the sky (the Nether's) on every side. The bot
@@ -41,6 +41,10 @@ const { values } = parseArgs({
     turns: { type: 'string', default: '10' },
     case: { type: 'string', default: 'open' },
     sword: { type: 'boolean', default: false },
+    // From this turn on, travelTo a place 60 blocks off instead of killBlazes (as a run's bot is sent
+    // back to its portal for food): it should leave the walls and the crowd under cover, never out
+    // among them. Passes when it ends 16 or more blocks from the spawner, alive.
+    leave: { type: 'string' },
   },
 });
 const cmdFile = path.resolve(values['server-cmd']!);
@@ -166,6 +170,8 @@ async function main() {
   const blazeCount = () => Object.values(bot.entities).filter((e) => e.name === 'blaze').length;
   const spawnerAt = () => bot.entity.position.distanceTo({ x: C + 0.5, y: F + 2.5, z: C + 0.5 } as never);
   const kill = new SkillRegistry().get('killBlazes')!;
+  const travel = new SkillRegistry().get('travelTo')!;
+  const LEAVE = values.leave ? Math.max(1, Number(values.leave) || 1) : 0;
   const t0 = Date.now();
   let lowest = bot.health;
   const healthWatch = setInterval(() => {
@@ -173,7 +179,8 @@ async function main() {
   }, 250);
   const turns: string[] = [];
   for (let turn = 1; turn <= TURNS; turn++) {
-    if (countItem(bot, 'blaze_rod') >= 7 || deaths) break;
+    if ((!LEAVE && countItem(bot, 'blaze_rod') >= 7) || deaths) break;
+    if (LEAVE && turn > LEAVE && spawnerAt() >= 24) break;
     // As the agent does before each turn: let the reflexes finish (a hide waits for its shelter).
     await reflexes.waitForCalm(30_000);
     const release = await host.control.acquire('action');
@@ -189,7 +196,7 @@ async function main() {
     const before = countItem(bot, 'blaze_rod');
     let result: string;
     try {
-      result = String(await kill.run(ctx, 7 - before));
+      result = String(LEAVE && turn >= LEAVE ? await travel.run(ctx, C + 60, F + 1, C) : await kill.run(ctx, 7 - before));
     } catch (err) {
       result = `threw: ${(err as Error).message}`;
     } finally {
@@ -207,8 +214,8 @@ async function main() {
   const rods = countItem(bot, 'blaze_rod');
   const secs = Math.round((Date.now() - t0) / 1000);
   const away = spawnerAt();
-  const ok = PILLAR ? deaths === 0 && away >= 16 : rods >= 7 && deaths === 0;
-  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : ''}: ${rods} rods in ${turns.length} turns (${secs} s), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view`);
+  const ok = PILLAR || LEAVE ? deaths === 0 && away >= 16 : rods >= 7 && deaths === 0;
+  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : ''}${LEAVE ? `, leaving from turn ${LEAVE}` : ''}: ${rods} rods in ${turns.length} turns (${secs} s), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view`);
   for (const n of host.interrupts) log.info(`  interrupt: ${n}`);
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
   inNether(`forceload remove ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);

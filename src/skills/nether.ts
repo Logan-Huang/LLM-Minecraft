@@ -900,12 +900,22 @@ const coveringOut = new WeakMap<object, { from: Vec3; at: number; end: Vec3 }>()
  * spawner, stayed there 10 minutes while the blazes about went from 2 to 19 (no rock round a pillar
  * to tunnel off into), with 0 rods.
  */
-export async function coveredWay(ctx: SkillContext, from: Vec3, want = 22, maxSteps = 40): Promise<{ steps: number; why: string }> {
+export async function coveredWay(
+  ctx: SkillContext,
+  from: Vec3,
+  want = 22,
+  maxSteps = 40,
+  opts: { toward?: () => Vec3 | undefined; keepOpen?: (c: Vec3) => boolean; reserve?: number } = {},
+): Promise<{ steps: number; why: string }> {
   const { bot } = ctx;
   const centre = from.offset(0.5, 0.5, 0.5);
   const far = (c: Vec3) => c.offset(0.5, 0.5, 0.5).distanceTo(centre);
+  // Towards a cell instead (see coveredFetch): the closer the better.
+  let target: Vec3 | undefined;
+  const gain = (c: Vec3) => (target ? -c.distanceTo(target) : far(c));
+  const keep = (c: Vec3) => opts.keepOpen?.(c) ?? false;
   const key = (c: Vec3) => `${c.x},${c.y},${c.z}`;
-  const been = new Set<string>([key(feetCell(bot))]);
+  let been = new Set<string>([key(feetCell(bot))]);
   const down = new Vec3(0, -1, 0);
   const notLava = (c: Vec3) => !/lava/.test(bot.blockAt(c)?.name ?? 'lava');
   // A cell to wall: shut already, or open (or a fence, a pane: thin) and safe to put a block in.
@@ -945,7 +955,7 @@ export async function coveredWay(ctx: SkillContext, from: Vec3, want = 22, maxSt
   };
   // The farthest from them a few steps on can get without putting a floor down.
   const reach = (c: Vec3, skip: Set<string>, depth: number): number => {
-    let best = far(c);
+    let best = gain(c);
     if (depth <= 0) return best;
     for (const m of coveredMoves(c, skip)) {
       if (m.bridge) continue;
@@ -960,7 +970,7 @@ export async function coveredWay(ctx: SkillContext, from: Vec3, want = 22, maxSt
   const sealAll = async (cells: Vec3[]) => {
     for (let round = 0; round < 2; round++) {
       let open: Vec3 | undefined;
-      for (const c of cells) if (!(await sealAt(c))) open ??= c;
+      for (const c of cells) if (!keep(c) && !(await sealAt(c))) open ??= c;
       if (!open) return;
       if (round === 0) await sleepCtx(ctx, 400);
       else throw new SkillError(`could not wall ${fmt(open)} (${bot.blockAt(open)?.name ?? 'unloaded'})`);
@@ -970,11 +980,33 @@ export async function coveredWay(ctx: SkillContext, from: Vec3, want = 22, maxSt
   let steps = 0;
   let why = '';
   let fails = 0;
+  let atTarget = 0;
   // Under cover all the way: the reflexes leave the walk to it (see walkingCovered).
   walkingCovered(bot, true);
   try {
-    while (far(feetCell(bot)) < want) {
+    while (opts.toward || far(feetCell(bot)) < want) {
       checkAbort(ctx);
+      if (opts.toward) {
+        const t = opts.toward();
+        if (!t) {
+          why = 'nothing left to fetch';
+          break;
+        }
+        // A new cell to make for: back along its own covered way is fine too.
+        if (!target || !t.equals(target)) {
+          target = t;
+          been = new Set([key(feetCell(bot))]);
+          atTarget = 0;
+        }
+        if (feetCell(bot).equals(target)) {
+          if (++atTarget >= 3) {
+            why = `could not pick up what lies at ${fmt(target)}`;
+            break;
+          }
+          await sleepCtx(ctx, 400);
+          continue;
+        }
+      }
       if (steps >= maxSteps) {
         why = `${steps} steps`;
         break;
@@ -983,8 +1015,10 @@ export async function coveredWay(ctx: SkillContext, from: Vec3, want = 22, maxSt
         why = 'the time limit';
         break;
       }
-      if (fillerCount(ctx) < 10) {
-        why = 'out of blocks';
+      // Enough kept back to wall in once more where it stops (the hide reflex's ring and roof): job
+      // 736's bot boxed 22 steps out, left with 7 blocks, and burned to death in a corner.
+      if (fillerCount(ctx) < (opts.reserve ?? 16)) {
+        why = `down to the ${opts.reserve ?? 16} blocks kept for walls`;
         break;
       }
       const F = feetCell(bot);
@@ -993,15 +1027,15 @@ export async function coveredWay(ctx: SkillContext, from: Vec3, want = 22, maxSt
         // Scored by how far from them it leads in a few steps on what is there (down a pillar goes
         // on; a step onto the walls' own floor ring ends at the drop). A floor to put down costs a
         // block and leads out over the drop, to nowhere a walk goes on from: last.
-        const ahead = m.bridge ? far(m.to) : reach(m.to, new Set([...been, key(m.to)]), 5);
-        options.push({ ...m, score: ahead - far(F) - (m.bridge ? 1 : 0) });
+        const ahead = m.bridge ? gain(m.to) : reach(m.to, new Set([...been, key(m.to)]), 5);
+        options.push({ ...m, score: ahead - gain(F) - (m.bridge ? 1 : 0) });
       }
       // Out over the drop only when nothing else leads away: still covered, and out of their range.
       const way =
         options.filter((o) => o.score > 0.02).sort((a, b) => b.score - a.score)[0] ??
         options.filter((o) => o.bridge && o.score + 1 > 0.02).sort((a, b) => b.score - a.score)[0];
       if (!way) {
-        why = 'no way on further from them';
+        why = target ? `no way on towards ${fmt(target)}` : 'no way on further from them';
         break;
       }
       try {
@@ -1015,9 +1049,13 @@ export async function coveredWay(ctx: SkillContext, from: Vec3, want = 22, maxSt
           const head = way.to.plus(up);
           const left = new Vec3(way.d.z, 0, -way.d.x);
           // Something solid to put the walls against: the cells themselves, blocked first if open.
+          // Not needed with a floor under each wall (the walls a block up go on top of those): on
+          // a fortress floor those two blocks put down and dug out again took a third of each step.
           if (way.bridge) await sealAt(way.to.plus(down));
-          if (passable(bot.blockAt(way.to))) await sealAt(way.to);
-          if (passable(bot.blockAt(head))) await sealAt(head);
+          const floored = [way.to.plus(left), way.to.minus(left), way.to.plus(way.d)].every((c) => !passable(bot.blockAt(c)) || standable(bot.blockAt(c.plus(down))));
+          // (Not the cell a drop lies in: a block put there pushes it off.)
+          if (!floored && passable(bot.blockAt(way.to)) && !keep(way.to)) await sealAt(way.to);
+          if (!floored && passable(bot.blockAt(head)) && !keep(way.to)) await sealAt(head);
           const walls = [way.to.plus(left), way.to.minus(left), head.plus(left), head.minus(left), head.plus(up), way.to.plus(way.d), head.plus(way.d)];
           await sealAll(walls);
           if (!standable(bot.blockAt(way.to.plus(down)))) throw new SkillError(`no floor at ${fmt(way.to.plus(down))}`);
@@ -1045,16 +1083,115 @@ export async function coveredWay(ctx: SkillContext, from: Vec3, want = 22, maxSt
       }
       been.add(key(way.to));
       steps++;
-      coveringOut.set(bot, { from, at: Date.now(), end: feetCell(bot) });
+      if (!opts.toward) coveringOut.set(bot, { from, at: Date.now(), end: feetCell(bot) });
     }
   } finally {
     walkingCovered(bot, false);
+  }
+  if (opts.toward) {
+    ctx.log(`covered way: ${steps} steps over to ${fmt(feetCell(bot))} (${why})`);
+    return { steps, why };
   }
   if (!why) why = `${Math.round(far(feetCell(bot)))} blocks from them`;
   if (why === 'the time limit' && steps > 0) coveringOut.set(bot, { from, at: Date.now(), end: feetCell(bot) });
   else coveringOut.delete(bot);
   ctx.log(`covered way: ${steps} steps to ${fmt(feetCell(bot))}, ${Math.round(far(feetCell(bot)))} blocks from ${fmt(from)} (${why})`);
   return { steps, why };
+}
+
+/**
+ * Off somewhere else (travelTo) from the reflexes' walls or hole with 4 or more blazes and wither
+ * skeletons about: away from them under cover first, as killBlazes leaves a crowd, never out among
+ * them. Off through the rock (slipAway), else a covered way walled in as it goes (from walls, with
+ * the blocks for it). With neither, it stays in for now. Returns undefined with no crowd (or not in
+ * cover), else what it did and whether the bot is still in. Recording 60's bot, out of food in its
+ * walls by a spawner at 9 health, was sent back to its portal: the walk dug out of the walls among 7
+ * blazes, and it was down to 6 health and in a hole within 10 s.
+ */
+export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: string; stayed: boolean } | undefined> {
+  const { bot } = ctx;
+  const kind = shelterOf(bot)?.type;
+  const crowd = kind === 'hole' || kind === 'box' ? netherCrowd(bot) : 0;
+  if (crowd < 4) return undefined;
+  const where = kind === 'hole' ? 'hole' : 'walls';
+  const went = await slipAway(ctx).catch((err) => {
+    checkAbort(ctx);
+    log.debug(`leaveCrowdUnderCover: slipAway: ${(err as Error).message}`);
+    return 0;
+  });
+  if (went >= 8) {
+    crowdsLeftOf(bot).push({ p: bot.entity.position.clone(), at: Date.now() });
+    return { note: `Tunnelled ${went} blocks off through the rock from the ${crowd} blazes and wither skeletons round the reflexes' ${where}`, stayed: false };
+  }
+  if (shelterOf(bot)?.type === 'box' && fillerCount(ctx) >= 20 && timeLeft(ctx) > 20_000) {
+    const me = bot.entity.position;
+    const spawner = bot.findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: 24, count: 1 })[0];
+    const them = Object.values(bot.entities).filter((e) => (e.name === 'blaze' || e.name === 'wither_skeleton') && e.position.distanceTo(me) < 24);
+    const from = spawner ?? them.reduce((v, e) => v.plus(e.position.scaled(1 / Math.max(1, them.length))), new Vec3(0, 0, 0)).floored();
+    const way = await coveredWay(ctx, from).catch((err: Error) => {
+      checkAbort(ctx);
+      return { steps: 0, why: err.message };
+    });
+    if (way.steps > 0) {
+      crowdsLeftOf(bot).push({ p: from.clone(), at: Date.now() });
+      return {
+        note: `Boxed a way out ${way.steps} steps from the ${crowd} blazes and wither skeletons round the reflexes' walls, walled in as it went (${way.why})`,
+        stayed: way.why === 'the time limit',
+      };
+    }
+  }
+  if (went > 0) return { note: `Tunnelled ${went} blocks off through the rock from the ${crowd} blazes and wither skeletons round the reflexes' ${where}`, stayed: false };
+  await sleepCtx(ctx, Math.min(15_000, Math.max(0, timeLeft(ctx) - 3000)));
+  return { note: `Stayed in the reflexes' ${where}: ${netherCrowd(bot)} blazes and wither skeletons about, and no rock to tunnel off through${kind === 'box' ? ' or blocks for a covered way' : ''}`, stayed: true };
+}
+
+/**
+ * Blocks a covered fetch keeps back, for the walls round the bot where it ends up and a way back out.
+ * Job 734's bot boxed its way towards rods until it was out of blocks, then had none to wall in with
+ * among 12 blazes, and was burned to death in the open.
+ */
+export const COVER_RESERVE = 24;
+/** Blocks each covered step leaves behind on open ground: two walls a side, a roof, and the front pair dug out again for the next. */
+export const COVER_STEP_BLOCKS = 5;
+/** Steps (across and along) to the nearest rod lying among a crowd that a covered fetch goes for. */
+export const COVER_FETCH_STEPS = 8;
+
+/** Where an item lies: the cell it rests in (on a floor block, it sits at the top of it). */
+function itemCell(e: Entity): Vec3 {
+  return e.position.offset(0, 0.1, 0).floored();
+}
+
+/**
+ * Over to drops (of `names`) lying among a crowd, under cover all the way (see coveredWay): each step
+ * walled round before it is taken, and the cell a drop lies in left open (a block put there pushes
+ * the drop off). A player at a fortress boxes a way over to the rods rather than walk out into the
+ * blazes for them. A test bot shot 9 blazes dead from its walls 22 blocks from a spawner, walked out
+ * for the 4 rods lying by the spawner turn after turn, and was walled in again 3 s later each time:
+ * 1 rod in 20 turns. Only drops on firm ground within `radius` blocks, on the bot's own level.
+ * Returns what it picked up.
+ */
+export async function coveredFetch(ctx: SkillContext, names: string[], radius = 24, maxSteps = 30, reserve = COVER_RESERVE): Promise<{ got: number; steps: number; why: string }> {
+  const { bot } = ctx;
+  const count = () => names.reduce((n, x) => n + countItem(bot, x), 0);
+  const before = count();
+  const start = bot.entity.position.clone();
+  const drops = () =>
+    Object.values(bot.entities).filter((e) => {
+      if (e.name !== 'item' || Math.hypot(e.position.x - start.x, e.position.z - start.z) > radius) return false;
+      // On its own level: the covered way goes across, and down only through solid ground.
+      if (Math.abs(e.position.y - start.y) > 1.5) return false;
+      const item = (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
+      return Boolean(item && names.includes(item.name)) && overGroundAt(ctx, e.position.offset(0, 0.5, 0));
+    });
+  const toward = () => {
+    const here = bot.entity.position;
+    const d = drops().sort((a, b) => a.position.distanceTo(here) - b.position.distanceTo(here))[0];
+    return d ? itemCell(d) : undefined;
+  };
+  const keepOpen = (c: Vec3) => drops().some((e) => itemCell(e).equals(c));
+  const way = await coveredWay(ctx, feetCell(bot), 0, maxSteps, { toward, keepOpen, reserve });
+  await sleepCtx(ctx, 300);
+  return { got: count() - before, steps: way.steps, why: way.why };
 }
 
 /**
@@ -1229,6 +1366,15 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   spawnerMisses.set(bot, farSpawners);
   /** The nearest fortress spawner not given up on. */
   const fortressIds = blockIds(ctx, FORTRESS_BLOCKS);
+  /** Rods lying on firm ground within `radius` blocks, on the bot's own level (see coveredFetch). */
+  const rodsLying = (radius: number, near: Vec3 = bot.entity.position) =>
+    Object.values(bot.entities).filter((e) => {
+      if (e.name !== 'item' || Math.hypot(e.position.x - near.x, e.position.z - near.z) > radius) return false;
+      if (Math.abs(e.position.y - bot.entity.position.y) > 1.5) return false;
+      const item = (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
+      return item?.name === 'blaze_rod' && overGroundAt(ctx, e.position.offset(0, 0.5, 0));
+    });
+
   const pickSpawner = (range: number): Vec3 | undefined => {
     const me = bot.entity.position;
     const avoid = zonesToAvoid(bot).filter((z) => z.always);
@@ -1438,6 +1584,42 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
    * not leave them. A bot there shot 11 blazes dead from its walls, came out to 9 more and walked off,
    * turn after turn, with the rods lying 8 to 14 blocks away: no rods after 7 turns.
    */
+  /**
+   * Rods lying among a crowd: boxed over to under cover (see coveredFetch), then a covered way back
+   * out of the spawner's range, rather than a walk out into the blazes for them or away without them.
+   */
+  async function fetchUnderCover(them: string): Promise<string | undefined> {
+    const rods = rodsLying(24);
+    const lying = rods.length;
+    // Enough blocks to get to the nearest on open ground and still wall in there.
+    const here = feetCell(bot);
+    const steps = Math.min(...rods.map((e) => Math.abs(itemCell(e).x - here.x) + Math.abs(itemCell(e).z - here.z)));
+    // Only one a few steps off: on an open floor each step is walled and roofed anew, and a test bot
+    // boxed 30 steps (some 120 blocks) towards 6 rods 10 blocks off, winding round, for 1 of them.
+    if (!lying || steps > COVER_FETCH_STEPS || fillerCount(ctx) < COVER_RESERVE + COVER_STEP_BLOCKS * steps || timeLeft(ctx) < 30_000 || bot.health < 14 || isOnFire(bot)) return undefined;
+    release();
+    const f = await coveredFetch(ctx, ['blaze_rod'], 24, 2 * steps + 4).catch((err: Error) => {
+      checkAbort(ctx);
+      return { got: 0, steps: 0, why: err.message };
+    });
+    const home = pickSpawner(32);
+    const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 24);
+    const from = home ?? blazes.reduce((v, e) => v.plus(e.position.scaled(1 / Math.max(1, blazes.length))), new Vec3(0, 0, 0)).floored();
+    let out = { steps: 0, why: 'no blocks or time left for it' };
+    if (fillerCount(ctx) >= 10 && timeLeft(ctx) > 8000 && (home || blazes.length)) {
+      out = await coveredWay(ctx, from).catch((err: Error) => {
+        checkAbort(ctx);
+        return { steps: 0, why: err.message };
+      });
+      if (out.steps > 0) crowdsLeftOf(bot).push({ p: from.clone(), at: Date.now() });
+    }
+    release = claim(bot, 'mob:blaze');
+    return (
+      `; boxed a way over to ${lying} blaze rod${lying > 1 ? 's' : ''} lying among ${them}, walled in as it went: picked up ${f.got} in ${f.steps} steps (${f.why})` +
+      `, then ${out.steps} steps back out under cover (${out.why})${out.why === 'the time limit' ? ': call again to go on along it' : ''}`
+    );
+  }
+
   async function grabRodsNear(radius: number): Promise<void> {
     if (bot.health < 16 || isOnFire(bot) || shelterOf(bot)) return;
     const from = bot.health;
@@ -1545,6 +1727,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         const n0 = crowdNow();
         const w0 = netherCrowd(bot) - n0;
         const them = `${n0} blazes${w0 > 0 ? ` and ${w0} wither skeleton${w0 > 1 ? 's' : ''}` : ''}`;
+        // Rods lying out among them: over to those under cover first, then out.
+        const fetched = hidIn === 'box' ? await fetchUnderCover(them) : undefined;
+        if (fetched) {
+          note = fetched;
+          break;
+        }
         release();
         const went = await slipAway(ctx).catch((err) => {
           checkAbort(ctx);
@@ -1613,6 +1801,14 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           break;
         }
       }
+      // Rods lying out among them: boxed over to under cover, and out again the same way.
+      if (crowd >= 4 && rodsLying(24).length) {
+        const fetched = await fetchUnderCover(`${crowd} blazes`);
+        if (fetched) {
+          note = fetched;
+          break;
+        }
+      }
       if (crowd >= 4) await grabRodsNear(12);
       if (crowd >= 7) {
         const home = pickSpawner(32);
@@ -1620,6 +1816,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         crowdsLeftOf(bot).push({ p: (home ?? bot.entity.position).clone(), at: Date.now() });
         ctx.log(`${crowd} blazes within 20 blocks: leaving ${home ? `the spawner at ${fmt(home)}` : 'them'} for a few minutes`);
         release();
+        // Not out among them without a box's worth of blocks: two test bots walked off from 13 and
+        // 26 blazes with 10 blocks, were cornered at the floor's edge, and burned to death there
+        // ("box 12 blocks needed, 10 carried").
+        if (fillerCount(ctx) < COVER_RESERVE && timeLeft(ctx) > 20_000) await restockFiller(ctx, COVER_RESERVE + 8).catch(() => fillerCount(ctx));
         await backOff(ctx, 40);
         release = claim(bot, 'mob:blaze');
         note = `; left ${crowd} blazes${home ? ` round the spawner at ${fmt(home)}` : ''} (too many at once; they despawn with the bot 32 blocks off): another spawner 40 blocks or more from them, or this one in 5 minutes`;
@@ -1667,6 +1867,19 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         const from = bot.health;
         await walkUntil(ctx, () => bot.health < Math.max(12, from - 3) || isOnFire(bot), (c) => fetchDrops(c, rod.position.clone(), ['blaze_rod'], 1.5)).catch(() => {});
         continue;
+      }
+      // Rods lying where a crowd is (round the spawner): boxed over to under cover, not walked out to.
+      const crowdAtRods = (() => {
+        const rods = rodsLying(24);
+        return rods.length > 0 && Object.values(bot.entities).filter((e) => e.name === 'blaze' && rods.some((r) => r.position.distanceTo(e.position) < 16)).length >= 3;
+      })();
+      if (crowdAtRods && !pickBlaze()) {
+        const n0 = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 32).length;
+        const fetched = await fetchUnderCover(`${n0} blazes`);
+        if (fetched) {
+          note = fetched;
+          break;
+        }
       }
       // And where one died further off, unless another blaze is in sight to shoot first.
       while (deaths.length && !pickBlaze() && timeLeft(ctx) > 15_000) {

@@ -488,7 +488,7 @@ export async function goToSeen(ctx: SkillContext, kind: unknown = 'food', maxDis
   if (far > 48) {
     const { travelTo } = await import('./endgame.js');
     const r = await travelTo(ctx, t.x, t.y, t.z);
-    if (!/^Arrived/.test(r) && s.pos.distanceTo(bot.entity.position) > 32 && !near(32)) return `${r} (going back to ${what} seen there ${when})`;
+    if (!/\bArrived at/.test(r) && s.pos.distanceTo(bot.entity.position) > 32 && !near(32)) return `${r} (going back to ${what} seen there ${when})`;
   } else {
     await gotoGoal(ctx, new goals.GoalNear(t.x, t.y, t.z, 4), Math.min(40_000, timeLeft(ctx) - 6000)).catch(() => {});
   }

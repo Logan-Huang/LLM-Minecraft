@@ -6,6 +6,42 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import type { Vec3 } from 'vec3';
 
+/**
+ * While a fight chases its target (mineflayer-pvp follows it with the pathfinder), no digging, no
+ * towers and no blocks put down on the way: each takes the sword out of the hand for a pickaxe or a
+ * block, and the next swings land with that. A benchmark bot in a soul sand valley at 12 health went
+ * after a skeleton and two magma cubes over uneven ground, holding netherrack, soul sand or a pickaxe
+ * in 14 of its last 40 fight ticks, and was killed. Recording 60's fights held something else in 74
+ * of 592. Returns a function that puts the walk's ways back; only those still as set here, and only
+ * when the last fight holding them ends (a walk cut off by the fight puts back its own).
+ */
+const NO_BLOCKS: number[] = [];
+const chaseHolds = new WeakMap<object, { n: number; canDig: boolean; towers: boolean; blocks: number[] }>();
+export function holdChaseMoves(bot: Bot): () => void {
+  const m = (bot as unknown as { pathfinder?: { movements?: { canDig: boolean; allow1by1towers: boolean; scafoldingBlocks: number[] } } }).pathfinder?.movements;
+  if (!m) return () => {};
+  let h = chaseHolds.get(m);
+  if (!h) {
+    h = { n: 0, canDig: m.canDig, towers: m.allow1by1towers, blocks: m.scafoldingBlocks };
+    chaseHolds.set(m, h);
+  }
+  const held = h;
+  held.n++;
+  m.canDig = false;
+  m.allow1by1towers = false;
+  m.scafoldingBlocks = NO_BLOCKS;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    if (--held.n > 0) return;
+    chaseHolds.delete(m);
+    if (m.canDig === false) m.canDig = held.canDig;
+    if (m.allow1by1towers === false) m.allow1by1towers = held.towers;
+    if (m.scafoldingBlocks === NO_BLOCKS) m.scafoldingBlocks = held.blocks;
+  };
+}
+
 /** Ticks from the jump to the hit: the bot is past the top of the jump and falling by then. */
 const LEAD_TICKS = [7, 8, 9];
 

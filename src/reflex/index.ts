@@ -36,6 +36,8 @@ import {
   coverTargets,
   rodSortie,
   rodToDashFor,
+  SORTIE_NEAR,
+  SORTIE_NEAR_HEALTH,
   sealCell,
   shutWindow,
   strikeFromCover,
@@ -1920,11 +1922,14 @@ export class Reflexes {
         check: (s) => {
           const sh = this.shelter;
           if (!sh || s.paused || sh.kind !== 'emergency' || sh.type !== 'box' || !this.inShelter()) return undefined;
-          if (s.health < 18 || s.onFire || s.inLava || s.now - sh.since < 3000) return undefined;
+          if (s.health < SORTIE_NEAR_HEALTH || s.onFire || s.inLava || s.now - sh.since < 3000) return undefined;
           // Nothing out there that walks up and hits (a wither skeleton by the door).
           if (this.threatsNow().some((t) => t.name !== 'blaze' && t.kind !== 'avoid' && t.dist < 10)) return undefined;
           const rod = rodToDashFor(bot, sh);
           if (!rod || (this.dashedFor.get(rod.id) ?? 0) >= 2) return undefined;
+          // Full health for one across the floor; one lying a step or two past the wall at what the
+          // walls heal it to between blazes (see SORTIE_NEAR_HEALTH).
+          if (s.health < 18 && rod.position.xzDistanceTo(sh.origin.offset(0.5, 0, 0.5)) > SORTIE_NEAR) return undefined;
           return `a blaze rod ${Math.round(rod.position.distanceTo(bot.entity.position))} blocks off outside the walls (health ${Math.round(s.health)}/20): out for it and back in`;
         },
         run: async (c) => {
@@ -2084,6 +2089,12 @@ export class Reflexes {
           // went up, 2 blazes and 2 wither skeletons outside, went from 19.7 to 6 in 3 s, and was
           // dead 14 s later.
           const crowd = (sh.type === 'box' || sh.type === 'hole') && this.blazeCrowd();
+          // Camp walls by a spawner past their time (see campHolds) with a crowd still outside: not
+          // opened on them at all. The agent's next turn goes off from them under cover (killBlazes:
+          // slipAway, coveredWay). Side run 4's bot, with 6 rods from its camp walls, had them taken
+          // down at full health the moment their 8 minutes were up, 8 blazes and a wither skeleton
+          // round them, and was dead 9 s later with all 6.
+          if (sh.camp && crowd) return undefined;
           if (s.health >= 18 && s.now - sh.since > (crowd ? 90_000 : 30_000) && !(sh.type === 'pillar' && this.pillarShots(s.now).length) && !(sh.archers && archerNear)) return `healed up (${Math.round(s.health)}/20); mobs still around`;
           return undefined;
         },

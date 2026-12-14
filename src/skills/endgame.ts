@@ -1214,6 +1214,11 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   const ty = Number(y);
   const tz = Number(z);
   if (![tx, ty, tz].every(Number.isFinite)) throw new SkillError('travelTo needs three numbers: x, y, z');
+  // From the reflexes' walls or hole with a crowd of blazes about: away from them under cover first.
+  const { leaveCrowdUnderCover } = await import('./nether.js');
+  const left0 = await leaveCrowdUnderCover(ctx);
+  if (left0?.stayed) return `${left0.note}; call travelTo again to go on`;
+  const pre = left0 ? `${left0.note}. ` : '';
   const start = bot.entity.position.clone();
   let stalls = 0;
   let wentDown = false;
@@ -1257,9 +1262,9 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
     }
     if (d <= 24) {
       await gotoGoal(ctx, new goals.GoalNear(tx, ty, tz, 2), Math.min(30_000, timeLeft(ctx) - 4000)).catch(() => {});
-      if (bot.entity.position.distanceTo(new Vec3(tx, ty, tz)) <= 4) return `Arrived at (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)})`;
+      if (bot.entity.position.distanceTo(new Vec3(tx, ty, tz)) <= 4) return `${pre}Arrived at (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)})`;
       // Close, but at another level (under the ground, up a cliff): tunnel the rest.
-      if (await approach(ctx, new Vec3(tx, ty, tz))) return `Arrived at (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)})`;
+      if (await approach(ctx, new Vec3(tx, ty, tz))) return `${pre}Arrived at (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)})`;
       break;
     }
     const moved = await travel(ctx, (tx - me.x) / d, (tz - me.z) / d, Math.min(64, d - 16));
@@ -1271,7 +1276,7 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   // Up and down too: side run 2's bot, 16 blocks across from its portal and 116 over it, dug down for
   // eight turns told "Travelled 0 blocks ... 16 left" each time.
   const upDown = (dy: number) => (Math.abs(dy) < 3 ? '' : ` and ${Math.abs(Math.round(dy))} ${dy > 0 ? 'up' : 'down'}`);
-  return `Travelled ${Math.round(Math.hypot(p.x - start.x, p.z - start.z))} blocks${upDown(p.y - start.y)} towards (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}); ${left}${upDown(ty - p.y)} left: call travelTo again`;
+  return `${pre}Travelled ${Math.round(Math.hypot(p.x - start.x, p.z - start.z))} blocks${upDown(p.y - start.y)} towards (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}); ${left}${upDown(ty - p.y)} left: call travelTo again`;
 }
 
 export const ENDGAME_SKILLS: SkillDef[] = [
