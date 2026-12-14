@@ -134,7 +134,10 @@ for (const s of [1, 2, 3]) {
 // (12:00-14:30), where its camera was in the leaves.
 // 15. Recording 62's Nether fortress (tunnel62): 3 minutes of its own bot in a fortress's corridors and
 // covered ways and its tunnels by them (1:18:42-1:21:42), round its worst minute for shake.
-for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62', 'tunnel62']) {
+// 16. Recording 62's Nether climb (climb62): 2 minutes of its own bot in netherrack under a fortress,
+// digging and pillaring up 10 blocks to the fortress floor (1:42:00-1:44:00); at 1:43 its pictures
+// turned one way and straight back 17 times, more than in any other minute in the Nether but 1:19.
+for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62', 'tunnel62', 'climb62']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());

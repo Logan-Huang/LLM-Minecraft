@@ -894,6 +894,14 @@ export class FollowCamera {
           [-Math.PI / 2, d * 0.8, h * 1.4],
           [0, d * 0.3, h * 2.4],
         ];
+    // Under rock, two more behind it at 45 degrees to either side, taken only when none of the others
+    // is clear: digging and pillaring up through netherrack under a fortress (recording 62, the camera
+    // bench's climb62) every spot straight behind and beside the bot was walled in by turns, and the
+    // picture swung from one to another and back. (Offered all the time, they made it hop more among
+    // basalt columns, where one of the others is nearly always clear.)
+    const base = spots.length;
+    if (this.under && !this.canopy) spots.push([Math.PI / 4, d * 0.85, h * 1.3], [-Math.PI / 4, d * 0.85, h * 1.3]);
+    if (this.spot >= spots.length) this.spot = 0;
     const room = spots.map(([turn, dd, hh]) => {
       const a = this.heading + turn;
       const want = new Vec3(Math.sin(a) * dd, hh, Math.cos(a) * dd);
@@ -927,9 +935,20 @@ export class FollowCamera {
         this.spotSince = this.clock;
       }
     } else {
-      let bi = 0;
-      for (let i = 1; i < room.length; i++) if (room[i]!.free > room[bi]!.free + 0.5) bi = i;
-      if (room[bi]!.free > cur.free + 1) {
+      // Blocked: to a spot with a block more room, the one with most room less 0.4 for each block it is
+      // from where the camera is now, so not to the far side of the bot for half a block more room
+      // than one next to it.
+      const clear = (r: { free: number; len: number }): boolean => r.free >= Math.min(r.len * 0.95, 4);
+      const score = (r: { dir: Vec3; free: number; len: number }): number =>
+        r.free - 0.4 * target.plus(r.dir.scaled(Math.min(r.free, r.len))).distanceTo(this.eye.p);
+      const anyClear = room.slice(0, base).some(clear);
+      let bi = this.spot;
+      for (let i = 0; i < room.length; i++) {
+        const r = room[i]!;
+        if (r.free <= cur.free + 1 || (i >= base && anyClear)) continue;
+        if (bi === this.spot || score(r) > score(room[bi]!)) bi = i;
+      }
+      if (bi !== this.spot) {
         this.spot = bi;
         this.spotSince = this.clock;
       }

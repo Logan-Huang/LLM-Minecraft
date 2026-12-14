@@ -25,6 +25,7 @@ import { slowDigCost } from './slowDigs.js';
 import { trackSightings } from './sightings.js';
 import { trackTrail } from './trail.js';
 import { guardEdges, guardJumps } from './edge.js';
+import { lavaRunsIn } from './lavaFlow.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
 
@@ -284,10 +285,25 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   // The dragon's breath: walk round the clouds (a cost on every move into one, diagonals and jumps
   // included), as a player does, not through them.
   const inCloud = cloudCost(bot);
+  // And no move that ends where lava is about to run in (see lavaRunsIn): whatever the move, a step,
+  // a drop or a jump, the cell its feet end in. (The step costs above see only the cells a move passes
+  // through at the top of a drop, not where it lands.)
+  const runsIn = new Map<string, boolean>();
+  let runsInAt = Date.now();
+  const lavaComing = (x: number, y: number, z: number): boolean => {
+    if (Date.now() - runsInAt > 1000) {
+      runsIn.clear();
+      runsInAt = Date.now();
+    }
+    const k = `${x},${y},${z}`;
+    let v = runsIn.get(k);
+    if (v === undefined) runsIn.set(k, (v = lavaRunsIn((q) => bot.blockAt(q), new Vec3(x, y, z))));
+    return v;
+  };
   const mn = m as unknown as { getNeighbors: (node: Pt) => Array<Pt & { cost: number }> };
   const neighbours = mn.getNeighbors;
   mn.getNeighbors = function (this: unknown, node) {
-    const out = neighbours.call(this, node);
+    const out = neighbours.call(this, node).filter((mv) => !lavaComing(mv.x, mv.y, mv.z));
     for (const mv of out) mv.cost += inCloud(mv.x, mv.y, mv.z);
     return out;
   };

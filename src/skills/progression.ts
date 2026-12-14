@@ -18,6 +18,7 @@ import { explore, mineBlock, placeAt } from './base.js';
 import { markAvoid, zonesToAvoid } from '../bot/danger.js';
 import { abortable, abortableWithin, checkAbort, FALLS, gotoGoal, headUnderWater, resolveBlockNames, blockIds, sleepCtx, surface, timeLeft, watchPlans } from './helpers.js';
 import { readAir } from '../bot/water.js';
+import { lavaRunsIn } from '../bot/lavaFlow.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -1669,6 +1670,9 @@ export function findMould(bot: Bot, radius = 5): Mould | undefined {
       for (let dy = -2; dy <= 2; dy++) {
         const stand = me.offset(dx, dy, dz);
         if (!passable(bot.blockAt(stand)) || !passable(bot.blockAt(stand.offset(0, 1, 0))) || !standable(bot.blockAt(stand.offset(0, -1, 0)))) continue;
+        // Not a cell the lava is about to run back into: the one the bucket was just filled from, at
+        // the edge of the lake (recording 63 stood in it and burned).
+        if (lavaRunsIn((q) => bot.blockAt(q), stand)) continue;
         for (const d of SIDES) {
           const notch = stand.plus(d);
           const cast = notch.offset(0, -1, 0);
