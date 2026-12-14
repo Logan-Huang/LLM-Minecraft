@@ -16,7 +16,7 @@ import { dropJunk, freeSlots, pileDistance } from '../bot/housekeeping.js';
 import { log } from '../log/logger.js';
 import { explore, mineBlock, placeAt } from './base.js';
 import { markAvoid, zonesToAvoid } from '../bot/danger.js';
-import { abortable, abortableWithin, checkAbort, FALLS, gotoGoal, headUnderWater, resolveBlockNames, blockIds, sleepCtx, surface, timeLeft, watchPlans } from './helpers.js';
+import { abortable, abortableWithin, checkAbort, FALLS, fallsSettled, gotoGoal, headUnderWater, resolveBlockNames, blockIds, sleepCtx, surface, timeLeft, watchPlans } from './helpers.js';
 import { readAir } from '../bot/water.js';
 import { lavaRunsIn } from '../bot/lavaFlow.js';
 import { burnAhead } from '../bot/burns.js';
@@ -132,7 +132,7 @@ export async function makeRoom(ctx: SkillContext, item?: string, spare: string[]
  */
 export async function digAt(ctx: SkillContext, p: Vec3, opts: { water?: boolean } = {}): Promise<void> {
   const { bot } = ctx;
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 20; i++) {
     checkAbort(ctx);
     const b = bot.blockAt(p);
     if (!b) throw new SkillError(`${fmt(p)} is not loaded`);
@@ -166,9 +166,13 @@ export async function digAt(ctx: SkillContext, p: Vec3, opts: { water?: boolean 
     const limit = Math.max(20_000, expected * 1.5 + 3000);
     const above = nameAt(bot, p.offset(0, 1, 0));
     await abortableWithin(ctx, bot.dig(b, true), limit, `Digging ${b.name} at ${fmt(p)}`, () => bot.stopDigging());
-    // Sand or gravel above slides down into the hole a tick or two later. Only then: a wait after
-    // every block was a fifth of a second for each block of a tunnel through netherrack.
-    if (FALLS.test(above)) await sleepCtx(ctx, 120);
+    // Sand or gravel above slides down into the hole: wait for it to land (or the column to be
+    // done), then dig what came down, as a player does, before stepping in under it. Only then: a
+    // wait after every block was a fifth of a second for each block of a tunnel through netherrack.
+    // A wait of 120 ms saw the hole still open, with the gravel on its way down, and the bot stepped
+    // in under it: recording 68's bot, digging to lava at y -53 for obsidian, was buried 8 times in
+    // 92 s, 6 of its turns cut short by the unbury reflex.
+    if (FALLS.test(above)) await fallsSettled(ctx, p);
   }
   throw new SkillError(`${fmt(p)} keeps filling up (a column of sand or gravel?)`);
 }

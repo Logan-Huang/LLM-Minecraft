@@ -102,3 +102,32 @@ test('digOut: a box comes down, but not a wall with lava behind it', async () =>
   assert.ok(!dug.includes(new Vec3(1, 6, 0).toString()), 'not the wall with lava against it');
   assert.match(note, /left 1 with lava behind/);
 });
+
+test('fallsSettled: waits for gravel on its way down into a dug cell, not after plain stone', async () => {
+  const { fallsSettled } = await import('../../src/skills/helpers.js');
+  const p = new Vec3(0, 7, 0);
+  const cells: Record<string, Cell> = {};
+  const entities: Record<number, { name: string; position: Vec3 }> = {};
+  const bot = { entity: { position: new Vec3(0.5, 6, 0.5) }, entities, blockAt: botAt(new Vec3(0, 0, 0), cells).blockAt } as unknown as Bot;
+  const ctx = { bot, signal: new AbortController().signal, deadline: Date.now() + 60_000 } as never;
+  // Nothing over the cell: back after the first look.
+  let t = Date.now();
+  await fallsSettled(ctx, p);
+  assert.ok(Date.now() - t < 400, `quick with nothing over it (${Date.now() - t} ms)`);
+  // Gravel resting over the cell, starting to fall 300 ms on and landing 600 ms on (recording 68's
+  // tunnel saw the cell still open 120 ms after the dig, and the bot stepped in under the gravel).
+  cells['0,8,0'] = { name: 'gravel', boundingBox: 'block' };
+  setTimeout(() => {
+    delete cells['0,8,0'];
+    entities[1] = { name: 'falling_block', position: new Vec3(0.5, 8, 0.5) };
+  }, 300);
+  setTimeout(() => {
+    delete entities[1];
+    cells['0,7,0'] = { name: 'gravel', boundingBox: 'block' };
+  }, 600);
+  t = Date.now();
+  await fallsSettled(ctx, p);
+  const waited = Date.now() - t;
+  assert.ok(waited >= 550 && waited < 1000, `waited for it to land (${waited} ms)`);
+  assert.equal(bot.blockAt(p)!.name, 'gravel', 'landed in the cell, to be dug again');
+});

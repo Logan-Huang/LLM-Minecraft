@@ -15,7 +15,7 @@ import { craftRecipe, enoughWithAnyPlanks, type CraftRecipe } from '../bot/craft
 import { ARMOR_SLOTS, ARMOR_TIERS, bestFood as bestFoodFor, bestOf, TIERS } from '../bot/gear.js';
 import { isHostile, isNotableBlock, scanBlocks } from '../bot/observe.js';
 import { slowDigsBarred, withSlowDigs } from '../bot/slowDigs.js';
-import { abortable, abortableWithin, blockedByEntity, blockIds, checkAbort, FALLS, findGround, findPlacementSpots, goNear, gotoGoal, have, isPlaceableAt, isSolid, nearestBlock, resolveBlockNames, resolveItemName, sleepCtx, stopMotion, surface, timeLeft, toVec3, watchDeath, watchPlans } from './helpers.js';
+import { abortable, abortableWithin, blockedByEntity, blockIds, checkAbort, FALLS, fallsSettled, findGround, findPlacementSpots, goNear, gotoGoal, have, isPlaceableAt, isSolid, nearestBlock, resolveBlockNames, resolveItemName, sleepCtx, stopMotion, surface, timeLeft, toVec3, watchDeath, watchPlans } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
 import { cliffEdge, holdChaseMoves, isFlyer, lavaNear, PvpWatch, riskyFooting, safeFooting, ShieldGuard, shotInSight, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
@@ -722,7 +722,7 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       // while it was still falling, the second of two gravel in the full-bag test was a block in the
       // air, and mineBlock went off to gravel 49 blocks away, dug out through the stone and lost
       // its way there.
-      if (fallsIn) await landed(ctx, block.position);
+      if (fallsIn) await fallsSettled(ctx, block.position);
     } catch (err) {
       // Out of air under water, whatever stopped it (the drowning reflex too): not that block, nor the
       // rest of the vein under the same water, again this session.
@@ -832,20 +832,6 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
 
 /** At most this many blocks of a vein past the count asked for. */
 const VEIN_MAX = 8;
-
-/** Waits, up to 1.5 s, for the block over `pos` to stop falling (no falling block near it). */
-async function landed(ctx: SkillContext, pos: Vec3): Promise<void> {
-  const { bot } = ctx;
-  const centre = pos.offset(0.5, 0.5, 0.5);
-  const start = Date.now();
-  await sleepCtx(ctx, 150);
-  while (Date.now() - start < 1500) {
-    const falling = Object.values(bot.entities).some((e) => e.name === 'falling_block' && e.position.distanceTo(centre) < 4);
-    if (!falling && !FALLS.test(bot.blockAt(pos.offset(0, 1, 0))?.name ?? '')) return;
-    if (!falling && FALLS.test(bot.blockAt(pos)?.name ?? '')) return;
-    await sleepCtx(ctx, 100);
-  }
-}
 
 /**
  * The rest of a vein: of the ore positions found, those touching a block mined in this call (by a

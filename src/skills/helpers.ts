@@ -957,3 +957,21 @@ export async function goNear(ctx: SkillContext, pos: Vec3, range = 2): Promise<v
 
 /** Blocks that fall when what holds them up is dug away. */
 export const FALLS = /^(sand|red_sand|gravel|suspicious_sand|suspicious_gravel|\w+_concrete_powder)$/;
+
+/**
+ * Waits, up to 1.5 s, for sand or gravel over `pos` to stop falling into it (no falling block near
+ * it, nothing more resting over it), or for one to have landed in it. A block only starts to fall a
+ * tick or two after what held it up is dug, and takes another six or so to come down one block.
+ */
+export async function fallsSettled(ctx: SkillContext, pos: Vec3): Promise<void> {
+  const { bot } = ctx;
+  const centre = pos.offset(0.5, 0.5, 0.5);
+  const start = Date.now();
+  await sleepCtx(ctx, 150);
+  while (Date.now() - start < 1500) {
+    const falling = Object.values(bot.entities).some((e) => e.name === 'falling_block' && e.position.distanceTo(centre) < 4);
+    if (!falling && !FALLS.test(bot.blockAt(pos.offset(0, 1, 0))?.name ?? '')) return;
+    if (!falling && FALLS.test(bot.blockAt(pos)?.name ?? '')) return;
+    await sleepCtx(ctx, 100);
+  }
+}
