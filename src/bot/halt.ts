@@ -1,4 +1,6 @@
 import type { Bot } from 'mineflayer';
+import { log } from '../log/logger.js';
+import { footing, holdEdge } from './edge.js';
 
 /** Stop everything that moves the bot: pathfinder, digging, pvp and held controls. */
 export function haltBot(bot: Bot): void {
@@ -14,12 +16,15 @@ export function haltBot(bot: Bot): void {
   // Only a jump the pathfinder made: a knock-back or a fall goes where it goes.
   const airborne = Boolean(walking && e && !e.onGround && !e.isInWater && !e.isInLava && Math.hypot(e.velocity?.x ?? 0, e.velocity?.z ?? 0) > 0.1);
   const sprinting = airborne && bot.getControlState('sprint');
+  // The pathfinder's stop puts the bot in the middle of its block: not off an edge it is crouched at.
+  const before = footing(bot);
   try {
     bot.pathfinder.stop();
     bot.pathfinder.setGoal(null);
   } catch {
     /* ignore */
   }
+  if (holdEdge(bot, before)) log.debug(`halt: the pathfinder's stop would have put the bot over the drop; kept at the edge`);
   try {
     bot.stopDigging();
   } catch {
@@ -34,6 +39,28 @@ export function haltBot(bot: Bot): void {
   lowerShield(bot);
   bot.clearControlStates();
   if (airborne) finishJump(bot, sprinting);
+}
+
+/**
+ * End the pathfinder's search for a way once its goal is reached. A search whose plan for a tick was
+ * cut short ("partial") goes on every tick after the goal is reached on that plan, and nothing ends it
+ * but the next goal: each tick it hands back the goal's point, the bot is "there" within 0.35 of it,
+ * and the pathfinder stops it in full (keys let go, speed zeroed, and back to the middle of its block
+ * once 0.2 off it). Whatever the bot does by itself next is undone each tick. A bot that walked to a
+ * portal's doorway so and then held the key down to step in stood 5 s rocking between the middle of
+ * the doorway and 0.3 off it, then went round to another doorway (the portal-hole check, 3 runs of 3).
+ */
+export function endSearchOnArrival(bot: Bot): void {
+  bot.on('goal_reached', () =>
+    // After the tick's handlers, and only if no new goal was set meanwhile.
+    process.nextTick(() => {
+      try {
+        if (!bot.pathfinder.goal) bot.pathfinder.setGoal(null);
+      } catch {
+        /* plugin not loaded */
+      }
+    }),
+  );
 }
 
 function finishJump(bot: Bot, sprint: boolean): void {

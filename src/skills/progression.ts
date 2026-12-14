@@ -2453,7 +2453,7 @@ async function leavePortal(ctx: SkillContext, portalId: number, from: string): P
  * across the portal, opened up two high if it is not (water beside it may run in: it does no harm
  * here), then a step in, the jump key held where the floor is lower. The nearest doorway first.
  */
-async function stepInto(ctx: SkillContext, q: Vec3, portalId: number, from: string): Promise<void> {
+export async function stepInto(ctx: SkillContext, q: Vec3, portalId: number, from: string): Promise<void> {
   const { bot } = ctx;
   const isPortal = (c: Vec3) => bot.blockAt(c)?.type === portalId;
   const along = isPortal(q.offset(1, 0, 0)) || isPortal(q.offset(-1, 0, 0)) ? new Vec3(1, 0, 0) : new Vec3(0, 0, 1);
@@ -2476,6 +2476,21 @@ async function stepInto(ctx: SkillContext, q: Vec3, portalId: number, from: stri
       }
       // Head height first: the bot may be standing on it, and drops into the doorway.
       for (const c of [s.offset(0, 1, 0), s]) await digAt(ctx, c, { water: true });
+      // No floor in the doorway: a block put in first, as a player fills a gap before stepping across
+      // it; with none to put in, the next doorway. Side run 12's bot, back for food, came to its portal
+      // in the basalt deltas by a doorway open two blocks down to lava, walked at it blind and hung
+      // crouched at the edge (see guardEdges) until its turn ran out; the stop then put it in the
+      // middle of the hole (see holdEdge), and it burned to death two blocks from the portal.
+      const floor = s.offset(0, -1, 0);
+      if (!standable(bot.blockAt(floor))) {
+        const filler = buildBlock(bot, true);
+        if (!filler) {
+          tried.push(`${fmt(s)}: no floor, and no block to put in`);
+          continue;
+        }
+        log.debug(`enterPortal: no floor in the doorway ${fmt(s)}: ${await placeAt(ctx, filler.name, floor)}`);
+        if (String(bot.game.dimension) !== from) return;
+      }
       await gotoGoal(ctx, new goals.GoalBlock(s.x, s.y, s.z), 6000).catch((e: Error) => log.debug(`enterPortal: to the doorway ${fmt(s)}: ${e.message}`));
       if (String(bot.game.dimension) !== from) return;
       // The step in is blind (no pathfinder): only from the doorway or beside it. Recording 62's bot,

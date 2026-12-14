@@ -25,6 +25,7 @@ import { slowDigCost } from './slowDigs.js';
 import { trackSightings } from './sightings.js';
 import { trackTrail } from './trail.js';
 import { guardEdges, guardJumps } from './edge.js';
+import { endSearchOnArrival } from './halt.js';
 import { lavaRunsIn } from './lavaFlow.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
@@ -403,6 +404,7 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   trackSightings(bot);
   trackTrail(bot);
   bot.loadPlugin(pathfinder);
+  endSearchOnArrival(bot);
   bot.loadPlugin(toolPkg.plugin);
   bot.loadPlugin(collectBlockPkg.plugin);
   bot.loadPlugin(pvpPkg.plugin);

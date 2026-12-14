@@ -2928,11 +2928,23 @@ export async function sealCell(c: ReflexCtx, p: Vec3): Promise<boolean> {
       if (err instanceof ReflexAborted) throw err;
     });
   }
-  const item = coverItem(bot, mcData);
+  const item = coverItem(bot, mcData) ?? proppedFiller(bot, p);
   if (!item) return false;
   if (!isPassable(bot.blockAt(p)) && bot.blockAt(p)?.name !== 'fire') return false;
   await placeThroughMob(c, item, p);
   return seals(bot.blockAt(p));
+}
+
+/**
+ * Gravel or sand to fill a cell with, where the block under it holds it up, when no block that stays
+ * where it is put is left: a wall cell at head height stands on the one at the feet. Recording 71's
+ * bot, walled in on a perch in the Nether with blazes about, had put its last block in its walls when
+ * a cell at head height opened to a blaze; it carried 16 gravel and mended the cell "0 of 1" every
+ * 5 s for 70 s, alight the whole time, and burned to death from 19 health.
+ */
+export function proppedFiller(bot: Bot, p: Vec3): string | undefined {
+  if (!seals(bot.blockAt(p.offset(0, -1, 0)))) return undefined;
+  return bot.inventory.items().find((i) => FALLS.test(i.name))?.name;
 }
 
 /**

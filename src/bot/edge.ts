@@ -9,6 +9,9 @@
 import { createRequire } from 'node:module';
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
+import { log } from '../log/logger.js';
+
+const fmtPos = (p: Vec3) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 
 const require = createRequire(import.meta.url);
 
@@ -65,6 +68,58 @@ export function edgeAhead(blockAt: (p: Vec3) => BlockLike, pos: Vec3, dir: { x: 
   return AHEAD.some((a) => deepDropAt(blockAt, { x: pos.x + dir.x * a, z: pos.z + dir.z * a }, feetY, maxDrop));
 }
 
+/** Where the bot stood, and whether on the ground, at a moment (see holdEdge). */
+export type Footing = { x: number; y: number; z: number; onGround: boolean };
+
+export function footing(bot: Bot): Footing | undefined {
+  const e = bot.entity as unknown as { position?: Vec3; onGround?: boolean } | undefined;
+  if (!e?.position) return undefined;
+  return { x: e.position.x, y: e.position.y, z: e.position.z, onGround: Boolean(e.onGround) };
+}
+
+/** Whether a block to stand on is under any part of the feet of a bot standing at `pos` (0.6 across). */
+export function footSupported(blockAt: (p: Vec3) => BlockLike, pos: { x: number; y: number; z: number }): boolean {
+  const y = Math.floor(pos.y - 0.01);
+  for (let x = Math.floor(pos.x - 0.3); x <= Math.floor(pos.x + 0.3 - 1e-9); x++) {
+    for (let z = Math.floor(pos.z - 0.3); z <= Math.floor(pos.z + 0.3 - 1e-9); z++) {
+      const b = blockAt(new Vec3(x, y, z));
+      if (b && b.boundingBox === 'block' && b.name !== 'lava' && b.name !== 'water') return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Put the bot back where it stood (`before`, on the ground) when something moved it across, with no
+ * tick of physics between, off its footing and over a deep drop or lava: the pathfinder's full stop
+ * does that, as it stops (every stop of an action or a reflex, see haltBot) and at the points of its
+ * paths, to put the bot in the middle of its block ("the server will not tell the difference"). A bot
+ * crouched at an edge (see guardEdges) stands with its middle past it, over the drop, so the middle of
+ * its block is out over the drop. Side run 12's bot, back for food, walked at its portal across a
+ * doorway open two blocks down to lava; it hung crouched at the edge until its turn ran out, the stop
+ * put it in the middle of the hole, and it burned to death two blocks from the portal. A player who
+ * lets go of the keys at an edge stays where they are. Returns whether it put the bot back.
+ */
+export function holdEdge(bot: Bot, before: Footing | undefined): boolean {
+  try {
+    const e = bot.entity as unknown as { position?: Vec3; onGround?: boolean } | undefined;
+    const p = e?.position;
+    if (!before?.onGround || !p) return false;
+    if (Math.abs(p.y - before.y) > 1e-6) return false;
+    const moved = Math.hypot(p.x - before.x, p.z - before.z);
+    if (moved < 0.01 || moved > 0.75) return false;
+    const blockAt = (q: Vec3) => bot.blockAt(q) as BlockLike;
+    if (footSupported(blockAt, p)) return false;
+    const m = bot.pathfinder?.movements as unknown as { maxDropDown?: number } | undefined;
+    if (!deepDropAt(blockAt, p, standLevel(p.y), Math.max(3, m?.maxDropDown ?? 3))) return false;
+    p.x = before.x;
+    p.z = before.z;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Hold sneak at deep edges for as long as the bot runs. */
 export function guardEdges(bot: Bot): void {
   let held = false;
@@ -72,7 +127,14 @@ export function guardEdges(bot: Bot): void {
     if (held && bot.getControlState('sneak')) bot.setControlState('sneak', false);
     held = false;
   };
+  // Where this tick's physics left the bot, before the pathfinder's listener (which may stop it in
+  // full, see holdEdge) has run.
+  let stepped: Footing | undefined;
+  const ee = bot as unknown as { prependListener?: (event: string, fn: () => void) => void };
+  if (typeof ee.prependListener === 'function') ee.prependListener.call(bot, 'physicsTick', () => (stepped = footing(bot)));
   bot.on('physicsTick', () => {
+    if (holdEdge(bot, stepped)) log.debug(`edge: the pathfinder's stop would have put the bot over the drop; kept at ${fmtPos(bot.entity.position)}`);
+    stepped = undefined;
     try {
       const e = bot.entity as unknown as { position: Vec3; velocity: Vec3; onGround: boolean; yaw: number } | undefined;
       if (!e?.position || bot.health <= 0 || !e.onGround) return release();
