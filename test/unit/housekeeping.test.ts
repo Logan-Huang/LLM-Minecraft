@@ -62,6 +62,21 @@ test('junk, tight: a bag full of what is kept gives up a stack of the bulk, neve
   assert.deepEqual(tight, { cobblestone: 128, cobbled_deepslate: 31, gravel: 10, dirt: 9, raw_copper: 5, bone: 2, flint: 1, stone_sword: 1 });
 });
 
+test('junk: what a fortress and a mine leave in the bag, with nothing the agent makes using it (recording 69)', () => {
+  // Recording 69's bag back at the surface after the Nether, no slot free, as 30 animals were killed for no meat.
+  const bag: Array<[string, number]> = [
+    ['nether_brick_fence', 15], ['redstone', 13], ['torch', 8], ['arrow', 7], ['gold_nugget', 7], ['lapis_lazuli', 7], ['black_wool', 7], ['cobblestone', 7],
+    ['coal', 5], ['rotten_flesh', 5], ['warped_stem', 4], ['gravel', 4], ['bone', 4], ['stick', 4], ['cooked_mutton', 3], ['raw_copper', 3], ['raw_iron', 3],
+    ['blaze_rod', 3], ['diamond', 2], ['stone_pickaxe', 1], ['stone_pickaxe', 1], ['furnace', 2], ['cobbled_deepslate', 2], ['bucket', 1], ['crafting_table', 1],
+    ['spruce_sapling', 1], ['warped_planks', 1], ['bow', 1], ['carrot', 1], ['water_bucket', 1], ['flint_and_steel', 1], ['white_bed', 1], ['stone_shovel', 1],
+    ['iron_sword', 1], ['stone_axe', 1], ['stone_sword', 1],
+  ];
+  const usual = Object.fromEntries(junk(botWith(bag)).map((j) => [j.name, j.count]));
+  assert.deepEqual(usual, { nether_brick_fence: 15, redstone: 13, lapis_lazuli: 7 });
+  const tight = Object.fromEntries(junk(botWith(bag), true).map((j) => [j.name, j.count]));
+  assert.deepEqual(tight, { nether_brick_fence: 15, redstone: 13, gold_nugget: 7, lapis_lazuli: 7, black_wool: 7, bone: 4, raw_copper: 3, rotten_flesh: 1, stone_sword: 1 });
+});
+
 test('junk, tight: wool beside its bed, eggs beside a bow, hides, and a worn-out stone pickaxe beside a better one (recording 62)', () => {
   // Recording 62's bag in a mine, no slot free (in part).
   const bag: Array<[string, number]> = [
@@ -120,7 +135,7 @@ test('junk in the Nether: forest litter and bastion bricks go before the netherr
     ['nether_wart_block', 2], ['diamond', 2], ['crimson_stem', 1], ['polished_blackstone_bricks', 5], ['quartz', 3], ['iron_sword', 1], ['diamond_pickaxe', 1],
   ];
   const out = Object.fromEntries(junk(botWith(bag)).map((j) => [j.name, j.count]));
-  assert.deepEqual(out, { crimson_roots: 6, polished_blackstone_bricks: 5, magma_block: 4, quartz: 3, netherrack: 1 });
+  assert.deepEqual(out, { crimson_roots: 6, polished_blackstone_bricks: 5, redstone: 4, magma_block: 4, quartz: 3, netherrack: 1 });
   // Full, the wart blocks go too beside 64 netherrack; with little netherrack they are kept to build with.
   assert.equal(junk(botWith(bag), true).find((j) => j.name === 'nether_wart_block')?.count, 2);
   const r62: Array<[string, number]> = [['nether_wart_block', 18], ['crimson_roots', 1], ['netherrack', 3]];

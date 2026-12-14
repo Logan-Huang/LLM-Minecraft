@@ -2,7 +2,7 @@
 // kept (cobblestone a block over two stacks), gravel behind stone. mineBlock makes room first; one
 // slot freed is filled by the stone dug on the way, and the gravel has nowhere to go.
 //
-//   npm run test:full-bag -- [--server-cmd server/cmd.txt]
+//   npm run test:full-bag -- [--server-cmd server/cmd.txt] [--case gravel|hunt]
 //
 // A box of stone in the sky at x/z 5400, y 200: the bot in a cell two high, andesite two blocks deep
 // in front of it, then two gravel. mineBlock('gravel', 2) has to dig through to them.
@@ -19,7 +19,7 @@ import { log } from '../../src/log/logger.js';
 import { SkillRegistry } from '../../src/skills/registry.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
-const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' } } });
+const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' }, case: { type: 'string', default: 'gravel' } } });
 const cmdFile = path.resolve(values['server-cmd']!);
 if (!fs.existsSync(cmdFile)) {
   console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
@@ -39,7 +39,60 @@ const KEPT: Array<[string, number]> = [
   ['book', 1], ['bread', 2],
 ];
 
+// Recording 69's bag back at the surface after the Nether: no slot free, nothing in it that counted as
+// junk, and 30 animals killed in 33 turns for no meat. The 'hunt' case: a cow beside the bot on a
+// grass floor in the sky; attack('cow') has to make room for the beef.
+const R69: Array<[string, number]> = [
+  ['nether_brick_fence', 15], ['redstone', 13], ['torch', 8], ['arrow', 7], ['gold_nugget', 7], ['lapis_lazuli', 7], ['black_wool', 7], ['cobblestone', 7],
+  ['coal', 5], ['rotten_flesh', 5], ['warped_stem', 4], ['gravel', 4], ['bone', 4], ['stick', 4], ['cooked_mutton', 3], ['raw_copper', 3], ['raw_iron', 3],
+  ['blaze_rod', 3], ['diamond', 2], ['stone_pickaxe', 1], ['stone_pickaxe', 1], ['furnace', 2], ['cobbled_deepslate', 2], ['bucket', 1], ['crafting_table', 1],
+  ['spruce_sapling', 1], ['warped_planks', 1], ['bow', 1], ['carrot', 1], ['water_bucket', 1], ['flint_and_steel', 1], ['white_bed', 1], ['stone_shovel', 1],
+  ['iron_sword', 1], ['stone_axe', 1], ['stone_sword', 1],
+];
+
+async function hunt() {
+  const config = loadConfig([], { ...process.env, MC_USERNAME: `Hunt${Math.random().toString(16).slice(2, 7)}` });
+  const { bot, mcData } = await createAgentBot(config);
+  const name = bot.username;
+  const HX = X + 40;
+  cmd(`forceload add ${HX - 10} ${Z - 10} ${HX + 10} ${Z + 10}`);
+  cmd(`fill ${HX - 6} ${Y} ${Z - 6} ${HX + 6} ${Y + 4} ${Z + 6} glass`);
+  cmd(`fill ${HX - 5} ${Y} ${Z - 5} ${HX + 5} ${Y} ${Z + 5} grass_block`);
+  cmd(`fill ${HX - 5} ${Y + 1} ${Z - 5} ${HX + 5} ${Y + 4} ${Z + 5} air`);
+  cmd(`kill @e[type=!player,x=${HX},y=${Y},z=${Z},distance=..20]`);
+  cmd(`gamemode survival ${name}`);
+  await sleep(1500);
+  const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  cmd(`tp ${name} ${HX + 0.5} ${Y + 1} ${Z + 0.5} 0 0`);
+  await Promise.race([moved, sleep(5000)]);
+  await sleep(1000);
+  cmd(`clear ${name}`);
+  await sleep(500);
+  for (const [item, n] of R69) cmd(`give ${name} ${item} ${n}`);
+  cmd(`summon cow ${HX + 0.5} ${Y + 1} ${Z + 3.5} {NoAI:1b}`);
+  await sleep(2000);
+  const free0 = freeSlots(bot);
+  const attack = new SkillRegistry().get('attack')!;
+  const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 40_000, log: (m) => log.info(`  ${m}`) };
+  let result: string;
+  try {
+    result = String(await attack.run(ctx, 'cow', 25));
+  } catch (err) {
+    result = `threw: ${(err as Error).message}`;
+  }
+  await sleep(1500);
+  const beef = countItem(bot, 'beef');
+  const ok = free0 === 0 && beef >= 1;
+  log.info(`${ok ? 'PASS' : 'FAIL'} full bag, cow: ${result} | free slots at the start ${free0}, beef ${beef}, now free ${freeSlots(bot)}`);
+  cmd(`clear ${name}`);
+  cmd(`kill @e[type=item,x=${HX},y=${Y},z=${Z},distance=..20]`);
+  cmd(`forceload remove ${HX - 10} ${Z - 10} ${HX + 10} ${Z + 10}`);
+  bot.quit();
+  setTimeout(() => process.exit(ok ? 0 : 1), 300);
+}
+
 async function main() {
+  if (values.case === 'hunt') return hunt();
   const config = loadConfig([], { ...process.env, MC_USERNAME: `Bag${Math.random().toString(16).slice(2, 7)}` });
   const { bot, mcData } = await createAgentBot(config);
   const name = bot.username;

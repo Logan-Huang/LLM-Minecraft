@@ -2073,12 +2073,31 @@ export async function fightEntity(ctx: SkillContext, target: Entity, maxSeconds 
   // Walk over the drops.
   await sleepCtx(ctx, 400);
   const drops = Object.values(bot.entities).filter((e) => e.name === 'item' && e.position.distanceTo(lastPos) < 6);
+  // With no slot free, room first, as a player throws junk out to take the meat: recording 69, its
+  // bag full, killed 30 cows, pigs, sheep and chickens in 33 turns and picked up none of the meat.
+  if (drops.length && freeSlots(bot) === 0 && timeLeft(ctx) > 8000) {
+    const names = drops.map((d) => (d as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name).filter((n): n is string => Boolean(n));
+    const fits = (n: string) => bot.inventory.items().some((i) => i.name === n && i.count < (i.stackSize ?? 64));
+    if (!names.length || names.some((n) => !fits(n))) {
+      const { makeRoom } = await import('./progression.js');
+      await makeRoom(ctx, names.find((n) => !fits(n)), names).catch(() => {});
+    }
+  }
+  if (drops.length) log.debug(`fightEntity: drops by the ${label}: ${drops.map((d) => `${(d as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name ?? '?'} ${d.position.distanceTo(bot.entity.position).toFixed(1)} off`).join(', ')}; ${freeSlots(bot)} slots free`);
   for (const d of drops.slice(0, 4)) {
     if (timeLeft(ctx) < 4000) break;
-    try {
-      await gotoGoal(ctx, new goals.GoalNear(d.position.x, d.position.y, d.position.z, 0.5));
-    } catch {
-      /* drop unreachable */
+    for (let tries = 0; tries < 2 && bot.entities[d.id]; tries++) {
+      try {
+        await gotoGoal(ctx, new goals.GoalNear(d.position.x, d.position.y, d.position.z, 0.5));
+        break;
+      } catch (e) {
+        // Cut short by something else stopping the pathfinder (mineflayer-pvp stops it a second or so
+        // after the kill, as the body goes): once more. That cut the walk to the first drop short,
+        // and a cow's only beef, 2 to 3 blocks off, was left lying in 6 of 17 test runs.
+        // Out of reach: leave it.
+        if (!/stopped before/.test((e as Error).message)) break;
+        log.debug(`fightEntity: walk to a drop cut short; again`);
+      }
     }
   }
   return `Killed ${label} (health ${Math.round(bot.health)}/20${shot})`;

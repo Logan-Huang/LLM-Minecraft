@@ -132,6 +132,13 @@ const KEEP: Record<string, number> = {
   clay_ball: 0,
   kelp: 0,
   seagrass: 0,
+  // Nothing the agent makes uses them (no compass, no enchanting), and a fortress's fences come off
+  // with every way dug through its walls. Recording 69's bag, full back at the surface after the
+  // Nether, held 15 nether brick fence, 13 redstone and 7 lapis: it killed 30 animals in 33 turns
+  // and picked up none of the meat, with nothing that counted as junk to throw out.
+  nether_brick_fence: 0,
+  redstone: 0,
+  lapis_lazuli: 0,
 };
 /**
  * A bag with no room for what is being mined: less of the bulk, as a player throws out a stack of
@@ -156,6 +163,7 @@ const TIGHT_KEEP: Record<string, number> = {
   rotten_flesh: 4,
   bone: 0,
   raw_copper: 0,
+  gold_nugget: 0,
   // Nothing the agent makes uses them (no leather armour, no books).
   rabbit_hide: 0,
   leather: 0,
