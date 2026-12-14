@@ -85,6 +85,30 @@ test('gotoGoal succeeds on goal_reached, or when already at the goal', async () 
   await gotoGoal(there, new goals.GoalNear(1, 64, 0, 2));
 });
 
+test('gotoGoal gives up on one block put down or dug far past its time (recording 65)', async () => {
+  const { gotoGoal } = await import('../../src/skills/helpers.js');
+  const { goals } = (await import('mineflayer-pathfinder')).default;
+  const { Vec3 } = require('vec3') as typeof import('vec3');
+  // Recording 65: 24 s at a time "placing" on a pillar it could not jump up.
+  const placing = walkingBot([0, 64, 0], () => new Promise(() => {}));
+  const pf = (placing.bot as unknown as { pathfinder: Record<string, unknown> }).pathfinder;
+  pf.isBuilding = () => true;
+  let t0 = Date.now();
+  await assert.rejects(gotoGoal(placing, new goals.GoalNear(20, 64, 0, 1)), /Stuck: placing/);
+  const tookPlacing = Date.now() - t0;
+  assert.ok(tookPlacing >= 7500 && tookPlacing < 12_000, `placing gave up after ${tookPlacing} ms`);
+  // And 24 s "digging" a cobbled deepslate block a diamond pickaxe breaks in half a second.
+  const digging = walkingBot([0, 64, 0], () => new Promise(() => {}));
+  const block = { name: 'cobbled_deepslate', position: new Vec3(0, 65, 1) };
+  Object.assign(digging.bot as object, { targetDigBlock: block, digTime: () => 450 });
+  const pf2 = (digging.bot as unknown as { pathfinder: Record<string, unknown> }).pathfinder;
+  pf2.isMining = () => true;
+  t0 = Date.now();
+  await assert.rejects(gotoGoal(digging, new goals.GoalNear(20, 64, 0, 1)), /Stuck: digging cobbled_deepslate/);
+  const tookDigging = Date.now() - t0;
+  assert.ok(tookDigging >= 5500 && tookDigging < 10_000, `digging gave up after ${tookDigging} ms`);
+});
+
 test('waterAbove sees through a wreck deck and the air pocket under it', async () => {
   const { waterAbove } = await import('../../src/skills/base.js');
   const { Vec3 } = require('vec3') as typeof import('vec3');

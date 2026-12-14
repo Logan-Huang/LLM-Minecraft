@@ -482,6 +482,14 @@ export async function gotoGoal(
   let anchorAt = Date.now();
   let stillSince = Date.now();
   let stillLogged = 0;
+  // One block dug, or one put down, for far longer than it takes: the server is not letting it
+  // happen (a dig undone, a jump-place with no room to jump). Recording 65's bot stood 24 s at a
+  // time "digging" a cobbled deepslate block a diamond pickaxe breaks in half a second, and 24 s
+  // "placing" on a pillar it could not jump up, many times over at a fortress. A dig that finishes
+  // starts the count again (a column of gravel dug from below is the same block many times over).
+  let oneBlock: { what: string; since: number } | undefined;
+  const onDug = () => (oneBlock = undefined);
+  bot.on('diggingCompleted', onDug);
   // Down in a lake with a way across it at the surface: swim that instead (see swimAcross), before
   // the air runs low enough for the surface reflex to call the whole action off.
   let crossing: boolean | undefined;
@@ -523,11 +531,28 @@ export async function gotoGoal(
       halt(new SkillError(`Stuck: digging or building on one spot for ${stuckDigMs / 1000}s at ${bot.entity.position.floored()} and getting nowhere. Try another direction or clear the way.`));
     } else if (bot.pathfinder.isMining() || bot.pathfinder.isBuilding()) {
       anchorAt = Date.now();
+      const dig = (bot as unknown as { targetDigBlock?: Block & { name: string; position: Vec3 } }).targetDigBlock;
+      const mining = bot.pathfinder.isMining();
+      const what = mining ? `digging${dig ? ` ${dig.name} at ${dig.position}` : ''}` : 'placing';
+      if (oneBlock?.what !== what) oneBlock = { what, since: Date.now() };
+      // Five times the dig's own time (in the air or in water it is five times slower), 6 s at least;
+      // a block put down takes a second at most (the server's answer is given 5 s; see placeBlock).
+      let limit = mining ? Infinity : 8000;
+      if (mining && dig) {
+        try {
+          limit = Math.max(6000, bot.digTime(dig) * 5 + 2000);
+        } catch {
+          /* no estimate: leave it to the stall limit */
+        }
+      }
+      if (Date.now() - oneBlock.since > limit && Date.now() - stillSince > limit) {
+        halt(new SkillError(`Stuck: ${what} for ${Math.round((Date.now() - oneBlock.since) / 1000)}s at ${bot.entity.position.floored()} and it does not take. Try another direction or clear the way.`));
+        return;
+      }
       // What holds it there, now and then: a bot stood 20 s at a time "moving" toward a fortress floor.
       if (Date.now() - stillSince > 8000 && Date.now() - stillLogged > 8000) {
         stillLogged = Date.now();
-        const dig = (bot as unknown as { targetDigBlock?: { name: string; position: Vec3 } }).targetDigBlock;
-        log.debug(`gotoGoal: ${Math.round((Date.now() - stillSince) / 1000)} s in one place ${bot.pathfinder.isMining() ? `digging${dig ? ` ${dig.name} at ${dig.position}` : ''}` : 'placing'} (held ${bot.heldItem?.name ?? 'nothing'})`);
+        log.debug(`gotoGoal: ${Math.round((Date.now() - stillSince) / 1000)} s in one place ${what} (held ${bot.heldItem?.name ?? 'nothing'})`);
       }
     } else if (Date.now() - anchorAt > STUCK_MS) {
       // Where it was trying to step, and what is there, for the log.
@@ -602,6 +627,7 @@ export async function gotoGoal(
   } finally {
     plans.stop();
     clearInterval(watch);
+    bot.removeListener('diggingCompleted', onDug);
     bot.removeListener('goal_reached', onReached);
     bot.removeListener('path_update', onPath as never);
     if (kept && moves) {

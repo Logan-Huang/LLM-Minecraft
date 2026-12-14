@@ -19,6 +19,7 @@ import { markAvoid, zonesToAvoid } from '../bot/danger.js';
 import { abortable, abortableWithin, checkAbort, FALLS, gotoGoal, headUnderWater, resolveBlockNames, blockIds, sleepCtx, surface, timeLeft, watchPlans } from './helpers.js';
 import { readAir } from '../bot/water.js';
 import { lavaRunsIn } from '../bot/lavaFlow.js';
+import { burnAhead } from '../bot/burns.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -1211,6 +1212,13 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
     const front = feet.plus(d);
     const cells = [front.offset(0, 1, 0), front];
     const own = [feet, feet.offset(0, 1, 0)];
+    // Not on toward lava it got out of lately (see burnAhead): the caller turns, as a player who has
+    // just climbed out of lava that ran in through the roof digs on some other way.
+    const burnt = burnAhead(bot, feet, front);
+    if (burnt) {
+      note = ` (stopped: lava ran in on the bot by ${fmt(burnt)} lately; go another way)`;
+      break;
+    }
     // The cells ahead, dug or open, and the bot's own: lava that has come over or beside the cells it
     // stands in since the last step (a pool in a cave over the tunnel spilling down) is stopped too.
     const check = () =>

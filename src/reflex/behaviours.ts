@@ -266,6 +266,8 @@ export async function escapeLava(c: ReflexCtx): Promise<string> {
     // At the edge already, it may just need another hop: give it a second push there first.
     for (let i = 0, stalls = 0; i < spots.length && !escaped && Date.now() < end; ) {
       const spot = spots[i]!;
+      // The lava that has run on since (it runs fast in the Nether), remembered too.
+      noteBurn(bot);
       // Lava has run into the way out since it was picked: other ways out, from here. Side run 6's
       // bot, in a tunnel the lava was running down, made for the cell behind it, got there as the
       // lava did, and pushed on at it for 2 s more until it died.
@@ -728,6 +730,8 @@ export async function blockLava(c: ReflexCtx): Promise<string | undefined> {
     }
   }
   const left = lavaComing(bot);
+  // Lava it could not stop, remembered so the next tunnel does not dig on into it (see burnAhead).
+  if (left.length) noteBurn(bot);
   if (!left.length) return `Put ${shut.length === 1 ? 'a block' : `${shut.length} blocks`} in the way of lava running at the bot (${shut.map(at).join(', ')}).`;
   const to = findSafeSpots(bot, 5, { avoidLava: true }, 1)[0];
   if (to) {

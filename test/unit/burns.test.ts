@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
-import { burnStepCost, nearBurn, noteBurn } from '../../src/bot/burns.js';
+import { burnAhead, burnStepCost, nearBurn, noteBurn } from '../../src/bot/burns.js';
 import { lavaComing } from '../../src/reflex/senses.js';
 
 function botAt(pos: Vec3, lava: string[]) {
@@ -27,6 +27,27 @@ test('burns: the lava it touched keeps the next walk well clear, for 10 minutes'
   assert.equal(cost(null), 0);
   // Another bot remembers nothing.
   assert.ok(!nearBurn(botAt(new Vec3(57.6, 63.2, -59.7), []), { x: 57, y: 63, z: -60 }, t0));
+});
+
+test('burnAhead: no step on toward lava it got out of lately; a step away or along beside it is fine (bench run 3)', () => {
+  // Bench run 3: tunnelling west at y 78 in the Nether, lava ran in from over the roof at x -119947.
+  const bot = botAt(new Vec3(-119946.5, 78, 60167.5), ['-119947,78,60167', '-119947,79,60167', '-119947,80,60167']);
+  const t0 = Date.now();
+  assert.equal(noteBurn(bot, t0), 3);
+  const feet = new Vec3(-119943, 78, 60167);
+  // Back west from where it got out to: toward it, once within 2 blocks of it.
+  assert.equal(burnAhead(bot, feet, new Vec3(-119944, 78, 60167), t0 + 1000), undefined, 'three blocks off: not yet');
+  const f2 = new Vec3(-119945, 78, 60167);
+  assert.equal(String(burnAhead(bot, new Vec3(-119944, 78, 60167), f2, t0 + 1000)), '(-119947, 78, 60167)');
+  // Standing next to it: north, south and east are away from it.
+  const by = new Vec3(-119946, 78, 60167);
+  assert.equal(burnAhead(bot, by, by.offset(0, 0, -1), t0 + 1000), undefined, 'north');
+  assert.equal(burnAhead(bot, by, by.offset(0, 0, 1), t0 + 1000), undefined, 'south');
+  assert.equal(burnAhead(bot, by, by.offset(1, 0, 0), t0 + 1000), undefined, 'east');
+  assert.ok(burnAhead(bot, by, by.offset(-1, 0, 0), t0 + 1000), 'west, into it');
+  // A level well below (lava two over the roof is still in reach; five below is not).
+  assert.equal(burnAhead(bot, by.offset(0, -5, 0), by.offset(-1, -5, 0), t0 + 1000), undefined, 'five below');
+  assert.equal(burnAhead(bot, by, by.offset(-1, 0, 0), t0 + 11 * 60_000), undefined, 'forgotten after 10 minutes');
 });
 
 test('lavaTop: how high the pool the bot floats in comes, so a lip a block above it is dug at once', async () => {

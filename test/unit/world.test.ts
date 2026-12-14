@@ -424,6 +424,14 @@ test('the scripted provider makes a stone pickaxe from what it carries when the 
   assert.match(wooden.code, /craftItem\('wooden_pickaxe', 1\)/);
   assert.notEqual(JSON.parse(demoScript(req(p(side6.replace(/birch_planks x3, |birch_log x2, |oak_planks x1, /g, ''))), 8)).subgoal, 'remake pickaxe');
   assert.notEqual(JSON.parse(demoScript(req(p(side6, failed)), 8)).subgoal, 'remake pickaxe');
+  // Side run 8, all three worn out in the Nether: 4 diamonds, 14 stone and logs but no sticks. A
+  // diamond one, the sticks from the logs; with no diamonds a stone one; with neither logs nor planks, no.
+  const side8 = 'arrow x32, gravel x12, redstone x8, amethyst_block x7, gold_nugget x7, cooked_chicken x5, cobblestone x5, cobbled_deepslate x5, cooked_mutton x4, polished_blackstone_bricks x4, diamond x4, blackstone x4, crimson_stem x2, furnace x2, bucket x2, torch x1, raw_iron x1, acacia_planks x1, stone_sword x1, chicken x1, oak_sapling x1, bow x1, flint_and_steel x1, acacia_log x1, string x1, oak_log x1, crafting_table x1, crimson_fungus x1, stone_axe x1, iron_sword x1, golden_helmet x1, iron_chestplate x1, iron_leggings x1, iron_boots x1, shield x1';
+  const diamond = JSON.parse(demoScript(req(p(side8)), 8));
+  assert.equal(diamond.subgoal, 'remake pickaxe');
+  assert.match(diamond.code, /craftItem\('diamond_pickaxe', 1\)/);
+  assert.match(JSON.parse(demoScript(req(p(side8.replace('diamond x4, ', ''))), 8)).code, /craftItem\('stone_pickaxe', 1\)/);
+  assert.notEqual(JSON.parse(demoScript(req(p(side8.replace(/crimson_stem x2, |acacia_planks x1, |acacia_log x1, |oak_log x1, /g, ''))), 8)).subgoal, 'remake pickaxe');
 });
 
 test('the scripted provider keeps going back for dropped gear while it lasts', () => {

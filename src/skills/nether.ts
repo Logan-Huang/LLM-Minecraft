@@ -9,7 +9,7 @@ import { zonesToAvoid } from '../bot/danger.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { log } from '../log/logger.js';
-import { eat, fightEntity } from './base.js';
+import { craftItem, eat, fightEntity } from './base.js';
 import { launcher } from './end.js';
 import { angryPiglins, canSee, feetCell, isOnFire, netherCrowd, seals } from '../reflex/senses.js';
 import { CAMP_MS, campWalls, handOverShelter, shelterOf, walkingCovered, walkingToCamp } from '../reflex/index.js';
@@ -64,6 +64,62 @@ const NETHER_ROCK = ['netherrack', 'basalt', 'blackstone'];
  * within 16 blocks, found no rock to dig, and its legs stopped at "a gap ahead" for minutes.
  */
 const RESTOCK_ROCK = [...NETHER_ROCK, 'nether_bricks'];
+
+/** Uses left in all the pickaxes carried. */
+export function pickaxeUsesLeft(bot: Bot): number {
+  let left = 0;
+  for (const i of bot.inventory.items()) {
+    if (!i.name.endsWith('_pickaxe')) continue;
+    const max = (i as { maxDurability?: number }).maxDurability ?? 0;
+    let used = 0;
+    try {
+      used = Number((i as { durabilityUsed?: number }).durabilityUsed) || 0;
+    } catch {
+      /* no wear recorded in a form this version knows */
+    }
+    left += Math.max(0, max - used);
+  }
+  return left;
+}
+
+/**
+ * The pickaxe a player would make from what the bag holds, best first, or undefined: three diamonds,
+ * iron ingots or cobblestone (cobbled deepslate and blackstone do as well), and the sticks for it from
+ * sticks, planks or a log or stem.
+ */
+export function pickaxeMakings(bot: Bot): string | undefined {
+  const n = (re: RegExp) => bot.inventory.items().reduce((c, i) => (re.test(i.name) ? c + i.count : c), 0);
+  const sticks = n(/^stick$/) + Math.floor(n(/_planks$/) / 2) * 4 + n(/_(?:log|stem)$/) * 8;
+  if (sticks < 2) return undefined;
+  if (n(/^diamond$/) >= 3) return 'diamond_pickaxe';
+  if (n(/^iron_ingot$/) >= 3) return 'iron_pickaxe';
+  if (n(/^(?:cobblestone|cobbled_deepslate|blackstone)$/) >= 3) return 'stone_pickaxe';
+  return undefined;
+}
+
+/**
+ * The last pickaxe all but worn out: make the next one now, from what the bag holds, as a player
+ * crafts a new one mid-trip rather than dig on by hand. A leg of the search digs 30 blocks or so, and
+ * one call some 200: side run 8's iron and diamond pickaxes, 83 uses left on the diamond one, both
+ * wore out in one call, and it tunnelled on by hand at a block every 4 s, netherrack giving nothing,
+ * with 4 diamonds and the wood for sticks in the bag. Returns what it made, if anything.
+ */
+export async function keepPickaxe(ctx: SkillContext, below = 48): Promise<string | undefined> {
+  const { bot } = ctx;
+  if (pickaxeUsesLeft(bot) >= below) return undefined;
+  const make = pickaxeMakings(bot);
+  if (!make || timeLeft(ctx) < 15_000) return undefined;
+  try {
+    if (countItem(bot, 'stick') < 2) await craftItem(ctx, 'stick', 4);
+    await craftItem(ctx, make, 1);
+    log.debug(`keepPickaxe: made a ${make} (${pickaxeUsesLeft(bot)} uses left in all)`);
+    return make;
+  } catch (e) {
+    checkAbort(ctx);
+    log.debug(`keepPickaxe: no ${make}: ${(e as Error).message}`);
+    return undefined;
+  }
+}
 
 /**
  * Low on blocks to bridge with: dig netherrack (or basalt, or blackstone) out of the rock round about,
@@ -743,6 +799,7 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   // Ways that got nowhere from where the bot is now (cleared once a leg gets somewhere).
   const blockedHere = new Set<string>();
   const trail = searchTrailOf(bot);
+  const madeTools: string[] = [];
   trail.push({ p: start, at: Date.now() });
   const walked = () => trail.map((t) => t.p);
   let offTrail = 0;
@@ -793,6 +850,8 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
       continue;
     }
     heading.set(bot, dirName);
+    const made = await keepPickaxe(ctx);
+    if (made) madeTools.push(made);
     if (fillerCount(ctx) < 16) await restockFiller(ctx);
     const before = bot.entity.position.clone();
     const along = await netherLeg(ctx, dirName, 16);
@@ -830,7 +889,8 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   }
   heading.set(bot, dirName);
   const travelled = Math.round(Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
-  const way = (turns.length ? ` (turned ${turns.join(', ')} around obstacles)` : '') + (wentBack ? ` (${wentBack})` : '');
+  const tools = madeTools.length ? ` (made a new ${madeTools.join(' and a ')} on the way, the last one all but worn out)` : '';
+  const way = (turns.length ? ` (turned ${turns.join(', ')} around obstacles)` : '') + (wentBack ? ` (${wentBack})` : '') + tools;
   if (!seen) {
     return `Travelled ${travelled} blocks ${dirName}${way} to ${fmt(bot.entity.position.floored())}; no fortress in sight yet: call findFortress() again to go on, or findFortress('<direction>') to try another way`;
   }
@@ -838,7 +898,7 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   if (await approach(ctx, seen)) {
     return `Reached the nether fortress at ${fmt(seen)} after ${travelled} blocks${way}. Blazes spawn by the spawners inside; killBlazes(n) fights them.`;
   }
-  return `A nether fortress is in sight at ${fmt(seen)}, ${dist} blocks away; not there yet. Call findFortress() again to go on.`;
+  return `A nether fortress is in sight at ${fmt(seen)}, ${dist} blocks away${tools}; not there yet. Call findFortress() again to go on.`;
 }
 
 /**
@@ -1436,6 +1496,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   const { bot } = ctx;
   inNether(ctx);
   const want = Math.max(1, Math.floor(Number(n) || 1));
+  // Its way through a fortress digs too: a new pickaxe first if the last is all but worn out (see
+  // keepPickaxe). A test bot's diamond one wore out on its way to a spawner 107 blocks off, and its
+  // next call, from 85 blocks off, dug by hand, picking up nothing.
+  await keepPickaxe(ctx);
   const start = countItem(bot, 'blaze_rod');
   const got = () => countItem(bot, 'blaze_rod') - start;
   let kills = 0;

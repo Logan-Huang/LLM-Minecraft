@@ -624,18 +624,26 @@ const demoRules: Script = (req, callIndex) => {
   // 15 minutes, its walks there timing out where the way needed digging.
   const carried = (re: RegExp) => [...inventory.matchAll(re)].reduce((n, m) => n + Number(m[1]), 0);
   const toolStone = carried(/\b(?:cobblestone|cobbled_deepslate|blackstone) x(\d+)/g);
-  const stickMakings = carried(/\bstick x(\d+)/g) + Math.floor(carried(/_planks x(\d+)/g) / 2) * 4;
+  // Logs and stems count too: one makes four planks, eight sticks. Side run 8's three pickaxes wore
+  // out tunnelling for a fortress (the last two in one call, the diamond one after some 1,500 blocks
+  // in 32 minutes); with a log, a stem pair, 14 stone and 4 diamonds in the bag but no sticks or
+  // planks to speak of, it dug on by hand at a block every 4 s, netherrack giving nothing.
+  const stickMakings = carried(/\bstick x(\d+)/g) + Math.floor(carried(/_planks x(\d+)/g) / 2) * 4 + carried(/_(?:log|stem) x(\d+)/g) * 8;
+  const diamonds = carried(/\bdiamond x(\d+)/g);
   const pickCount = carried(/_pickaxe x(\d+)/g);
   const lastPickLeft = Number(/Wearing out: [^\n]*?_pickaxe \((\d+)\//.exec(req.prompt)?.[1] ?? Infinity);
   const pickFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[(?:remake|spare) pickaxe\] FAILED/.test(l));
   if (
     !['wooden_pickaxe', 'stone_pickaxe'].includes(milestone) && inventory !== '' && (pickCount === 0 || (pickCount === 1 && lastPickLeft <= 20)) &&
-    toolStone >= 3 && stickMakings >= 2 && !pickFailed
+    (toolStone >= 3 || diamonds >= 3) && stickMakings >= 2 && !pickFailed
   ) {
+    // Three diamonds carried make a diamond one, as a player would rather than a stone one: it digs
+    // twelve times as long.
+    const kind = diamonds >= 3 ? 'diamond' : 'stone';
     return reply(
-      pickCount ? 'My last pickaxe is nearly worn out, and I carry the makings of a stone one: make a spare now.' : 'My pickaxe is worn out, and I carry the makings of a stone one: make it now.',
+      pickCount ? `My last pickaxe is nearly worn out, and I carry the makings of a ${kind} one: make a spare now.` : `My pickaxe is worn out, and I carry the makings of a ${kind} one: make it now.`,
       pickCount ? 'spare pickaxe' : 'remake pickaxe',
-      [`if (countItem('stick') < 2) await craftItem('stick', 4);`, `return await craftItem('stone_pickaxe', 1);`].join('\n'),
+      [`if (countItem('stick') < 2) await craftItem('stick', 4);`, `return await craftItem('${kind}_pickaxe', 1);`].join('\n'),
     );
   }
   // Out of the Overworld with no pickaxe and no stone for one: a wooden one from the wood carried, as
