@@ -18,7 +18,7 @@ import { restUp } from './survival.js';
 import { abortable, blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { Vec3 } from 'vec3';
 import { placeAt } from './base.js';
-import { buildBlock, buildBlockCount, COMPASS, COMPASS_ORDER, digAt, digSafety, digTowards, facing, fmt, heading, passable, pickUpNearby, pillarStep, stairStep, standable, stepAhead, tunnel } from './progression.js';
+import { buildBlock, buildBlockCount, COMPASS, COMPASS_ORDER, digAt, digSafety, digTowards, facing, fmt, heading, openSafety, passable, pickUpNearby, pillarStep, stairStep, standable, stepAhead, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -287,16 +287,60 @@ const bridgeBack = new WeakMap<object, { way: Vec3[]; at: number }>();
  * there to walk. True if it got to the end; stops with `keep` ms or less left.
  */
 async function walkWay(ctx: SkillContext, way: Vec3[], keep: number): Promise<boolean> {
-  for (let i = Math.min(10, way.length - 1); timeLeft(ctx) > keep; i = Math.min(i + 10, way.length - 1)) {
-    const w = way[i]!;
-    const ok = await gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1), 15_000, { noBuild: true }).then(
+  const { bot } = ctx;
+  const go = (w: Vec3) =>
+    gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1), 15_000, { noBuild: true }).then(
       () => true,
       () => (checkAbort(ctx), false),
     );
+  for (let i = Math.min(10, way.length - 1); timeLeft(ctx) > keep; i = Math.min(i + 10, way.length - 1)) {
+    const w = way[i]!;
+    let ok = await go(w);
+    if (!ok) {
+      // No path: the level cells of the way on from where it stands by hand (stepAlong), then the
+      // pathfinder again from there.
+      const feet = feetCell(bot);
+      const j = way.findIndex((c) => c.equals(feet));
+      if (j >= 0 && j < i && (await stepAlong(ctx, way.slice(j + 1, i + 1))) > 0) ok = feetCell(bot).equals(w) || (await go(w));
+    }
     if (!ok) return false;
     if (i === way.length - 1) return true;
   }
   return false;
+}
+
+/**
+ * Walk on along a way found cell by cell (rockOnFoot's) as far as its cells are level, one at a time
+ * and not by the pathfinder, sneaking, as a player walks back along their own bridge: returns how many
+ * cells it walked. The pathfinder keeps a block's width from lava, and its costs for lava a block off
+ * (even corner to corner) and for an edge over lava come to more than it takes for a step at all
+ * (100), so a corner of the bot's own bridge with a lavafall a block off diagonally is no way to it.
+ * Recording 68's bot, out of blocks on its bridge over the lava sea, 34 long with a gap at the far
+ * end, could get back to rock only past such a corner: it walked the 9 blocks to it and stood there,
+ * a call every 9 seconds. Not into a cell with lava in it, beside it or over it (openSafety).
+ */
+async function stepAlong(ctx: SkillContext, cells: Vec3[]): Promise<number> {
+  const { bot } = ctx;
+  let walked = 0;
+  try {
+    for (const to of cells) {
+      const from = feetCell(bot);
+      if (to.y !== from.y || Math.abs(to.x - from.x) + Math.abs(to.z - from.z) !== 1) break;
+      if (!passable(bot.blockAt(to)) || !passable(bot.blockAt(to.offset(0, 1, 0))) || !standable(bot.blockAt(to.offset(0, -1, 0)))) break;
+      const safe = openSafety(bot, to);
+      if (!safe.ok) {
+        log.debug(`stepAlong: not on to ${fmt(to)}: ${safe.why}`);
+        break;
+      }
+      bot.setControlState('sneak', true);
+      if (!(await stepAhead(ctx, to, 3000))) break;
+      walked++;
+    }
+  } finally {
+    bot.setControlState('sneak', false);
+  }
+  if (walked) log.debug(`stepAlong: ${walked} of ${cells.length} cells by hand to ${fmt(feetCell(bot))}`);
+  return walked;
 }
 
 /**
