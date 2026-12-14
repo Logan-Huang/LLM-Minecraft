@@ -694,7 +694,10 @@ export class Agent {
     const results = this.d.library.defineAll(raw, { turn, milestone: milestoneId });
     const out: Array<{ name: string; ok: boolean; error?: string; version?: number }> = [];
     for (const r of results) {
-      if (r.ok) {
+      if (r.ok && r.unchanged) {
+        log.debug(`Skill ${r.skill.name}(${r.skill.params}) sent again unchanged: kept at v${r.skill.version}`);
+        out.push({ name: r.skill.name, ok: true, version: r.skill.version });
+      } else if (r.ok) {
         log.info(`Skill ${r.replaced ? 'updated' : 'defined'}: ${r.skill.name}(${r.skill.params}) v${r.skill.version}`);
         out.push({ name: r.skill.name, ok: true, version: r.skill.version });
       } else {

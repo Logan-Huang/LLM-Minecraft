@@ -157,6 +157,18 @@ test('a new version replaces the old one but reaches the disk only when it works
   assert.equal(new SkillLibrary(dir).load().get('chopTree')!.version, 2);
 });
 
+test('the same definition sent again keeps the skill, its version and its record', () => {
+  const lib = new SkillLibrary(tmp());
+  lib.define(def('getIron', 'return "iron";'), { turn: 1 });
+  lib.recordResult('getIron', true, undefined, 1);
+  const r = lib.define(def('getIron', 'return "iron";'), { turn: 9 });
+  assert.ok(r.ok && !r.replaced && r.unchanged && r.skill.version === 1);
+  const s = lib.get('getIron')!;
+  assert.equal(s.status, 'verified');
+  assert.deepEqual([s.stats.calls, s.stats.ok], [1, 1]);
+  assert.equal(s.definedTurn, 1);
+});
+
 test('hand-edited skill files load; unreadable ones are skipped', () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'goHome.js'), '// my own\nasync function goHome(x = 0,\n  z = 0) {\n  await goTo(x, 64, z);\n  return "home";\n}\n');

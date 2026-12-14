@@ -43,7 +43,7 @@ export interface LearnedSkill extends SandboxSkill {
   stats: SkillStats;
 }
 
-export type DefineResult = { ok: true; skill: LearnedSkill; replaced: boolean } | { ok: false; name: string; error: string };
+export type DefineResult = { ok: true; skill: LearnedSkill; replaced: boolean; unchanged?: boolean } | { ok: false; name: string; error: string };
 
 const NAME_RE = /^[a-z][A-Za-z0-9]{2,39}$/;
 const MAX_BODY = 8000;
@@ -169,6 +169,11 @@ export class SkillLibrary {
     if (codeProblem) return fail(codeProblem);
 
     const prev = this.skills.get(name);
+    // The same definition sent again (a planner sends a skill along with code that calls it whenever
+    // the message does not list it): kept as it is, with its record of calls. Recording 68's bot had
+    // getIronIngots sent with every blaze-rods turn in the Nether, where the message lists the skills
+    // for the goal at hand: 13 new versions in 15 minutes, each starting its record over.
+    if (prev && prev.params === params && prev.body === body && prev.description === description.slice(0, 240)) return { ok: true, skill: prev, replaced: false, unchanged: true };
     const now = new Date().toISOString();
     const skill: LearnedSkill = {
       name,
