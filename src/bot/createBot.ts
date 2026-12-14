@@ -20,7 +20,7 @@ import { burnStepCost, isSwim } from './burns.js';
 import { pileStepCost } from './housekeeping.js';
 import { installToolEconomy } from './toolEconomy.js';
 import { scaffoldIds } from './scaffold.js';
-import { trackAir } from './water.js';
+import { headUnderWater, isWaterBlock, sunkWater, trackAir } from './water.js';
 import { slowDigCost } from './slowDigs.js';
 import { trackSightings } from './sightings.js';
 import { trackTrail } from './trail.js';
@@ -177,6 +177,47 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
     // water's edge twice in a minute, a detour of four swims (12 each) costing more than the 40.
     m.exclusionAreasStep.push((block) => (block?.position && besideLava(block.position) ? (isSwim(block) ? 101 : 40) : 0));
   }
+  // Water under rock (a flooded cave or tunnel, with no air over it to come up for): no route digs a
+  // block with it overhead, which lets it down into the tunnel the bot stands in, and a swim through
+  // it costs extra at each block. Recording 70's bot, 23 blocks down at 2.3 health under a flooded
+  // cave, set off on a walk that dug a block under the cave's water: it swam up into the cave, found
+  // no air within 16 blocks and drowned with 7 blaze rods. Beside a dig it runs in along the floor: a
+  // cost, not a ban (a pocket of water in the rock is how a bucket gets filled down a mine), and so
+  // is open water, with air over it. Not while the bot is under water already: digging may be its way
+  // out.
+  const sunkSeen = new Map<string, boolean>();
+  let sunkSince = Date.now();
+  const sunkAt = (p: Vec3): boolean => {
+    if (Date.now() - sunkSince > 3000) {
+      sunkSeen.clear();
+      sunkSince = Date.now();
+    }
+    const k = `${p.x},${p.y},${p.z}`;
+    let v = sunkSeen.get(k);
+    if (v === undefined) {
+      v = sunkWater((x, y, z) => {
+        const b = bot.blockAt(new Vec3(x, y, z));
+        return !b ? 'air' : isWaterBlock(b) ? 'water' : b.boundingBox === 'block' ? 'solid' : 'air';
+      }, p);
+      sunkSeen.set(k, v);
+    }
+    return v;
+  };
+  const waterSides = [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] as const;
+  breaks.push((b) => {
+    if (!b?.position) return 0;
+    let cost = 0;
+    for (const [dx, dy, dz] of waterSides) {
+      const q = b.position.offset(dx, dy, dz);
+      if (!isWaterBlock(bot.blockAt(q))) continue;
+      if (headUnderWater(bot)) return 0;
+      const sunk = sunkAt(q);
+      if (sunk && dy === 1) return 100;
+      cost = Math.max(cost, sunk ? 30 : 10);
+    }
+    return cost;
+  });
+  m.exclusionAreasStep.push((block) => (block?.position && sunkAt(block.position) ? 20 : 0));
   // Junk dropped on the ground is picked straight back up by walking over it.
   m.exclusionAreasStep.push(pileStepCost(bot) as (b: { position: Vec3 }) => number);
   // Lava it has touched lately: well clear of it, wherever there is another way.

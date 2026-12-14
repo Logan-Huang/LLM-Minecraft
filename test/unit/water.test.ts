@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { Bot } from 'mineflayer';
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
-import { isWaterBlock, readAir, trackAir } from '../../src/bot/water.js';
+import { isWaterBlock, readAir, sunkWater, trackAir } from '../../src/bot/water.js';
 import { rankSources, scoopAim } from '../../src/skills/advanced.js';
 import { Vec3 } from 'vec3';
 
@@ -225,4 +225,23 @@ test('a lake on the way: where its surface starts and a bank to climb out on (re
   assert.equal(lakeCrossing(bot(0, west), new Vec3(-3.5, 63, -30)), undefined);
   // Water only far ahead (more than 6 blocks): not this walk's business yet.
   assert.equal(lakeCrossing(bot(0, new Vec3(-12.5, 63, 6.5)), east), undefined);
+});
+
+test('water under rock is sunk; water with air over it, or no water, is not (recording 70)', () => {
+  // A column at x 0, z 0: stone at y 34, water from 32 to 33 (a flooded cave's last two blocks), and
+  // a lake at x 1: water from 60 to 62, air from 63.
+  const cell = (x: number, y: number, z: number): 'water' | 'air' | 'solid' => {
+    if (z !== 0) return 'air';
+    if (x === 0) return y === 34 ? 'solid' : y >= 32 && y <= 33 ? 'water' : y < 32 ? 'solid' : 'air';
+    if (x === 1) return y >= 60 && y <= 62 ? 'water' : y < 60 ? 'solid' : 'air';
+    if (x === 2) return y >= 0 && y <= 40 ? 'water' : 'air'; // deeper than the reach: no air to come up to
+    return 'air';
+  };
+  assert.equal(sunkWater(cell, new Vec3(0, 32, 0)), true);
+  assert.equal(sunkWater(cell, new Vec3(0, 33, 0)), true);
+  assert.equal(sunkWater(cell, new Vec3(1, 60, 0)), false);
+  assert.equal(sunkWater(cell, new Vec3(1, 62, 0)), false);
+  assert.equal(sunkWater(cell, new Vec3(0, 31, 0)), false, 'not water');
+  assert.equal(sunkWater(cell, new Vec3(2, 10, 0)), true);
+  assert.equal(sunkWater(cell, new Vec3(2, 30, 0)), false);
 });

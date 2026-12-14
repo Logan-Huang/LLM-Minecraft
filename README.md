@@ -1327,6 +1327,15 @@ rule. And a walk that digs or builds on one spot gets 50 s, not 25, when it is d
 (7.5 s a block). Checked against the server (`npm run test:pit-out`, below).
 No walk digs a block with lava over it or beside it: the pathfinder has a check for that, but
 collectBlock turns it off for good on the first block it mines.
+Nor one with water under rock over it (a flooded cave or tunnel: going up from that water it ends at
+rock, or goes on past 12 blocks, with no air to come up to), unless the bot is under water already,
+when digging may be its way out. Such water beside a dig costs 30 more, and open water over or
+beside one 10 (a pocket of water in the rock is how a bucket gets filled down a mine); a swim
+through water under rock costs 20 more a block. Recording 70's bot, back from the Nether at 2.3
+health with nothing to eat, stood in a pocket 23 blocks down with a flooded cave all round it a
+block over its head; its climb out failed ("water every way"), the walk that followed dug a block
+under the cave's water, and it swam up into the cave, found no air within 16 blocks and drowned
+with its 7 blaze rods (`npm run test:aquifer`, below).
 `pathfinder.goto()` takes an empty plan (no way there) for having arrived. `gotoGoal` already knew
 that, but mining walked with collectBlock, which then dug at the block from where the bot stood.
 The server ignores a dig out of reach: recording 39's bot "broke" 3 logs 10 blocks over its head in
@@ -2083,6 +2092,26 @@ the shaft; from the top of the step in 2.6 s against 2.4 to 2.5 s, the rest with
 
 ```bash
 npm run test:step-shaft
+```
+
+The aquifer check builds recording 70's last spot in a block of stone at x/z 9400: a pocket two
+high with a cave of water 33 blocks long, 9 wide and 4 deep over it, its floor the block over the
+bot's head and a stone cap over the pocket itself, and walks the bot (a diamond pickaxe, 64 cobbled
+deepslate) to a spot in the stone 24 blocks east at the pocket's height, three times a run. The
+pathfinder's own check against digging into water is turned off first, as collectBlock leaves it in
+any long run. It fails if the bot's air ever drops. The code before dug the blocks at head height
+under the cave and let the water down into the pocket all 4 times (air down to 17 to 19 of 20), and
+the walk then gave up ("goes 11 blocks under water"); in the recording the bot swam on up into the
+cave instead, which the check does not reach. Now it tunnels a block lower, under the cave's floor:
+6 of 6 dry, there in 22.8 to 27.2 s. The other water checks pass with it: `pit-out` aquifer (the
+bucket filled from a pocket of water in the rock, 7 s; 8 s on the code before), pond and lake, both
+`lake-swim` cases, `bucket-pool`, `swim-out` (2 of 2 in 20.7 to 20.8 s, as the code before, once
+blocks other checks had left by the basin were cleared: with them there, both codes made for one
+just outside it and failed), and the reflex scenarios flooded-tunnel, falling-shaft, flooded-cave,
+flooded-shaft, steep-pool and lake-overhang (6 of 6).
+
+```bash
+npm run test:aquifer
 ```
 
 The lava-mould check rebuilds the lava lake at y −55 where recording 63's bot died, copied block for

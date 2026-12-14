@@ -19,6 +19,22 @@ export function isWaterBlock(b: Block | null | undefined): boolean {
   return props?.waterlogged === true || props?.waterlogged === 'true';
 }
 
+/**
+ * Water with no air over it: going up from p (p's own block included) the water ends at a solid
+ * block, or goes on past `reach` blocks. A flooded cave or tunnel, where a swimmer has no breath to
+ * come up for (recording 70's bot drowned in one, let in by a walk that dug the block under it).
+ * `cell` reads a block as water, air (or anything else open, or unloaded) or solid.
+ */
+export function sunkWater(cell: (x: number, y: number, z: number) => 'water' | 'air' | 'solid', p: Vec3, reach = 12): boolean {
+  if (cell(p.x, p.y, p.z) !== 'water') return false;
+  for (let dy = 1; dy <= reach; dy++) {
+    const c = cell(p.x, p.y + dy, p.z);
+    if (c === 'air') return false;
+    if (c === 'solid') return true;
+  }
+  return true;
+}
+
 /** The block at the bot's eyes holds water. */
 export function headUnderWater(bot: Bot): boolean {
   return isWaterBlock(bot.blockAt(bot.entity.position.offset(0, 1.62, 0)));

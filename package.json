@@ -41,6 +41,7 @@
     "test:nether-gear": "tsx test/integration/nether-gear.ts",
     "test:corner-jump": "tsx test/integration/corner-jump.ts",
     "test:step-shaft": "tsx test/integration/step-shaft.ts",
+    "test:aquifer": "tsx test/integration/aquifer.ts",
     "test:lava-mould": "tsx test/integration/lava-mould.ts",
     "test:flint": "tsx test/integration/flint.ts",
     "test:snow": "tsx test/integration/snow.ts",
