@@ -57,6 +57,13 @@ export function fillerCount(ctx: SkillContext): number {
 
 /** The Nether's rock that gives back a block to build with when dug (see FILLER_BLOCKS). */
 const NETHER_ROCK = ['netherrack', 'basalt', 'blackstone'];
+/**
+ * What restockFiller digs: that rock, and a fortress's bricks, which give back a nether brick block
+ * each (with a pickaxe), as a player out of blocks in a fortress takes them from its walls. Recording
+ * 65's bot, down to a handful of blocks by a fortress with 3,494 nether bricks and 42 netherrack
+ * within 16 blocks, found no rock to dig, and its legs stopped at "a gap ahead" for minutes.
+ */
+const RESTOCK_ROCK = [...NETHER_ROCK, 'nether_bricks'];
 
 /**
  * Low on blocks to bridge with: dig netherrack (or basalt, or blackstone) out of the rock round about,
@@ -68,7 +75,7 @@ const NETHER_ROCK = ['netherrack', 'basalt', 'blackstone'];
  */
 export async function restockFiller(ctx: SkillContext, want = 48): Promise<number> {
   const { bot } = ctx;
-  const ids = NETHER_ROCK.map((n) => ctx.mcData.blocksByName[n]?.id).filter((i): i is number => i !== undefined);
+  const ids = RESTOCK_ROCK.map((n) => ctx.mcData.blocksByName[n]?.id).filter((i): i is number => i !== undefined);
   if (!ids.length || !bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'))) return fillerCount(ctx);
   // Where it found no rock it could get to a little while ago (out on a bridge over the lava sea):
   // not again from about here. Recording 33's bot spent two whole turns there, 54 s each, walking at
@@ -116,7 +123,7 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
         if (timeLeft(ctx) < 10_000) break;
         await digAt(ctx, p).catch(() => {});
       }
-      await pickUpNearby(ctx, 5, NETHER_ROCK, { noBuild: true }).catch(() => {});
+      await pickUpNearby(ctx, 5, RESTOCK_ROCK, { noBuild: true }).catch(() => {});
       continue;
     }
     if (!inReach.length && t) {
@@ -130,7 +137,7 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
       if (timeLeft(ctx) < 10_000) break;
       await digAt(ctx, p).catch(() => {});
     }
-    await pickUpNearby(ctx, 5, NETHER_ROCK).catch(() => {});
+    await pickUpNearby(ctx, 5, RESTOCK_ROCK).catch(() => {});
   }
   if (fillerCount(ctx) <= start) noRock.set(bot, { pos: here.clone(), at: Date.now() });
   else noRock.delete(bot);
