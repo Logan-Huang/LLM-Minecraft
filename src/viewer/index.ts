@@ -519,6 +519,24 @@ export class FollowCamera {
           goal = this.eye.p.plus(along).plus(side.scaled(TRAIL_SIDEWAYS)).offset(0, d.y, 0);
         }
         eye = this.eye.step(goal, TRAIL_GLIDE, this.o.eyeLag, dt, TRAIL_SPEED);
+        // No lower than TRAIL_DROP under the bot's eyes, as far as the air over it goes: going up a
+        // slope the glide's height lags 1.3 s, and on recording 60's hillside the camera was 3 to 5
+        // blocks under the bot's eyes, looking 40 to 65 degrees up at it against the sky.
+        const floorY = p.y + TRAIL_EYE - TRAIL_DROP;
+        const top = eye.y < floorY ? this.airUp(eye, floorY) : eye.y;
+        if (top > eye.y) {
+          eye = new Vec3(eye.x, top, eye.z);
+          this.eye.p = eye;
+        }
+        // Round the bot, not under or through it, to a spot on its far side (and backing off a bot
+        // that walks at it): out to TRAIL_KEEP_MIN across, or where it was if closer, on its bearing.
+        const ax = eye.x - p.x, az = eye.z - p.z;
+        const flat = Math.hypot(ax, az);
+        const keep = Math.min(TRAIL_KEEP_MIN, Math.hypot(from.x - p.x, from.z - p.z));
+        if (flat < keep && flat > 1e-3) {
+          eye = new Vec3(p.x + (ax / flat) * keep, eye.y, p.z + (az / flat) * keep);
+          this.eye.p = eye;
+        }
       } else {
         // Pull in fast (the bot must not be hidden for long), ease back out slowly, and only once the
         // room has been there for outHold seconds.
@@ -634,15 +652,33 @@ export class FollowCamera {
       const len = v.norm();
       return len > 1e-3 && this.clearance(head, v.scaled(1 / len), len, 0) >= len - 0.05;
     };
+    // At least TRAIL_DROP under its eyes, where the air over the spot is free (see TRAIL_DROP).
+    const low = p.y + TRAIL_EYE - TRAIL_DROP;
+    const raised = (e: Vec3): Vec3 | undefined => {
+      if (e.y >= low) return e;
+      const world = this.bot.world as any;
+      if (typeof world.getBlock !== 'function') return undefined;
+      try {
+        for (let y = Math.floor(e.y) + 1; y <= Math.floor(low) + 1; y++) {
+          const b = world.getBlock(new Vec3(Math.floor(e.x), y, Math.floor(e.z)));
+          if (!b || b.boundingBox === 'block') return undefined;
+        }
+      } catch {
+        return undefined;
+      }
+      return new Vec3(e.x, low, e.z);
+    };
     const had = this.trailGoal;
     // Where it is making for, while that still does: TRAIL_KEEP_MIN to TRAIL_MAX blocks from the
     // bot, at its level, the line clear. Chosen afresh at each step, the spot slid to and fro along
     // the trail with each step the bot took to and fro in a fight, and the camera with it.
     if (had) {
       const h = Math.hypot(had.x - p.x, had.z - p.z);
-      if (h >= TRAIL_KEEP_MIN && h <= TRAIL_MAX && Math.abs(had.y - TRAIL_EYE - p.y) <= 2.5 && clear(had)) {
+      const up = had.y < low ? raised(had) : had;
+      if (up && h >= TRAIL_KEEP_MIN && h <= TRAIL_MAX && Math.abs(up.y - TRAIL_EYE - p.y) <= 2.5 && clear(up)) {
+        this.trailGoal = up;
         this.trailSeen = this.clock;
-        return had;
+        return up;
       }
     }
     // Nearest the camera and about TRAIL_DIST from the bot; failing that, closer in or further off.
@@ -664,12 +700,13 @@ export class FollowCamera {
       for (const q of [...smooth, ...this.trail]) {
         const e = q.offset(0, TRAIL_EYE, 0);
         const h = Math.hypot(e.x - p.x, e.z - p.z);
-        if (h < lo || h > hi || Math.abs(q.y - p.y) > 2.5) continue;
+        if (h < lo || h > hi || q.y - p.y > 2.5 || p.y - q.y > TRAIL_BELOW) continue;
         near.push([e.distanceTo(this.eye.p) + 2 * Math.abs(h - TRAIL_DIST), e]);
       }
       near.sort((a, b) => a[0] - b[0]);
-      for (const [, e] of near.slice(0, 40)) {
-        if (!clear(e)) continue;
+      for (const [, e0] of near.slice(0, 40)) {
+        const e = raised(e0);
+        if (!e || !clear(e)) continue;
         this.trailGoal = e;
         this.trailSeen = this.clock;
         return e;
@@ -702,6 +739,21 @@ export class FollowCamera {
       /* not loaded */
     }
     return n;
+  }
+
+  /** How far up from `e` towards height y the column is free: to y, or 0.3 short of the first leaf or trunk. */
+  private airUp(e: Vec3, y: number): number {
+    const world = this.bot.world as any;
+    if (typeof world.getBlock !== 'function') return e.y;
+    try {
+      for (let by = Math.floor(e.y) + 1; by <= Math.floor(y); by++) {
+        const b = world.getBlock(new Vec3(Math.floor(e.x), by, Math.floor(e.z)));
+        if (!b || b.boundingBox === 'block') return Math.max(e.y, by - 0.3);
+      }
+    } catch {
+      return e.y;
+    }
+    return y;
   }
 
   /** `head` moved up to HEAD_CLEAR along the camera's heading, staying 0.1 short of a solid block. */
@@ -860,6 +912,24 @@ const TRAIL_SMOOTH = 8;
  */
 const TRAIL_CENTRE_ZONE = 0.35;
 const TRAIL_SPEED = 6;
+/**
+ * On a slope (see trailSpot): a spot on the way the bot came up is raised to TRAIL_DROP under its
+ * eyes where the air over that spot is free, and taken from as far as TRAIL_BELOW under its feet.
+ * Recording 60's bot went up a wooded hillside after chickens (17:00-19:00): the way behind it was 3
+ * to 4 blocks down, too low for any spot there, so the trail went over to the far side, and the
+ * camera glided straight there, under the bot, looking 65 degrees up at the sky with the view
+ * spinning round (62 of the recording's 461 pictures that went one way and straight back were in
+ * 17:15-20:15). The camera on the trail also keeps no lower than TRAIL_DROP under the bot's eyes
+ * (as far as the air over it goes), and goes round the bot rather than under it (TRAIL_KEEP_MIN
+ * across). Over the camera bench's sixteen scenes: pictures looking more than 0.5 rad up at the bot
+ * 0 against 44, the bot hidden in 241 against 259, more than 0.5 rad of turn between two pictures in
+ * 72 against 81, the bot more than 0.55 rad off the middle in 268 against 275, the picture sliding
+ * one way and straight back in 170 against 176; behind leaves in 141 against 135. Raised to 1 under
+ * its eyes, the bot was hidden less but behind leaves more (146 against 135 in the five woods), and
+ * the slides went up.
+ */
+const TRAIL_DROP = 2.5;
+const TRAIL_BELOW = 5;
 /**
  * Fastest the camera is pulled in towards the bot when something comes between them (blocks a
  * second: 3 blocks between two pictures of a timelapse), and for how long (s) before it cuts.

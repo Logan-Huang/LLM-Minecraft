@@ -125,7 +125,11 @@ for (const s of [1, 2, 3]) {
 // 12. Recording 59's wood (wood59): 3 minutes of its own bot at night among spruce, oak and birch,
 // hunting chickens for feathers and fighting what came, where its pictures turned one way and
 // straight back most (67 of its 223, the camera on its trail under the leaves).
-for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59']) {
+// 13. Recording 60's wood (wood60): 2 min 30 s of its own bot by day among oaks and birches on a
+// hillside, after chickens, string and flint, where its pictures turned one way and straight back
+// most (46 of its 461 in 17:00-19:00, the camera on its trail under the leaves, below the bot and
+// looking up at it).
+for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());
@@ -159,12 +163,61 @@ const firstFace = (w: any, from: Vec3, dir: Vec3, len: number) => {
   for (let s = 0.02; s < len; s += 0.02) { const solid = isRock(w.getBlock(from.plus(dir.scaled(s)).floored())); if (!solid) air = true; else if (air) return s; }
   return Infinity;
 };
-let tot = { frames: 0, filled: 0, hidden: 0, jumps: 0, turns: 0, off: 0, inBot: 0, eyes: 0, leafHid: 0, inLeaf: 0, wobble: 0, sway: 0 };
+// What the picture shows along a ray: the first block drawn (rock from inside rock is culled, as in
+// firstFace; leaves, logs and the rest are drawn), else a point far off (the sky).
+const firstDrawn = (w: any, from: Vec3, dir: Vec3, len = 48) => {
+  let air = !isRock(w.getBlock(from.floored()));
+  for (let s = 0.05; s < len; s += 0.05) {
+    const b = w.getBlock(from.plus(dir.scaled(s)).floored());
+    if (!b || b.boundingBox !== 'block') air = true;
+    else if (air || !isRock(b)) return from.plus(dir.scaled(s));
+  }
+  return from.plus(dir.scaled(200));
+};
+// The picture's pan between two pictures, in pixels of 192 across (as shake.py measures it): what a
+// grid of 20 rays saw in the last picture, put into this one's view, the median slide across. The
+// camera turning moves everything; the camera moving sideways moves the trunks and leaves close by
+// most. Recording 60's own camera, as its log has it, through wood60 (REPLAY): 27 pans one way and
+// straight back, with 3 turns so; its pictures in that wood went so 46 times in 17:00-19:00.
+const TAN_H = Math.tan((75 / 2) * Math.PI / 180) * (16 / 9);
+const gridDirs = (r: any) => {
+  const fwd = view(r); const right = new Vec3(Math.cos(r.yaw), 0, -Math.sin(r.yaw)); const up = right.cross(fwd).scaled(-1);
+  const out: Vec3[] = [];
+  for (const sx of [-0.8, -0.4, 0, 0.4, 0.8]) for (const sy of [-0.6, -0.2, 0.2, 0.6]) {
+    const dir = fwd.plus(right.scaled(sx * TAN_H)).plus(up.scaled(sy * Math.tan((75 / 2) * Math.PI / 180))); out.push(dir.scaled(1 / dir.norm()));
+  }
+  return out;
+};
+const screenX = (r: any, p: Vec3) => {
+  const v = p.minus(r.eye); const z = v.dot(view(r)); if (z < 0.2) return undefined;
+  return (v.dot(new Vec3(Math.cos(r.yaw), 0, -Math.sin(r.yaw))) / z / TAN_H) * 96;
+};
+let tot = { frames: 0, filled: 0, hidden: 0, jumps: 0, turns: 0, off: 0, inBot: 0, eyes: 0, leafHid: 0, inLeaf: 0, wobble: 0, sway: 0, pans: 0, panSum: 0, panN: 0, lookUp: 0 };
 for (const sc of scenes.filter((x) => !process.env.SCENES || process.env.SCENES.split(',').includes(x.name))) {
   const entity = { position: sc.path[0]!.clone(), yaw: 0, pitch: 0 };
   const cam = new FollowCamera({ entity, world: sc.world } as unknown as Bot, STEADY_CAMERA);
+  // REPLAY=<camera log>@<recording start, ISO>@<minute the scene starts>: the camera the recording
+  // logged instead of this code's, to tell what the camera did from what the pictures show.
+  let replay: ((i: number) => any) | undefined;
+  if (process.env.REPLAY) {
+    const [file, startIso, fromMin] = process.env.REPLAY.split('@');
+    const { readFileSync } = await import('node:fs');
+    const log = readFileSync(file!, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const t0 = Date.parse(startIso!) + Number(fromMin) * 60_000;
+    const [x0, , z0, x1, , z1] = (JSON.parse((await import('node:zlib')).gunzipSync(readFileSync(`${root}/scripts/bench/${sc.name}.json.gz`)).toString()).box as number[]);
+    const ox = Math.floor((x0! + x1!) / 2), oz = Math.floor((z0! + z1!) / 2);
+    let k = 0;
+    replay = (i: number) => {
+      const t = t0 + i * 50;
+      while (k + 1 < log.length && log[k + 1].t <= t) k++;
+      const e = log[k];
+      return { eye: new Vec3(e.eye[0] - ox, e.eye[1], e.eye[2] - oz), yaw: e.yaw, pitch: e.pitch };
+    };
+  }
   for (let i = 0; i < 60; i++) cam.step(0.05);
-  let frames = 0, filled = 0, hidden = 0, jumps = 0, turns = 0, off = 0, inBot = 0, eyes = 0, leafHid = 0, inLeaf = 0, wobble = 0, sway = 0;
+  let frames = 0, filled = 0, hidden = 0, jumps = 0, turns = 0, off = 0, inBot = 0, eyes = 0, leafHid = 0, inLeaf = 0, wobble = 0, sway = 0, pans = 0, panSum = 0, panN = 0, lookUp = 0;
+  let seen: Vec3[] = [];
+  let lastPan = 0;
   let last: any;
   let lastTurn = 0;
   let lastShift = 0;
@@ -172,8 +225,9 @@ for (const sc of scenes.filter((x) => !process.env.SCENES || process.env.SCENES.
   let lastMode = '';
   sc.path.forEach((p, i) => {
     entity.position = p;
-    const r = cam.step(0.05);
+    const r = replay ? replay(i) : cam.step(0.05);
     if (process.env.MODES && cam.mode() !== lastMode) console.log(`  ${(i * 0.05).toFixed(2)} ${(lastMode = cam.mode())}`);
+    if (process.env.TRACEALL && Math.abs(i * 0.05 - Number(process.env.TRACEALL)) <= 1.5) console.log(`   . ${(i * 0.05).toFixed(2)} ${replay ? '' : cam.mode()} bot ${p.toArray().map((v) => v.toFixed(2)).join(',')} eye ${r.eye.toArray().map((v: number) => v.toFixed(2)).join(',')} yaw ${r.yaw.toFixed(3)} pitch ${r.pitch.toFixed(3)}`);
     if (i % 10) return;
     frames++;
     const head = p.offset(0, 1.2, 0);
@@ -198,6 +252,9 @@ for (const sc of scenes.filter((x) => !process.env.SCENES || process.env.SCENES.
       for (let t = 0.3; t < d - 0.3; t += 0.1) if (isLeaves(sc.world.getBlock(r.eye.plus(toHead.scaled(t / d)).floored()))) { leafHid++; marks.push(`L@${(i * 0.05).toFixed(1)}`); break; }
     }
     if (isLeaves(sc.world.getBlock(r.eye.floored()))) { inLeaf++; marks.push(`I@${(i * 0.05).toFixed(1)}`); }
+    // Looking up at the bot from under it, more than 0.5 rad (29 degrees): mostly sky or leaves
+    // (recording 60's hillside, from 2.5 blocks under the bot's feet, 65 degrees up).
+    if (r.pitch > 0.5) { lookUp++; marks.push(`U@${(i * 0.05).toFixed(1)}`); }
     if (last) {
       // The view turning one way and then straight back between pictures (each turn over 1.7
       // degrees, about 3 of 192 pixels across, as in shake.py's reversals).
@@ -211,14 +268,24 @@ for (const sc of scenes.filter((x) => !process.env.SCENES || process.env.SCENES.
       const shift = -turn + r.eye.minus(last.eye).dot(right) / 6;
       if (Math.abs(shift) > 0.03 && Math.abs(lastShift) > 0.03 && Math.sign(shift) !== Math.sign(lastShift)) { sway++; marks.push(`S@${(i * 0.05).toFixed(1)}`); }
       lastShift = shift;
+      const slides = seen.map((p) => [screenX(last, p), screenX(r, p)]).filter(([u, v]) => u !== undefined && v !== undefined).map(([u, v]) => v! - u!).sort((x, y) => x - y);
+      if (slides.length >= 5) {
+        const pan = slides[Math.floor(slides.length / 2)]!;
+        panSum += Math.abs(pan); panN++;
+        if (Math.abs(pan) >= 3 && Math.abs(lastPan) >= 3 && Math.sign(pan) !== Math.sign(lastPan)) { pans++; marks.push(`P@${(i * 0.05).toFixed(1)}:${Math.round(lastPan)},${Math.round(pan)}`); }
+        lastPan = pan;
+        // TRACE=1: each picture's mode, the camera from the bot's head (across, up) and its look.
+        if (process.env.TRACE) console.log(`  ${(i * 0.05).toFixed(1)} ${replay ? "" : cam.mode()} goal ${(cam as any).trailGoal ? (cam as any).trailGoal.minus(p).toArray().map((v: number) => v.toFixed(1)).join(",") : "-"} eye ${r.eye.minus(p).toArray().map((v: number) => v.toFixed(1)).join(",")} flat ${Math.hypot(r.eye.x - p.x, r.eye.z - p.z).toFixed(1)} up ${(r.eye.y - head.y).toFixed(1)} yaw ${r.yaw.toFixed(2)} pitch ${r.pitch.toFixed(2)} pan ${pan.toFixed(0)}`);
+      }
       if (r.eye.distanceTo(last.eye) > 3) { jumps++; marks.push(`J@${(i * 0.05).toFixed(1)}:${r.eye.distanceTo(last.eye).toFixed(1)}`); }
       const a = Math.acos(Math.max(-1, Math.min(1, view(r).dot(view(last)))));
       if (a > 0.5) { turns++; marks.push(`T@${(i * 0.05).toFixed(1)}:${a.toFixed(2)}`); }
     }
     last = r;
+    seen = gridDirs(r).map((dir) => firstDrawn(sc.world, r.eye, dir));
   });
-  tot = { frames: tot.frames + frames, filled: tot.filled + filled, hidden: tot.hidden + hidden, jumps: tot.jumps + jumps, turns: tot.turns + turns, off: tot.off + off, inBot: tot.inBot + inBot, eyes: tot.eyes + eyes, leafHid: tot.leafHid + leafHid, inLeaf: tot.inLeaf + inLeaf, wobble: tot.wobble + wobble, sway: tot.sway + sway };
+  tot = { frames: tot.frames + frames, filled: tot.filled + filled, hidden: tot.hidden + hidden, jumps: tot.jumps + jumps, turns: tot.turns + turns, off: tot.off + off, inBot: tot.inBot + inBot, eyes: tot.eyes + eyes, leafHid: tot.leafHid + leafHid, inLeaf: tot.inLeaf + inLeaf, wobble: tot.wobble + wobble, sway: tot.sway + sway, pans: tot.pans + pans, panSum: tot.panSum + panSum, panN: tot.panN + panN, lookUp: tot.lookUp + lookUp };
   const n3 = (v: number) => String(v).padStart(3);
-  console.log(`${sc.name.padEnd(10)} frames ${String(frames).padStart(4)}  face-filled ${n3(filled)}  bot hidden ${n3(hidden)}  jumps>3 ${n3(jumps)}  turns>0.5rad ${n3(turns)}  off-frame ${n3(off)}  in-bot ${n3(inBot)}  eyes ${n3(eyes)}  leaf-hidden ${n3(leafHid)}  in-leaves ${n3(inLeaf)}  wobble ${n3(wobble)}  sway ${n3(sway)}  ${marks.slice(0, Number(process.env.MARKS ?? 14)).join(' ')}`);
+  console.log(`${sc.name.padEnd(10)} frames ${String(frames).padStart(4)}  face-filled ${n3(filled)}  bot hidden ${n3(hidden)}  jumps>3 ${n3(jumps)}  turns>0.5rad ${n3(turns)}  off-frame ${n3(off)}  in-bot ${n3(inBot)}  eyes ${n3(eyes)}  leaf-hidden ${n3(leafHid)}  in-leaves ${n3(inLeaf)}  wobble ${n3(wobble)}  sway ${n3(sway)}  pan-backs ${n3(pans)}  pan ${(panSum / Math.max(1, panN)).toFixed(1)}px  looks-up ${n3(lookUp)}  ${marks.slice(0, Number(process.env.MARKS ?? 14)).join(' ')}`);
 }
-console.log(`TOTAL      frames ${tot.frames}  face-filled ${tot.filled}  bot hidden ${tot.hidden}  jumps>3 ${tot.jumps}  turns>0.5rad ${tot.turns}  off-frame ${tot.off}  in-bot ${tot.inBot}  eyes ${tot.eyes}  leaf-hidden ${tot.leafHid}  in-leaves ${tot.inLeaf}  wobble ${tot.wobble}  sway ${tot.sway}`);
+console.log(`TOTAL      frames ${tot.frames}  face-filled ${tot.filled}  bot hidden ${tot.hidden}  jumps>3 ${tot.jumps}  turns>0.5rad ${tot.turns}  off-frame ${tot.off}  in-bot ${tot.inBot}  eyes ${tot.eyes}  leaf-hidden ${tot.leafHid}  in-leaves ${tot.inLeaf}  wobble ${tot.wobble}  sway ${tot.sway}  pan-backs ${tot.pans}  pan ${(tot.panSum / Math.max(1, tot.panN)).toFixed(1)}px  looks-up ${tot.lookUp}`);

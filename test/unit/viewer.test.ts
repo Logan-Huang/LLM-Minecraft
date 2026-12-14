@@ -463,6 +463,49 @@ test('steady camera: under a wood\'s leaves 2 blocks over the bot it follows on 
   assert.ok(hidden <= 5, `the bot behind a trunk in at most 5 of ${pictures} pictures, got ${hidden}`);
 });
 
+test('steady camera: going up a wooded hillside, it keeps near the bot\'s height instead of dropping under it and looking up', async () => {
+  // Recording 60: up a hillside wood after chickens, the camera on the bot's trail lagged in height
+  // (and its spots down the slope were too low), 3 to 5 blocks under the bot's eyes, looking 40 to
+  // 65 degrees up at it against the sky. A slope rising a block every 2, leaves 3 and 4 blocks over
+  // the ground; up it, along the top, back down part way and up again.
+  const ground = (z: number) => 63 + Math.max(0, Math.floor((z - 2) / 2));
+  const blocks: Array<[number, number, number, string]> = [];
+  for (let x = -12; x <= 20; x++)
+    for (let z = -12; z <= 28; z++) {
+      const g = ground(z);
+      for (let y = 60; y <= g; y++) blocks.push([x, y, z, y === g ? 'grass_block' : 'dirt']);
+      blocks.push([x, g + 4, z, 'oak_leaves'], [x, g + 5, z, 'oak_leaves']);
+    }
+  const world = await realWorld(blocks);
+  const ways = [[4.5, -6.5], [4.5, 20.5], [10.5, 20.5], [10.5, 8.5], [4.5, 8.5], [4.5, 22.5]];
+  const path: Vec3[] = [];
+  for (let i = 1; i < ways.length; i++) {
+    const [ax, az] = ways[i - 1]!;
+    const [bx, bz] = ways[i]!;
+    const n = Math.ceil(Math.hypot(bx! - ax!, bz! - az!) / (4.3 / 20));
+    for (let k = 0; k < n; k++) {
+      const z = az! + ((bz! - az!) * k) / n;
+      path.push(new Vec3(ax! + ((bx! - ax!) * k) / n, ground(Math.floor(z)) + 1, z));
+    }
+  }
+  const entity = { position: path[0]!.clone(), yaw: 0, pitch: 0 };
+  const cam = new FollowCamera({ entity, world } as unknown as Bot, STEADY_CAMERA);
+  for (let i = 0; i < 40; i++) cam.step(0.05);
+  let worstUp = -Infinity;
+  const low: string[] = [];
+  path.forEach((p, i) => {
+    entity.position = p;
+    const { eye, pitch } = cam.step(0.05);
+    if (i % 10) return; // two pictures a second, as the timelapse takes them
+    worstUp = Math.max(worstUp, pitch);
+    if (eye.y < p.y + 1.62 - 3) low.push(`${(i * 0.05).toFixed(1)} s`);
+    assert.ok(Math.hypot(eye.x - p.x, eye.z - p.z) > 1 || eye.y > p.y + 1, `not under the bot at ${(i * 0.05).toFixed(1)} s`);
+  });
+  // The old camera: 0.69 rad up at most, and more than 3 blocks under the bot's eyes in 11 of 31 pictures.
+  assert.ok(worstUp < 0.45, `at most 0.45 rad up at the bot, got ${worstUp.toFixed(2)}`);
+  assert.deepEqual(low, [], 'never more than 3 blocks under its eyes');
+});
+
 test('steady camera: a bot walking from the open into a tunnel in a hill is never hidden by the hill', async () => {
   // A hill of rock (x -8..24, y 50..72, z -24..8) with a tunnel two high along z at x 8 from its face
   // at z 8 in to z -20; grass in front of it. The bot walks in from z 24 to z -16.

@@ -1707,7 +1707,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
             note = `; kept the reflexes' walls at ${fmt(feetCell(bot))}, beside the spawner at ${fmt(sp)}, as a camp with no bow: the reflexes hit each blaze that comes within reach of them through a window; call again to go on`;
             break;
           }
-        } else if (sp && bot.health >= 16 && !witherSkeletonWithin(20)) {
+        } else if (sp && bot.health >= 16 && !witherSkeletonWithin(20) && !nearCrowdLeft(crowdsLeftOf(bot), sp)) {
+          // Not back to a crowd it left less than 5 minutes ago (see crowdsLeftOf): a test bot that
+          // had boxed its way 22 blocks off from 28 blazes, walled in by the reflexes there, healed and
+          // walked back past 20 of them 2 minutes later, lost 10 health on the way and burned to death.
           // Not out past wither skeletons on the ground (that is slipAway's, below): a test bot,
           // walled in by the reflexes 21 blocks off with 37 blazes and 2 wither skeletons about,
           // walked out of its walls back to the spawner at 20 health and was dead in 14 s. With
