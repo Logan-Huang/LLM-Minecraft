@@ -912,9 +912,14 @@ const demoRules: Script = (req, callIndex) => {
   // minutes after reaching a fortress (fires and fights burn food as health comes back), and had to
   // walk 246 blocks back with no blaze rods.
   const shortTries = recentActions.trim().split('\n').slice(-10).filter((l) => /\[(?:food before the Nether|up for food)\]/.test(l));
+  // Or back from the Nether for food, the food milestone taken up again down by the portal with no
+  // animals in sight: up to them, as a player climbs out of the mine to hunt. Recording 69's bot came
+  // back through its portal at y -60 and hunted with random walks in the rock.
+  const deepHere = posY < 50 || /\bunder rock\b/.test(req.prompt);
+  const huntDeep = milestone === 'food' && deepHere && !/Entities within 32: [^\n]*\b(?:cow|pig|sheep|chicken|rabbit|mooshroom) \d+m/.test(req.prompt);
   if (
     !lastFailure &&
-    ['enter_nether', 'blaze_rods'].includes(milestone) &&
+    (['enter_nether', 'blaze_rods'].includes(milestone) || huntDeep) &&
     inOverworld(req.prompt) &&
     foodPointsCarried(inventory) < 3 * WAY_BACK_FOOD &&
     shortTries.length < 6 &&
@@ -922,8 +927,12 @@ const demoRules: Script = (req, callIndex) => {
   ) {
     // To the open sky (climbUp stops there): climbUp(64) under a mountain stopped in the rock at y 64,
     // as recording 67's climbs for the spiders did, and from there this rule's next climb went nowhere.
-    if (posY < 50 || /\bunder rock\b/.test(req.prompt)) {
-      return reply('Short of food for the Nether, and there is nothing to hunt down here: up to the surface for it first.', 'up for food', 'return await climbUp(300);');
+    if (deepHere) {
+      return reply(
+        huntDeep ? 'Short of food, and there is nothing to hunt down here: up to the surface for it first.' : 'Short of food for the Nether, and there is nothing to hunt down here: up to the surface for it first.',
+        'up for food',
+        'return await climbUp(300);',
+      );
     }
     return viaSkill(req, 'Short of food for the way there and back: hunt and cook before going through.', 'food before the Nether', S.huntAndCook, 'huntAndCook(2)');
   }

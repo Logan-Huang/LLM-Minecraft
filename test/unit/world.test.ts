@@ -536,6 +536,13 @@ test('the scripted provider gets food before going through to the Nether short o
   assert.notEqual(plan({ inv: `${kit}, beef x3`, recent: 'Turn 40 [food before the Nether] FAILED in 3.0s → SkillError: no animals' }).subgoal, 'food before the Nether');
   const six = Array.from({ length: 6 }, (_, i) => `Turn ${40 + i} [food before the Nether] OK in 50.0s → no animals in sight; explored`).join('\n');
   assert.notEqual(plan({ inv: `${kit}, beef x3`, recent: six }).subgoal, 'food before the Nether');
+  // Back from the Nether for food, the food milestone taken up again by the portal at y -60
+  // (recording 69): up first, not a random walk in the rock. On the surface, the hunt itself.
+  const back = plan({ inv: `${kit}, carrot x1, rotten_flesh x5`, milestone: 'food', y: -60, rock: true });
+  assert.equal(back.subgoal, 'up for food');
+  assert.equal(back.code, 'return await climbUp(300);');
+  assert.notEqual(plan({ inv: `${kit}, carrot x1`, milestone: 'food' }).subgoal, 'up for food');
+  assert.notEqual(plan({ inv: `${kit}, carrot x1`, milestone: 'food', y: -60, rock: true, recent: 'Turn 40 [up for food] FAILED in 3.0s → SkillError: stuck' }).subgoal, 'up for food');
 });
 
 test('the scripted provider cooks the raw meat it carries before the Nether', () => {
