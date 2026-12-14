@@ -747,6 +747,16 @@ death, killed one cow, mined iron through the night, went through its portal fro
 beef, walked 81 blocks toward a fortress and was sent straight back for food. Checked by the unit
 tests only; not yet seen in a run.
 
+Blocks to build with are stocked the same way (`blocks for the Nether`): for the way in or blaze rods
+in the Overworld, with a pickaxe and fewer than 96 blocks of every building kind together, it
+tunnels 32 blocks down a mine or under rock, or mines the stone in sight up top; no more than 3
+tries in 8 turns, not after a failed one, and not after a failure. Housekeeping now keeps two stacks
+of cobbled deepslate, as of cobblestone, so the blocks dug round a portal built deep stay in the bag.
+Recording 65 went into the Nether with about 70 blocks and was soon down to a handful (4 cobbled
+deepslate, 1 cobblestone, 1 netherrack, 2 warped wart blocks); its walks toward the fortress's
+floors then stopped at "a gap ahead" and its perch walls no longer closed. Checked by the unit tests
+only.
+
 Ore that wants an iron pickaxe, with only a stone one carried, gets the iron one made, not one more
 stone one. Recording 40, back from its death with a stone pickaxe, went for gold for its helmet and
 crafted five more stone pickaxes in under five minutes, told each time that the ore "drops nothing

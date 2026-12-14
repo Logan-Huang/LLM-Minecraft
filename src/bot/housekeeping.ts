@@ -92,7 +92,9 @@ const KEEP: Record<string, number> = {
   granite: 0,
   tuff: 0,
   calcite: 0,
-  cobbled_deepslate: 64,
+  // Two stacks of each, as of cobblestone: the blocks for the Nether (see the planner's "blocks for
+  // the Nether"), dug out of the deepslate round a portal built down by the lava lakes.
+  cobbled_deepslate: 128,
   cobblestone: 128,
   netherrack: 64,
   // The nether skills build with these too (with netherrack); the rest only weighs the bag down.

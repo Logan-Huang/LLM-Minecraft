@@ -877,6 +877,27 @@ const demoRules: Script = (req, callIndex) => {
     }
     return viaSkill(req, 'Short of food for the way there and back: hunt and cook before going through.', 'food before the Nether', S.huntAndCook, 'huntAndCook(2)');
   }
+  // Blocks for the Nether, as a player takes a stack or two of cobblestone through: bridges over its
+  // lava seas, pillars up to a fortress and the reflexes' walls against blazes all take them, and
+  // netherrack is often out of reach out there. Recording 65 went in with about 70, spent most of
+  // them on the way to a fortress over a lava sea, and was soon down to a handful: its legs on
+  // toward the fortress's floors stopped at "a gap ahead" every way, and its walls no longer closed.
+  // Down a mine a tunnel gives two a step; up top, stone in sight. Three turns at most.
+  const buildable = sum(/\b(?:cobblestone|cobbled_deepslate|netherrack|blackstone|basalt|andesite|diorite|granite|tuff|dirt|nether_bricks|nether_wart_block|warped_wart_block) x(\d+)/g);
+  const blockTries = recentActions.trim().split('\n').slice(-8).filter((l) => /\[blocks for the Nether\]/.test(l));
+  if (
+    !lastFailure &&
+    ['enter_nether', 'blaze_rods'].includes(milestone) &&
+    inOverworld(req.prompt) &&
+    buildable < 96 &&
+    /_pickaxe x/.test(inventory) &&
+    blockTries.length < 3 &&
+    !blockTries.some((l) => /FAILED/.test(l))
+  ) {
+    const why = `Blocks for the Nether (${buildable} to build with): bridges, pillars and walls against blazes take them, and netherrack is not always in reach there.`;
+    if (posY < 50 || /\bunder rock\b/.test(req.prompt)) return reply(`${why} Tunnel a little for stone first.`, 'blocks for the Nether', `return await tunnel('ahead', 32);`);
+    if (/Blocks within \d+: [^\n]*\bstone\b/.test(req.prompt)) return reply(`${why} Mine the stone in sight first.`, 'blocks for the Nether', `return await mineBlock('stone', 48);`);
+  }
   // The iron pickaxe wore out (or is about to) while diamonds are still to come: make another first,
   // as a player keeps a spare rather than find out at the diamond ore.
   const ironOrBetter = /(?:iron|diamond|netherite)_pickaxe x/.test(inventory);

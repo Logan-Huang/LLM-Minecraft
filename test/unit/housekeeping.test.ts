@@ -249,7 +249,7 @@ test('dropJunk in a dead-end tunnel: kept with no room to throw, dropped on the 
   assert.deepEqual(await dropJunk(a.bot), []);
   assert.deepEqual(a.tossed, []);
   const b = make();
-  assert.deepEqual(await dropJunk(b.bot, 4, { pile: true }), ['128 cobbled_deepslate on the floor']);
+  assert.deepEqual(await dropJunk(b.bot, 4, { pile: true }), ['64 cobbled_deepslate on the floor']);
   assert.equal(Math.abs(Math.cos(b.bot.entity.yaw) + 1) < 1e-9, true, 'thrown along the open way behind (+z)');
   // One cell open behind: a pile there would be in reach, picked straight back up. Kept.
   open.delete('0,64,2');

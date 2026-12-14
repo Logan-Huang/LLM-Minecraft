@@ -545,6 +545,31 @@ test('the scripted provider cooks the raw meat it carries before the Nether', ()
   assert.notEqual(plan({ inv: `${kit}, coal x15, chicken x13, furnace x1`, recent: 'Turn 40 [cook for the Nether] FAILED: No furnace here' }).subgoal, 'cook for the Nether');
 });
 
+test('the scripted provider stocks blocks to build with before the Nether', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (o: { inv: string; y?: number; rock?: boolean; seen?: string; milestone?: string; dim?: string; failure?: string; recent?: string }) =>
+    `[milestone:${o.milestone ?? 'enter_nether'}]\nPosition: x=10 y=${o.y ?? 70} z=10 (${o.dim ?? 'overworld'}, standing on stone${o.rock ? ', under rock' : ''})\nEquipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate iron_leggings iron_boots\nInventory (8 kinds): ${o.inv}\nEntities within 32: none\n${o.seen ? `Blocks within 16: ${o.seen}\n` : ''}${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}${o.recent ? `\n# Recent actions (oldest first)\n${o.recent}\n` : ''}\n# Your learned skills\nNone yet.`;
+  const plan = (o: Parameters<typeof p>[0]) => JSON.parse(demoScript(req(p(o)), 8)) as { subgoal: string; code: string };
+  const kit = 'diamond_pickaxe x1, iron_sword x1, flint_and_steel x1, cooked_beef x8';
+  // Recording 65 went in with about 70 blocks and was soon down to a handful.
+  const deep = plan({ inv: `${kit}, cobbled_deepslate x40, cobblestone x30`, y: -55, rock: true });
+  assert.equal(deep.subgoal, 'blocks for the Nether');
+  assert.equal(deep.code, "return await tunnel('ahead', 32);");
+  const top = plan({ inv: `${kit}, cobblestone x30`, seen: 'grass_block 80, stone 40, dirt 30', milestone: 'blaze_rods' });
+  assert.equal(top.subgoal, 'blocks for the Nether');
+  assert.equal(top.code, "return await mineBlock('stone', 48);");
+  // Every kind counts: 64 cobblestone and 40 netherrack are enough.
+  assert.notEqual(plan({ inv: `${kit}, cobblestone x64, netherrack x40`, y: -55, rock: true }).subgoal, 'blocks for the Nether');
+  // No stone in sight up top, no pickaxe, in the Nether, after a failure, a failed try, or three tries: no.
+  assert.notEqual(plan({ inv: `${kit}, cobblestone x30`, seen: 'grass_block 80, dirt 30' }).subgoal, 'blocks for the Nether');
+  assert.notEqual(plan({ inv: 'iron_sword x1, cooked_beef x8, cobblestone x30', y: -55, rock: true }).subgoal, 'blocks for the Nether');
+  assert.notEqual(plan({ inv: `${kit}, cobblestone x30`, y: 60, rock: true, milestone: 'blaze_rods', dim: 'the_nether' }).subgoal, 'blocks for the Nether');
+  assert.notEqual(plan({ inv: `${kit}, cobblestone x30`, y: -55, rock: true, failure: 'SkillError: something' }).subgoal, 'blocks for the Nether');
+  assert.notEqual(plan({ inv: `${kit}, cobblestone x30`, y: -55, rock: true, recent: 'Turn 40 [blocks for the Nether] FAILED in 3.0s → SkillError: lava ahead' }).subgoal, 'blocks for the Nether');
+  const three = Array.from({ length: 3 }, (_, i) => `Turn ${40 + i} [blocks for the Nether] OK in 50.0s → Tunnelled 32 blocks`).join('\n');
+  assert.notEqual(plan({ inv: `${kit}, cobblestone x30`, y: -55, rock: true, recent: three }).subgoal, 'blocks for the Nether');
+});
+
 test('the scripted provider goes back through the portal for food when it runs out in the Nether', () => {
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
   const p = (o: { inv: string; health?: number; food?: number; notes?: boolean; dim?: string; at?: string }) =>
