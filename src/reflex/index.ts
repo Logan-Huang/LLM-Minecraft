@@ -77,6 +77,7 @@ import {
 } from './behaviours.js';
 import { angry, digNook, fightFromPit, inNook, nookPlan, nookRoofGap, nookSpot, plugRoof, safeInNook } from '../skills/endgame.js';
 import type { SkillContext } from '../skills/types.js';
+import { DONT_HIT } from '../skills/end.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
 import { FireballGuard } from '../bot/deflect.js';
@@ -323,6 +324,12 @@ export class Reflexes {
     });
     // Each health loss in the debug log, with what hurt the bot as far as it could tell.
     watchHurts(bot, (t) => log.debug(t));
+    // Each mob not to be hit that the bot hurt all the same (a stray arrow into a zombified piglin
+    // turns every other one about on the bot): in the debug log, to tell it from the other causes.
+    bot.on('entityHurt', (e: Entity, source?: Entity) => {
+      if (!e || e === bot.entity || source !== bot.entity || !DONT_HIT.has(e.name ?? '') || !bot.entity?.position) return;
+      log.debug(`hurt a ${e.name} ${e.position.distanceTo(bot.entity.position).toFixed(1)} blocks off, holding ${bot.heldItem?.name ?? 'nothing'}`);
+    });
     bot.on('entityHurt', (e: Entity, source?: Entity) => {
       if (e === bot.entity && source && source !== bot.entity) {
         this.attackers.set(source.id, Date.now());

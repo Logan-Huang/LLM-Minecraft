@@ -136,17 +136,27 @@ export function arcBlocker(bot: Pick<Bot, 'blockAt'>, eye: Vec3, target: Vec3, a
 }
 
 /** Mobs an arrow must not hit: one hit turns them (zombified piglins: every one nearby) on the bot. */
-const DONT_HIT = new Set(['zombified_piglin', 'piglin', 'enderman', 'iron_golem', 'wolf', 'villager', 'wandering_trader', 'llama', 'trader_llama', 'bee', 'panda', 'polar_bear', 'goat']);
+export const DONT_HIT = new Set(['zombified_piglin', 'piglin', 'enderman', 'iron_golem', 'wolf', 'villager', 'wandering_trader', 'llama', 'trader_llama', 'bee', 'panda', 'polar_bear', 'goat']);
 
 /**
  * The first mob not to be hit that stands in the line of fire from `eye` to `to`: within a block of
  * the line, nearer than the target. At a fortress a bot shooting a blaze turned a zombified piglin
  * on itself, and three of them killed it in eight seconds; a player waits for the piglin to move.
+ * With `beyond`, also one up to that far past the target, within 1.5 blocks of the line carried on
+ * and in the open from the target (`open`): an arrow that misses a blaze flies on, and a zombified
+ * piglin it hits there turns every other one about on the shooter.
  */
-export function inLineOfFire(mobs: Array<{ id: number; name?: string; position: Vec3; height?: number }>, eye: Vec3, to: Vec3, targetId?: number): string | undefined {
+export function inLineOfFire(
+  mobs: Array<{ id: number; name?: string; position: Vec3; height?: number }>,
+  eye: Vec3,
+  to: Vec3,
+  targetId?: number,
+  opts: { beyond?: number; open?: (from: Vec3, to: Vec3) => boolean } = {},
+): string | undefined {
   const d = to.minus(eye);
   const len2 = d.dot(d);
   if (len2 < 1e-6) return undefined;
+  const len = Math.sqrt(len2);
   for (const m of mobs) {
     if (m.id === targetId || !DONT_HIT.has(m.name ?? '')) continue;
     // Where the line passes the mob: a block either side of its middle, from below its feet to over
@@ -154,9 +164,18 @@ export function inLineOfFire(mobs: Array<{ id: number; name?: string; position: 
     const h = m.height ?? 1.8;
     const c = m.position.offset(0, h / 2, 0);
     const t = c.minus(eye).dot(d) / len2;
-    if (t <= 0 || t * Math.sqrt(len2) > Math.sqrt(len2) - 0.5) continue;
+    if (t <= 0) continue;
     const p = eye.plus(d.scaled(t));
-    if (Math.hypot(p.x - c.x, p.z - c.z) < 1 && p.y > m.position.y - 0.5 && p.y < m.position.y + h + 0.8) return m.name;
+    const side = Math.hypot(p.x - c.x, p.z - c.z);
+    const past = t * len - len;
+    if (past <= -0.5) {
+      if (side < 1 && p.y > m.position.y - 0.5 && p.y < m.position.y + h + 0.8) return m.name;
+      continue;
+    }
+    // Past the target a miss drops further under the line the further it goes (about 3 blocks in 20
+    // after a level shot of 25), and it can go a little wide of a blaze bobbing about.
+    if (!opts.beyond || past > opts.beyond) continue;
+    if (side < 1.5 && p.y > m.position.y - 0.5 && p.y < m.position.y + h + 0.8 + 0.15 * Math.max(0, past) && (!opts.open || opts.open(to, c))) return `${m.name} past the target`;
   }
   return undefined;
 }
@@ -181,7 +200,18 @@ export async function shootMoving(ctx: SkillContext, e: Entity, aim: Vec3): Prom
     return { eye, dx: p.x - eye.x, dz: p.z - eye.z, dist: Math.hypot(p.x - eye.x, p.z - eye.z) };
   };
   const first = toward(e.position.plus(aim));
-  const blocking = () => inLineOfFire(Object.values(bot.entities) as never, bot.entity.position.offset(0, 1.62, 0), target, e.id);
+  // A block between the target and a mob past it stops a miss short of the mob.
+  const open = (from: Vec3, to: Vec3) => {
+    const v = to.minus(from);
+    const n = v.norm();
+    if (n < 0.75) return true;
+    try {
+      return !(bot.world as unknown as { raycast: (f: Vec3, dir: Vec3, range: number, m?: (b: { boundingBox?: string }) => boolean) => unknown }).raycast(from, v.scaled(1 / n), n - 0.5, (b) => b.boundingBox === 'block');
+    } catch {
+      return true;
+    }
+  };
+  const blocking = () => inLineOfFire(Object.values(bot.entities) as never, bot.entity.position.offset(0, 1.62, 0), target, e.id, { beyond: 24, open });
   let target = e.position.plus(aim);
   // Said once in 5 s at most: a fight from a window tries again every second or so.
   const held = (why: string) => {

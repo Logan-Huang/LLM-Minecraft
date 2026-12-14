@@ -33,6 +33,15 @@ test('no shot with a zombified piglin in the line of fire', async () => {
   assert.equal(inLineOfFire([mob(1, 'zombified_piglin', 10, 0, 61)], eye, blaze, 9), undefined, 'on the floor below the line');
   assert.equal(inLineOfFire([mob(1, 'skeleton', 10, 0)], eye, blaze, 9), undefined, 'a hostile mob can take the arrow');
   assert.equal(inLineOfFire([mob(9, 'zombified_piglin', 20, 0, 65)], eye, blaze, 9), undefined, 'the target itself');
+  // Past the blaze, where a miss flies on (a stray arrow into one far side of a blaze turns them all).
+  const on = { beyond: 24 };
+  assert.equal(inLineOfFire([mob(1, 'zombified_piglin', 30, 1)], eye, blaze, 9, on), 'zombified_piglin past the target', '10 past the blaze, a block aside');
+  assert.equal(inLineOfFire([mob(1, 'zombified_piglin', 30, 3)], eye, blaze, 9, on), undefined, '3 blocks aside, past it');
+  assert.equal(inLineOfFire([mob(1, 'zombified_piglin', 50, 0)], eye, blaze, 9, on), undefined, '30 past it: the arrow is down by then');
+  assert.equal(inLineOfFire([mob(1, 'zombified_piglin', 30, 0, 69)], eye, blaze, 9, on), undefined, 'well over the line past it');
+  assert.equal(inLineOfFire([mob(1, 'zombified_piglin', 30, 0, 63)], eye, blaze, 9, on), 'zombified_piglin past the target', 'under the line past it, where the arrow drops to');
+  assert.equal(inLineOfFire([mob(1, 'zombified_piglin', 30, 0)], eye, blaze, 9, { ...on, open: () => false }), undefined, 'behind a wall past it');
+  assert.equal(inLineOfFire([mob(1, 'skeleton', 30, 0)], eye, blaze, 9, on), undefined, 'a hostile mob past it');
 });
 
 test('arcBlocker: a level shot leaves a one-block window; a steep one hits the wall over it', async () => {
