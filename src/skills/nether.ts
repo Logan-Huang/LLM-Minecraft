@@ -415,7 +415,7 @@ function towards(from: Vec3, to: Vec3): string[] {
  * and lava is checked before every block is broken), bridging gaps one block at a time, and keeping
  * between y 40 (the lava sea is at 31) and y 90. Returns how far it got along d.
  */
-export async function netherLeg(ctx: SkillContext, dirName: string, blocks: number, wantY?: number): Promise<number> {
+export async function netherLeg(ctx: SkillContext, dirName: string, blocks: number, wantY?: number, keep?: number): Promise<number> {
   const { bot } = ctx;
   const d = COMPASS[dirName]!;
   const from = bot.entity.position.clone();
@@ -436,7 +436,7 @@ export async function netherLeg(ctx: SkillContext, dirName: string, blocks: numb
   }
   // Level is right, or it could not change level here: on along the way.
   if (Math.abs(bot.entity.position.y - from.y) < 1 && timeLeft(ctx) > 8000) {
-    const r = await tunnel(ctx, dirName, blocks).catch((e: Error) => (checkAbort(ctx), `failed: ${e.message}`));
+    const r = await tunnel(ctx, dirName, blocks, undefined, keep !== undefined ? { keep } : {}).catch((e: Error) => (checkAbort(ctx), `failed: ${e.message}`));
     // Why a leg got nowhere, for the log: recording 59's 212 findFortress turns in 4 minutes said nothing of it.
     if (/^Tunnelled 0 |^failed: /.test(r)) log.debug(`netherLeg ${dirName}: ${r}`);
   }
@@ -852,9 +852,9 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
     heading.set(bot, dirName);
     const made = await keepPickaxe(ctx);
     if (made) madeTools.push(made);
-    if (fillerCount(ctx) < 16) await restockFiller(ctx);
+    if (fillerCount(ctx) < WALL_KEEP + 16) await restockFiller(ctx);
     const before = bot.entity.position.clone();
-    const along = await netherLeg(ctx, dirName, 16);
+    const along = await netherLeg(ctx, dirName, 16, undefined, WALL_KEEP);
     if (bot.entity.position.distanceTo(trail[trail.length - 1]!.p) >= 4) trail.push({ p: bot.entity.position.clone(), at: Date.now() });
     if (along < 2 && Math.abs(bot.entity.position.y - before.y) < 1) {
       // Blocked: turn a quarter, alternating sides, so the overall way stays roughly the same; with
@@ -863,7 +863,7 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
       // south only, a bot stood there four turns).
       // Out of blocks with none to dig here: first back on foot to rock (once a call, and with the
       // time for it: with less, the next call starts with it).
-      if (wentBack === undefined && fillerCount(ctx) < 8 && timeLeft(ctx) > 25_000) {
+      if (wentBack === undefined && fillerCount(ctx) < WALL_KEEP + 8 && timeLeft(ctx) > 25_000) {
         // Up a pillar one block wide: down it first, its blocks back in the bag (see offPillar).
         const down = await offPillar(ctx).catch((e: Error) => {
           checkAbort(ctx);
@@ -900,6 +900,16 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   }
   return `A nether fortress is in sight at ${fmt(seen)}, ${dist} blocks away${tools}; not there yet. Call findFortress() again to go on.`;
 }
+
+/**
+ * Blocks the search's bridges leave in the bag: the walls round the bot (12) and a few over, for a
+ * ghast seen out on the bridge, as a player keeps the last of a stack back. Side run 9's bot laid all
+ * 125 of its blocks in a bridge 99 long over a soul sand valley; at the end, with none, it could
+ * neither bridge on nor wall in when a ghast saw it ("1 side gap"), and its search went 0 blocks a
+ * call, 15 calls, until an explore took it off the bridge. Out of more than these, it walks back to
+ * rock first (backToRock) and on out along its bridge with a full stack.
+ */
+export const WALL_KEEP = 16;
 
 /**
  * Where findFortress has been, kept across calls for 15 minutes. Recording 40's bot, blocked at the

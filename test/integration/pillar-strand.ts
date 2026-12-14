@@ -13,6 +13,10 @@
 //            within 12 blocks of its end (y 62: a jump or a step up is fine, a pillar towards the lump
 //            is not), and either ends with blocks in its bag or got 16 blocks or more past the bridge's
 //            end, alive (a run that stayed at the shore with none had passed).
+//   reserve: side run 9's bot laid all its blocks in a bridge 99 long and at its end could not wall in
+//            when a ghast saw it. The bot on the shore's edge with 40 netherrack and no bridge, the
+//            lava sea open to the south. PASS if, out over the lava sea, it never has fewer than 12
+//            blocks (the walls round it), it gets 10 blocks or more out, and it lives.
 //   npx tsx test/integration/pillar-strand.ts --server-cmd server5/cmd.txt [--case pillar] [--x 6000 --z 6400]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -72,7 +76,7 @@ class Host implements ReflexHost {
   }
 }
 
-const CASES = ['pillar', 'restock'].filter((c) => !values.case || c === values.case);
+const CASES = ['pillar', 'restock', 'reserve'].filter((c) => !values.case || c === values.case);
 
 async function main() {
   const config = loadConfig([], { ...process.env, MC_USERNAME: `Pill${Math.random().toString(16).slice(2, 7)}` });
@@ -109,15 +113,17 @@ async function main() {
     nether(`fill ${X - 8} 32 ${Z + 9} ${X + 8} 82 ${Z + 40} air`);
     nether(`fill ${X - 8} 31 ${Z - 36} ${X + 8} 31 ${Z + 40} lava`);
     nether(`fill ${X - 8} 32 ${Z - 36} ${X + 8} ${DECK} ${Z - 30} netherrack`);
-    nether(`fill ${X} ${DECK} ${Z - 29} ${X} ${DECK} ${Z} netherrack`);
+    if (which !== 'reserve') nether(`fill ${X} ${DECK} ${Z - 29} ${X} ${DECK} ${Z} netherrack`);
     if (which === 'pillar') nether(`fill ${X} ${DECK + 1} ${Z} ${X} ${DECK + 11} ${Z} netherrack`);
     if (which === 'restock') nether(`fill ${X + 4} ${DECK + 9} ${Z - 2} ${X + 6} ${DECK + 11} ${Z + 2} netherrack`);
     await sleep(1500);
     const top = which === 'pillar' ? DECK + 12 : DECK + 1;
-    nether(`tp ${name} ${X + 0.5} ${top} ${Z + 0.5}`);
+    const startZ = which === 'reserve' ? Z - 30 : Z;
+    nether(`tp ${name} ${X + 0.5} ${top} ${startZ + 0.5}`);
     await sleep(2500);
     for (const item of ['diamond_pickaxe', 'iron_sword', 'cooked_beef 16', 'golden_helmet']) cmd(`give ${name} ${item}`);
     if (which === 'restock') cmd(`give ${name} netherrack 11`);
+    if (which === 'reserve') cmd(`give ${name} netherrack 40`);
     cmd(`effect clear ${name}`);
     cmd(`effect give ${name} fire_resistance 300 0 true`);
     cmd(`effect give ${name} instant_health 1 10`);
@@ -131,8 +137,17 @@ async function main() {
     let highest = bot.entity.position.y;
     let lowest = bot.entity.position.y;
     let south = bot.entity.position.z;
+    // The fewest blocks in the bag out over the lava sea (2 or more past the shore's edge).
+    let fewestOut = Infinity;
     const tracer = setInterval(() => {
       south = Math.max(south, bot.entity.position.z);
+      if (bot.entity.position.z >= Z - 28 && Math.abs(bot.entity.position.x - X) <= 8) {
+        const n = fillerCount({ bot, mcData } as SkillContext);
+        if (n < fewestOut) {
+          fewestOut = n;
+          if (which === 'reserve') log.info(`  out over the lava at ${bot.entity.position.floored()} with ${n} blocks`);
+        }
+      }
       // Heights by the bridge's end only (the lump is there): restocking in the rock past the shore,
       // a run climbed the cavern's own floor to y 62.
       if (Math.abs(bot.entity.position.x - X) > 10 || Math.abs(bot.entity.position.z - Z) > 12) return;
@@ -146,7 +161,9 @@ async function main() {
     const ok = () =>
       which === 'pillar'
         ? bot.entity.position.y < DECK + 3 && fillerCount({ bot, mcData } as SkillContext) > 0
-        : highest < DECK + 5 && (fillerCount({ bot, mcData } as SkillContext) > 0 || south - Z >= 16);
+        : which === 'reserve'
+          ? fewestOut >= 12 && south - startZ >= 10
+          : highest < DECK + 5 && (fillerCount({ bot, mcData } as SkillContext) > 0 || south - Z >= 16);
     for (let turn = 1; turn <= 2 && !deaths; turn++) {
       await reflexes.waitForCalm(30_000);
       const release = await host.control.acquire('action');
@@ -180,7 +197,7 @@ async function main() {
     if (!pass) failed++;
     log.info(
       `${pass ? 'PASS' : 'FAIL'} ${which}: at ${bot.entity.position.floored()}, ${fillerCount({ bot, mcData } as SkillContext)} blocks, ` +
-        `y from ${lowest.toFixed(1)} to ${highest.toFixed(1)}, farthest south ${Math.floor(south) - Z} past the bridge's end, deaths ${deaths}, ${Math.round((Date.now() - t0) / 1000)} s`,
+        `y from ${lowest.toFixed(1)} to ${highest.toFixed(1)}, farthest south ${Math.floor(south) - Z} past the bridge's end, fewest blocks out over the lava ${fewestOut}, deaths ${deaths}, ${Math.round((Date.now() - t0) / 1000)} s`,
     );
     if (deaths) {
       await sleep(3000);

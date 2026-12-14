@@ -1184,7 +1184,7 @@ export async function plugLava(ctx: SkillContext, cells: Vec3[], own: Vec3[]): P
   return placed > 0;
 }
 
-export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16, stopNear?: string[], opts: { maxDrop?: number } = {}): Promise<string> {
+export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16, stopNear?: string[], opts: { maxDrop?: number; keep?: number } = {}): Promise<string> {
   const { bot } = ctx;
   let dirName = String(direction).toLowerCase();
   if (!COMPASS[dirName]) dirName = heading.get(bot) ?? facing(bot);
@@ -1247,6 +1247,11 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
         const filler = buildBlock(bot);
         if (!filler || fall.onto === 'lava' || nameAt(bot, floor) === 'lava') {
           note = ` (stopped: ${fall.onto === 'lava' ? 'lava' : fall.depth === 0 ? 'water' : 'a gap'} ahead at ${fmt(floor)})`;
+          break;
+        }
+        // The last `keep` blocks not laid in a bridge (see WALL_KEEP in nether.ts).
+        if (opts.keep !== undefined && buildBlockCount(bot) <= opts.keep) {
+          note = ` (stopped: a gap ahead at ${fmt(floor)}, the last ${buildBlockCount(bot)} blocks kept for walls)`;
           break;
         }
         await placeAt(ctx, filler.name, floor);
