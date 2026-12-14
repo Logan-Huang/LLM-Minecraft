@@ -558,10 +558,23 @@ export async function gotoGoal(
     }
   };
   bot.on('path_update', onPath as never);
+  // That empty-path resolve leaves the goal set, and a search still running ("partial") goes on in
+  // the background: a walk that "found no way there" then set off on its own a moment later and dug
+  // while the next skill dug, each dig cancelling the other ("Digging aborted" every block or two
+  // down a shaft beside a ravine). Drop the goal as soon as the walk is over, before any retry.
+  const dropGoal = () => {
+    try {
+      if (bot.pathfinder.goal === goal) bot.pathfinder.setGoal(null);
+    } catch {
+      /* plugin not loaded */
+    }
+  };
   try {
     const walk = abortableWithin(ctx, bot.pathfinder.goto(goal as never), budget, 'Walking there', () => stopMotion(ctx));
     await Promise.race([walk, watchStop]);
+    dropGoal();
   } catch (err) {
+    dropGoal();
     if (drowning) await surface(ctx, Math.max(0, Math.min(10_000, timeLeft(ctx) - 1000)));
     // Water in the way with no way out of it that the pathfinder knows (it never jumps out of water
     // onto a bank): across at the surface, then on from the far bank.

@@ -34,7 +34,7 @@ function nearest(ctx: SkillContext, name: string, range: number, ok: (e: Entity)
 }
 
 /** Walk up to `blocks` along a unit direction, tunnelling where there is no walking route. */
-async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number): Promise<number> {
+async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number, wantY?: number): Promise<number> {
   const { bot } = ctx;
   const from = bot.entity.position.clone();
   const t = from.offset(dx * blocks, 0, dz * blocks);
@@ -74,6 +74,23 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number)
         const up = await towerUp(ctx, 41, Math.min(15_000, timeLeft(ctx) - 12_000)).catch(() => (checkAbort(ctx), 0));
         const along = bot.entity.position.y >= 40 ? await netherLeg(ctx, dir, 12, 43).catch(() => (checkAbort(ctx), 0)) : 0;
         log.debug(`travel: lava by the lava sea: up ${up} to y ${Math.floor(bot.entity.position.y)} and on ${dir}, ${Math.round(along)} blocks along`);
+      }
+      // A deep drop ahead in the Overworld (a ravine, a cave, a mineshaft's chasm), where the tunnel
+      // builds no bridge: with the place 8 or more below, down here first, straight or by stairs, the
+      // drop being on the way down; otherwise along the other way that closes the gap. Side run 7's
+      // bot, at y 4 in a mineshaft with its portal 411 blocks off and 59 down, stopped at the same
+      // drop on every call for minutes, 0 blocks each: the walk took it 9 blocks back the other way
+      // and the tunnel brought it back to the edge.
+      if (overworld && /stopped: a drop of/.test(r) && timeLeft(ctx) > 20_000) {
+        const y = bot.entity.position.y;
+        if (wantY !== undefined && y - wantY >= 8) {
+          const down = await digDown(ctx, Math.max(wantY, Math.floor(y) - 16)).catch((e: Error) => (checkAbort(ctx), e.message));
+          log.debug(`travel: a drop ahead ${dir}, the place ${Math.round(y - wantY)} below: ${down}`);
+        } else {
+          const side = Math.abs(dx) > Math.abs(dz) ? (dz > 0 ? 'south' : 'north') : dx > 0 ? 'east' : 'west';
+          const r2 = await tunnel(ctx, side, 12, undefined, opts).catch((e: Error) => e.message);
+          log.debug(`travel: a drop ahead ${dir}, tunnel ${side} 12: ${r2}`);
+        }
       }
     }
   }
@@ -1290,7 +1307,7 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
       if (await approach(ctx, new Vec3(tx, ty, tz))) return `${pre}Arrived at (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)})`;
       break;
     }
-    const moved = await travel(ctx, (tx - me.x) / d, (tz - me.z) / d, Math.min(64, d - 16));
+    const moved = await travel(ctx, (tx - me.x) / d, (tz - me.z) / d, Math.min(64, d - 16), ty);
     stalls = moved < 4 ? stalls + 1 : 0;
     if (stalls >= 2) break;
   }
