@@ -2269,6 +2269,11 @@ async function throughPortal(ctx: SkillContext, portal: Block, from: string, cha
       .filter((q) => bot.blockAt(q.offset(0, -1, 0))?.type !== ids[0])
       .sort((a, b) => a.offset(0.5, 0, 0.5).distanceTo(me) - b.offset(0.5, 0, 0.5).distanceTo(me))[0];
     const q = bottom ?? p;
+    // Under it with lava between (the rock under the Nether's lava sea): out from under first.
+    if (q.y - me.y >= 4 && timeLeft(ctx) > 30_000) {
+      const { lavaOverhead, outFromUnderLava } = await import('./nether.js');
+      if (lavaOverhead(bot, q.y)) log.debug(`enterPortal: ${await outFromUnderLava(ctx, q).catch((e: Error) => (checkAbort(ctx), e.message))}`);
+    }
     const plans = watchPlans(bot);
     try {
       await gotoGoal(ctx, new goals.GoalBlock(q.x, q.y, q.z), 12_000);

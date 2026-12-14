@@ -480,6 +480,72 @@ export async function towerUp(ctx: SkillContext, y: number, ms: number): Promise
   return Math.floor(bot.entity.position.y) - y0;
 }
 
+/** Lava over the bot's head in its own column, up to y `top`: a place over it is not to be reached straight up. */
+export function lavaOverhead(bot: Bot, top: number): boolean {
+  const f = feetCell(bot);
+  for (let y = f.y + 2; y <= top; y++) if (bot.blockAt(new Vec3(f.x, y, f.z))?.name === 'lava') return true;
+  return false;
+}
+
+/**
+ * Out from under lava to a place over it, as a player gets out from under a lava sea: across at its
+ * own level to the nearest column (within 24 blocks, the nearer to the place the better) with no lava
+ * in it or beside it from there up to the place's level, then straight up it on a pillar of its own
+ * (towerUp), so what is left is the way across at the place's level. Recording 64's bot came out at
+ * y 20 in the rock under the Nether's lava sea, 1 block across and 13 under its portal on a crust
+ * over the lava: a climb straight up found lava next to it every way, and every try to get into the
+ * portal "did not get to it", for 11 minutes, until it was stopped.
+ */
+export async function outFromUnderLava(ctx: SkillContext, target: Vec3): Promise<string> {
+  const { bot } = ctx;
+  const f = feetCell(bot);
+  const top = Math.floor(target.y);
+  const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  const dry = (x: number, z: number) => {
+    for (let y = f.y; y <= top + 2; y++) {
+      const c = new Vec3(x, y, z);
+      const b = bot.blockAt(c);
+      if (!b || b.name === 'lava' || b.name === 'water' || b.name === 'bedrock') return false;
+      if (y >= f.y + 2 && y <= top + 1 && sides.some((d) => bot.blockAt(c.plus(d))?.name === 'lava')) return false;
+    }
+    return true;
+  };
+  const cols: { x: number; z: number; score: number }[] = [];
+  for (let dx = -24; dx <= 24; dx++) {
+    for (let dz = -24; dz <= 24; dz++) {
+      if (!dx && !dz) continue;
+      const x = f.x + dx;
+      const z = f.z + dz;
+      cols.push({ x, z, score: Math.hypot(dx, dz) + Math.hypot(target.x - x, target.z - z) });
+    }
+  }
+  cols.sort((a, b) => a.score - b.score);
+  const col = cols.find((c) => dry(c.x, c.z));
+  if (!col) return `no column without lava up to y ${top} within 24 blocks`;
+  const foot = new Vec3(col.x, f.y, col.z);
+  // Across at its own level: the walk digs through the rock; where it gives up, tunnel legs (they stop at lava).
+  await gotoGoal(ctx, new goals.GoalBlock(foot.x, foot.y, foot.z), Math.min(25_000, timeLeft(ctx) - 15_000)).catch((e: Error) => {
+    checkAbort(ctx);
+    log.debug(`outFromUnderLava: the walk to ${fmt(foot)} failed: ${e.message}`);
+  });
+  for (let leg = 0; leg < 4 && !feetCell(bot).equals(foot) && timeLeft(ctx) > 15_000; leg++) {
+    const at = feetCell(bot);
+    const dx = foot.x - at.x;
+    const dz = foot.z - at.z;
+    if (at.y !== foot.y) break;
+    const dir = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north';
+    const r = await tunnel(ctx, dir, Math.max(Math.abs(dx), Math.abs(dz))).catch((e: Error) => (checkAbort(ctx), `failed: ${e.message}`));
+    if (/^Tunnelled 0 |^failed: /.test(r)) {
+      log.debug(`outFromUnderLava: tunnel ${dir}: ${r}`);
+      break;
+    }
+  }
+  const at = feetCell(bot);
+  if (Math.hypot(at.x - foot.x, at.z - foot.z) > 0.5 || lavaOverhead(bot, top)) return `could not get across to the column at (${foot.x}, ${foot.z}) with no lava over it (at ${fmt(at)})`;
+  const up = await towerUp(ctx, top, Math.min(30_000, timeLeft(ctx) - 8000));
+  return `out from under the lava: across to (${foot.x}, ${foot.z}) and up ${up} to y ${Math.floor(bot.entity.position.y)}`;
+}
+
 /**
  * Near a block and up on its level, standing on it or beside it: never under it, nor in the floor it
  * is part of. A plain GoalNear is met from below: in the bridge-up test the walk dug up through a

@@ -17,7 +17,7 @@ import { fightEntity, placeAt, segmentNear } from './base.js';
 import { coverItem, ENDER_HOLDABLE } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { restUp } from './survival.js';
-import { approach, fetchDrops, fillerCount, netherLeg, restockFiller, towerUp } from './nether.js';
+import { approach, fetchDrops, fillerCount, lavaOverhead, netherLeg, outFromUnderLava, restockFiller, towerUp } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
 import { centre, climbUp, digAt, digDown, digSafety, digTowards, fmt, pickUpNearby, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
@@ -1237,6 +1237,7 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   let stalls = 0;
   let wentDown = false;
   let wentUp = false;
+  let wentOut = false;
   while (timeLeft(ctx) > 12_000) {
     checkAbort(ctx);
     const me = bot.entity.position;
@@ -1254,6 +1255,14 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
         return err.message;
       });
       log.debug(`travelTo: ${Math.round(me.y - ty)} blocks over (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}): ${r}`);
+      continue;
+    }
+    // Close across and up, with lava over the bot's head (in the rock under the Nether's lava sea): out
+    // from under it to a column with no lava, up that, then across (see outFromUnderLava).
+    if (d <= 32 && ty - me.y >= 4 && !wentOut && !/overworld/.test(String(bot.game.dimension)) && lavaOverhead(bot, ty) && timeLeft(ctx) > 25_000) {
+      wentOut = true;
+      const r = await outFromUnderLava(ctx, new Vec3(tx, ty, tz)).catch((err: Error) => (checkAbort(ctx), err.message));
+      log.debug(`travelTo: ${Math.round(ty - me.y)} blocks under (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}) with lava over: ${r}`);
       continue;
     }
     // And far up with rock overhead (back to the surface from a mine): straight up first, as climbUp
