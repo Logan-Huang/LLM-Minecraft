@@ -69,7 +69,8 @@ const ALWAYS_JUNK = new Set([
   'bush',
   'firefly_bush',
   // What a tunnel through a crimson or warped forest picks up: recording 50's full bag in the Nether
-  // held crimson roots, wart blocks and a stem beside 64 netherrack, and the netherrack went.
+  // held crimson roots, wart blocks and a stem beside 64 netherrack, and the netherrack went. (Wart
+  // blocks build as well as netherrack: see KEEP.)
   'crimson_roots',
   'warped_roots',
   'nether_sprouts',
@@ -77,8 +78,6 @@ const ALWAYS_JUNK = new Set([
   'twisting_vines',
   'crimson_fungus',
   'warped_fungus',
-  'nether_wart_block',
-  'warped_wart_block',
 ]);
 /** Worth some, not stacks of: how many to keep. */
 const KEEP: Record<string, number> = {
@@ -99,6 +98,11 @@ const KEEP: Record<string, number> = {
   // The nether skills build with these too (with netherrack); the rest only weighs the bag down.
   blackstone: 32,
   basalt: 32,
+  // Blocks to bridge and pillar with like netherrack (see FILLER_BLOCKS). Dropped as junk, they left
+  // recording 62's bot, on a perch in a crimson forest, with nothing to bridge with: its legs stopped
+  // at "a gap ahead" every way, call after call, 7 blocks over a fortress's floors.
+  nether_wart_block: 32,
+  warped_wart_block: 32,
   smooth_basalt: 0,
   soul_sand: 0,
   soul_soil: 0,
@@ -145,6 +149,8 @@ const TIGHT_KEEP: Record<string, number> = {
   netherrack: 32,
   blackstone: 0,
   basalt: 0,
+  nether_wart_block: 16,
+  warped_wart_block: 16,
   rotten_flesh: 4,
   bone: 0,
   raw_copper: 0,
@@ -196,6 +202,8 @@ export function junk(bot: Bot, tight = false): Array<{ name: string; type: numbe
     if (stonePicks.length === 1 && better('pickaxe') && p?.maxDurability && p.maxDurability - (p.durabilityUsed ?? 0) <= 10) superseded.add('stone_pickaxe');
     if ([...totals.keys()].some((n) => n.endsWith('_bed'))) for (const n of totals.keys()) if (n.endsWith('_wool')) superseded.add(n);
     if (totals.has('bow') && totals.has('arrow')) superseded.add('egg');
+    // Wart blocks beside the netherrack kept: one kind to build with is enough.
+    if ((totals.get('netherrack')?.count ?? 0) >= 32) for (const n of ['nether_wart_block', 'warped_wart_block']) superseded.add(n);
   }
   for (const [name, t] of totals) {
     const keep =
@@ -318,6 +326,36 @@ export function openRun(bot: Bot, yaw: number, max = 6): number {
   return max;
 }
 
+/**
+ * How far out along `yaw` the floor ends over a drop at least `deep` blocks down (the edge of a ledge
+ * or a perch), within `max` and with nothing in the way at the feet or the head; undefined: none.
+ * Water under it is no drop: what falls in floats.
+ */
+export function edgeRun(bot: Bot, yaw: number, max = 3, deep = 4): number | undefined {
+  if (typeof bot.blockAt !== 'function') return undefined;
+  const me = bot.entity.position;
+  const dx = -Math.sin(yaw);
+  const dz = -Math.cos(yaw);
+  const fy = Math.floor(me.y + 0.01);
+  for (let s = 0.5; s <= max; s += 0.5) {
+    const cx = Math.floor(me.x + dx * s);
+    const cz = Math.floor(me.z + dz * s);
+    if (cx === Math.floor(me.x) && cz === Math.floor(me.z)) continue;
+    for (const dy of [0, 1]) {
+      const b = bot.blockAt(new Vec3(cx, fy + dy, cz));
+      if (!b || b.boundingBox !== 'empty' || b.name === 'water' || b.name === 'lava') return undefined;
+    }
+    let open = 0;
+    for (let d = 1; d <= deep; d++) {
+      const b = bot.blockAt(new Vec3(cx, fy - d, cz));
+      if (!b || b.boundingBox !== 'empty' || b.name === 'water' || b.name === 'bubble_column') break;
+      open++;
+    }
+    if (open >= deep) return s;
+  }
+  return undefined;
+}
+
 /** Room to throw junk clear of where it will walk: 3.5 blocks open, behind the bot if there. */
 const ROOM = 3.5;
 
@@ -365,6 +403,7 @@ export async function dropJunk(bot: Bot, want = 4, opts: DropOptions = {}): Prom
   let where = '';
   let hole: JunkHole | undefined;
   let aim: { yaw: number; pitch: number } | undefined;
+  let overEdge = false;
   if (lava) {
     const at = lava.offset(0.5, 0.9, 0.5);
     aim = { yaw: Math.atan2(-(at.x - me.x), -(at.z - me.z)), pitch: tossPitch(Math.hypot(at.x - me.x, at.z - me.z), me.y + 1.62 - at.y).pitch };
@@ -374,8 +413,16 @@ export async function dropJunk(bot: Bot, want = 4, opts: DropOptions = {}): Prom
     const open = runs.find((r) => r.run >= ROOM);
     // Under a roof (a tunnel, a cave) a pile on the floor is on the way back: into a hole with it.
     const low = typeof bot.blockAt === 'function' && bot.blockAt(me.floored().offset(0, 2, 0))?.boundingBox === 'block';
-    if ((low || !open) && opts.hole) hole = await opts.hole().catch(() => undefined);
-    if (hole) {
+    // On a ledge or a perch, over the side, as a player does: thrown along the floor, it lies where
+    // the bot walks next. Recording 62's bot, on a perch over a 19-block drop, threw 18 wart blocks
+    // along it five times in four minutes and walked back over them each time.
+    const edge = low ? undefined : tossYaws(bot).map((yaw) => ({ yaw, s: edgeRun(bot, yaw) })).find((r) => r.s !== undefined);
+    if (!edge && (low || !open) && opts.hole) hole = await opts.hole().catch(() => undefined);
+    if (edge) {
+      aim = { yaw: edge.yaw, pitch: tossPitch(Math.min(edge.s! + 1, 4), 1.62).pitch };
+      where = ' over the edge';
+      overEdge = true;
+    } else if (hole) {
       // Through the opening at floor level, a little short of its middle: on into the far wall and
       // down. Aimed at the bottom instead, the stacks crossed the floor half a block out, on the rim,
       // and were picked back up.
@@ -420,7 +467,9 @@ export async function dropJunk(bot: Bot, want = 4, opts: DropOptions = {}): Prom
   // Where they came to rest: stacks still about after a toss into lava missed it, and ones still at
   // the rim missed the hole.
   const landed = [...spawned].map((id) => bot.entities?.[id]?.position).filter((p): p is Vec3 => Boolean(p));
-  const stray = hole ? landed.filter((p) => p.y > hole!.at.y + 0.9) : landed;
+  // Over the edge, the ones still falling (well below the feet by now) are gone; ones still up on the
+  // ledge missed it.
+  const stray = hole ? landed.filter((p) => p.y > hole!.at.y + 0.9) : overEdge ? landed.filter((p) => p.y > me.y - 1.5) : landed;
   if (landed.length) log.debug(`dropJunk: ${landed.length} stacks${where} at ${landed.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)}`).join(' ')}`);
   if (lava && stray.length) missed.set(key(lava), now + 120_000);
   const seen = new Set<string>();

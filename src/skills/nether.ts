@@ -11,7 +11,7 @@ import { dimensionOf } from '../goals/curriculum.js';
 import { log } from '../log/logger.js';
 import { eat, fightEntity } from './base.js';
 import { launcher } from './end.js';
-import { canSee, feetCell, isOnFire, netherCrowd, seals } from '../reflex/senses.js';
+import { angryPiglins, canSee, feetCell, isOnFire, netherCrowd, seals } from '../reflex/senses.js';
 import { CAMP_MS, campWalls, handOverShelter, shelterOf, walkingCovered, walkingToCamp } from '../reflex/index.js';
 import { boxPlan } from '../reflex/behaviours.js';
 import { restUp } from './survival.js';
@@ -507,12 +507,31 @@ export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: 
   const goal = (r: number) => (opts.stand ? standNear(target, r) : new goals.GoalNear(target.x, target.y + 1, target.z, r));
   const level = () => bot.entity.onGround && bot.entity.position.y >= target.y + 0.9 && bot.entity.position.y <= target.y + 2.1;
   const there = (r: number) => bot.entity.position.distanceTo(target) <= r && (!opts.stand || level());
+  // On it, or on a floor of its kind (a fortress floor's bricks), not just level with it nearby.
+  const onIt = () => {
+    const p = bot.entity.position;
+    return Math.hypot(target.x + 0.5 - p.x, target.z + 0.5 - p.z) <= 1.5 || bot.blockAt(feetCell(bot).offset(0, -1, 0))?.name === bot.blockAt(target)?.name;
+  };
+  // Level with a floor to stand on, a gap between (a fortress floor over open air, the bot on its own
+  // column beside it): across on a bridge of its own, one leg along each way, as the walk does not
+  // bridge over a drop. In the approach-down test the bot built down 7 blocks to the level of a floor
+  // 4 blocks off and the walk then found "no way there", with 18 blocks or 64 to build with.
+  const across = async () => {
+    if (!opts.stand || !level() || onIt()) return;
+    for (const dir of towards(bot.entity.position, target)) {
+      const p = bot.entity.position;
+      const left = Math.abs(dir === 'east' || dir === 'west' ? target.x + 0.5 - p.x : target.z + 0.5 - p.z);
+      if (left >= 1) await netherLeg(ctx, dir, Math.round(left), target.y + 1).catch(() => 0);
+    }
+    if (onIt()) ctx.log(`bridged over to the floor at ${fmt(target)}`);
+  };
   while (timeLeft(ctx) > 8000) {
     checkAbort(ctx);
     const me = bot.entity.position;
     if (Math.hypot(target.x - me.x, target.z - me.z) <= 6) {
       if (Math.abs(target.y - me.y) <= 4) {
         await gotoGoal(ctx, goal(2), Math.min(15_000, timeLeft(ctx) - 4000)).catch(() => {});
+        await across();
         if (there(5)) return true;
         // Under a floor to stand on (in its support, say), with no way up found: on to the pillar below.
         if (!opts.stand || bot.entity.position.y >= target.y + 0.9) return false;
@@ -559,6 +578,7 @@ export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: 
         // Standing on a floor over open air: build down to it.
         const down = await buildDown(ctx, target.y + 1, Math.min(60_000, timeLeft(ctx) - 6000));
         if (down) ctx.log(`built down ${down} blocks toward ${fmt(target)}`);
+        await across();
         if (there(6)) return true;
         if (down >= 2) continue;
       }
@@ -1709,7 +1729,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
             note = `; kept the reflexes' walls at ${fmt(feetCell(bot))}, beside the spawner at ${fmt(sp)}, as a camp with no bow: the reflexes hit each blaze that comes within reach of them through a window; call again to go on`;
             break;
           }
-        } else if (sp && bot.health >= 16 && !witherSkeletonWithin(20) && !nearCrowdLeft(crowdsLeftOf(bot), sp)) {
+        } else if (sp && bot.health >= 16 && !witherSkeletonWithin(20) && !angryPiglins(bot).length && !nearCrowdLeft(crowdsLeftOf(bot), sp)) {
           // Not back to a crowd it left less than 5 minutes ago (see crowdsLeftOf): a test bot that
           // had boxed its way 22 blocks off from 28 blazes, walled in by the reflexes there, healed and
           // walked back past 20 of them 2 minutes later, lost 10 health on the way and burned to death.
@@ -1717,7 +1737,8 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           // walled in by the reflexes 21 blocks off with 37 blazes and 2 wither skeletons about,
           // walked out of its walls back to the spawner at 20 health and was dead in 14 s. With
           // blazes alone the walk cost 2 to 4 health: another made it through 32 and then 34, and
-          // had 5 rods from its camp walls 24 minutes in.
+          // had 5 rods from its camp walls 24 minutes in. Not with zombified piglins after it (see
+          // angryPiglins): they come at it on the way, and through the blazes' fire.
           const camped = await campBy(sp, true);
           if (camped) {
             note = camped;

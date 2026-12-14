@@ -72,6 +72,6 @@ test('rockOnFoot: no drop of more than 3, and a step up needs head room', () => 
 
 test('one list of bridging blocks: basalt counts and is laid (recording 50 stuck on its bridge with 8 basalt)', async () => {
   const { FILLER_BLOCKS } = await import('../../src/skills/progression.js');
-  for (const n of ['netherrack', 'cobblestone', 'cobbled_deepslate', 'basalt', 'blackstone', 'dirt']) assert.ok(FILLER_BLOCKS.test(n), n);
+  for (const n of ['netherrack', 'cobblestone', 'cobbled_deepslate', 'basalt', 'blackstone', 'dirt', 'nether_wart_block']) assert.ok(FILLER_BLOCKS.test(n), n);
   for (const n of ['obsidian', 'crafting_table', 'gravel', 'sand', 'oak_planks']) assert.equal(FILLER_BLOCKS.test(n), false, n);
 });

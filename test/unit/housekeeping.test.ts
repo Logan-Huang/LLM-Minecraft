@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Bot } from 'mineflayer';
-import { armourUpgrades, dropJunk, junk, lavaToToss, nearPile, notePile, pileStepCost, tossLanding, tossPitch } from '../../src/bot/housekeeping.js';
+import { armourUpgrades, dropJunk, edgeRun, junk, lavaToToss, nearPile, notePile, pileStepCost, tossLanding, tossPitch } from '../../src/bot/housekeeping.js';
 import { Vec3 } from 'vec3';
 import { saplingFor } from '../../src/skills/base.js';
 
@@ -120,7 +120,12 @@ test('junk in the Nether: forest litter and bastion bricks go before the netherr
     ['nether_wart_block', 2], ['diamond', 2], ['crimson_stem', 1], ['polished_blackstone_bricks', 5], ['quartz', 3], ['iron_sword', 1], ['diamond_pickaxe', 1],
   ];
   const out = Object.fromEntries(junk(botWith(bag)).map((j) => [j.name, j.count]));
-  assert.deepEqual(out, { crimson_roots: 6, polished_blackstone_bricks: 5, magma_block: 4, quartz: 3, nether_wart_block: 2, netherrack: 1 });
+  assert.deepEqual(out, { crimson_roots: 6, polished_blackstone_bricks: 5, magma_block: 4, quartz: 3, netherrack: 1 });
+  // Full, the wart blocks go too beside 64 netherrack; with little netherrack they are kept to build with.
+  assert.equal(junk(botWith(bag), true).find((j) => j.name === 'nether_wart_block')?.count, 2);
+  const r62: Array<[string, number]> = [['nether_wart_block', 18], ['crimson_roots', 1], ['netherrack', 3]];
+  assert.deepEqual(Object.fromEntries(junk(botWith(r62)).map((j) => [j.name, j.count])), { crimson_roots: 1 });
+  assert.deepEqual(Object.fromEntries(junk(botWith(r62), true).map((j) => [j.name, j.count])), { crimson_roots: 1, nether_wart_block: 2 });
 });
 
 test('saplings: each log names the sapling that grows it', () => {
@@ -251,4 +256,39 @@ test('dropJunk in a dead-end tunnel: kept with no room to throw, dropped on the 
   open.delete('0,65,2');
   const c = make();
   assert.deepEqual(await dropJunk(c.bot, 4, { pile: true }), []);
+});
+
+test('dropJunk on a perch: over the edge, not along the floor it walks next', async () => {
+  // Recording 62: a walk one block wide running north (-z) from the bot, open air on both sides of
+  // it and 19 blocks down; netherrack under the walk, a wall of it to the south (+z).
+  const solid = (p: Vec3) => (p.x === 0 && p.y === 63 && p.z <= 1 && p.z >= -8) || (p.z === 1 && p.y >= 64 && p.y <= 66) || p.y <= 44;
+  const make = () => {
+    const entity = { position: new Vec3(0.5, 64, 0.5), yaw: 0 };
+    const items = [{ name: 'crimson_roots', count: 18, type: 1 }];
+    const tossed: number[] = [];
+    const bot = {
+      entity,
+      inventory: { items: () => items, slots: new Array(46).fill(null), inventoryStart: 9, inventoryEnd: 45 },
+      blockAt: (p: Vec3) => (solid(p) ? { name: 'netherrack', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' }),
+      look: async (yaw: number) => {
+        entity.yaw = yaw;
+      },
+      toss: async (_type: number, _meta: null, count: number) => {
+        tossed.push(count);
+      },
+    } as unknown as Bot;
+    return { bot, tossed };
+  };
+  const a = make();
+  assert.deepEqual(await dropJunk(a.bot, 4, { tight: true }), ['18 crimson_roots over the edge']);
+  const dir = new Vec3(-Math.sin(a.bot.entity.yaw), 0, -Math.cos(a.bot.entity.yaw));
+  assert.ok(Math.abs(dir.x) > 0.7, `thrown off to a side of the walk (x ${dir.x.toFixed(2)}, z ${dir.z.toFixed(2)})`);
+  assert.equal(edgeRun(a.bot, Math.PI / 2), 1, 'west: the next cell out is over the drop');
+  assert.equal(edgeRun(a.bot, 0), undefined, 'north: the walk goes on');
+  assert.equal(edgeRun(a.bot, Math.PI), undefined, 'south: the wall');
+  // Water under it is no drop.
+  const wet = make();
+  (wet.bot as unknown as { blockAt: (p: Vec3) => unknown }).blockAt = (p: Vec3) =>
+    solid(p) ? { name: 'netherrack', boundingBox: 'block' } : p.y === 62 ? { name: 'water', boundingBox: 'empty' } : { name: 'air', boundingBox: 'empty' };
+  assert.equal(edgeRun(wet.bot, Math.PI / 2), undefined);
 });

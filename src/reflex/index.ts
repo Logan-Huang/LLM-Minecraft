@@ -81,7 +81,7 @@ import { DONT_HIT } from '../skills/end.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
 import { FireballGuard } from '../bot/deflect.js';
-import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, netherCrowd, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
+import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, netherCrowd, noteHitBy, OUTRUN, seals, senseAll, senseThreats, SHOTS, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -222,7 +222,7 @@ export class Reflexes {
   private current?: { reflex: Reflex; abort: AbortController; started: number };
   /** A chain of reflexes holds (or is waiting for) the control lock. */
   private chain = false;
-  private lastFlee?: { at: number; safe: boolean; pinned?: boolean; stuck?: boolean };
+  private lastFlee?: { at: number; safe: boolean; pinned?: boolean; stuck?: boolean; low?: boolean; ids?: number[] };
   /** Health over the last 6 s (sampled each tick by the hide check). */
   private hpSamples: Array<{ at: number; health: number }> = [];
   /** Whether the hide last checked in for burning down (its run plans the shelter the same way). */
@@ -333,6 +333,7 @@ export class Reflexes {
     bot.on('entityHurt', (e: Entity, source?: Entity) => {
       if (e === bot.entity && source && source !== bot.entity) {
         this.attackers.set(source.id, Date.now());
+        noteHitBy(bot, source);
         if (source.name) this.attackerNames.set(source.id, source.name);
         if (this.attackerNames.size > 200) this.attackerNames.delete(this.attackerNames.keys().next().value!);
       }
@@ -1321,6 +1322,15 @@ export class Reflexes {
             (flyers.length < 2 || (skels >= 2 && flyers.length <= 2));
           if (this.shelter || this.codeCovered() || !s.onGround || s.inWater || s.inLava) return undefined;
           const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
+          // Got clear at low health, and what it ran from comes on after it (an angry zombified piglin
+          // runs as fast): under cover before it is back, not a fight. A bot alight at 12 health ran 25
+          // blocks from one, the fire went out and it turned to fight it at 8, ran again at 7.6 with two
+          // more on it, and was dead 8 s later, still in the open.
+          const fled = this.lastFlee;
+          const chasedBack =
+            Boolean(fled?.safe && fled.low && s.now - fled.at < 20_000) &&
+            s.health - s.withering <= HEALTH_FLEE + 2 &&
+            s.engaged.some((t) => t.kind === 'melee' && t.dist <= 16 && t.name !== 'creeper' && Boolean(fled?.ids?.includes(t.entity.id)));
           // A horde of mobs on the ground (a load of five or more within 8 blocks): up out of their
           // reach at any health, as a player with blocks on them does (see hidePlan), before they are
           // on it. Building up only once running had failed came too late: with five zombies pressed
@@ -1331,7 +1341,13 @@ export class Reflexes {
           const hordeLoad = hordeMobs.reduce((n, t) => n + threatWeight(t), 0);
           const hordeNear = Math.min(Infinity, ...hordeMobs.filter((t) => t.kind === 'melee').map((t) => t.dist));
           const horde = hordeLoad >= 5 && (hordeNear >= 2.5 || Boolean(ranAndFailed));
-          if (horde) this.hordeAt = s.now;
+          // Two or more of them on it at low health: they keep up with a bot running from them and hit
+          // it all the way (an angry zombified piglin runs as fast). Up out of their reach, or under
+          // cover, before running. In the piglin-chase check, 3 angry zombified piglins at a bot at 8
+          // health, the runs that ran first ended "still cornered" at 3 health, and 2 of 3 died there.
+          const packMobs = hordeMobs.filter((t) => t.kind === 'melee' && t.dist <= 10);
+          const pack = !horde && s.health - s.withering <= HEALTH_FLEE && packMobs.length >= 2;
+          if (horde || pack) this.hordeAt = s.now;
           const enderOnly = s.engaged.length > 0 && s.engaged.every((t) => t.name === 'enderman');
           if (enderOnly && inNook(bot)) return undefined; // out of their reach already
           // An angry enderman at its side and health low: running is no use (it keeps up, and
@@ -1346,9 +1362,9 @@ export class Reflexes {
           // Could not run a block, and an archer that has hit it is still on it: arrows find it where
           // it stands, at any health, so into a hole while there is health to spare (see hidePlan).
           const shotPinned = this.couldNotRun() && s.engaged.some((t) => ARCHERS.has(t.name) && t.attackedUs);
-          if (!burningDown && !enderClose && !horde && !coverNow && !shotPinned && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
+          if (!burningDown && !enderClose && !horde && !pack && !coverNow && !shotPinned && !chasedBack && ((s.health > 6 && !volley && !witherPair) || (!s.engaged.length && !volley))) return undefined;
           // Running didn't work (or there's no time left to run): dig in where we stand.
-          if (!volley && !ranAndFailed && !witherPair && !burningDown && !enderClose && !horde && s.health > 4) return undefined;
+          if (!volley && !ranAndFailed && !witherPair && !burningDown && !enderClose && !horde && !pack && !chasedBack && s.health > 4) return undefined;
           this.hideBurning = burningDown;
           this.hidePerch = Boolean(perchShooter);
           const plan = this.hidePlan(horde, burningDown, Boolean(perchShooter));
@@ -1388,6 +1404,14 @@ export class Reflexes {
           if (shotPinned && !horde && !coverNow && s.health > 6) {
             if (plan.type === 'pillar') return undefined; // up a pillar is only a better target for arrows
             return `could not run and still shot at (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : 'walling in'}`;
+          }
+          if (pack && s.health > 2) {
+            const names = [...new Set(packMobs.map((t) => t.name))].join(' and ');
+            return `${packMobs.length} ${names} on it at low health (${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
+          }
+          if (chasedBack && s.health > 4) {
+            const back = s.engaged.find((t) => fled?.ids?.includes(t.entity.id))!;
+            return `${back.name} after it again ${Math.round(back.dist)} blocks off since it ran at low health (${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
           }
           if (horde && s.health > 6) return `${hordeMobs.length} mobs ${ranAndFailed ? 'on it and no outrunning them' : 'closing in'} (health ${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
           return `cornered at low health (${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
@@ -1506,7 +1530,7 @@ export class Reflexes {
         run: async (c, _s, reason) => {
           const r = await flee(c, () => this.threatsNow().filter((t) => t.engage || t.dist < 12 || (t.kind === 'ranged' && t.attackedUs)), reason);
           if (r.cornered) this.corneredAt = Date.now();
-          this.lastFlee = { at: Date.now(), safe: r.safe, pinned: r.pinned, stuck: r.stuck };
+          this.lastFlee = { at: Date.now(), safe: r.safe, pinned: r.pinned, stuck: r.stuck, low: /^low health/.test(reason ?? ''), ids: r.targets.map((e) => e.id) };
           for (const e of r.targets) {
             if (e.name !== 'creeper') continue;
             const runs = (this.creeperFlees.get(e.id) ?? []).filter((t) => Date.now() - t < 180_000);

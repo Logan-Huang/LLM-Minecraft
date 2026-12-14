@@ -192,6 +192,30 @@ export function netherCrowd(bot: Bot, range = 20): number {
   return Object.values(bot.entities).filter((e) => (e.name === 'blaze' || e.name === 'wither_skeleton') && e.position.distanceTo(me) < range).length;
 }
 
+/** Mobs that hit the bot, by entity id: when (see noteHitBy). */
+const hitsBy = new WeakMap<Bot, Map<number, { at: number; name: string }>>();
+
+/** Note a hit on the bot by `source` (the reflexes call this on each one). */
+export function noteHitBy(bot: Bot, source: { id: number; name?: string }, now = Date.now()): void {
+  const m = hitsBy.get(bot) ?? new Map<number, { at: number; name: string }>();
+  hitsBy.set(bot, m);
+  m.set(source.id, { at: now, name: source.name ?? '' });
+  if (m.size > 100) m.delete(m.keys().next().value!);
+}
+
+/**
+ * Zombified piglins within `range` that are after the bot: with one of them having hit it in the last
+ * `ms`, all of them about (one hurt turns every other within some 35 blocks on whoever hurt it, and
+ * they stay angry long after). Side run 5's bot, walled in by a spawner, came out to wall in beside it
+ * 34 s after a zombified piglin hit it; two of them and the blazes had it from 18 health to dead in 8 s.
+ */
+export function angryPiglins(bot: Bot, range = 24, ms = 60_000, now = Date.now()): Entity[] {
+  const m = hitsBy.get(bot);
+  if (!m || ![...m.values()].some((h) => h.name === 'zombified_piglin' && now - h.at < ms)) return [];
+  const me = bot.entity.position;
+  return Object.values(bot.entities).filter((e) => e.name === 'zombified_piglin' && !isDying(e) && e.position.distanceTo(me) < range);
+}
+
 export function threatWeight(t: { name: string; entity: { metadata?: unknown[] } }): number {
   if (t.name === 'blaze' || t.name === 'wither_skeleton') return 2;
   if (t.name === 'magma_cube' || t.name === 'slime') {

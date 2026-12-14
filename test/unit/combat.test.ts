@@ -443,6 +443,24 @@ test('netherCrowd: wither skeletons count with blazes (recording 55: 2 of each o
   assert.equal(netherCrowd(bot([mob('blaze', 4), mob('wither_skeleton', 25)])), 1, 'not past 20 blocks');
 });
 
+test('angryPiglins: all those about once one hit the bot in the last minute (side run 5)', async () => {
+  const { angryPiglins, noteHitBy } = await import('../../src/reflex/senses.js');
+  const me = { position: new Vec3(0, 64, 0) };
+  const mobs = [
+    { id: 1, name: 'zombified_piglin', position: new Vec3(3, 64, 0) },
+    { id: 2, name: 'zombified_piglin', position: new Vec3(10, 64, 0) },
+    { id: 3, name: 'zombified_piglin', position: new Vec3(30, 64, 0) },
+    { id: 4, name: 'blaze', position: new Vec3(5, 66, 0) },
+  ];
+  const bot = { entity: me, entities: Object.fromEntries(mobs.map((m) => [m.id, m])) } as unknown as Bot;
+  assert.deepEqual(angryPiglins(bot), [], 'none hit it');
+  noteHitBy(bot, { id: 4, name: 'blaze' }, 1000);
+  assert.deepEqual(angryPiglins(bot, 24, 60_000, 2000), [], 'a blaze hit it, no piglin');
+  noteHitBy(bot, { id: 1, name: 'zombified_piglin' }, 1000);
+  assert.deepEqual(angryPiglins(bot, 24, 60_000, 35_000).map((e) => e.id), [1, 2], 'the one that hit and the other within 24 blocks');
+  assert.deepEqual(angryPiglins(bot, 24, 60_000, 62_000), [], 'over a minute since');
+});
+
 // A fight's chase walks with no digging, towers or blocks put down (each would take the sword out
 // of the hand), and puts the walk's ways back after: only those still as it set them, and only when
 // the last fight holding them ends.

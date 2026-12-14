@@ -2892,6 +2892,42 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'junk-on-perch'(c) {
+    // A full bag on a walkway one block wide, 12 blocks over the ground (recording 62's bot, on a
+    // perch over a 19-block drop, threw its junk along the walkway five times in four minutes and
+    // walked back over it each time). Over the side with it: then along the walkway and back, and the
+    // bag stays as it was.
+    const x0 = CX - 60;
+    const z0 = CZ + 60;
+    const y = P + 12;
+    cmd(`fill ${x0 - 5} ${P} ${z0 - 6} ${x0 + 5} ${P + 16} ${z0 + 6} air`);
+    cmd(`fill ${x0 - 5} ${P} ${z0 - 6} ${x0 + 5} ${P} ${z0 + 6} stone`);
+    cmd(`fill ${x0} ${y} ${z0 - 4} ${x0} ${y} ${z0 + 4} stone`);
+    await sleep(500);
+    await tp(c, x0 + 0.5, y + 1, z0 + 0.5);
+    cmd(`give ${c.name} stone_pickaxe`);
+    for (let i = 0; i < 35; i++) cmd(`give ${c.name} cobblestone 64`);
+    const full = await waitFor(() => countItem(c.bot, 'cobblestone') >= 35 * 64, 5000);
+    const dropped = await waitFor(() => c.reflexes.history.some((h) => h.name === 'auto-drop'), 20_000);
+    await waitFor(() => !c.reflexes.busy, 8000);
+    const note = c.reflexes.history.find((h) => h.name === 'auto-drop');
+    const after = countItem(c.bot, 'cobblestone');
+    await sleep(3000);
+    const stacks = Object.values(c.bot.entities).filter((e) => e.name === 'item' && Math.abs(e.position.x - x0 - 0.5) < 8 && Math.abs(e.position.z - z0 - 0.5) < 8);
+    const below = stacks.filter((e) => e.position.y < y - 2).length;
+    // Along the walkway to each end and back.
+    const ctx: SkillContext = { bot: c.bot, mcData: c.mcData, signal: new AbortController().signal, deadline: Date.now() + 40_000, log: () => {} };
+    for (const z of [z0 - 4, z0 + 4, z0]) await gotoGoal(ctx, new goals.GoalBlock(x0, y + 1, z), 10_000).catch(() => {});
+    await sleep(1500);
+    const back = countItem(c.bot, 'cobblestone');
+    const at = c.bot.entity.position;
+    const onWalk = Math.abs(at.y - (y + 1)) < 0.6;
+    return {
+      ok: full && dropped && Boolean(note?.note?.includes('over the edge')) && back <= after + 4 && onWalk && freeSlots(c.bot) >= 2,
+      detail: `${note?.note ?? note?.error ?? 'no auto-drop'} | ${stacks.length} stacks about, ${below} down below | cobblestone ${35 * 64}→${after}→${back} after walking the walkway | bot at ${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)} | free slots ${freeSlots(c.bot)}`,
+    };
+  },
+
   async 'junk-in-shaft'(c) {
     // A full bag at the foot of a 1x1 shaft (recording 43's bot, digging down to gravel for flint with
     // 63 cobbled deepslate, failed at 5 gravel in 1 s: "There are no defined chest locations!"). No
@@ -3201,6 +3237,47 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return {
       ok: seen && Boolean(first) && !fledFirst && c.host.deaths.length === 0 && c.bot.health > 0,
       detail: `${notes.join(' / ')} | first blaze ${first ? `dead at ${(first / 1000).toFixed(1)} s` : 'alive'}${fledFirst ? ', ran before that' : ''} | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
+  async 'piglin-chase'(c) {
+    // Three angry zombified piglins at a bot at 8 health in iron, with a sword, a shield and blocks, on
+    // open ground (a fortress run on b1f098f: it ran 25 blocks from one at 12 health and alight, the
+    // fire went out and it turned to fight it at 8, ran again at 7.6 with two more on it, and was dead
+    // 8 s later in the open). It should live: under cover from them, not in a fight with three.
+    const x = CX + 60;
+    const z = CZ - 60;
+    cmd(`fill ${x - 20} ${P} ${z - 20} ${x + 20} ${P} ${z + 20} stone`);
+    cmd(`fill ${x - 20} ${P + 1} ${z - 20} ${x + 20} ${P + 6} ${z + 20} air`);
+    for (const item of ['iron_sword', 'shield', 'cooked_beef 16', 'netherrack 64', 'diamond_pickaxe']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'shield') === 1 && countItem(c.bot, 'netherrack') >= 64, 3000);
+    await tp(c, x + 0.5, P + 1, z + 0.5);
+    await sleep(500);
+    cmd(`damage ${c.name} 12 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 8.5, 3000);
+    const mobs = () => Object.values(c.bot.entities).filter((e) => e.name === 'zombified_piglin');
+    const t0 = Date.now();
+    for (const [dx, dz] of [[10, 0], [10, 3], [11, -3]]) cmd(`summon zombified_piglin ${x + 0.5 + dx} ${P + 1} ${z + 0.5 + dz}`);
+    const seen = await waitFor(() => mobs().length === 3, 5000);
+    // Turned on the bot, as by a stray arrow: one is hurt by it and the rest join in.
+    cmd(`damage @e[type=zombified_piglin,x=${x},y=${P},z=${z},distance=..30,limit=1,sort=nearest] 1 minecraft:player_attack by ${c.name}`);
+    let low = c.bot.health;
+    await waitFor(() => {
+      low = Math.min(low, c.bot.health);
+      return c.host.deaths.length > 0;
+    }, 40_000);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const dead = c.host.deaths.length > 0;
+    cmd(`kill @e[type=zombified_piglin,x=${x},y=${P},z=${z},distance=..60]`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 20} ${P - 3} ${z - 20} ${x + 20} ${P + 6} ${z + 20} air`);
+    return {
+      ok: seen && !dead,
+      detail: `${notes.join(' / ')} | ${dead ? 'died' : 'alive'} after ${((Date.now() - t0) / 1000).toFixed(1)} s | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
     };
   },
 
