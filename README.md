@@ -1647,9 +1647,21 @@ times over: the scripted rules took the bot to be in the Overworld whenever "(ov
 anywhere in what it was shown, and the memory lists the portal there as "nether portal
 (overworld)". They now read the dimension from the bot's position line.
 
+Recording 61's bot built its frame deep down by the lava, then found no flint and steel in the bag
+to light it ("Invalid item object in equip"), though one was in its inventory a turn later (counted
+there, on the cursor or in the off hand, it can be missing from the bag alone for a moment). Every
+turn after that, `buildNetherPortal()` threw "A portal frame needs 10 obsidian (have 0)" in a second,
+2 blocks from the frame it had built: 390 turns in 5 minutes, until the run was stopped. A frame up
+and out within 12 blocks is now lit (`relightPortal()`) before any count of obsidian, and the flint and
+steel is looked for in the bag, the off hand and on the cursor, a second at most, before the lighting
+gives up; `makeFlintAndSteel()` checks it has one after the craft. The `unlit` case builds the frame
+and never lights it, then calls `buildNetherPortal()` with no obsidian: on the code before it threw
+"needs 10 obsidian"; now it lights the frame (0.2 s). `dug` and `blast` still pass.
+
 ```bash
 npm run test:portal-relight -- --case dug
 npm run test:portal-relight -- --case blast
+npm run test:portal-relight -- --case unlit
 ```
 
 Recording 47 set off back through the portal for food with 11 raw chicken, a furnace and 7 coal in

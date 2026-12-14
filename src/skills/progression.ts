@@ -8,6 +8,7 @@
 
 import type { Bot } from 'mineflayer';
 import type { Block } from 'prismarine-block';
+import type { Item } from 'prismarine-item';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { countItem } from '../bot/inventory.js';
@@ -1482,6 +1483,7 @@ export async function makeFlintAndSteel(ctx: SkillContext): Promise<string> {
     } else if (++refusals >= 4) throw new SkillError('The server refused gravel at 4 spots next to the bot in a row; move somewhere more open');
   }
   await craftFromInventory(ctx, 'flint_and_steel');
+  if (!(await carried(ctx, 'flint_and_steel'))) throw new SkillError('Crafted a flint and steel, but it is not in the bag (full?): make room and call again');
   return `Crafted a flint and steel (broke ${broken} gravel for the flint)`;
 }
 
@@ -1492,6 +1494,30 @@ async function craftFromInventory(ctx: SkillContext, name: string): Promise<void
   const recipe = bot.recipesFor(id, null, 1, null)[0];
   if (!recipe) throw new SkillError(`Missing ingredients for ${name}`);
   await abortable(ctx, bot.craft(recipe, 1, undefined));
+}
+
+/**
+ * The carried item of that name to take in hand: in the bag, or in the off hand; one still on the
+ * cursor (between the two clicks of a move, or a craft's result with the bag full) is put into the bag
+ * first. Counted in all those places, a carried item can be missing from the bag alone for a moment:
+ * recording 61's bot built its portal frame, then found no flint and steel in the bag to light it
+ * ("Invalid item object in equip"), with one in its inventory a turn later.
+ */
+export async function carried(ctx: SkillContext, name: string): Promise<Item | undefined> {
+  const { bot } = ctx;
+  for (let tries = 0; tries < 5; tries++) {
+    const inBag = bot.inventory.items().find((i) => i.name === name);
+    if (inBag) return inBag;
+    const off = bot.inventory.slots[45];
+    if (off?.name === name) return off;
+    const cursor = (bot.inventory as unknown as { selectedItem?: Item | null }).selectedItem;
+    if (cursor?.name === name) {
+      const empty = bot.inventory.firstEmptyInventorySlot();
+      if (empty !== null) await abortable(ctx, bot.clickWindow(empty, 0, 0)).catch(() => checkAbort(ctx));
+    }
+    await sleepCtx(ctx, 250);
+  }
+  return undefined;
 }
 
 // --- obsidian -------------------------------------------------------------------------------------
@@ -1926,6 +1952,10 @@ export async function buildNetherPortal(ctx: SkillContext): Promise<string> {
   const portalId = mcData.blocksByName.nether_portal!.id;
   const lit = bot.findBlock({ matching: portalId, maxDistance: 16 });
   if (lit) return `A lit nether portal is already at ${fmt(lit.position)}`;
+  // A frame already up and out (built and then not lit, or a ghast's blast): light it, rather than ask
+  // for 10 obsidian more. Recording 61's bot built its frame, missed the flint and steel to light it,
+  // and failed 390 turns running on "A portal frame needs 10 obsidian (have 0)" 2 blocks from it.
+  if (deadPortalFrame(bot, mcData.blocksByName.obsidian!.id, bot.entity.position.floored(), 12, Math.min(2, countItem(bot, 'obsidian')))) return relightPortal(ctx);
   if (countItem(bot, 'obsidian') < 10) throw new SkillError(`A portal frame needs 10 obsidian (have ${countItem(bot, 'obsidian')})`);
   if (countItem(bot, 'flint_and_steel') < 1) throw new SkillError('No flint and steel to light the portal (makeFlintAndSteel())');
   const filler = () => bot.inventory.items().find((i) => /^(cobblestone|cobbled_deepslate|dirt|netherrack|stone|deepslate)$/.test(i.name));
@@ -1968,7 +1998,8 @@ export async function buildNetherPortal(ctx: SkillContext): Promise<string> {
   }
   // Light it from inside the frame's bottom.
   await gotoGoal(ctx, new goals.GoalBlock(plan.stand.x, plan.stand.y, plan.stand.z), 8000).catch(() => {});
-  const fs = bot.inventory.items().find((i) => i.name === 'flint_and_steel')!;
+  const fs = await carried(ctx, 'flint_and_steel');
+  if (!fs) throw new SkillError(`Built the frame at ${fmt(plan.light)}, but found no flint and steel to light it (relightPortal() lights it once there is one)`);
   await abortable(ctx, bot.equip(fs, 'hand'));
   const bottom = bot.blockAt(plan.light)!;
   await abortableWithin(ctx, bot.activateBlock(bottom, new Vec3(0, 1, 0) as never), 5000, 'lighting the portal');
@@ -2063,7 +2094,8 @@ export async function relightPortal(ctx: SkillContext, near?: Vec3): Promise<str
     if (!passable(bot.blockAt(c))) await digAt(ctx, c);
     await placeAt(ctx, 'obsidian', c);
   }
-  const fs = bot.inventory.items().find((i) => i.name === 'flint_and_steel')!;
+  const fs = await carried(ctx, 'flint_and_steel');
+  if (!fs) throw new SkillError(`No flint and steel found to light the portal frame at ${fmt(frame.inside[0]!)} (makeFlintAndSteel())`);
   const bottom = bot.blockAt(frame.light)!;
   if (bot.entity.position.offset(0, 1.62, 0).distanceTo(frame.light.offset(0.5, 1, 0.5)) > 4) {
     await gotoGoal(ctx, new goals.GoalNear(frame.inside[0]!.x, frame.inside[0]!.y, frame.inside[0]!.z, 3), 10_000).catch(() => {});
