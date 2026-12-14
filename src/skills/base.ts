@@ -230,7 +230,8 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
   // a way, flooded caves included (a bot set off from a mine at y 42 and drowned in one 27 blocks on,
   // with no air in reach). Go back up first, as a player leaves a mine to look somewhere else.
   let pre = '';
-  // In the reflexes' hole or walls with a crowd of blazes and wither skeletons about (the Nether's):
+  // In the reflexes' hole or walls with a crowd of blazes, wither skeletons and others about (the
+  // Nether's, see netherCrowd):
   // somewhere new is off through the rock (slipAway), not out among them. Side run 2's bot, dug in at
   // full health by a spawner, was sent to explore, climbed out of its hole among as many as 13 blazes,
   // burned, ran into lava and died.

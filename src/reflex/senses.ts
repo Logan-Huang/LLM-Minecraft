@@ -204,10 +204,45 @@ export function aimedAt(from: Vec3, vel: Vec3, feet: Vec3): boolean {
  * stay up against, and that a healed bot in its walls tunnels away from (see slipAway), as with four
  * blazes. Recording 55's bot, walled in at a fortress, took its walls down at 19 health with 2 blazes
  * and 2 wither skeletons outside and was killed 14 s later.
+ * In the Nether the other mobs that come at the bot count too: skeletons, piglin brutes, hoglins,
+ * zombified piglins after it (see angryPiglins) and magma cubes (half for a small one, none for a
+ * tiny one). Side run 10's bot took its walls down at full health 30 s after they went up, 2 blazes,
+ * a skeleton, an angry zombified piglin and magma cubes outside (only 2 blazes and wither skeletons:
+ * no crowd), and was dead 17 s later.
  */
 export function netherCrowd(bot: Bot, range = 20): number {
+  return crowdMobs(bot, range).reduce((n, m) => n + m.weight, 0);
+}
+
+const CROWD_MOBS = new Set(['skeleton', 'piglin_brute', 'hoglin', 'zoglin']);
+
+function crowdMobs(bot: Bot, range: number): Array<{ name: string; weight: number }> {
   const me = bot.entity.position;
-  return Object.values(bot.entities).filter((e) => (e.name === 'blaze' || e.name === 'wither_skeleton') && e.position.distanceTo(me) < range).length;
+  const nether = /nether/.test(String(bot.game?.dimension ?? ''));
+  const angry = nether ? new Set(angryPiglins(bot, range).map((e) => e.id)) : new Set<number>();
+  const out: Array<{ name: string; weight: number }> = [];
+  for (const e of Object.values(bot.entities)) {
+    const name = e.name ?? '';
+    if (e === bot.entity || e.position.distanceTo(me) >= range || isDying(e)) continue;
+    let weight = 0;
+    if (name === 'blaze' || name === 'wither_skeleton') weight = 1;
+    else if (!nether) continue;
+    else if (CROWD_MOBS.has(name) || (name === 'zombified_piglin' && angry.has(e.id))) weight = 1;
+    else if (name === 'magma_cube') weight = cubeSize(e) >= 4 ? 1 : cubeSize(e) === 2 ? 0.5 : 0;
+    if (weight > 0) out.push({ name, weight });
+  }
+  return out;
+}
+
+/** The crowd netherCrowd counts, for a message: "3 blazes, a skeleton and a magma cube". */
+export function describeCrowd(bot: Bot, range = 20): string {
+  const counts = new Map<string, number>();
+  for (const m of crowdMobs(bot, range)) counts.set(m.name, (counts.get(m.name) ?? 0) + 1);
+  const parts = [...counts].sort((a, b) => b[1] - a[1]).map(([name, n]) => {
+    const what = name.replace(/_/g, ' ');
+    return n === 1 ? `a ${what}` : `${n} ${what}${what.endsWith('s') ? '' : 's'}`;
+  });
+  return parts.length <= 1 ? (parts[0] ?? 'no mobs') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
 /** Mobs that hit the bot, by entity id: when (see noteHitBy). */

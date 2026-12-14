@@ -11,7 +11,7 @@ import { dimensionOf } from '../goals/curriculum.js';
 import { log } from '../log/logger.js';
 import { craftItem, eat, fightEntity } from './base.js';
 import { launcher } from './end.js';
-import { angryPiglins, canSee, feetCell, isOnFire, netherCrowd, seals } from '../reflex/senses.js';
+import { angryPiglins, canSee, describeCrowd, feetCell, isOnFire, netherCrowd, seals } from '../reflex/senses.js';
 import { CAMP_MS, campWalls, handOverShelter, shelterOf, walkingCovered, walkingToCamp } from '../reflex/index.js';
 import { boxPlan } from '../reflex/behaviours.js';
 import { clearShot } from '../bot/combat.js';
@@ -1335,8 +1335,8 @@ export async function coveredWay(
 }
 
 /**
- * Off somewhere else (travelTo, explore) from the reflexes' walls or hole with 4 or more blazes and
- * wither skeletons about: away from them under cover first, as killBlazes leaves a crowd, never out
+ * Off somewhere else (travelTo, explore) from the reflexes' walls or hole with a crowd of 4 or more
+ * blazes, wither skeletons and other mobs after the bot about (see netherCrowd): away from them under cover first, as killBlazes leaves a crowd, never out
  * among them. Off through the rock (slipAway), else a covered way walled in as it goes (with the
  * blocks for it). With neither, it stays in for now. Returns undefined with no crowd (or not in
  * cover), else what it did and whether the bot is still in. Recording 60's bot, out of food in its
@@ -1384,7 +1384,7 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
   if (went > 0) return { note: `Tunnelled ${went} blocks off through the rock from the ${crowd} blazes and wither skeletons round the reflexes' ${where}`, stayed: false };
   await sleepCtx(ctx, Math.min(15_000, Math.max(0, timeLeft(ctx) - 3000)));
   const why = tried || (fillerCount(ctx) < 20 ? ' or blocks for a covered way' : '');
-  return { note: `Stayed in the reflexes' ${where}: ${netherCrowd(bot)} blazes and wither skeletons about, and no rock to tunnel off through${why}`, stayed: true };
+  return { note: `Stayed in the reflexes' ${where}: ${describeCrowd(bot)} about, and no rock to tunnel off through${why}`, stayed: true };
 }
 
 /**
@@ -2055,12 +2055,11 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           if (!shelterOf(bot)) continue;
         }
       }
-      // Wither skeletons count with the blazes (see netherCrowd): recording 55's bot came out of its
-      // walls to 2 of each and was killed.
+      // Wither skeletons count with the blazes, and the other mobs after the bot (see netherCrowd):
+      // recording 55's bot came out of its walls to 2 of each and was killed.
       if ((hidIn === 'box' || hidIn === 'hole') && netherCrowd(bot) >= 4 && bot.health >= 16) {
         const n0 = crowdNow();
-        const w0 = netherCrowd(bot) - n0;
-        const them = `${n0} blazes${w0 > 0 ? ` and ${w0} wither skeleton${w0 > 1 ? 's' : ''}` : ''}`;
+        const them = describeCrowd(bot);
         // Rods lying out among them: over to those under cover first, then out.
         const fetched = hidIn === 'box' ? await fetchUnderCover(them) : undefined;
         if (fetched) {

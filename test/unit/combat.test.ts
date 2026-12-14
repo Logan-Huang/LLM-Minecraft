@@ -448,6 +448,26 @@ test('netherCrowd: wither skeletons count with blazes (recording 55: 2 of each o
   assert.equal(netherCrowd(bot([mob('blaze', 4), mob('wither_skeleton', 25)])), 1, 'not past 20 blocks');
 });
 
+test('netherCrowd: in the Nether, the other mobs after the bot count too (side run 10)', async () => {
+  const { netherCrowd, describeCrowd, noteHitBy } = await import('../../src/reflex/senses.js');
+  const me = { position: new Vec3(0, 64, 0) };
+  const mob = (id: number, name: string, x: number, size?: number) => ({ id, name, position: new Vec3(x, 64, 0), metadata: size === undefined ? [] : Object.assign([], { 16: size }) });
+  const bot = (mobs: Array<ReturnType<typeof mob>>) => ({ entity: me, game: { dimension: 'the_nether' }, entities: Object.fromEntries(mobs.map((m) => [m.id, m])) }) as unknown as Bot;
+  // Side run 10's walls: 2 blazes, a skeleton, a zombified piglin that had hit it, a magma cube.
+  const outside = [mob(1, 'blaze', 4), mob(2, 'blaze', 6), mob(3, 'skeleton', 3), mob(4, 'zombified_piglin', 2), mob(5, 'magma_cube', 5, 4)];
+  const calm = bot(outside);
+  assert.equal(netherCrowd(calm), 4, 'the zombified piglin is not after it');
+  const angry = bot(outside);
+  noteHitBy(angry, { id: 4, name: 'zombified_piglin' });
+  assert.equal(netherCrowd(angry), 5);
+  assert.equal(describeCrowd(angry), '2 blazes, a skeleton, a zombified piglin and a magma cube');
+  // Small magma cubes count half, tiny ones not at all.
+  assert.equal(netherCrowd(bot([mob(1, 'blaze', 4), mob(2, 'magma_cube', 3, 2), mob(3, 'magma_cube', 3)])), 1.5);
+  // Out of the Nether, only blazes and wither skeletons, as before.
+  const over = { ...bot(outside), game: { dimension: 'overworld' } } as unknown as Bot;
+  assert.equal(netherCrowd(over), 2);
+});
+
 test('angryPiglins: all those about once one hit the bot in the last minute (side run 5)', async () => {
   const { angryPiglins, noteHitBy } = await import('../../src/reflex/senses.js');
   const me = { position: new Vec3(0, 64, 0) };

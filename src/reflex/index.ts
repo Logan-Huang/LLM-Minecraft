@@ -942,8 +942,8 @@ export class Reflexes {
   }
 
   /**
-   * Four or more blazes within 20 blocks: a crowd, as `killBlazes` counts one; or four of blazes and
-   * wither skeletons together (see netherCrowd).
+   * Four or more blazes within 20 blocks: a crowd, as `killBlazes` counts one; or four of blazes,
+   * wither skeletons and, in the Nether, the other mobs after the bot together (see netherCrowd).
    */
   private blazeCrowd(): boolean {
     return netherCrowd(this.bot) >= 4;
