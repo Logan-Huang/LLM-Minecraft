@@ -118,6 +118,15 @@ const CASES: Array<{
     collectAfter: true,
     expect: { iron_ingot: 1, raw_iron: 2 },
   },
+  // Planks the only fuel: two are kept back for sticks (recording 62 burnt its last wood 25 blocks
+  // down and then had none for sticks when its iron pickaxe wore out).
+  {
+    name: 'two planks kept back from the fire',
+    give: [['furnace', 1], ['stone_pickaxe', 1], ['raw_iron', 2], ['oak_planks', 3]],
+    smelt: ['raw_iron', 'auto', 2],
+    limitMs: 40_000,
+    expect: { iron_ingot: 1, oak_planks: 2 },
+  },
   // Nothing to burn at all: the food stays in the bag, not shut in a cold furnace (recording 46 put 9
   // raw mutton in one with no fuel and went off to mine coal).
   {

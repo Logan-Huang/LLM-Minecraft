@@ -1308,6 +1308,24 @@ const fuelValue = (name: string) => FUEL_VALUE.find(([re]) => re.test(name))?.[1
 
 const TOOL_TIERS = ['wooden', 'stone', 'golden', 'iron', 'diamond', 'netherite'];
 
+/** Wood kept back from the fire, in planks: the makings of the sticks for the next tool. */
+const STICK_RESERVE = 2;
+const woodUnits = (name: string) => (/_planks$/.test(name) ? 1 : /_(log|wood|stem|hyphae)$/.test(name) ? 4 : name === 'stick' ? 0.5 : 0);
+
+/**
+ * How many of `item` may go in the fire: all of it, unless it is wood and burning it would leave less
+ * than two planks' worth (planks, logs or sticks) for sticks, as a player keeps a few back for the
+ * next tool. Recording 62's bot burnt its last planks on iron 25 blocks down; its iron pickaxe wore
+ * out there a few minutes later, and with no wood for sticks it had to go back up for logs.
+ */
+export function burnableCount(item: { name: string; count: number }, items: ReadonlyArray<{ name: string; count: number }>): number {
+  const per = woodUnits(item.name);
+  if (!per) return item.count;
+  const others = items.reduce((n, i) => (i === item ? n : n + i.count * woodUnits(i.name)), 0);
+  const keep = Math.max(0, STICK_RESERVE - others);
+  return Math.max(0, item.count - Math.ceil(keep / per));
+}
+
 /**
  * What to burn: coal first, then wood. As a player does when there is nothing else: a wooden tool
  * that a better one of its kind has replaced, and a lava bucket once its lava has no other use (the
@@ -1334,11 +1352,11 @@ export function pickFuel(ctx: SkillContext, need = 0, items: Item[] = ctx.bot.in
     // A spare table, never the one carried: recording 40, 40 blocks down with no wood, burnt its only
     // table on one raw iron, then had nothing to craft the chestplate on and climbed up for logs.
     if (i.name === 'crafting_table') return i.count > 1;
-    return true;
+    return burnableCount(i, items) > 0;
   });
   const rank = (i: Item) =>
     /^(coal|charcoal|coal_block)$/.test(i.name) ? 0 : /_planks$/.test(i.name) ? 1 : /_log$/.test(i.name) ? 2 : i.name === 'lava_bucket' ? 5 : i.name.startsWith('wooden_') ? 4 : 3;
-  const covers = (i: Item) => i.count * fuelValue(i.name) >= need;
+  const covers = (i: Item) => burnableCount(i, items) * fuelValue(i.name) >= need;
   return usable.sort((a, b) => Number(covers(b)) - Number(covers(a)) || rank(a) - rank(b) || b.count - a.count)[0];
 }
 
@@ -1548,7 +1566,7 @@ async function loadMoreFurnaces(ctx: SkillContext, main: Block, inputName: strin
         furnaces++;
         cooking.set(at.toString(), { pos: at.clone(), dim, input: inputName, count: share });
         const f = w.items().find((i) => i.name === fuel.name);
-        if (f) await abortable(ctx, w.putFuel(f.type, null, Math.min(f.count, Math.ceil(share / fuelValue(f.name)))));
+        if (f && burnableCount(f, w.items()) > 0) await abortable(ctx, w.putFuel(f.type, null, Math.min(burnableCount(f, w.items()), Math.ceil(share / fuelValue(f.name)))));
       } finally {
         w.close();
       }
@@ -1683,7 +1701,7 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
     if (!left || furnace.fuelItem() || lit()) return true;
     const f = chooseFuel(left);
     if (!f) return false;
-    await abortable(ctx, furnace.putFuel(f.type, null, Math.min(f.count, Math.ceil(left / fuelValue(f.name)))));
+    await abortable(ctx, furnace.putFuel(f.type, null, Math.min(auto ? burnableCount(f, furnace.items()) : f.count, Math.ceil(left / fuelValue(f.name)))));
     return true;
   };
   try {
@@ -1719,7 +1737,7 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
           throw new SkillError(`Furnace fuel slot holds ${loaded.name}; cannot add ${fuelItem.name}`);
         }
         const per = fuelValue(fuelItem.name);
-        const units = Math.min(fuelItem.count, Math.ceil(neededUnits / per));
+        const units = Math.min(auto ? burnableCount(fuelItem, furnace.items()) : fuelItem.count, Math.ceil(neededUnits / per));
         await abortable(ctx, furnace.putFuel(fuelItem.type, null, units));
       }
     }

@@ -144,17 +144,41 @@ test('fuel: the cheapest kind with enough in one stack for the batch', async () 
   // Coal first when it covers; a lava bucket only with 10 obsidian, and last.
   assert.equal(pickFuel(ctxWith([['oak_log', 3], ['coal', 1]]), 4)?.name, 'coal');
   assert.equal(pickFuel(ctxWith([['lava_bucket', 1]]), 2), undefined);
-  assert.equal(pickFuel(ctxWith([['lava_bucket', 1], ['obsidian', 10], ['oak_log', 2]]), 2)?.name, 'oak_log');
-  assert.equal(pickFuel(ctxWith([['lava_bucket', 1], ['obsidian', 10], ['oak_log', 2]]), 8)?.name, 'lava_bucket');
+  assert.equal(pickFuel(ctxWith([['lava_bucket', 1], ['obsidian', 10], ['oak_log', 3]]), 2)?.name, 'oak_log');
+  assert.equal(pickFuel(ctxWith([['lava_bucket', 1], ['obsidian', 10], ['oak_log', 3]]), 8)?.name, 'lava_bucket');
   // Nothing covers it all: still the cheapest kind, topped up as it burns.
   assert.equal(pickFuel(ctxWith([['oak_planks', 2], ['oak_log', 1]]), 8)?.name, 'oak_planks');
-  // The only crafting table is kept (sticks burn first); a second one may go.
-  assert.equal(pickFuel(ctxWith([['crafting_table', 1], ['stick', 1]]), 1)?.name, 'stick');
+  // The only crafting table is kept (sticks burn first, past the two sticks' makings kept back); a second one may go.
+  assert.equal(pickFuel(ctxWith([['crafting_table', 1], ['stick', 5]]), 1)?.name, 'stick');
+  assert.equal(pickFuel(ctxWith([['crafting_table', 1], ['stick', 4]]), 1), undefined);
   assert.equal(pickFuel(ctxWith([['crafting_table', 1]]), 1), undefined);
   assert.equal(pickFuel(ctxWith([['crafting_table', 2]]), 1)?.name, 'crafting_table');
   // Blaze rods make the eyes of ender: never burnt on 'auto', even where nothing else covers the batch.
-  assert.equal(pickFuel(ctxWith([['blaze_rod', 2], ['oak_planks', 2]]), 4)?.name, 'oak_planks');
+  assert.equal(pickFuel(ctxWith([['blaze_rod', 2], ['oak_planks', 4]]), 4)?.name, 'oak_planks');
   assert.equal(pickFuel(ctxWith([['blaze_rod', 2]]), 1), undefined);
+});
+
+test('fuel: two planks of wood kept back for sticks', async () => {
+  const { pickFuel, burnableCount } = await import('../../src/skills/base.js');
+  const items = (list: Array<[string, number]>) => list.map(([name, count]) => ({ name, count }));
+  // The last two planks stay, whatever else there is to burn but wood.
+  let inv = items([['oak_planks', 3]]);
+  assert.equal(burnableCount(inv[0]!, inv), 1);
+  inv = items([['oak_planks', 2], ['coal', 1]]);
+  assert.equal(burnableCount(inv[0]!, inv), 0);
+  assert.equal(burnableCount(inv[1]!, inv), 1);
+  // A log carried keeps them: the planks may all go then.
+  inv = items([['oak_planks', 3], ['oak_log', 1]]);
+  assert.equal(burnableCount(inv[0]!, inv), 3);
+  assert.equal(burnableCount(inv[1]!, inv), 1);
+  // Sticks count, two to a plank.
+  inv = items([['birch_planks', 2], ['stick', 4]]);
+  assert.equal(burnableCount(inv[0]!, inv), 2);
+  // Nothing but the reserve: no fuel (the bot goes for coal or logs, and still has its sticks).
+  const ctxWith = (list: Array<[string, number]>) =>
+    ({ bot: { inventory: { slots: [], items: () => list.map(([name, count], i) => ({ name, count, type: i })) } } }) as unknown as SkillContext;
+  assert.equal(pickFuel(ctxWith([['spruce_planks', 2]]), 1), undefined);
+  assert.equal(pickFuel(ctxWith([['spruce_planks', 2], ['coal', 1]]), 1)?.name, 'coal');
 });
 
 test('fuel: logs cut into planks first, only as many as the batch needs', async () => {

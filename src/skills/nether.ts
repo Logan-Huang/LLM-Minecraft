@@ -1407,6 +1407,8 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   // Kept from call to call: a turn's call often ends (its time up, a reflex) just after a kill, and
   // the rod lies 5 minutes before it despawns. Two of five kills in a run were never walked over to so.
   const diedAt = new Map<Vec3, number>();
+  /** Death spots passed over for a crowd there: kept for a later call, once it has gone. */
+  const heldDeaths: Vec3[] = [];
   const deaths: Vec3[] = (blazeDeaths.get(bot) ?? [])
     .filter((d) => Date.now() - d.at < 240_000 && d.p.distanceTo(bot.entity.position) < 64)
     .map((d) => {
@@ -1437,7 +1439,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
     bot.removeListener('entityDead', onDead);
     blazeDeaths.set(
       bot,
-      deaths.map((p) => ({ p, at: diedAt.get(p) ?? Date.now() })),
+      [...deaths, ...heldDeaths].map((p) => ({ p, at: diedAt.get(p) ?? Date.now() })),
     );
   }
 
@@ -1884,9 +1886,20 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           break;
         }
       }
-      // And where one died further off, unless another blaze is in sight to shoot first.
+      // And where one died further off, unless another blaze is in sight to shoot first. Not where a
+      // crowd hangs about (3 or more within 16 blocks), nor in the zone of one left lately: the rods
+      // there are for a covered way (above), or for later. A benchmark bot walked back six times in
+      // 8 minutes to the same 2 drops by a spawner among 10 to 19 blazes, turned back by them each
+      // time, and got no rods in 20 turns.
       while (deaths.length && !pickBlaze() && timeLeft(ctx) > 15_000) {
-        await walkUntil(ctx, () => Boolean(pickBlaze()), (c) => fetchDrops(c, deaths.shift()!, ['blaze_rod'])).catch(() => {});
+        const at = deaths.shift()!;
+        const crowd = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(at) < 16).length;
+        if (crowd >= 3 || nearCrowdLeft(crowdsLeftOf(bot), at)) {
+          log.debug(`killBlazes: not walking to the drop at ${at.floored()}: ${crowd >= 3 ? `${crowd} blazes within 16 blocks of it` : 'a crowd left there lately'}`);
+          heldDeaths.push(at);
+          continue;
+        }
+        await walkUntil(ctx, () => Boolean(pickBlaze()), (c) => fetchDrops(c, at, ['blaze_rod'])).catch(() => {});
       }
       // With a bow (or snowballs), any one in sight up to 32 blocks off: fightEntity shoots it.
       const blaze = pickBlaze();
