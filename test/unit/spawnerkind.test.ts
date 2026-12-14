@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
-import { fortressSpawner, legIntoZone } from '../../src/skills/nether.js';
+import { blindFight, fortressSpawner, legIntoZone, spawnerInSight } from '../../src/skills/nether.js';
 
 /** A fake findBlocks over named blocks, honouring `point` and `maxDistance` as mineflayer does. */
 function world(blocks: Record<string, string>) {
@@ -43,4 +43,36 @@ test('legIntoZone: the fortress search turns from a bastion ahead, but may walk 
   assert.equal(legIntoZone(inside, 'west', bastion), false);
   assert.equal(legIntoZone(inside, 'east', bastion), true);
   assert.equal(legIntoZone(here, 'east', []), false);
+});
+
+test('blindFight: a fight with a blaze behind a wall that came to nothing, neither side hurt (recording 69)', () => {
+  assert.equal(blindFight('Could not get within reach of the blaze (closest 4.9 blocks): it is passed over for 2 minutes; another blaze, or somewhere else (health 19/20)', 19, 19), true);
+  assert.equal(blindFight('Fought blaze but it is still alive (health 19/20, was 19)', 19, 19), true);
+  // A shot, a hit taken, or a kill: a real fight.
+  assert.equal(blindFight('Fought blaze but it is still alive (health 19/20, was 19, 2 shots)', 19, 19), false);
+  assert.equal(blindFight('Fought blaze but it is still alive (health 15/20, was 19)', 19, 15), false);
+  assert.equal(blindFight('Killed blaze (health 19/20)', 19, 19), false);
+});
+
+test('spawnerInSight: the point over the cage seen from the eyes, not through the room wall', () => {
+  const blocks = new Set<string>();
+  const walled = (wall: boolean) => {
+    blocks.clear();
+    blocks.add('0,70,6'); // the cage
+    if (wall) for (let x = -3; x <= 3; x++) for (let y = 69; y <= 72; y++) blocks.add(`${x},${y},3`);
+    return {
+      entity: { position: new Vec3(0.5, 69, 0.5) },
+      world: {
+        raycast(from: Vec3, dir: Vec3, range: number) {
+          for (let t = 0; t <= range; t += 0.05) {
+            const c = from.plus(dir.scaled(t)).floored();
+            if (blocks.has(`${c.x},${c.y},${c.z}`)) return { position: c };
+          }
+          return null;
+        },
+      },
+    } as unknown as Bot;
+  };
+  assert.equal(spawnerInSight(walled(false), new Vec3(0, 70, 6)), true);
+  assert.equal(spawnerInSight(walled(true), new Vec3(0, 70, 6)), false);
 });

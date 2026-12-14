@@ -14,6 +14,7 @@ import { launcher } from './end.js';
 import { angryPiglins, canSee, feetCell, isOnFire, netherCrowd, seals } from '../reflex/senses.js';
 import { CAMP_MS, campWalls, handOverShelter, shelterOf, walkingCovered, walkingToCamp } from '../reflex/index.js';
 import { boxPlan } from '../reflex/behaviours.js';
+import { clearShot } from '../bot/combat.js';
 import { restUp } from './survival.js';
 import { abortable, blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
 import { Vec3 } from 'vec3';
@@ -1094,12 +1095,23 @@ export async function slipAway(ctx: SkillContext, blocks = 24): Promise<number> 
   const nw = blazes.length - nb;
   const who = [nb ? `${nb} blaze${nb > 1 ? 's' : ''}` : '', nw ? `${nw} wither skeleton${nw > 1 ? 's' : ''}` : ''].filter(Boolean).join(' and ');
   ctx.log(`${who} round the ${shelterOf(bot)?.type === 'hole' ? 'hole' : 'walls'}: tunnelling off ${way.name} through the rock`);
-  await tunnel(ctx, way.name, 3).catch(() => '');
-  const back = bot.entity.position.floored().minus(way.d);
-  const filler = () => buildBlock(bot);
-  for (const c of [back, back.offset(0, 1, 0)]) {
-    const f = filler();
-    if (f && passable(bot.blockAt(c))) await placeAt(ctx, f.name, c).catch(() => '');
+  // Out through its own wall into the rock is under cover too, up to the way in closed behind it: the
+  // reflexes leave those steps to it (see walkingCovered) unless something follows it in and hits.
+  // Side run 10's bot, alight at 11 health with 6 blazes round its walls, had its wall dug for the
+  // tunnel, the walls counted as given up, and the flee reflex ran it back out (1 block, a blaze's
+  // fireball, 6 health); it burned to death walled in again. Past that the reflexes are as ever: the
+  // rock was looked at only four steps on, and the tunnel can open into a cave.
+  walkingCovered(bot, true);
+  try {
+    await tunnel(ctx, way.name, 3).catch(() => '');
+    const back = bot.entity.position.floored().minus(way.d);
+    const filler = () => buildBlock(bot);
+    for (const c of [back, back.offset(0, 1, 0)]) {
+      const f = filler();
+      if (f && passable(bot.blockAt(c))) await placeAt(ctx, f.name, c).catch(() => '');
+    }
+  } finally {
+    walkingCovered(bot, false);
   }
   if (timeLeft(ctx) > 8000) await tunnel(ctx, way.name, Math.max(0, blocks - 3)).catch(() => '');
   const moved = bot.entity.position.minus(me);
@@ -1454,6 +1466,35 @@ const SPAWNER_MISS_MS = 5 * 60_000;
  * spawner, then walking straight back in, a bot went to and fro for five minutes with 4 rods.
  */
 const lastRetreat = new WeakMap<object, number>();
+
+/**
+ * Fights with a blaze the bot could neither see nor reach, by time, kept across calls for 3 minutes:
+ * one behind the wall of a spawner room the bot stands outside of. Recording 69's bot, with a bow and
+ * 11 arrows, stood on the rock 6 blocks from a spawner behind the room's brick wall and fences, picked
+ * the blazes 3 to 6 blocks off inside it, held 20 s for each with no shot and no swing, fell back from
+ * "6 blazes", walked back to the same spot, and did so for 10 minutes.
+ */
+const blindFights = new WeakMap<object, number[]>();
+const BLIND_MS = 3 * 60_000;
+export function blindFightsOf(bot: object): number[] {
+  const now = Date.now();
+  const list = (blindFights.get(bot) ?? []).filter((t) => now - t < BLIND_MS);
+  blindFights.set(bot, list);
+  return list;
+}
+
+/**
+ * A fight that came to nothing out of sight: no kill, no shot, no swing, never in reach, and the bot
+ * not hurt (the blaze could not see it either).
+ */
+export function blindFight(result: string, healthBefore: number, healthAfter: number): boolean {
+  return /^(?:Could not get within reach|Fought \w+ but it is still alive)/.test(result) && !/\bshots?\b/.test(result) && healthAfter >= healthBefore - 0.5;
+}
+
+/** The spawner in sight from the bot's eyes: the point over its cage, where the blazes come. */
+export function spawnerInSight(bot: Bot, sp: Vec3): boolean {
+  return clearShot(bot, bot.entity.position.offset(0, 1.62, 0), sp.offset(0.5, 1.6, 0.5));
+}
 
 /**
  * Fortress ground the bot has already been over looking for a spawner, kept across calls for 10
@@ -1822,7 +1863,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       ctx.log(`could not wall in by the spawner: ${r.note}`);
       return undefined;
     }
-    return `; walled in at ${fmt(feet)} beside the spawner at ${fmt(sp)} with no bow: the reflexes hit each blaze that comes within reach of the walls through a window opened at it, and keep the walls up while blazes come (${Math.round(CAMP_MS / 60_000)} minutes at most); call again to go on`;
+    return `; walled in at ${fmt(feet)} beside the spawner at ${fmt(sp)}${hasBow() ? '' : ' with no bow'}: the reflexes hit each blaze that comes within reach of the walls through a window opened at it, and keep the walls up while blazes come (${Math.round(CAMP_MS / 60_000)} minutes at most); call again to go on`;
   }
 
   /**
@@ -2195,12 +2236,31 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       const blaze = pickBlaze();
       if (blaze) {
         const d = Math.round(blaze.position.distanceTo(bot.entity.position));
+        const h0 = bot.health;
         const r = await fightEntity(ctx, blaze, Math.min(20, (timeLeft(ctx) - 6000) / 1000));
         ctx.log(`blaze ${d} blocks off: ${r}`);
         if (/^Killed/.test(r)) kills++;
         // One hovering out of reach (over lava or a drop): leave it after two tries.
         else misses.set(blaze.id, (misses.get(blaze.id) ?? 0) + 1);
         await pickUpNearby(ctx, 8, ['blaze_rod']);
+        // Twice now with one it could neither see nor reach, by a spawner it cannot see: it is outside
+        // the spawner's room. In beside the cage and walls up there, bow or not, as a player goes in
+        // through the wall rather than stand outside it (see blindFightsOf).
+        if (blindFight(r, h0, bot.health)) {
+          const blind = blindFightsOf(bot);
+          blind.push(Date.now());
+          const sp = pickSpawner(16);
+          if (blind.length >= 2 && sp && !spawnerInSight(bot, sp) && timeLeft(ctx) > 25_000) {
+            ctx.log(`${blind.length} fights with blazes out of sight and reach, the spawner at ${fmt(sp)} out of sight: in beside it`);
+            blind.length = 0;
+            blindFights.set(bot, []);
+            const camped = await campBy(sp);
+            if (camped) {
+              note = camped;
+              break;
+            }
+          }
+        }
         if (/^Killed/.test(r) && d > 6 && !deaths.length) {
           const p = blaze.position.clone();
           deaths.push(p);

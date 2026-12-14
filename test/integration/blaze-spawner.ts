@@ -1,7 +1,7 @@
 // killBlazes at a blaze spawner against a real server, no LLM: how many rods a bot in iron gear with
 // a sword, a shield and a bow gets per turn, and what it costs in health.
 //
-//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N]
+//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar|walled] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N]
 //
 // Builds, in the Nether at x/z 7000 (y 70), a nether-brick floor 31 x 31 with a spawner of blazes on
 // a pedestal in the middle, as in a fortress, open to the sky (the Nether's) on every side. The bot
@@ -68,6 +68,12 @@ const TURNS = Math.max(1, Number(values.turns) || 10);
 const ROOM = values.case === 'room';
 const BELOW = values.case === 'below';
 const PILLAR = values.case === 'pillar';
+// walled: the spawner's room walled round 5 high with fences on top and no door, the bot outside it
+// with a bow. Recording 69's bot stood so 6 blocks from a spawner for 10 minutes, the blazes inside.
+const WALLED = values.case === 'walled' || values.case === 'roofed';
+// Roofed: the walls a fortress's spawner room has, roof and all, fence windows in them; the blazes
+// stay inside, seen through the fences and out of reach (recording 69: 10 minutes of holds outside).
+const ROOFED = values.case === 'roofed';
 // --sword: no bow or arrows, as a run's bot comes to a fortress when it found no string for one.
 const SWORD = Boolean(values.sword);
 // --snowballs: no bow, 32 snowballs instead, as recording 67's bot came to its fortress.
@@ -101,6 +107,17 @@ function build(): void {
   inNether(`setblock ${C} ${F + 2} ${C} spawner{SpawnData:{entity:{id:"minecraft:blaze"}}}`);
   if (ROOM) {
     inNether(`fill ${C - R} ${F + 7} ${C - R} ${C + R} ${F + 7} ${C + R} nether_bricks`);
+  }
+  if (WALLED) {
+    for (const [x1, z1, x2, z2] of [[C - 5, C - 5, C + 5, C - 5], [C - 5, C + 5, C + 5, C + 5], [C - 5, C - 5, C - 5, C + 5], [C + 5, C - 5, C + 5, C + 5]]) {
+      inNether(`fill ${x1} ${F + 1} ${z1} ${x2} ${F + 4} ${z2} nether_bricks`);
+      inNether(`fill ${x1} ${F + 5} ${z1} ${x2} ${F + 5} ${z2} ${ROOFED ? 'nether_bricks' : 'nether_brick_fence'}`);
+      if (ROOFED) inNether(`fill ${x1} ${F + 3} ${z1} ${x2} ${F + 4} ${z2} nether_brick_fence`);
+    }
+    if (ROOFED) {
+      for (const [x, z] of [[C - 5, C - 5], [C - 5, C + 5], [C + 5, C - 5], [C + 5, C + 5]]) inNether(`fill ${x} ${F + 3} ${z} ${x} ${F + 4} ${z} nether_bricks`);
+      inNether(`fill ${C - 5} ${F + 6} ${C - 5} ${C + 5} ${F + 6} ${C + 5} nether_bricks`);
+    }
   }
   if (BELOW) {
     inNether(`fill ${C - 24} ${F - 14} ${C - 24} ${C + 24} ${F - 12} ${C + 24} netherrack`);

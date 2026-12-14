@@ -725,7 +725,7 @@ async function lakeOverhang(c: Ctx, drowned: boolean): Promise<Check> {
   }
 }
 
-async function slipCase(c: Ctx, hole: boolean, via: 'slipAway' | 'explore' = 'slipAway'): Promise<Check> {
+async function slipCase(c: Ctx, hole: boolean, via: 'slipAway' | 'explore' = 'slipAway', hurt = 0): Promise<Check> {
   // Walled in by a crowd of blazes (no AI) on a fortress floor against a face of netherrack, or dug
   // in from them into netherrack, healed: the blaze code tunnels off into the rock away from them,
   // the way in closed behind it. A stage bot came out of its walls, then out of a hole, to 7 blazes
@@ -746,8 +746,9 @@ async function slipCase(c: Ctx, hole: boolean, via: 'slipAway' | 'explore' = 'sl
   await tp(c, x + 0.5, y + 1, z + 0.5);
   await sleep(500);
   // Three first: with four or more and no bow the hide runs rather than walls in (ten blocks take ten
-  // seconds). Two more once the walls are up, as more come from a spawner.
-  const blaze = ([dx, dy, dz]: readonly [number, number, number]) => cmd(`summon blaze ${x + dx} ${y + dy} ${z + dz} {NoAI:1b}`);
+  // seconds). Two more once the walls are up, as more come from a spawner. Hurt, as side run 10's bot
+  // was: live blazes, shooting at the walls, as there.
+  const blaze = ([dx, dy, dz]: readonly [number, number, number]) => cmd(`summon blaze ${x + dx} ${y + dy} ${z + dz}${hurt ? '' : ' {NoAI:1b}'}`);
   for (const at of [[-6, 4, -4], [-7, 3, 3], [-5, 5, 0]] as const) blaze(at);
   const walled = await waitFor(() => c.reflexes.sheltered?.type === (hole ? 'hole' : 'box'), 12_000);
   for (const at of [[-8, 4, 6], [-4, 3, -7]] as const) blaze(at);
@@ -757,6 +758,12 @@ async function slipCase(c: Ctx, hole: boolean, via: 'slipAway' | 'explore' = 'sl
     log.info(`  not walled: threats ${r.threatsNow().map((t) => `${t.name}@${t.dist.toFixed(1)}${t.visible ? '' : '?'}${t.engage ? '!' : ''}`).join(',')}; plan ${r.hidePlan(false, false)?.type ?? 'none'}; seen ${Object.values(c.bot.entities).filter((e) => e.name === 'blaze').length} blazes`);
   }
   await waitFor(() => !c.reflexes.busy, 8000);
+  // Down to flee's low health in the walls first (side run 10: 11 health, alight, 6 blazes round).
+  if (hurt) {
+    cmd(`damage ${c.name} ${hurt} minecraft:generic`);
+    await waitFor(() => c.bot.health <= 20 - hurt + 0.5, 3000);
+    await sleep(1500);
+  }
   const start = c.bot.entity.position.clone();
   const ctx = (signal: AbortSignal, ms: number): SkillContext => ({ bot: c.bot, mcData: c.mcData, signal, deadline: Date.now() + ms, log: (m) => log.info(`  ${m}`) });
   const action = await c.host.startAction();
@@ -3294,6 +3301,11 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
 
   async 'slip-away-hole'(c) {
     return slipCase(c, true);
+  },
+
+  async 'slip-away-low'(c) {
+    // As slip-away, at 9 health: the dig into the rock is cover too, not a reason to flee out of it.
+    return slipCase(c, false, 'slipAway', 11);
   },
 
   async 'slip-away-explore'(c) {
