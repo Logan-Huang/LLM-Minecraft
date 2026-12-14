@@ -1207,10 +1207,11 @@ again, worded as "(again)", before going on with the current one, as a player ma
 a sword and finds food before anything else. The scripted plans start the pickaxe from wood when
 there is none, and a plan for the Nether with no portal on this side (none saved, as when a test
 starts in the Nether) builds a new one: obsidian cast with two buckets, flint and steel, the frame.
-Recording 63's bot lost its diamond pickaxe in lava at the obsidian stage, made its stone and iron
-things again, and then failed 417 obsidian turns in a row in 8 minutes, each at once ("Obsidian can
-only be mined with a diamond pickaxe"), until it was stopped; it now goes for the diamond pickaxe
-again first (a unit test; not yet seen in a run).
+Recording 63's bot lost its diamond pickaxe in lava at the obsidian stage and made stone tools, an
+iron sword and armour again; then, from 68:21 until it was stopped 8 minutes later, every turn failed
+at once: 436 obsidian turns ("Obsidian can only be mined with a diamond pickaxe") and, after every
+third, a tunnel turn that went nowhere. It now goes for the diamond pickaxe again first (a unit test;
+not yet seen in a run).
 
 It also learns where not to go back to. Running from three or more mobs at once, or dying to mobs
 twice within 30 blocks, marks the place as dangerous for 15 minutes (`src/bot/danger.ts`). Until the
