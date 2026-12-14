@@ -118,7 +118,7 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   (m as unknown as { liquidCost: number }).liquidCost = 12; // present in the JS, missing from the typings
   m.infiniteLiquidDropdownDistance = false;
   // Route around places where mobs swarmed or killed the bot, until it has a weapon and armour.
-  (m as unknown as { exclusionAreasStep: Array<(b: { position: Vec3 }) => number> }).exclusionAreasStep.push(dangerStepCost(bot));
+  (m as unknown as { exclusionAreasStep: Array<(b: { position?: Vec3 } | null) => number> }).exclusionAreasStep.push(dangerStepCost(bot));
   // Throwaway blocks only: cobblestone and cobbled deepslate are needed for tools and furnaces, and
   // the pathfinder would happily tower with the 3 cobblestone meant for a stone pickaxe.
   m.scafoldingBlocks = scaffoldIds(bot, mcData);
@@ -356,6 +356,25 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   };
   parkourHere();
   bot.on('spawn', parkourHere);
+  // A hook that throws does so inside the pathfinder's physics tick, where nothing catches it: the
+  // process ends. Recording 70 ended that way, a step hook reading the position of a block in a chunk
+  // not yet loaded. One that throws now leaves that move out, logged once a minute, and the walk goes on.
+  const mh = m as unknown as Record<'exclusionStep' | 'exclusionBreak' | 'exclusionPlace', (b: unknown) => number>;
+  for (const k of ['exclusionStep', 'exclusionBreak', 'exclusionPlace'] as const) {
+    const hook = mh[k];
+    let said = 0;
+    mh[k] = function (this: unknown, b: unknown) {
+      try {
+        return hook.call(this, b);
+      } catch (e) {
+        if (Date.now() - said > 60_000) {
+          said = Date.now();
+          log.warn(`A pathfinder ${k} hook failed; that move is left out: ${(e as Error)?.stack ?? String(e)}`);
+        }
+        return 101;
+      }
+    };
+  }
   bot.pathfinder.setMovements(m);
   bot.pathfinder.thinkTimeout = 10_000;
   // No stepping to the edge before a bridging block, nor back to the middle after it. After such a

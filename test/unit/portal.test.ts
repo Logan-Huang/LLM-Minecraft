@@ -227,7 +227,8 @@ test('scripted: ender pearls in the Overworld deep down: back to the Nether by n
     .replace('[milestone:blaze_rods]', '[milestone:ender_pearls]')
     .replace('(the_nether, standing on soul_sand)', '(overworld, standing on deepslate)')
     .replace(/Equipped: [^\n]*/, 'Equipped: hand=iron_sword, offhand=shield, armor=iron_chestplate')
-    .replace(/Inventory [^\n]*/, 'Inventory (20 empty slots): iron_sword x1, shield x1, cooked_mutton x6, cobbled_deepslate x60, blaze_rod x9');
+    // (Food enough for the trip: 48 points. With less it goes up for food first, as for the blaze rods.)
+    .replace(/Inventory [^\n]*/, 'Inventory (20 empty slots): iron_sword x1, shield x1, cooked_mutton x8, cobbled_deepslate x60, blaze_rod x9');
   const p = plan(over);
   assert.equal(p.subgoal, 'ender pearls');
   // Day, or deep under the surface whatever the hour: through the portal to the warped forests.

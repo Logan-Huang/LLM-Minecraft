@@ -220,3 +220,37 @@ test('the fall guard says when the bot is in the air, so no turn starts mid-fall
   handlers.physicsTick!();
   assert.equal(guard.airborne, false, 'landed');
 });
+
+test('a step toward a chunk not yet loaded, by a danger zone, neither throws nor ends the walk (recording 70)', async () => {
+  // Recording 70 came out of its portal into the Nether by a danger zone it had marked there, and the
+  // pathfinder's step hook read the position of a block in a chunk not yet loaded (a stub with none):
+  // the TypeError ended the process. A hook that throws now costs that move 101 (left out).
+  const { configureMovements } = await import('../../src/bot/createBot.js');
+  const { markDanger } = await import('../../src/bot/danger.js');
+  const world = await caveUnder(40, 30);
+  const bot = {
+    registry: mcData,
+    game: { minY: -64, dimension: 'the_nether' },
+    entity: { position: new Vec3(15.5, 64, 8.5), effects: {} },
+    entities: {},
+    inventory: { items: () => [], slots: [] },
+    heldItem: null,
+    pathfinder: { bestHarvestTool: () => null, setMovements: () => {} },
+    collectBlock: {},
+    blockAt: (p: Vec3) => world.getBlock(p),
+    on: () => {},
+  };
+  markDanger(bot as never, new Vec3(15, 64, 8), 'swarmed by 2 zombified piglins', 'the_nether');
+  const m = configureMovements(bot as never, mcData) as unknown as {
+    exclusionStep: (b: unknown) => number;
+    exclusionAreasStep: Array<(b: unknown) => number>;
+    getMoveForward: (n: unknown, dir: unknown, out: unknown[]) => void;
+  };
+  const out: unknown[] = [];
+  assert.doesNotThrow(() => m.getMoveForward({ x: 15, y: 64, z: 8, remainingBlocks: 0 }, { x: 1, z: 0 }, out));
+  assert.equal(m.exclusionStep({ position: new Vec3(15, 64, 8) }) >= 8, true, 'the zone still costs a step in it');
+  m.exclusionAreasStep.push(() => {
+    throw new Error('a broken hook');
+  });
+  assert.equal(m.exclusionStep({ position: new Vec3(3, 64, 3) }), 101);
+});

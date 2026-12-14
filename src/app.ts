@@ -100,9 +100,35 @@ export async function runAgent(config: Config, opts: RunAgentOptions = {}): Prom
     };
     const signals = ['SIGINT', 'SIGTERM'] as const;
     if (opts.handleSignals) for (const s of signals) process.on(s, onSigint);
+    // An error thrown in an event handler (a physics tick, a packet) reaches nothing that catches it,
+    // and Node ends the process: recording 70 ended so, 2 hours in, by one bad block read. The CLI
+    // logs it, stops the walk under way, and goes on; five within two minutes stop the run cleanly.
+    const crashes: number[] = [];
+    const onCrash = (err: unknown) => {
+      const now = Date.now();
+      crashes.push(now);
+      while (crashes.length && now - crashes[0]! > 120_000) crashes.shift();
+      const text = (err as Error)?.stack ?? String(err);
+      log.error(`Uncaught error (${crashes.length} in two minutes), going on: ${text}`);
+      turnLog.event('uncaught_error', { error: text.slice(0, 2000) });
+      try {
+        bot.pathfinder?.setGoal(null);
+      } catch {
+        // a bot that is gone: the loop finds out on its next step
+      }
+      if (crashes.length >= 5) agent.stop('repeated uncaught errors');
+    };
+    if (opts.handleSignals) {
+      process.on('uncaughtException', onCrash);
+      process.on('unhandledRejection', onCrash);
+    }
 
     const outcome = await agent.run();
     if (opts.handleSignals) for (const s of signals) process.removeListener(s, onSigint);
+    if (opts.handleSignals) {
+      process.removeListener('uncaughtException', onCrash);
+      process.removeListener('unhandledRejection', onCrash);
+    }
     await opts.onEnd?.(outcome);
     const s = progress.state.stats;
     log.info(

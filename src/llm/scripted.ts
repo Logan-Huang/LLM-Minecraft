@@ -895,9 +895,13 @@ const demoRules: Script = (req, callIndex) => {
   // 60 counting raw meat and a potato, and ate the lot in 35 minutes, 15 blazes killed from walls
   // with a sword; the last WAY_BACK_FOOD of them are for the way back.
   const foodFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[food for the Nether\] FAILED/.test(l));
+  // The pearls' plan goes back through the portal by day, or from deep down (see 'ender_pearls'):
+  // that trip wants the same food. Recording 70's bot set out for its portal at y -54 for pearls with
+  // little food, lost its pickaxe on the way, and had to climb back up for food before it went through.
+  const pearlsThrough = milestone === 'ender_pearls' && (tick < 12500 || posY < 40);
   if (
     !lastFailure &&
-    ['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether', 'blaze_rods'].includes(milestone) &&
+    (['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether', 'blaze_rods'].includes(milestone) || pearlsThrough) &&
     inOverworld(req.prompt) && posY >= 50 && !/\bunder rock\b/.test(req.prompt) &&
     foodPointsCarried(inventory) < 60 && !foodFailed &&
     /Entities within 32: [^\n]*\b(?:cow|pig|sheep|chicken|rabbit|mooshroom) \d+m/.test(req.prompt) &&
@@ -922,7 +926,7 @@ const demoRules: Script = (req, callIndex) => {
   const huntDeep = milestone === 'food' && deepHere && !/Entities within 32: [^\n]*\b(?:cow|pig|sheep|chicken|rabbit|mooshroom) \d+m/.test(req.prompt);
   if (
     !lastFailure &&
-    (['enter_nether', 'blaze_rods'].includes(milestone) || huntDeep) &&
+    (['enter_nether', 'blaze_rods'].includes(milestone) || pearlsThrough || huntDeep) &&
     inOverworld(req.prompt) &&
     foodPointsCarried(inventory) < 3 * WAY_BACK_FOOD &&
     shortTries.length < 6 &&

@@ -510,12 +510,14 @@ test('the scripted provider stocks food for the Nether while animals are about',
   assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, y: 12 }), 'food for the Nether');
   assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, milestone: 'blaze_rods', dim: 'the_nether' }), 'food for the Nether');
   assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, failure: 'SkillError: No fuel to smelt with' }), 'food for the Nether');
+  // Back through the portal by day for the pearls: the same food (recording 70 went with too little).
+  assert.equal(subgoal({ inv: `${kit}, cooked_chicken x2`, milestone: 'ender_pearls' }), 'food for the Nether');
 });
 
 test('the scripted provider gets food before going through to the Nether short of it', () => {
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
-  const p = (o: { inv: string; y?: number; milestone?: string; dim?: string; failure?: string; recent?: string; rock?: boolean }) =>
-    `[milestone:${o.milestone ?? 'blaze_rods'}]\nPosition: x=10 y=${o.y ?? 70} z=10 (${o.dim ?? 'overworld'}, standing on ${o.rock ? 'stone, under rock' : 'grass_block'})\nEquipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate iron_leggings iron_boots\nInventory (8 kinds): ${o.inv}\nEntities within 32: none\n${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}${o.recent ? `\n# Recent actions (oldest first)\n${o.recent}\n` : ''}\n# Your learned skills\nNone yet.`;
+  const p = (o: { inv: string; y?: number; milestone?: string; dim?: string; failure?: string; recent?: string; rock?: boolean; tick?: number }) =>
+    `[milestone:${o.milestone ?? 'blaze_rods'}]\nPosition: x=10 y=${o.y ?? 70} z=10 (${o.dim ?? 'overworld'}, standing on ${o.rock ? 'stone, under rock' : 'grass_block'})\n${o.tick !== undefined ? `Time: ${o.tick >= 13000 ? 'night' : 'day'} (${o.tick}/24000)\n` : ''}Equipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate iron_leggings iron_boots\nInventory (8 kinds): ${o.inv}\nEntities within 32: none\n${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}${o.recent ? `\n# Recent actions (oldest first)\n${o.recent}\n` : ''}\n# Your learned skills\nNone yet.`;
   const plan = (o: Parameters<typeof p>[0]) => JSON.parse(demoScript(req(p(o)), 8)) as { subgoal: string; code: string };
   const kit = 'stone_pickaxe x1, iron_sword x1, cobblestone x40, netherrack x18';
   // Recording 62, back from a death: 3 raw beef, down a mine at y 26, about to go through.
@@ -542,6 +544,12 @@ test('the scripted provider gets food before going through to the Nether short o
   assert.equal(back.subgoal, 'up for food');
   assert.equal(back.code, 'return await climbUp(300);');
   assert.notEqual(plan({ inv: `${kit}, carrot x1`, milestone: 'food' }).subgoal, 'up for food');
+  // The pearls' plan goes back through the portal by day, or from deep down: food first for that
+  // trip too. Recording 70 set out for its portal at y -54 with little food and had to come back up.
+  assert.equal(plan({ inv: `${kit}, beef x3`, milestone: 'ender_pearls', tick: 3000 }).subgoal, 'food before the Nether');
+  assert.equal(plan({ inv: `${kit}, beef x3`, milestone: 'ender_pearls', tick: 15000, y: -54, rock: true }).code, 'return await climbUp(300);');
+  // By night on the surface the pearls' hunt is up here (endermen walk the overworld at night): no.
+  assert.notEqual(plan({ inv: `${kit}, beef x3`, milestone: 'ender_pearls', tick: 15000 }).subgoal, 'food before the Nether');
   assert.notEqual(plan({ inv: `${kit}, carrot x1`, milestone: 'food', y: -60, rock: true, recent: 'Turn 40 [up for food] FAILED in 3.0s → SkillError: stuck' }).subgoal, 'up for food');
 });
 

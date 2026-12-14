@@ -133,10 +133,13 @@ export function describeDanger(bot: Bot, now = Date.now()): string | undefined {
 }
 
 /** Extra cost for the pathfinder to step on a block inside a zone while the bot isn't geared. */
-export function dangerStepCost(bot: Bot): (block: { position: Vec3 }) => number {
+export function dangerStepCost(bot: Bot): (block: { position?: Vec3 } | null) => number {
   let checked = 0;
   let armed = false;
   return (block) => {
+    // The pathfinder passes a stub with no position for a block in a chunk not yet loaded: reading
+    // it ended recording 70, just through its portal into the Nether by a danger zone it had marked.
+    if (!block?.position) return 0;
     const list = zones.get(bot);
     if (!list || !list.length) return 0;
     const now = Date.now();

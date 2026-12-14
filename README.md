@@ -453,6 +453,14 @@ Progress is saved after every turn, so stopping with Ctrl-C and running `npm sta
 where it left off. Press Ctrl-C twice to quit without waiting for the current step. SIGTERM (from a
 timeout or a process manager) stops after the current step in the same way.
 
+An error that nothing catches (one thrown in an event handler, such as a physics tick) no longer ends
+the run: `npm start` and the timelapse recorder log it with its stack, stop the walk under way and go
+on; five within two minutes stop the run cleanly. Recording 70 ended 2 hours in, just through its
+portal into the Nether, when a pathfinder step hook read the position of a block in a chunk not yet
+loaded (the pathfinder passes a stub with none) and threw. That hook now skips such blocks, and a
+hook that throws costs its move 101 (left out) instead; a unit test steps toward an unloaded chunk by
+a danger zone and throws on the old code with recording 70's TypeError.
+
 ### Configuration (`.env`)
 
 | Variable | Default | |
@@ -803,6 +811,15 @@ beef, walked 81 blocks toward a fortress and was sent straight back for food. Th
 until recording 67, whose bot went through from its mine with 42, was down to 12 ten minutes after
 reaching a fortress (fires and fights burn food as health comes back), and walked back with no
 blaze rods. Checked by the unit tests only; not yet seen in a run.
+
+The ender pearls' trip back through the portal (by day, or from deep down by night) gets the same
+food first: the 48-point floor and the stock-up while animals are about now cover it too. Recording
+70's bot, back from the Nether with its 7 rods lost, took up the pearls by day at y 48 with 3 raw
+beef, walked some 370 blocks toward its portal at y −54, and 38 blocks above it, by night, was sent
+back up to the surface for food (y −16 to 49); it cooked one beef there, hunted spiders for string
+in the dark, and went through 21 minutes after setting out. Unit tests give the planner 3 raw beef
+for the pearls and get `food before the Nether` by day up top and `up for food` by night deep down;
+the old planner went straight on with the pearls in both. Not yet seen in a run.
 
 Blocks to build with are stocked the same way (`blocks for the Nether`): for the way in or blaze rods
 in the Overworld, with a pickaxe and fewer than 96 blocks of every building kind together, it
