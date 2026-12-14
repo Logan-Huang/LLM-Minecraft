@@ -2885,7 +2885,9 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     const later = countItem(c.bot, 'cobblestone');
     const free = freeSlots(c.bot);
     return {
-      ok: full && dropped && Boolean(note?.note?.includes('on the floor')) && free >= 2 && later <= after,
+      // On the floor, or thrown down the tunnel when the bot stands a little off the middle of its cell
+      // and the way just counts as room to throw (3 blocks out either way).
+      ok: full && dropped && /on the floor|dropped \d+ cobblestone\.$/.test(note?.note ?? '') && free >= 2 && later <= after,
       detail: `${note?.note ?? note?.error ?? 'no auto-drop'} | cobblestone ${35 * 64}→${after}→${later} 4 s later | free slots ${free}`,
     };
   },

@@ -139,7 +139,9 @@ const TIGHT_KEEP: Record<string, number> = {
   dirt: 0,
   gravel: 8,
   cobbled_deepslate: 32,
-  cobblestone: 64,
+  // Short of a full stack: the stone dug on the way to the ore goes onto it, not into the slot freed.
+  cobblestone: 48,
+  crafting_table: 1,
   netherrack: 32,
   blackstone: 0,
   basalt: 0,
@@ -332,6 +334,24 @@ const key = (p: Vec3) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z
  * noted for the pathfinder to keep off. In recording 25 the bot dropped the same 180 cobbled
  * deepslate twice in 9 s, and "50 into lava" three times in 34 s, picking each pile back up.
  */
+/**
+ * Toss `count` of an item, the smallest stacks first and whole, so that a slot comes free: mineflayer's
+ * toss takes from the first stack it finds, and "dropped 1 cobblestone" from a bag of 64 and 1 left the
+ * 1 where it was and 63 beside it, no slot freer (recording 62, eight such drops in a turn at the iron).
+ */
+async function tossSome(bot: Bot, j: { name: string; type: number; count: number }): Promise<void> {
+  let left = j.count;
+  if (typeof bot.tossStack === 'function') {
+    const stacks = bot.inventory.items().filter((i) => i.name === j.name).sort((a, b) => a.count - b.count);
+    for (const st of stacks) {
+      if (st.count > left) break;
+      await bot.tossStack(st);
+      left -= st.count;
+    }
+  }
+  if (left > 0) await bot.toss(j.type, null, left);
+}
+
 export async function dropJunk(bot: Bot, want = 4, opts: DropOptions = {}): Promise<string[]> {
   const dropped: string[] = [];
   const list = junk(bot, opts.tight).filter((j) => !opts.spare?.includes(j.name));
@@ -390,7 +410,7 @@ export async function dropJunk(bot: Bot, want = 4, opts: DropOptions = {}): Prom
     await lookSent(bot as never);
     for (const j of list) {
       if (freeSlots(bot) >= want && dropped.length) break;
-      await bot.toss(j.type, null, j.count);
+      await tossSome(bot, j);
       dropped.push(`${j.count} ${j.name}${where}`);
     }
     if (watch && dropped.length) await new Promise((r) => setTimeout(r, 900));

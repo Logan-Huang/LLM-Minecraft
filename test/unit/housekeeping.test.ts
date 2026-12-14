@@ -59,7 +59,7 @@ test('junk, tight: a bag full of what is kept gives up a stack of the bulk, neve
   const usual = Object.fromEntries(junk(botWith(bag)).map((j) => [j.name, j.count]));
   assert.deepEqual(usual, { cobblestone: 48, gravel: 2, flint: 1 });
   const tight = Object.fromEntries(junk(botWith(bag), true).map((j) => [j.name, j.count]));
-  assert.deepEqual(tight, { cobblestone: 112, cobbled_deepslate: 31, gravel: 10, dirt: 9, raw_copper: 5, bone: 2, flint: 1, stone_sword: 1 });
+  assert.deepEqual(tight, { cobblestone: 128, cobbled_deepslate: 31, gravel: 10, dirt: 9, raw_copper: 5, bone: 2, flint: 1, stone_sword: 1 });
 });
 
 test('junk, tight: wool beside its bed, eggs beside a bow, hides, and a worn-out stone pickaxe beside a better one (recording 62)', () => {
@@ -76,12 +76,40 @@ test('junk, tight: wool beside its bed, eggs beside a bow, hides, and a worn-out
     pick.durabilityUsed = 131 - left;
     return Object.fromEntries(junk(bot, true).map((j) => [j.name, j.count]));
   };
-  assert.deepEqual(worn(6), { gravel: 3, diorite: 3, gray_wool: 2, leather: 2, rabbit_hide: 1, white_wool: 1, egg: 1, stone_pickaxe: 1 });
+  assert.deepEqual(worn(6), { cobblestone: 13, gravel: 3, diorite: 3, gray_wool: 2, leather: 2, rabbit_hide: 1, white_wool: 1, egg: 1, stone_pickaxe: 1 });
   // With uses left it stays (for the plain rock, so the iron one lasts for the ore); so does it all in a bag with room.
   assert.equal(worn(60).stone_pickaxe, undefined);
   assert.deepEqual(Object.fromEntries(junk(botWith(bag)).map((j) => [j.name, j.count])), { diorite: 3 });
   // No bed: the wool is for one.
   assert.equal(Object.fromEntries(junk(botWith(bag.filter(([n]) => n !== 'white_bed')), true).map((j) => [j.name, j.count])).gray_wool, undefined);
+});
+
+test('dropJunk: the smallest stacks go first and whole, so a slot comes free (recording 62)', async () => {
+  // 64 and 1 cobblestone, 48 kept when tight: the 1 goes whole, then 16 off the 64.
+  const entity = { position: new Vec3(0.5, 64, 0.5), yaw: 0 };
+  let items = [
+    { name: 'cobblestone', count: 64, type: 1, slot: 9 },
+    { name: 'cobblestone', count: 1, type: 1, slot: 30 },
+  ];
+  const calls: string[] = [];
+  const bot = {
+    entity,
+    inventory: { items: () => items, slots: new Array(46).fill(null), inventoryStart: 9, inventoryEnd: 45 },
+    look: async (yaw: number) => {
+      entity.yaw = yaw;
+    },
+    tossStack: async (it: { slot: number; count: number }) => {
+      calls.push(`stack ${it.count}`);
+      items = items.filter((i) => i.slot !== it.slot);
+    },
+    toss: async (_type: number, _meta: null, count: number) => {
+      calls.push(`toss ${count}`);
+      items[0].count -= count;
+    },
+  } as unknown as Bot;
+  assert.deepEqual(await dropJunk(bot, 2, { tight: true }), ['17 cobblestone']);
+  assert.deepEqual(calls, ['stack 1', 'toss 16']);
+  assert.deepEqual(items.map((i) => i.count), [48]);
 });
 
 test('junk in the Nether: forest litter and bastion bricks go before the netherrack kept for bridging (recording 50)', () => {
