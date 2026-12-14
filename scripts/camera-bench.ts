@@ -129,7 +129,10 @@ for (const s of [1, 2, 3]) {
 // hillside, after chickens, string and flint, where its pictures turned one way and straight back
 // most (46 of its 461 in 17:00-19:00, the camera on its trail under the leaves, below the bot and
 // looking up at it).
-for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60']) {
+// 14. Recording 62's wood (wood62): 2 min 30 s of its own bot climbing out of a pit by a zombie
+// spawner, up a shaft into a wood of oaks and birches on a hillside, and on through it
+// (12:00-14:30), where its camera was in the leaves.
+for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());

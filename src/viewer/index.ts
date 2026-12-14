@@ -366,6 +366,7 @@ export class FollowCamera {
   /** The point of the trail the camera is making for in a wood, and when one last did (see trailSpot). */
   private trailGoal?: Vec3;
   private trailSeen = -Infinity;
+  private trailHidSince = 0;
   /** Since when the room behind the bot has been more than the camera's distance (see outHold). */
   private roomySince = 0;
   private spotSince = 0;
@@ -537,6 +538,14 @@ export class FollowCamera {
           eye = new Vec3(p.x + (ax / flat) * keep, eye.y, p.z + (az / flat) * keep);
           this.eye.p = eye;
         }
+        // In the leaves, or with leaves (or a trunk) right in front of it on its line to the bot, for
+        // TRAIL_HIDDEN_CUT s: a cut straight to the spot, whose line is clear (see TRAIL_SCREEN).
+        if (!this.screened(p, eye)) this.trailHidSince = this.clock;
+        else if (this.clock - this.trailHidSince >= TRAIL_HIDDEN_CUT && this.seesBot(p, want)) {
+          eye = want;
+          this.eye.snap(want);
+          this.trailHidSince = this.clock;
+        }
       } else {
         // Pull in fast (the bot must not be hidden for long), ease back out slowly, and only once the
         // room has been there for outHold seconds.
@@ -645,6 +654,40 @@ export class FollowCamera {
    * came by. With none, closer in or further off; with none at all, the last one for TRAIL_HOLD
    * seconds (a trunk between for a moment) before the spots round the bot take over.
    */
+  /** Leaves (or a trunk) right in front of the camera at `eye`, on its line to the bot, or round it: a picture of them close up. */
+  private screened(p: Vec3, eye: Vec3): boolean {
+    const head = p.offset(0, 1.2, 0);
+    const v = head.minus(eye);
+    const len = v.norm();
+    if (len < 1e-3) return false;
+    const world = this.bot.world as any;
+    try {
+      const b = typeof world.getBlock === 'function' ? world.getBlock(eye.floored()) : undefined;
+      if (b && b.boundingBox === 'block') return true;
+      const near = Math.min(len - 0.3, TRAIL_SCREEN);
+      const hit = world.raycast(eye, v.scaled(1 / len), near, hidesBot);
+      return Boolean(hit);
+    } catch {
+      return false;
+    }
+  }
+
+  /** The bot's head in sight from `eye`: no leaves or rock between, and `eye` not in leaves. */
+  private seesBot(p: Vec3, eye: Vec3): boolean {
+    const head = p.offset(0, 1.2, 0);
+    const v = eye.minus(head);
+    const len = v.norm();
+    if (len < 1e-3) return true;
+    const world = this.bot.world as any;
+    try {
+      const b = typeof world.getBlock === 'function' ? world.getBlock(eye.floored()) : undefined;
+      if (b && b.boundingBox === 'block') return false;
+    } catch {
+      /* not loaded */
+    }
+    return this.clearance(head, v.scaled(1 / len), len, 0) >= len - 0.05;
+  }
+
   private trailSpot(p: Vec3): Vec3 | undefined {
     const head = p.offset(0, 1.2, 0);
     const clear = (e: Vec3): boolean => {
@@ -912,6 +955,21 @@ const TRAIL_SMOOTH = 8;
  */
 const TRAIL_CENTRE_ZONE = 0.35;
 const TRAIL_SPEED = 6;
+/**
+ * The camera on the trail in the leaves, or with leaves or a trunk within TRAIL_SCREEN blocks in
+ * front of it on its line to the bot, for TRAIL_HIDDEN_CUT seconds: a cut to its spot on the trail,
+ * whose line to the bot is clear. Recording 62's bot climbed a shaft out of the ground into a wood
+ * on a hillside (13:13), and the camera, gliding after it on its trail, was in the leaves for 5
+ * pictures (13:17-13:20; its camera log replayed on the bench), the pictures nothing but leaves. Over the camera
+ * bench's six woods (wood62 that stretch): pictures from in the leaves 8 against 26, with leaves
+ * between the camera and the bot 129 against 149, and 15 more jumps of over 3 blocks (58 against
+ * 43: the cuts); turns one way and straight back 69 against 67, slides so 183 against 184. Cutting
+ * at any screen of leaves between them, however far from the camera, cut a further 37 of those
+ * pictures for 43 more jumps; a glide that held still rather than go behind leaves, or kept to
+ * spots it could glide to in a clear line, cut none: the leaves come between as the bot walks.
+ */
+const TRAIL_HIDDEN_CUT = 0.5;
+const TRAIL_SCREEN = 1.5;
 /**
  * On a slope (see trailSpot): a spot on the way the bot came up is raised to TRAIL_DROP under its
  * eyes where the air over that spot is free, and taken from as far as TRAIL_BELOW under its feet.

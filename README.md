@@ -337,6 +337,18 @@ camera looked 0.69 rad up at it, and was more than 3 blocks under its eyes in 11
 Tried and dropped: raised to 1 block under its eyes (the bot hidden in 90 pictures of the five woods
 against 102, but behind leaves in 146 against 135, and 108 slides against 98), and a spot on the
 far side costing more (no change in any scene). Not yet seen in a recording.
+Recording 62's bot climbed a shaft out of the ground into a wood on a hillside (13:13 in), and the
+camera, gliding after it along its trail, was in the leaves for 5 pictures (13:17 to 13:20), the
+pictures nothing but leaves. Those 2 minutes 30 seconds (12:00 to 14:30) are a bench scene,
+`wood62`. Now the camera on the trail, in the leaves or with leaves or a trunk within 1.5 blocks in
+front of it on its line to the bot for half a second, cuts to its spot on the trail, whose line to
+the bot is clear. Over the six woods: pictures from in the leaves 8 against 26, with leaves between
+the camera and the bot 129 against 149, jumps of over 3 blocks 58 against 43 (the cuts), turns one
+way and straight back 69 against 67, slides so 183 against 184; the other scenes the same. Tried and
+dropped: a cut at any leaves between them, however far from the camera (5 pictures in the leaves,
+92 behind them, but 101 jumps), holding still rather than gliding on behind leaves, and keeping to
+spots it could glide to in a clear line (no fewer pictures behind leaves either way: the leaves come
+between as the bot walks). Not yet seen in a recording.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell
