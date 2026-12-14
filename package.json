@@ -51,7 +51,8 @@
     "test:mine-out": "tsx test/integration/mine-out.ts",
     "test:bridge-up": "tsx test/integration/bridge-up.ts",
     "test:eat-bite": "tsx test/integration/eat-bite.ts",
-    "test:pillar-strand": "tsx test/integration/pillar-strand.ts"
+    "test:pillar-strand": "tsx test/integration/pillar-strand.ts",
+    "test:walk-pickaxe": "tsx test/integration/walk-pickaxe.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",

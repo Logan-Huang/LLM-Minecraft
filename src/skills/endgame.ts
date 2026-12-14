@@ -17,7 +17,7 @@ import { fightEntity, placeAt, segmentNear } from './base.js';
 import { coverItem, ENDER_HOLDABLE } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { restUp } from './survival.js';
-import { approach, fetchDrops, fillerCount, lavaOverhead, netherLeg, outFromUnderLava, restockFiller, towerUp } from './nether.js';
+import { approach, fetchDrops, fillerCount, keepPickaxe, lavaOverhead, netherLeg, outFromUnderLava, pickaxeMakings, pickaxeUsesLeft, restockFiller, towerUp } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
 import { centre, climbUp, digAt, digDown, digSafety, digTowards, fmt, pickUpNearby, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
@@ -1255,8 +1255,19 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   let wentDown = false;
   let wentUp = false;
   let wentOut = false;
+  let pickTries = 0;
   while (timeLeft(ctx) > 12_000) {
     checkAbort(ctx);
+    // The last pickaxe worn out, or all but: the next one from what the bag holds before the next leg
+    // (see keepPickaxe), as a player crafts one mid-trip rather than dig on by hand. Side run 9's bot,
+    // on its way back to its portal for food some 500 blocks off in the Nether, had worn out a diamond
+    // pickaxe and then a stone one, and dug on through the netherrack by hand for 14 calls, mostly 11
+    // to 13 blocks each, with 27 blackstone and 2 sticks in the bag. findFortress and killBlazes kept their pickaxes so;
+    // travelTo did not. Twice a call at most: a craft that fails is not tried on every leg.
+    if (pickTries < 2 && pickaxeUsesLeft(bot) < 48 && pickaxeMakings(bot)) {
+      pickTries++;
+      await keepPickaxe(ctx);
+    }
     const me = bot.entity.position;
     const d = Math.hypot(tx - me.x, tz - me.z);
     // Close across and far down (a portal built down a mine): down to its level first, straight or by
