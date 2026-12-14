@@ -1500,7 +1500,12 @@ it again. A bag with fewer than 2 free slots now gives up a stack of the bulk (c
 cobbled deepslate over 32, all the dirt) while keeping what is being mined and what it drops; flint
 counts as gravel mined, and falling gravel is waited for before the next search. On the code before,
 the check failed 3 runs of 3 ("No gravel within 48 blocks that the bot could reach"); after, it mined
-2 of 2 in 3 of 3.
+2 of 2 in 3 of 3. Later it failed again, on the code of today and of a day before (4 runs of 4): the
+stone dug on the way filled the room made, collectBlock gave up on the first gravel ("There are no
+defined chest locations!", its words for a bag with no empty slot), and that place was given up on
+with the gravel over it fallen into it; the bot walked off to gravel 45 blocks away and ran out of
+time. Now a full bag at the pickup makes room again and goes back to the same block (twice at most):
+2 of 2 in 2 runs of 2, in 27 s.
 
 ```bash
 npm run test:full-bag
@@ -1858,6 +1863,23 @@ has `mineBlock('iron_ore')` get it with a stone pickaxe: it digs down 29 blocks 
 
 ```bash
 npm run test:deep-ore
+```
+
+Recording 61's bot, at y 50 down its mine at night, wanted a log for sticks and went for oak logs
+10 blocks under it, in a cave, in five calls running: a dig down stopped at a drop on every side, the
+walk found no way, and the next call went for two more logs down there. Now once a dig down towards a
+block has stopped at a drop on every side and the walk to it finds no way either, every block 6 or
+more under that spot within 32 blocks is left be, as in the cave (for 5 minutes, as for any block a
+walk never got to), and no other block down there gets a dig down of its own. The pathfinder's own
+"Took to long to decide path to goal!" now counts as no way, as a walk's time running out does. The
+cave-logs check builds a block of stone in the sky at x/z 6480 with a cave 31 across in it, four oak
+trunks on its floor, a tree on the top at a corner, and the bot in a pocket 19 blocks over the cave
+floor with a stone pickaxe, and calls `mineBlock('log')` for a minute at a time. With the old code no
+log in two calls (the second went for the same log down there again); now the second call goes up to
+the tree and gets one (3 runs of 3, 95 to 103 s).
+
+```bash
+npm run test:cave-logs
 ```
 
 The endermen check builds a roofed netherrack room in the sky at x/z 6000 and runs `huntEndermen`

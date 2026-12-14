@@ -477,6 +477,12 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
   const deep = new Set<string>();
   const dugTowards = new Set<string>();
   let walkedFar = false;
+  // Where a dig down towards a block stopped at a deep drop on every side: the bot is over a cave
+  // there (see the walk failures below).
+  let overDrop: Vec3 | undefined;
+  // Blocks gone back to after a full bag stopped their pickup (see the catch below), and how often.
+  const bagRetries = new Map<string, number>();
+  const inCave = (p: Vec3) => !!overDrop && p.y <= overDrop.y - 6 && Math.hypot(p.x - overDrop.x, p.z - overDrop.z) <= 32;
   let farNote = '';
   let dives = diveFailed.get(bot);
   if (!dives) diveFailed.set(bot, (dives = new Set()));
@@ -587,7 +593,8 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
     // then walk over to it. One pathfinder route that digs 27 blocks down and across is more than
     // the 30 s a block gets. Once per block: if the dig gets nowhere, the walk tries as before.
     const below = Math.floor(me.y) - block.position.y;
-    if (below >= 10 && Math.hypot(block.position.x - me.x, block.position.z - me.z) <= 24 && !dugTowards.has(block.position.toString()) && timeLeft(ctx) > 15_000) {
+    // Not down into a cave a dig has already stopped over at a drop (see overDrop): the walk alone, then.
+    if (below >= 10 && Math.hypot(block.position.x - me.x, block.position.z - me.z) <= 24 && !dugTowards.has(block.position.toString()) && !inCave(block.position) && timeLeft(ctx) > 15_000) {
       dugTowards.add(block.position.toString());
       const { digDown } = await import('./progression.js');
       try {
@@ -603,6 +610,7 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
           for (const p of [block.position, ...positions.filter((q) => q.distanceTo(block.position) <= 6)]) dives.add(p.toString());
         }
         checkAbort(ctx);
+        if (/deep drop/.test((err as Error).message)) overDrop = bot.entity.position.floored();
         log.debug(`mineBlock: digging down to ${block.name} failed: ${(err as Error).message}`);
       }
       continue;
@@ -728,6 +736,7 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         for (const p of [block.position, ...positions.filter((q) => q.distanceTo(block.position) <= 6)]) dives.add(p.toString());
       }
       checkAbort(ctx);
+      log.debug(`mineBlock: ${block.name} at ${block.position} not got: ${(err as Error).message.slice(0, 160)}`);
       // No way to a block over the bot's head from under rock (a cave dropped into, no pickaxe): up
       // out of the rock towards it, once a call, then the same block again, rather than mark it and
       // every other one in reach out of reach for 5 minutes (see upOutOfRock).
@@ -745,7 +754,19 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       }
       // Climbed up towards it this call and no way on yet: the next call goes on from here.
       if (noWay && climbedUp) break;
-      failed.add(block.position.toString());
+      // Dug, or about to be, with no empty slot to take it (collectBlock's words for a full bag: the
+      // stone dug on the way filled the room made): room again, and the same block, not one further
+      // off. Given up on, its place was left be with the gravel over it fallen into it, and the full-
+      // bag test's bot walked off to gravel 45 blocks away and ran out of time.
+      const pos = block.position.toString();
+      if (/no defined chest locations/i.test((err as Error).message) && (bagRetries.get(pos) ?? 0) < 2) {
+        bagRetries.set(pos, (bagRetries.get(pos) ?? 0) + 1);
+        const { makeRoom } = await import('./progression.js');
+        const drops = [...dropIds].map((id) => ctx.mcData.items[id]?.name ?? '');
+        await makeRoom(ctx, undefined, [block.name, ...drops, ...(block.name === 'gravel' ? ['flint'] : [])]);
+        continue;
+      }
+      failed.add(pos);
       // Past the count: leave the rest of the vein rather than spend the call on it.
       if (inVein && !outOfAir) {
         log.debug(`mineBlock: left the rest of the vein at ${block.position}: ${(err as Error).message}`);
@@ -753,14 +774,20 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       }
       // Could not get to it: nor to the rest of that tree or vein, most likely (run 15 spent 56 s on
       // two logs of one trunk up a cliff). Another one next.
-      if (!outOfAir && /took longer than|no path|no way there|path was stopped|cannot reach|could not reach/i.test((err as Error).message)) {
+      // ("Took to long to decide path to goal!" is the pathfinder's own, for a search that ran out of time.)
+      if (!outOfAir && /took longer than|took to+ long|no path|no way there|path was stopped|cannot reach|could not reach/i.test((err as Error).message)) {
         const near = positions.filter((p) => p.distanceTo(block.position) <= 2.5);
+        // Down in a cave under the bot, with no way down to it by digging (a drop on every side) nor
+        // by a walk: nor to the rest down there. Recording 61's bot, at y 50 at night, went for oak logs
+        // 10 blocks under it in a cave in five calls running, two by two, a minute each, and got none.
+        const drop = overDrop;
+        const cave = inCave(block.position) ? positions.filter(inCave) : [];
         for (const p of near) failed.add(p.toString());
         markUnreachable(bot, [block.position, ...near]);
         // Close by in rock: mine a way to it, once, as a player digs to an ore in sight (run 18 gave up
         // on iron 7 blocks off, twice, after 30 s of the walk looking for a way round each time).
         const key = block.position.toString();
-        if (!dugTowards.has(key) && block.position.distanceTo(bot.entity.position) <= 16 && timeLeft(ctx) > 15_000) {
+        if (!dugTowards.has(key) && !cave.length && block.position.distanceTo(bot.entity.position) <= 16 && timeLeft(ctx) > 15_000) {
           dugTowards.add(key);
           const { digTowards } = await import('./progression.js');
           const there = await digTowards(ctx, block.position, Math.min(25_000, timeLeft(ctx) - 8000)).catch((e: Error) => {
@@ -775,6 +802,11 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
             last = block.position.clone();
             continue;
           }
+        }
+        if (cave.length) {
+          log.debug(`mineBlock: no way down to the ${block.name} in the cave under ${drop}: leaving ${cave.length} down there be`);
+          for (const p of cave) failed.add(p.toString());
+          markUnreachable(bot, cave);
         }
       }
       if (outOfAir) {
