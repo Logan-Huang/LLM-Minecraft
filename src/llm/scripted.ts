@@ -879,10 +879,12 @@ const demoRules: Script = (req, callIndex) => {
   }
   // Blocks for the Nether, as a player takes a stack or two of cobblestone through: bridges over its
   // lava seas, pillars up to a fortress and the reflexes' walls against blazes all take them, and
-  // netherrack is often out of reach out there. Recording 65 went in with about 70, spent most of
-  // them on the way to a fortress over a lava sea, and was soon down to a handful: its legs on
-  // toward the fortress's floors stopped at "a gap ahead" every way, and its walls no longer closed.
-  // Down a mine a tunnel gives two a step; up top, stone in sight. Three turns at most.
+  // netherrack is often out of reach out there. Recording 65 went in with 124 and had none left 14
+  // minutes later, by a fortress over a 32-block drop (one leg toward a spawner bridged 37 blocks,
+  // and each perch wall took 13); then its legs stopped at "a gap ahead" every way and its walls no
+  // longer closed. This floor of 96 would not have held that bot back: what tops up in a fortress
+  // is its bricks (see restockFiller). Down a mine a tunnel gives two a step; up top, stone in sight.
+  // Three turns at most.
   const buildable = sum(/\b(?:cobblestone|cobbled_deepslate|netherrack|blackstone|basalt|andesite|diorite|granite|tuff|dirt|nether_bricks|nether_wart_block|warped_wart_block) x(\d+)/g);
   const blockTries = recentActions.trim().split('\n').slice(-8).filter((l) => /\[blocks for the Nether\]/.test(l));
   if (

@@ -752,10 +752,12 @@ in the Overworld, with a pickaxe and fewer than 96 blocks of every building kind
 tunnels 32 blocks down a mine or under rock, or mines the stone in sight up top; no more than 3
 tries in 8 turns, not after a failed one, and not after a failure. Housekeeping now keeps two stacks
 of cobbled deepslate, as of cobblestone, so the blocks dug round a portal built deep stay in the bag.
-Recording 65 went into the Nether with about 70 blocks and was soon down to a handful (4 cobbled
-deepslate, 1 cobblestone, 1 netherrack, 2 warped wart blocks); its walks toward the fortress's
-floors then stopped at "a gap ahead" and its perch walls no longer closed. Checked by the unit tests
-only.
+This floor is a player's habit, not drawn from a run: recording 65 went into the Nether with 124
+blocks, more than it, and still had none left 14 minutes later, by a fortress over a 32-block drop
+(one leg toward a spawner bridged 37 blocks, and each perch wall took 13); its walks toward the
+fortress's floors then stopped at "a gap ahead" and its perch walls no longer closed. What tops up
+there is the fortress's own bricks (see `restockFiller` in the `travelTo` row). Checked by the unit
+tests only.
 
 Ore that wants an iron pickaxe, with only a stone one carried, gets the iron one made, not one more
 stone one. Recording 40, back from its death with a stone pickaxe, went for gold for its helmet and
