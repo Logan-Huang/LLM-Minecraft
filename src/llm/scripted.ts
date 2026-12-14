@@ -438,6 +438,30 @@ const demoRules: Script = (req, callIndex) => {
   }
   const restCutShort = /Waited out the night[^\n]*(could not dig in|came out of the shelter)/.test(since) || recentActions.trim().split('\n').slice(-4).filter((l) => /Stopping for the night/.test(l)).length >= 2;
   const night = tick >= 13000 && tick <= 22800 && inOverworld(req.prompt) && !bedHere && surfaceY && !(armour >= 2 && goodWeapon);
+  // Wood to take down a mine, as a player takes a few logs along: a pickaxe that wears out down there
+  // is remade from sticks, and the iron pickaxe, the sword and the table want more. Side run 6 dug
+  // down at night with a log and 2 sticks: its stone pickaxe wore out on the way, at y 51 the new one
+  // took the lot, the iron pickaxe then had 1 plank for its sticks, and the logs it went for, 13 and 16 blocks
+  // over its head, were not got in 30 s. Side run 5's wore out at y -40 with 1 plank. Up top, with
+  // under three logs' worth carried and a tree close by (in the bot's own few blocks of height), a
+  // few logs first; not after a failed try, nor once there is a diamond pickaxe (it hardly wears).
+  const planksWorth = (re: RegExp, k: number) => [...inventory.matchAll(re)].reduce((n, m) => n + Number(m[1]) * k, 0);
+  const woodCarried = planksWorth(/_planks x(\d+)/g, 1) + planksWorth(/_(?:log|stem|wood) x(\d+)/g, 4) + Math.floor(planksWorth(/\bstick x(\d+)/g, 1) / 2);
+  const posHere = /Position: x=(-?[\d.]+) y=(-?[\d.]+) z=(-?[\d.]+)/.exec(req.prompt);
+  const treeClose = [...req.prompt.matchAll(/\b\w+_log \((-?\d+), (-?\d+), (-?\d+)\) (\d+)m/g)].some(
+    (m) => Number(m[4]) <= 24 && Math.abs(Number(m[2]) - Number(posHere?.[2] ?? 64)) <= 6,
+  );
+  const woodTripFailed = recentActions.trim().split('\n').slice(-8).some((l) => /\[wood to take down\] FAILED/.test(l));
+  if (
+    inOverworld(req.prompt) && surfaceY && treeClose && woodCarried < 12 && !woodTripFailed && !lastFailure &&
+    // At night with no armour only where the next rule takes it down the mine anyway; else it digs in.
+    !(night && !['torches', 'bed', 'iron_pickaxe', 'iron_armor', 'diamond_pickaxe'].includes(milestone)) &&
+    ['torches', 'bed', 'iron_pickaxe', 'iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian'].includes(milestone) &&
+    /(?:stone|iron)_pickaxe x/.test(inventory) && !/(?:diamond|netherite)_pickaxe x/.test(inventory)
+  ) {
+    const logs = Math.max(2, Math.ceil((12 - woodCarried) / 4));
+    return reply(`Only ${woodCarried} planks' worth of wood on me, and a tree close by: a few logs to take down the mine, for sticks when a pickaxe wears out down there.`, 'wood to take down', `return await mineBlock('log', ${logs});`);
+  }
   // The work is underground anyway (iron, diamonds), with a pickaxe and wood for sticks: spend the
   // night down a mine, as a player does on the first nights, rather than 8 minutes in a hole on the
   // surface (run 17). A shaft dug straight down is as safe as the hole, and it is dark below by day too.

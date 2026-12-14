@@ -649,6 +649,17 @@ the climb stopped short and cuts 4 logs at the top before anything else; and `mi
 block seen far off only from where the bot could see it: not under rock, and not more than 24 blocks
 below it. Both are checked by the unit tests only, not yet in a run.
 
+Wood to take down a mine: up top in the Overworld, from the torches to the obsidian, with a stone or
+iron pickaxe, under three logs' worth of wood carried (12 planks, counting a log as 4 and two sticks as
+one) and a log within 24 blocks and 6 up or down, the scripted provider cuts a few logs first (`wood
+to take down`), as a player takes wood along for sticks. Not after a failure, nor while a failed try
+is among the last 8 actions, nor with a diamond pickaxe, nor at night with no armour for a stage it
+waits out in a hole. Side run 6's bot (unrecorded) dug down for the night with a log and 2 sticks:
+its stone pickaxe wore out on the way, the new one at y 51 took the log and the sticks, and the iron
+pickaxe then had 1 plank for its 2 sticks; the logs it went for, 13 and 16 blocks over its head, were not got
+in 30 s. Side run 5's pickaxe wore out at y -40 with 1 plank, and it climbed up for wood. Checked by
+the unit tests only, not yet in a run.
+
 Food for the Nether: from the armour on, in the Overworld above y 50 and under the open sky, with less
 than 60 food points carried (a cooked beef is 8, bread 5) and an animal in sight within 32 blocks, the
 scripted provider hunts and cooks two first (`huntAndCook(2)`), but not while a try at it is among the

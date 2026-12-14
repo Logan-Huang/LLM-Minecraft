@@ -592,3 +592,26 @@ test('the scripted provider cuts wood once up from a mine for it, before going b
   const other = 'Turn 62 [find iron] FAILED in 30.0s → SkillError: No iron_ore within 48 blocks | inventory: no change';
   assert.notEqual(plan(62, [other, climbed]).subgoal, 'collect logs');
 });
+
+test('the scripted provider takes a few logs from a tree close by before going down a mine short of wood', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (o: { inv: string; milestone?: string; y?: number; tree?: string; time?: number; failure?: string; recent?: string; armor?: string }) =>
+    `[milestone:${o.milestone ?? 'iron_pickaxe'}]\nPosition: x=-3300255 y=${o.y ?? 100} z=6100435 (overworld, standing on grass_block)\nTime: ${(o.time ?? 6000) >= 13000 ? 'night' : 'day'} (${o.time ?? 6000}/24000)\nEquipped: hand=stone_pickaxe, offhand=empty, armor=${o.armor ?? 'none'}\nInventory (6 kinds): ${o.inv}\nNearest notable blocks: stone (-3300255, 99, 6100437) 2m; ${o.tree ?? 'oak_log (-3300259, 101, 6100433) 5m'}\nEntities within 32: none\n${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}${o.recent ? `\n# Recent actions (oldest first)\n${o.recent}\n` : ''}\n# Your learned skills\nNone yet.`;
+  const plan = (o: Parameters<typeof p>[0]) => JSON.parse(demoScript(req(p(o)), 8)) as { subgoal: string; code: string };
+  // Side run 6 at y 100, about to dig down for the night: a log, 2 sticks, a stone pickaxe.
+  const kit = 'stone_pickaxe x1, stone_sword x1, stone_axe x1, cobblestone x30, torch x6, iron_ingot x3';
+  const short = plan({ inv: `${kit}, oak_log x1, stick x2`, time: 14000 });
+  assert.equal(short.subgoal, 'wood to take down');
+  assert.equal(short.code, "return await mineBlock('log', 2);");
+  assert.equal(plan({ inv: `${kit}, oak_planks x1` }).code, "return await mineBlock('log', 3);");
+  // Three logs' worth carried, no tree close (far, or well below), down a mine, after a failure or a
+  // failed trip, with a diamond pickaxe, or at night with no armour for a stage it waits out: no.
+  assert.notEqual(plan({ inv: `${kit}, oak_log x3` }).subgoal, 'wood to take down');
+  assert.notEqual(plan({ inv: `${kit}, oak_log x1`, tree: 'oak_log (-3300259, 101, 6100470) 36m' }).subgoal, 'wood to take down');
+  assert.notEqual(plan({ inv: `${kit}, oak_log x1`, tree: 'oak_log (-3300259, 80, 6100433) 21m' }).subgoal, 'wood to take down');
+  assert.notEqual(plan({ inv: `${kit}, oak_log x1`, y: 40 }).subgoal, 'wood to take down');
+  assert.notEqual(plan({ inv: `${kit}, oak_log x1`, failure: 'SkillError: something' }).subgoal, 'wood to take down');
+  assert.notEqual(plan({ inv: `${kit}, oak_log x1`, recent: "Turn 20 [wood to take down] FAILED in 30.0s → SkillError: Could not mine any log" }).subgoal, 'wood to take down');
+  assert.notEqual(plan({ inv: `${kit}, oak_log x1, diamond_pickaxe x1` }).subgoal, 'wood to take down');
+  assert.notEqual(plan({ inv: `${kit}, oak_log x1`, milestone: 'obsidian', time: 14000 }).subgoal, 'wood to take down');
+});
