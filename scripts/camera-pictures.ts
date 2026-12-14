@@ -29,7 +29,7 @@ const Chunk = require('prismarine-chunk')(VERSION);
 const pvRequire = createRequire(require.resolve('prismarine-viewer/package.json'));
 const { patchedViewerScript } = await import(`${root}/src/viewer/index.ts`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const WOODS = ['wood52', 'wood53', 'wood58', 'wood59', 'wood60', 'wood62', 'wood64', 'jungle66'];
+const WOODS = ['wood52', 'wood53', 'wood58', 'wood59', 'wood60', 'wood62', 'wood64', 'jungle66', 'wood69'];
 const names = process.env.SCENES ? process.env.SCENES.split(',') : WOODS;
 const W = 192, H = 108;
 
