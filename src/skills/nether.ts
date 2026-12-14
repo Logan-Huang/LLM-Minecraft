@@ -1595,8 +1595,11 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   /** Rods already run over for (one that could not be reached is not tried again). */
   const dashed = new Set<number>();
   const unreachable = new Set<string>();
-  // Worth a try: not yet missed twice, or close enough now to hit.
-  const fresh = (e: Entity) => (misses.get(e.id) ?? 0) < 2 || e.position.distanceTo(bot.entity.position) < 5;
+  // Worth a try: not yet missed twice, or close enough now to hit (3 blocks, a sword's reach).
+  // Recording 69's bot, its arrows used up, fought the same blazes hovering 3.4 blocks off, a block
+  // above it, for 20 s at a time, two a turn for 8 turns, with no swing: within 5 blocks, they were
+  // never left be.
+  const fresh = (e: Entity) => (misses.get(e.id) ?? 0) < 2 || e.position.distanceTo(bot.entity.position) < 3;
   // One worth stopping a walk for: in sight, or close enough to come at the bot. A bot 11 blocks under
   // its spawner stopped for blazes it could not see, stood there unable to shoot or reach them, and
   // spent its turns so (6 rods in 40 turns) instead of going on up to the spawner.
