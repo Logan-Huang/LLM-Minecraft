@@ -220,3 +220,17 @@ test('scripted: in the Nether with no weapon and no armour: back through the por
   // In the Overworld: not this rule.
   assert.notEqual(plan(bare.replace('(the_nether, standing on soul_sand)', '(overworld, standing on grass_block)')).subgoal, 'back to re-arm');
 });
+
+test('scripted: ender pearls in the Overworld deep down: back to the Nether by night too (side run 9)', () => {
+  const plan = (p: string) => JSON.parse(demoScript(req(p), 0)) as { subgoal: string; code: string };
+  const over = netherPrompt({ health: 20 })
+    .replace('[milestone:blaze_rods]', '[milestone:ender_pearls]')
+    .replace('(the_nether, standing on soul_sand)', '(overworld, standing on deepslate)')
+    .replace(/Equipped: [^\n]*/, 'Equipped: hand=iron_sword, offhand=shield, armor=iron_chestplate')
+    .replace(/Inventory [^\n]*/, 'Inventory (20 empty slots): iron_sword x1, shield x1, cooked_mutton x6, cobbled_deepslate x60, blaze_rod x9');
+  const p = plan(over);
+  assert.equal(p.subgoal, 'ender pearls');
+  // Day, or deep under the surface whatever the hour: through the portal to the warped forests.
+  assert.match(p.code, /timeOfDay < 12500 \|\| bot\.entity\.position\.y < 40\)\) \{[^}]*enterPortal\(\)/);
+  assert.match(p.code, /return await huntEndermen\(need\);/);
+});

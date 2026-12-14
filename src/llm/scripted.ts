@@ -1151,8 +1151,11 @@ const demoRules: Script = (req, callIndex) => {
         'ender pearls',
         [
           `const need = Math.max(1, 12 - countItem('ender_pearl') - countItem('ender_eye'));`,
-          `if (String(bot.game.dimension).includes('overworld') && bot.time.timeOfDay < 12500) {`,
-          `  // By day the endermen are in the Nether's warped forests: back through the portal, if there is one.`,
+          `// By day the endermen are in the Nether's warped forests: back through the portal, if there is one.`,
+          `// Deep down too, by night: the hunt looks along tunnels through the rock there (side run 9's bot, back`,
+          `// at its portal at y -54, dug through deepslate for three turns, killed no enderman and wore out its`,
+          `// pickaxe).`,
+          `if (String(bot.game.dimension).includes('overworld') && (bot.time.timeOfDay < 12500 || bot.entity.position.y < 40)) {`,
           `  if (findBlocks('nether_portal', 24, 1).length) return await enterPortal();`,
           `  const p = recall('nether portal (overworld)');`,
           `  if (p && typeof p === 'object') return bot.entity.position.distanceTo(p) > 6 ? await travelTo(p.x, p.y, p.z) : await enterPortal();`,
