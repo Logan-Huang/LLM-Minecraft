@@ -615,10 +615,14 @@ worked on the bow by day, set it aside with no spider found, and went into the N
 sword (12 blazes round its walls at a fortress, and none shot). All three are checked by the unit
 tests only so far. Down a mine early in the night (time 13000 to 18500), below y 50 with the Nether
 next (from the diamond pickaxe on), in three pieces of armour with a stone sword or better and under
-3 string, it climbs to the surface for the spiders (`climbUp(64)`, then the night hunt) instead of
-sleeping, unless such a climb failed in its last six turns: recording 65 slept through its night in
-its obsidian mine at y -55, built its portal down there, went into the Nether with only a sword, and
-killed no blaze in its 30 minutes at a fortress. That too is checked by the unit tests only.
+3 string, it climbs to the surface for the spiders (`climbUp(300)`, which stops at the open sky, then
+the night hunt) instead of sleeping, unless such a climb failed in its last six turns: recording 65
+slept through its night in its obsidian mine at y -55, built its portal down there, went into the
+Nether with only a sword, and killed no blaze in its 30 minutes at a fortress. A climb that ran out
+of time goes on at any height while it is still in the rock and the time is 21000 or less: the climb
+used to stop at y 64, and recording 67's bot, mining under a mountain, climbed so three times (from 20,
+34 and 47 minutes in), stopped each time at y 64 still in the rock, and slept there instead
+of looking for spiders. That too is checked by the unit tests only.
 It used
 to be put off at once beside a portal just built deep in a mine with no chickens there, so the bot
 went through the portal rather than climb away from it; recording 36 did that, met ten to sixteen

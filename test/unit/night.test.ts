@@ -103,7 +103,17 @@ test('scripted: no sleeping while the bow waits on string; the night is when the
     const p = prompt({ tick: o.tick ?? 15000, y: o.y ?? -55, rock: o.rock, armour: 'iron_chestplate', inventory: o.inv ?? kit }).replace('[milestone:iron_pickaxe]', `[milestone:${m}]`);
     return code(o.recent ? p.replace('# Observation', `# Recent actions\n${o.recent}\n\n# Observation`) : p);
   };
-  for (const m of ['obsidian', 'nether_portal', 'gold_helmet', 'enter_nether']) assert.equal(late(m), 'return await climbUp(64);', m);
+  for (const m of ['obsidian', 'nether_portal', 'gold_helmet', 'enter_nether']) assert.equal(late(m), 'return await climbUp(300);', m);
+  // A climb that ran out of time, still in the rock at y 64 under a mountain: on up while it is night
+  // (recording 67 stopped at y 64 in the rock three times and slept there).
+  const upOn = 'Turn 9 [up for the spiders] OK in 54.0s → Climbed from y -60 to y 64 at (0, 64, 0) (62 steps, 61 of them straight up) (stopped to stay within the time limit; call again to go on) | inventory: no change';
+  assert.equal(late('enter_nether', { y: 64, rock: true, recent: upOn }), 'return await climbUp(300);');
+  assert.equal(late('enter_nether', { y: 64, rock: true, recent: upOn, tick: 20500 }), 'return await climbUp(300);');
+  // Out under the sky, near dawn, or a climb that ended: the climb is over.
+  assert.equal(late('enter_nether', { y: 70, recent: upOn }), 'return await getString(3);');
+  assert.equal(late('enter_nether', { y: 64, rock: true, recent: upOn, tick: 21500 }), 'return await sleepInBed();');
+  const upDone = 'Turn 9 [up for the spiders] OK in 14.0s → Climbed from y 47 to y 75 at (0, 75, 0) (17 steps, 13 of them straight up) (open sky overhead) | inventory: no change';
+  assert.equal(late('enter_nether', { y: 64, rock: true, recent: upDone }), 'return await sleepInBed();');
   // Late in the night, inside a mountain, with the string or the bow, or after a failed climb: sleep.
   assert.equal(late('obsidian', { tick: 20000 }), 'return await sleepInBed();');
   assert.equal(late('obsidian', { y: 58, rock: true }), 'return await sleepInBed();');
