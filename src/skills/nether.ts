@@ -1887,15 +1887,18 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         }
       }
       // And where one died further off, unless another blaze is in sight to shoot first. Not where a
-      // crowd hangs about (3 or more within 16 blocks), nor in the zone of one left lately: the rods
-      // there are for a covered way (above), or for later. A benchmark bot walked back six times in
-      // 8 minutes to the same 2 drops by a spawner among 10 to 19 blazes, turned back by them each
-      // time, and got no rods in 20 turns.
+      // crowd hangs about (4 or more within 16 blocks: as many as it falls back from, below), nor in
+      // the zone of one left lately: the rods there are for a covered way (above), or for later. A
+      // benchmark bot walked back six times in 8 minutes to the same 2 drops by a spawner among 10 to
+      // 19 blazes, turned back by them each time, and got no rods in 20 turns. Three is not a crowd
+      // there: a spawner keeps about that many by it, and another, holding back from 7 drops with 3
+      // blazes about, left the spawner without them (the rods 2 blocks below it, out of the covered
+      // way's reach, which keeps to its own floor).
       while (deaths.length && !pickBlaze() && timeLeft(ctx) > 15_000) {
         const at = deaths.shift()!;
         const crowd = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(at) < 16).length;
-        if (crowd >= 3 || nearCrowdLeft(crowdsLeftOf(bot), at)) {
-          log.debug(`killBlazes: not walking to the drop at ${at.floored()}: ${crowd >= 3 ? `${crowd} blazes within 16 blocks of it` : 'a crowd left there lately'}`);
+        if (crowd >= 4 || nearCrowdLeft(crowdsLeftOf(bot), at)) {
+          log.debug(`killBlazes: not walking to the drop at ${at.floored()}: ${crowd >= 4 ? `${crowd} blazes within 16 blocks of it` : 'a crowd left there lately'}`);
           heldDeaths.push(at);
           continue;
         }
