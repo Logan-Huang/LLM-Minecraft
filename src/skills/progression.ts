@@ -1135,7 +1135,7 @@ export async function plugLava(ctx: SkillContext, cells: Vec3[], own: Vec3[]): P
   return placed > 0;
 }
 
-export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16, stopNear?: string[]): Promise<string> {
+export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16, stopNear?: string[], opts: { maxDrop?: number } = {}): Promise<string> {
   const { bot } = ctx;
   let dirName = String(direction).toLowerCase();
   if (!COMPASS[dirName]) dirName = heading.get(bot) ?? facing(bot);
@@ -1178,6 +1178,12 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
       // A gap, or water level with the floor (a hole in the ice of a frozen lake, an underground
       // pool): a block put down makes the floor, as a player bridges it.
       if (fall.depth > 0 || FLUIDS.has(fall.onto)) {
+        // No bridge out over a drop deeper than `maxDrop` (see travel in endgame.ts): high over the
+        // ground that is a bridge through the air, not a tunnel.
+        if (opts.maxDrop !== undefined && fall.depth > opts.maxDrop) {
+          note = ` (stopped: a drop of ${Number.isFinite(fall.depth) ? fall.depth : 'over 7'} ahead at ${fmt(floor)})`;
+          break;
+        }
         const filler = bot.inventory.items().find((i) => FILLER_BLOCKS.test(i.name));
         if (!filler || fall.onto === 'lava' || nameAt(bot, floor) === 'lava') {
           note = ` (stopped: ${fall.onto === 'lava' ? 'lava' : fall.depth === 0 ? 'water' : 'a gap'} ahead at ${fmt(floor)})`;

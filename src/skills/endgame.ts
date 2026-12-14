@@ -43,9 +43,13 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number)
   } catch (err) {
     checkAbort(ctx);
     log.debug(`travel ${dx},${dz} from ${fmt(from)}: walk failed at ${fmt(bot.entity.position)}: ${(err as Error).message}`);
+    const overworld = /overworld/.test(String(bot.game?.dimension ?? ''));
     if (timeLeft(ctx) > 10_000) {
       const dir = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north';
-      let r = await tunnel(ctx, dir, 12).catch((e: Error) => e.message);
+      // In the Overworld no bridge out over a drop of more than 3: that is a walkway through the air,
+      // high over ground a player would walk on. (The Nether's lava seas have no ground to walk on.)
+      const opts = overworld ? { maxDrop: 3 } : {};
+      let r = await tunnel(ctx, dir, 12, undefined, opts).catch((e: Error) => e.message);
       log.debug(`travel: tunnel ${dir} 12: ${r}`);
       // A gap ahead and no blocks to bridge it: dig some out of the rock round about, then on. Recording
       // 56's bot, on its way back to its portal for food, stopped at a drop in its tunnel with no
@@ -53,7 +57,7 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number)
       if (/stopped: a gap/.test(r) && fillerCount(ctx) < 8 && timeLeft(ctx) > 20_000) {
         const had = fillerCount(ctx);
         if ((await restockFiller(ctx, 32)) > had) {
-          r = await tunnel(ctx, dir, 12).catch((e: Error) => e.message);
+          r = await tunnel(ctx, dir, 12, undefined, opts).catch((e: Error) => e.message);
           log.debug(`travel: restocked blocks, tunnel ${dir} 12: ${r}`);
         }
       }

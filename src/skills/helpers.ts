@@ -401,6 +401,37 @@ async function downOutOfTree(ctx: SkillContext, goal: Goal): Promise<void> {
   if (upATree(bot, 4)) throw new SkillError(`${r}; call again to dig on down`);
 }
 
+const offColumn = new WeakSet<Bot>();
+
+/**
+ * On top of a column one block wide with a drop of 4 or more all round (see onHighColumn), in the
+ * Overworld, with somewhere to go off it: down the column first, as a player digs down a pillar
+ * before walking on. The pathfinder drops 3 blocks at most, and from such a column it found no way
+ * at all: recording 60's bot, on a 13-block column the pathfinder had built out of a river, failed
+ * every walk at once, and the tunnel behind travelTo bridged 70 blocks out through the air.
+ */
+async function downOffColumn(ctx: SkillContext, goal: Goal): Promise<void> {
+  const { bot } = ctx;
+  if (offColumn.has(bot) || timeLeft(ctx) < 15_000 || !/overworld/.test(String(bot.game?.dimension ?? ''))) return;
+  const { onHighColumn, offPillar } = await import('./nether.js');
+  if (!onHighColumn(bot)) return;
+  const to = goalPoint(bot, goal);
+  const me = bot.entity.position;
+  // Somewhere on the column itself or just by its top: no.
+  if (to && Math.hypot(to.x - me.x, to.z - me.z) < 3 && to.y > me.y - 4) return;
+  offColumn.add(bot);
+  try {
+    const down = await offPillar(ctx, 40).catch((err: Error) => {
+      checkAbort(ctx);
+      log.debug(`gotoGoal: could not get down the column: ${err.message}`);
+      return 0;
+    });
+    log.debug(`gotoGoal: on a column at ${bot.entity.position.floored()}${to ? ` on the way to (${Math.round(to.x)}, ${Math.round(to.y)}, ${Math.round(to.z)})` : ''}; down ${down} blocks first`);
+  } finally {
+    offColumn.delete(bot);
+  }
+}
+
 /**
  * Walk to a pathfinder goal. Stops 3 s before the action's deadline (SkillError) if not there yet,
  * and stops and swims up if the route runs under water and the bot is running out of air.
@@ -418,6 +449,7 @@ export async function gotoGoal(
   checkAbort(ctx);
   const { bot } = ctx;
   if (!opts.forAir && !opts.noClimb) await downOutOfTree(ctx, goal);
+  if (!opts.forAir && !opts.noClimb) await downOffColumn(ctx, goal);
   if (!opts.forAir && !opts.noClimb) await outOfTheGround(ctx, goal);
   const started = Date.now();
   const barred0 = slowDigsBarred(bot);

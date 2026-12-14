@@ -234,6 +234,21 @@ async function walkWay(ctx: SkillContext, way: Vec3[], keep: number): Promise<bo
 }
 
 /**
+ * Standing on top of a column one block wide with a drop of `drop` blocks or more all round: open
+ * air beside the feet and beside the block stood on, down to `drop` blocks below it. The pathfinder
+ * drops at most 3 blocks, so from there every walk fails; a player digs down the column instead.
+ */
+export function onHighColumn(bot: Bot, drop = 4): boolean {
+  if (!bot.entity.onGround) return false;
+  const feet = feetCell(bot);
+  if (!standable(bot.blockAt(feet.offset(0, -1, 0)))) return false;
+  for (const d of [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)]) {
+    for (let k = 0; k <= drop; k++) if (!passable(bot.blockAt(feet.plus(d).offset(0, -k, 0)))) return false;
+  }
+  return true;
+}
+
+/**
  * Down a pillar one block wide that the bot stands on, as a player gets down one: dig the block under
  * the feet and drop onto the next, each block back in the bag. Stops on a floor with something beside
  * it (the bridge or ground the pillar stands on), above a drop of more than one block, by lava, or out
@@ -247,6 +262,9 @@ export async function offPillar(ctx: SkillContext, maxBlocks = 40): Promise<numb
   let why = 'out of time';
   let stuck = 0;
   let last = Infinity;
+  // Just after a walk the pathfinder is still winding down, and on each tick for a second or so it
+  // stops any dig going on ("Digging aborted"): a run off a river column lost its three tries to it.
+  for (let t = 0; t < 30 && (bot.pathfinder?.isMining?.() || bot.pathfinder?.isMoving?.()); t++) await sleepCtx(ctx, 50);
   while (top - feetCell(bot).y < maxBlocks && timeLeft(ctx) > 4000) {
     checkAbort(ctx);
     for (let t = 0; t < 30 && !bot.entity.onGround; t++) await sleepCtx(ctx, 50);
@@ -256,7 +274,7 @@ export async function offPillar(ctx: SkillContext, maxBlocks = 40): Promise<numb
     await sleepCtx(ctx, 250);
     const feet = feetCell(bot);
     if (feet.y >= last) {
-      if (++stuck >= 3) {
+      if (++stuck >= 4) {
         why = `the digs at ${fmt(feet.offset(0, -1, 0))} did not take`;
         break;
       }
@@ -287,6 +305,7 @@ export async function offPillar(ctx: SkillContext, maxBlocks = 40): Promise<numb
       // blocks it had back on a bridge out west from the pillar.
       checkAbort(ctx);
       log.debug(`offPillar: the dig at ${fmt(floor)} stopped (${(err as Error).message}); again`);
+      await sleepCtx(ctx, 400);
       continue;
     }
     for (let t = 0; t < 30 && !(bot.entity.onGround && bot.entity.position.y < floor.y + 0.5); t++) await sleepCtx(ctx, 50);
@@ -296,7 +315,7 @@ export async function offPillar(ctx: SkillContext, maxBlocks = 40): Promise<numb
   if (down || why !== 'something beside it') log.debug(`offPillar: stopped at ${fmt(feetCell(bot))}: ${why}`);
   if (down) {
     // Drops still falling are above the bot: a walk to one would pillar back up with them.
-    await pickUpNearby(ctx, 3, NETHER_ROCK, { noBuild: true }).catch(() => {});
+    await pickUpNearby(ctx, 3, [...NETHER_ROCK, 'cobblestone', 'cobbled_deepslate', 'dirt'], { noBuild: true }).catch(() => {});
     log.debug(`offPillar: down ${down} blocks to ${fmt(feetCell(bot))}`);
   }
   return down;

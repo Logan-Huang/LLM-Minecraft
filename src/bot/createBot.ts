@@ -82,6 +82,23 @@ export function parkourOverDrop(blockAt: (p: Vec3) => { name: string; boundingBo
   return false;
 }
 
+/**
+ * Extra cost of one tower step with nothing solid beside it, at the feet or a block higher: a pillar
+ * standing free in the open. A player towers up beside a wall or out of a hole, and seldom builds a
+ * free-standing column to reach a spot up a slope. Recording 60's bot, sent to a chicken seen up a
+ * slope, walked down to a river and built a 13-block column out of it, and from its top every walk
+ * failed. At 6 a step a 13-block column costs as much as a walk of about 80 blocks round.
+ */
+export const OPEN_TOWER_COST = 6;
+
+/** A tower step from `node` with nothing solid beside it at its level or the next (see OPEN_TOWER_COST). */
+export function openTowerStep(physical: (dx: number, dy: number, dz: number) => boolean): boolean {
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    for (const dy of [0, 1]) if (physical(dx, dy, dz)) return false;
+  }
+  return true;
+}
+
 export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<typeof Movements> {
   const m = new Movements(bot);
   m.allowSprinting = true;
@@ -203,14 +220,20 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   (m as unknown as { exclusionAreasPlace: Array<(b: { position?: Vec3 } | null) => number> }).exclusionAreasPlace.push((block) =>
     !towering && block?.position && bridgeOverDrop((p) => bot.blockAt(p), block.position) ? 101 : 0,
   );
-  const mup = m as unknown as { getMoveUp: (node: Pt, neighbors: Pt[]) => void };
+  const mup = m as unknown as { getMoveUp: (node: Pt, neighbors: Array<Pt & { cost: number; toPlace: unknown[] }>) => void };
   const moveUp = mup.getMoveUp;
-  mup.getMoveUp = function (this: unknown, node, neighbors) {
+  mup.getMoveUp = function (this: { getBlock: (n: Pt, dx: number, dy: number, dz: number) => { physical: boolean } }, node, neighbors) {
+    const n = neighbors.length;
     towering = true;
     try {
       moveUp.call(this, node, neighbors);
     } finally {
       towering = false;
+    }
+    // A step that places a block under the bot, standing free in the open, costs more (OPEN_TOWER_COST).
+    for (let i = n; i < neighbors.length; i++) {
+      const to = neighbors[i]!;
+      if (to.toPlace?.length && openTowerStep((dx, dy, dz) => this.getBlock(node, dx, dy, dz).physical)) to.cost += OPEN_TOWER_COST;
     }
   };
   // Parkour only over gaps with a floor close below (see parkourOverDrop).
