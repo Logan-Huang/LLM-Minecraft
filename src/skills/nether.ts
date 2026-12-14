@@ -1851,7 +1851,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         for (const p of [f.plus(side), f.plus(side).offset(0, 1, 0)]) await digAt(ctx, p).catch(() => {});
       }
       const h0 = bot.health;
-      await walkUntil(ctx, () => bot.health < Math.min(12, h0 - 4), (c) => gotoGoal(c, new goals.GoalBlock(stand.x, stand.y, stand.z), Math.min(15_000, timeLeft(ctx) - 8000))).catch(() => {});
+      await walkUntil(ctx, () => bot.health < Math.min(12, h0 - 4), (c) => gotoGoal(c, new goals.GoalBlock(stand.x, stand.y, stand.z), Math.min(15_000, timeLeft(ctx) - 8000))).catch((e: Error) => {
+        checkAbort(ctx);
+        log.debug(`campAt: walk to ${fmt(stand)}: ${e.message}`);
+      });
     }
     const feet = feetCell(bot);
     if (feet.distanceTo(sp) > 4.5 || !boxPlan(bot, ctx.mcData, feet).ok) {

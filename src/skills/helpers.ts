@@ -308,6 +308,25 @@ export async function withDrops<T>(bot: Bot, fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * On a perch: on the ground, with nothing to stand on within 4 blocks under any side of the block it
+ * stands on, nor under that block: every way off is a drop of more than 3 blocks, which the pathfinder
+ * never takes (walls at the feet, which a walk can dig through, aside).
+ */
+export function perched(bot: Bot): boolean {
+  if (!bot.entity?.onGround) return false;
+  const f = bot.entity.position.floored();
+  const open = (p: Vec3) => {
+    const b = bot.blockAt(p);
+    return Boolean(b && b.boundingBox === 'empty' && b.name !== 'lava' && b.name !== 'water');
+  };
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    for (let k = 1; k <= 4; k++) if (!open(f.offset(dx, -k, dz))) return false;
+  }
+  for (let k = 2; k <= 4; k++) if (!open(f.offset(0, -k, 0))) return false;
+  return true;
+}
+
 /** A climb out of the ground under way (no second one from its own steps), or when the last one gave up. */
 const climbingOut = new WeakSet<Bot>();
 const climbFailedAt = new WeakMap<Bot, number>();
@@ -433,6 +452,50 @@ async function downOffColumn(ctx: SkillContext, goal: Goal): Promise<void> {
 }
 
 /**
+ * pathfinder.goto, but a search the pathfinder cut short for the tick with no move found yet (a
+ * "partial" plan with an empty path) is not taken for the end: the pathfinder goes on with that
+ * search on the next ticks, and goto took the empty path for arrival. Recording 69's bot, on the
+ * lowest block of a pillar of its own 5 blocks over the fortress floor by a spawner, had every walk
+ * to the spawner end so in a tenth of a second ("Found no way there"), for 2 minutes.
+ */
+function pathGoto(bot: Bot, goal: Goal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const fail = (name: string, message: string) => {
+      const err = new Error(message);
+      err.name = name;
+      return err;
+    };
+    const listening: Array<[string, (...args: never[]) => void]> = [];
+    const done = (err?: Error) => {
+      for (const [event, fn] of listening) bot.removeListener(event as never, fn as never);
+      // On the next turn of the event loop, as goto does: the pathfinder tidies up first.
+      setTimeout(() => (err ? reject(err) : resolve()), 0);
+    };
+    listening.push(
+      ['goal_reached', () => done()],
+      [
+        'path_update',
+        ((r: { status?: string; path?: unknown[] }) => {
+          if (!r.path?.length) {
+            if (r.status !== 'partial') done();
+          } else if (r.status === 'noPath') done(fail('NoPath', 'No path to the goal!'));
+          else if (r.status === 'timeout') done(fail('Timeout', 'Took to long to decide path to goal!'));
+        }) as (...args: never[]) => void,
+      ],
+      [
+        'goal_updated',
+        ((g: unknown) => {
+          if (g !== goal) done(fail('GoalChanged', 'The goal was changed before it could be completed!'));
+        }) as (...args: never[]) => void,
+      ],
+      ['path_stop', () => done(fail('PathStopped', 'Path was stopped before it could be completed! Thus, the desired goal was not reached.'))],
+    );
+    for (const [event, fn] of listening) bot.on(event as never, fn as never);
+    bot.pathfinder.setGoal(goal as never);
+  });
+}
+
+/**
  * Walk to a pathfinder goal. Stops 3 s before the action's deadline (SkillError) if not there yet,
  * and stops and swims up if the route runs under water and the bot is running out of air.
  * `stopIf` is checked four times a second: a reason from it stops the walk (SkillError). With no
@@ -451,6 +514,17 @@ export async function gotoGoal(
   if (!opts.forAir && !opts.noClimb) await downOutOfTree(ctx, goal);
   if (!opts.forAir && !opts.noClimb) await downOffColumn(ctx, goal);
   if (!opts.forAir && !opts.noClimb) await outOfTheGround(ctx, goal);
+  // Up on a perch, the goal below it: jump down, with health to spare, as a player does. The search
+  // without drops finds no first move and runs to its time limit. Recording 69's bot stood so on the
+  // lowest block of a pillar of its own, open air under it, 5 blocks over the stair rail beside a
+  // blaze spawner, and for 2 minutes every walk to the spawner failed; it left 7 blazes there.
+  if (!opts.drops && !opts.forAir && safeDrop(bot) > 3) {
+    const to = goalPoint(bot, goal);
+    if (to && to.y < bot.entity.position.y - 1 && perched(bot)) {
+      log.debug(`gotoGoal: on a perch at ${bot.entity.position.floored()}, the goal ${Math.round(bot.entity.position.y - to.y)} blocks down: with drops of up to ${safeDrop(bot)} blocks`);
+      return withDrops(bot, () => gotoGoal(ctx, goal, maxMs, { ...opts, drops: true }));
+    }
+  }
   const started = Date.now();
   const barred0 = slowDigsBarred(bot);
   refreshScaffolding(bot, ctx.mcData);
@@ -595,7 +669,7 @@ export async function gotoGoal(
     }
   };
   try {
-    const walk = abortableWithin(ctx, bot.pathfinder.goto(goal as never), budget, 'Walking there', () => stopMotion(ctx));
+    const walk = abortableWithin(ctx, pathGoto(bot, goal), budget, 'Walking there', () => stopMotion(ctx));
     await Promise.race([walk, watchStop]);
     dropGoal();
   } catch (err) {
@@ -642,8 +716,9 @@ export async function gotoGoal(
       const left = maxMs === Infinity ? Infinity : maxMs - (Date.now() - started);
       if (left > 1000) return gotoGoal(ctx, goal, left, { ...opts, firedOut: true });
     }
-    // No way without digging through rock it has no tool for: the slow way, by hand, is still a way.
     const left = maxMs === Infinity ? Math.min(timeLeft(ctx) - 3000, 60_000) : maxMs - (Date.now() - started);
+    log.debug(`gotoGoal: no way from ${bot.entity.position.floored()} (${plans.describe()}; searched ${searched}, drops ${opts.drops ? 'on' : `off, ${safeDrop(bot)} safe`}, ${Math.round(left)} ms left)`);
+    // No way without digging through rock it has no tool for: the slow way, by hand, is still a way.
     if (!opts.slowDigs && slowDigsBarred(bot) > barred0 && left > 8000) {
       log.debug(`gotoGoal: no way from ${bot.entity.position.floored()} without digging rock by hand: trying with that`);
       return withSlowDigs(bot, () => gotoGoal(ctx, goal, left, { ...opts, slowDigs: true }));

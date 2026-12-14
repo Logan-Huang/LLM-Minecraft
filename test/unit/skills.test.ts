@@ -53,8 +53,9 @@ test('flowers and torches block placement; grass and air do not', async () => {
   assert.equal(isPlaceableAt(null), false);
 });
 
-// mineflayer-pathfinder's goto() resolves on an empty path (boxed in) as if the bot had arrived.
-function walkingBot(at: [number, number, number], goto: (bot: NodeJS.EventEmitter) => Promise<void>) {
+// A walk as the pathfinder runs it: setGoal starts it, and `drive` sends what the pathfinder would
+// (plans on path_update, goal_reached). An empty path (boxed in) used to end goto as if arrived.
+function walkingBot(at: [number, number, number], drive: (bot: NodeJS.EventEmitter) => void) {
   const { EventEmitter } = require('node:events') as typeof import('node:events');
   const { Vec3 } = require('vec3') as typeof import('vec3');
   const bot = new EventEmitter() as NodeJS.EventEmitter & Record<string, unknown>;
@@ -64,7 +65,7 @@ function walkingBot(at: [number, number, number], goto: (bot: NodeJS.EventEmitte
     blockAt: () => null,
     stopDigging: () => {},
     clearControlStates: () => {},
-    pathfinder: { goto: () => goto(bot), stop: () => {}, setGoal: () => {}, isMining: () => false, isBuilding: () => false },
+    pathfinder: { stop: () => {}, setGoal: (g: unknown) => g && drive(bot), isMining: () => false, isBuilding: () => false },
   });
   return { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 60_000, log: () => {} } as unknown as SkillContext;
 }
@@ -72,16 +73,33 @@ function walkingBot(at: [number, number, number], goto: (bot: NodeJS.EventEmitte
 test('gotoGoal fails when the pathfinder "arrives" without moving (empty path)', async () => {
   const { gotoGoal } = await import('../../src/skills/helpers.js');
   const { goals } = (await import('mineflayer-pathfinder')).default;
-  const ctx = walkingBot([0, 64, 0], async () => {});
+  const ctx = walkingBot([0, 64, 0], (bot) => bot.emit('path_update', { status: 'noPath', path: [] }));
   await assert.rejects(gotoGoal(ctx, new goals.GoalNear(0, 77, 0, 2)), /Found no way there/);
+});
+
+test('gotoGoal waits out a search cut short with no move found yet (recording 69)', async () => {
+  const { gotoGoal } = await import('../../src/skills/helpers.js');
+  const { goals } = (await import('mineflayer-pathfinder')).default;
+  // The first tick's search ran out of time with no move found: the pathfinder goes on with it.
+  const partialThenThere = walkingBot([0, 64, 0], (bot) => {
+    bot.emit('path_update', { status: 'partial', path: [] });
+    setTimeout(() => bot.emit('goal_reached'), 300);
+  });
+  await gotoGoal(partialThenThere, new goals.GoalNear(0, 77, 0, 2));
+  // And when the search runs out of time altogether, there is no way.
+  const partialThenNothing = walkingBot([0, 64, 0], (bot) => {
+    bot.emit('path_update', { status: 'partial', path: [] });
+    setTimeout(() => bot.emit('path_update', { status: 'timeout', path: [] }), 300);
+  });
+  await assert.rejects(gotoGoal(partialThenNothing, new goals.GoalNear(0, 77, 0, 2)), /Found no way there/);
 });
 
 test('gotoGoal succeeds on goal_reached, or when already at the goal', async () => {
   const { gotoGoal } = await import('../../src/skills/helpers.js');
   const { goals } = (await import('mineflayer-pathfinder')).default;
-  const reached = walkingBot([0, 64, 0], async (bot) => void bot.emit('goal_reached'));
+  const reached = walkingBot([0, 64, 0], (bot) => bot.emit('goal_reached'));
   await gotoGoal(reached, new goals.GoalNear(0, 77, 0, 2));
-  const there = walkingBot([0.5, 64, 0.5], async () => {});
+  const there = walkingBot([0.5, 64, 0.5], (bot) => bot.emit('path_update', { status: 'success', path: [] }));
   await gotoGoal(there, new goals.GoalNear(1, 64, 0, 2));
 });
 
@@ -90,7 +108,7 @@ test('gotoGoal gives up on one block put down or dug far past its time (recordin
   const { goals } = (await import('mineflayer-pathfinder')).default;
   const { Vec3 } = require('vec3') as typeof import('vec3');
   // Recording 65: 24 s at a time "placing" on a pillar it could not jump up.
-  const placing = walkingBot([0, 64, 0], () => new Promise(() => {}));
+  const placing = walkingBot([0, 64, 0], () => {});
   const pf = (placing.bot as unknown as { pathfinder: Record<string, unknown> }).pathfinder;
   pf.isBuilding = () => true;
   let t0 = Date.now();
@@ -98,7 +116,7 @@ test('gotoGoal gives up on one block put down or dug far past its time (recordin
   const tookPlacing = Date.now() - t0;
   assert.ok(tookPlacing >= 7500 && tookPlacing < 12_000, `placing gave up after ${tookPlacing} ms`);
   // And 24 s "digging" a cobbled deepslate block a diamond pickaxe breaks in half a second.
-  const digging = walkingBot([0, 64, 0], () => new Promise(() => {}));
+  const digging = walkingBot([0, 64, 0], () => {});
   const block = { name: 'cobbled_deepslate', position: new Vec3(0, 65, 1) };
   Object.assign(digging.bot as object, { targetDigBlock: block, digTime: () => 450 });
   const pf2 = (digging.bot as unknown as { pathfinder: Record<string, unknown> }).pathfinder;
@@ -107,6 +125,24 @@ test('gotoGoal gives up on one block put down or dug far past its time (recordin
   await assert.rejects(gotoGoal(digging, new goals.GoalNear(20, 64, 0, 1)), /Stuck: digging cobbled_deepslate/);
   const tookDigging = Date.now() - t0;
   assert.ok(tookDigging >= 5500 && tookDigging < 10_000, `digging gave up after ${tookDigging} ms`);
+});
+
+test('perched: on the lowest block of a pillar over open air, not with a floor or more pillar near below (recording 69)', async () => {
+  const { perched } = await import('../../src/skills/helpers.js');
+  const { Vec3 } = require('vec3') as typeof import('vec3');
+  const at = (solid: (x: number, y: number, z: number) => boolean) =>
+    ({
+      entity: { onGround: true, position: new Vec3(0.5, 94, 0.5) },
+      blockAt: (p: { x: number; y: number; z: number }) =>
+        solid(p.x, p.y, p.z) ? { name: 'cobbled_deepslate', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' },
+    }) as never;
+  // Recording 69: the pillar's lowest block at y 93, air under it and round it down to the bricks at 83.
+  const pillar = (x: number, y: number, z: number) => (x === 0 && z === 0 && y === 93) || y <= 83;
+  assert.equal(perched(at(pillar)), true);
+  // A stair rail 3 blocks down beside it: a step down the pathfinder takes.
+  assert.equal(perched(at((x, y, z) => pillar(x, y, z) || (x === -1 && z === 0 && y === 90))), false);
+  // More pillar under it: dug down, no drop.
+  assert.equal(perched(at((x, y, z) => pillar(x, y, z) || (x === 0 && z === 0 && y >= 88))), false);
 });
 
 test('waterAbove sees through a wreck deck and the air pocket under it', async () => {
