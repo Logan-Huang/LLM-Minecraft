@@ -70,3 +70,26 @@ test('deaths: what is worth the walk back', () => {
   assert.equal(worthFetching({ netherrack: 191, warped_wart_block: 5, magma_block: 4, quartz: 3, basalt: 8, blackstone: 4, crimson_stem: 2, cracked_polished_blackstone_bricks: 4 }), false);
   assert.equal(worthFetching({ netherrack: 64, gold_nugget: 20 }), true);
 });
+
+test('deaths: burned to death half in a lava pool, isInLava false, counts as burned (side run 12)', async () => {
+  const bot = fakeBot();
+  const notes: string[] = [];
+  const tracker = new DeathTracker(bot, { turn: () => 1, record: () => {}, note: (t) => notes.push(t), log: () => {} });
+  bot.game = { dimension: 'the_nether', minY: 0 } as never;
+  // The pool's top at y 31, the bot's feet at 31.87: its feet cell is lava, isInLava says no.
+  (bot as unknown as { blockAt: (p: Vec3) => unknown }).blockAt = (p: Vec3) =>
+    p.y < 32 ? { name: 'lava', boundingBox: 'empty' } : { name: 'air', boundingBox: 'empty' };
+  bot.bag = [{ name: 'iron_sword', count: 1 }, { name: 'diamond', count: 3 }, { name: 'bucket', count: 1 }];
+  bot.on('death', () => (bot as unknown as { _client: EventEmitter })._client.emit('death_combat_event', { playerId: 1, message: '' }));
+  await die(bot, tracker, new Vec3(-762466.7, 31.87, -587544.3));
+  assert.equal(deathSpot(bot)?.lostForGood, 'they burned in the lava');
+  assert.match(notes.at(-1)!, /burned in the lava: there is nothing to go back for/);
+  // Standing on rock beside the pool, the same death leaves the items there to fetch.
+  const bot2 = fakeBot();
+  const tracker2 = new DeathTracker(bot2, { turn: () => 1, record: () => {}, note: () => {}, log: () => {} });
+  (bot2 as unknown as { blockAt: (p: Vec3) => unknown }).blockAt = (p: Vec3) =>
+    p.y < 33 ? { name: 'netherrack', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+  bot2.bag = [{ name: 'iron_sword', count: 1 }];
+  await die(bot2, tracker2, new Vec3(-762470.5, 33, -587544.5));
+  assert.equal(deathSpot(bot2)?.lostForGood, undefined);
+});

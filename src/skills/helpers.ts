@@ -50,18 +50,27 @@ export async function walkUntil(ctx: SkillContext, stop: () => boolean, walk: (c
 }
 
 /** Await `p`, but reject as soon as the action is stopped (running `onAbort` to halt the bot). */
-/** Like abortable(), but also gives up after `ms` (calling onStop either way). */
-export function abortableWithin<T>(ctx: SkillContext, p: Promise<T>, ms: number, what: string, onStop?: () => void): Promise<T> {
+/**
+ * Like abortable(), but also gives up after `ms` (calling onStop either way). `extend`, asked when
+ * the time is up, can give more ms to wait first (0 or less: give up now).
+ */
+export function abortableWithin<T>(ctx: SkillContext, p: Promise<T>, ms: number, what: string, onStop?: () => void, extend?: () => number): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
+    const fire = () => {
+      const more = extend?.() ?? 0;
+      if (more > 0) {
+        timer = setTimeout(fire, more);
+        return;
+      }
       try {
         onStop?.();
       } catch {
         /* best effort */
       }
       reject(new SkillError(`${what} took longer than ${Math.round(ms / 1000)}s`));
-    }, Math.max(0, ms));
+    };
+    timer = setTimeout(fire, Math.max(0, ms));
   });
   p.catch(() => {});
   return Promise.race([abortable(ctx, p, onStop), timeout]).finally(() => clearTimeout(timer));
@@ -671,7 +680,27 @@ export async function gotoGoal(
     }
   };
   try {
-    const walk = abortableWithin(ctx, pathGoto(bot, walkGoal), budget, 'Walking there', () => stopMotion(ctx));
+    // A block the walk is digging when its time is up: finish it first, as a player does, if the
+    // action has the time. Cut short, a dig is lost: side run 12's bot, its pickaxes worn out 3
+    // blocks over its portal, started on cobbled deepslate (17.5 s by hand) in walk after walk of 6 to
+    // 12 s to the portal's doorways, and never got one block out in 37 minutes.
+    const deadline = started + budget;
+    let extendedFor: number | undefined;
+    const finishDig = () => {
+      const dig = (bot as unknown as { targetDigBlock?: Block }).targetDigBlock;
+      if (!dig || !oneBlock?.what.startsWith('digging') || oneBlock.since > deadline || extendedFor === oneBlock.since) return 0;
+      let left = 0;
+      try {
+        left = bot.digTime(dig) - (Date.now() - oneBlock.since) + 750;
+      } catch {
+        return 0;
+      }
+      if (left <= 0 || left > 20_000 || left > timeLeft(ctx) - 2000) return 0;
+      extendedFor = oneBlock.since;
+      log.debug(`gotoGoal: out of time with ${dig.name} half dug: ${Math.round(left / 100) / 10} s more to finish it`);
+      return left;
+    };
+    const walk = abortableWithin(ctx, pathGoto(bot, walkGoal), budget, 'Walking there', () => stopMotion(ctx), finishDig);
     await Promise.race([walk, watchStop]);
     dropGoal();
   } catch (err) {

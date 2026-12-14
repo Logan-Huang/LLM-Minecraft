@@ -8,7 +8,7 @@ import { inventoryCounts } from '../bot/inventory.js';
 import { clearDeathSpot, deathSpot, itemTimeLeft, junk, setDeathSpot, waterSurfaceAbove, underRock, worthFetching } from '../bot/deathSpot.js';
 import { dangerAt, markAvoid, noteMobDeath } from '../bot/danger.js';
 import { dimensionOf } from '../goals/curriculum.js';
-import { swimRoute } from './senses.js';
+import { isLava, swimRoute, touchingLava } from './senses.js';
 import type { DeathRecord } from '../goals/progress.js';
 
 const require = createRequire(import.meta.url);
@@ -76,13 +76,21 @@ export class DeathTracker {
     const pos = bot.entity.position.clone();
     const ctx: string[] = [];
     const e = bot.entity as unknown as { isInLava?: boolean; isInWater?: boolean };
-    if (e.isInLava) ctx.push('in lava');
+    // In lava as the server counts it (any part of the body box), or over it with nothing between:
+    // what drops there burns. isInLava alone missed side run 12's death: it burned to death half in a
+    // Nether lava pool at y 31, the message "burned to death" said nothing of lava, and the bot spent
+    // over 40 minutes going back for its things (burned), wearing out three pickaxes on the way down
+    // to its portal 150 blocks under the ground.
+    const feet = pos.floored();
+    const overLava = isLava(bot.blockAt(feet.offset(0, -1, 0))) && bot.blockAt(feet)?.boundingBox !== 'block';
+    const inLava = Boolean(e.isInLava) || touchingLava(bot, pos) || overLava;
+    if (inLava) ctx.push('in lava');
     if ((bot.oxygenLevel ?? 20) <= 0) ctx.push('out of air');
     if (this.lastHurt && Date.now() - this.lastHurt.at < 5000 && this.lastHurt.by) ctx.push(`last hit by ${this.lastHurt.by}`);
     if (bot.food === 0) ctx.push('starving');
     this.pending = { at: new Date(), pos, inv, message: this.earlyMessage, context: ctx.join(', ') };
     const minY = (bot.game as { minY?: number }).minY ?? -64;
-    let lostForGood = e.isInLava ? 'they burned in the lava' : pos.y < minY ? 'they fell into the void' : undefined;
+    let lostForGood = inLava ? 'they burned in the lava' : pos.y < minY ? 'they fell into the void' : undefined;
     const surface = lostForGood ? undefined : waterSurfaceAbove(bot, pos.offset(0, 1, 0)) ?? waterSurfaceAbove(bot, pos);
     // Drowned in a flooded cave (a bot walked 172 blocks back towards one before the pathfinder gave up):
     // fetching them would be the same dive with no air at the end of it. Unless the way out to air is

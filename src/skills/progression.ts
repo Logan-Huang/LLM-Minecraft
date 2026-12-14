@@ -866,6 +866,21 @@ export async function pillarStep(ctx: SkillContext, feet: Vec3, opts: { open?: b
 }
 
 /**
+ * About how long digging the solid blocks at `ps` takes with the best tool carried (the game's own
+ * estimate), in ms; a block that would take over 40 s counts as 40 s (digAt refuses it anyway).
+ */
+function digMs(bot: Bot, ps: Vec3[]): number {
+  let ms = 0;
+  for (const p of ps) {
+    const b = bot.blockAt(p);
+    if (!b || passable(b)) continue;
+    const tool = bot.pathfinder?.bestHarvestTool(b);
+    ms += Math.min(40_000, b.digTime(tool ? tool.type : null, false, false, false, [], bot.entity?.effects ?? {}));
+  }
+  return ms;
+}
+
+/**
  * climbUp(y = 64): back up to level y (or open sky, whichever comes first) the way a player leaves a
  * mine: straight up through solid rock, a block under the feet each jump, and a staircase for the
  * rest (through caves, round gravel, and the last few blocks, so it can walk out at the top): dig the
@@ -899,13 +914,18 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
     }
     return true;
   };
+  const stopForTime = () => (note = ' (stopped to stay within the time limit; call again to go on)');
   while (bot.entity.position.y < ty - 0.5) {
     checkAbort(ctx);
-    if (timeLeft(ctx) < 6000) {
-      note = ' (stopped to stay within the time limit; call again to go on)';
+    const feet = bot.entity.position.floored();
+    // Time for the next dig too: deepslate by hand is 15 s a block, and a climb that started one with
+    // 10 s left ran past the action's minute and was stopped ("Action timed out"), its report of how
+    // far it got lost. Side run 12's bot, its pickaxes worn out 3 blocks over its portal at y -52,
+    // climbed 4 blocks a minute that way and was sent back down after each climb, for 37 minutes.
+    if (timeLeft(ctx) < 6000 + digMs(bot, [feet.offset(0, 2, 0)])) {
+      stopForTime();
       break;
     }
-    const feet = bot.entity.position.floored();
     // Out under the sky, unless straight up out of a shaft into the bottom of a hole: on up, then.
     if (sky(feet.offset(0, 1, 0)) && steps > 0 && (!lastWasPillar || canStepOut(bot, feet))) {
       note = ' (open sky overhead)';
@@ -980,6 +1000,10 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
       }
       dirName = COMPASS_ORDER[(COMPASS_ORDER.indexOf(dirName) + 1) % 4]!;
       continue;
+    }
+    if (timeLeft(ctx) < 4000 + digMs(bot, cells)) {
+      stopForTime();
+      break;
     }
     try {
       if (!standable(bot.blockAt(floor))) {
