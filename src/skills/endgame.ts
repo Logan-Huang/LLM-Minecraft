@@ -16,6 +16,7 @@ import { throwEnderEye, useItemOn, compass } from './advanced.js';
 import { fightEntity, placeAt, segmentNear } from './base.js';
 import { coverItem, ENDER_HOLDABLE } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
+import { netherCrowd } from '../reflex/senses.js';
 import { restUp } from './survival.js';
 import { approach, fetchDrops, fillerCount, keepPickaxe, lavaOverhead, netherLeg, outFromUnderLava, pickaxeMakings, pickaxeUsesLeft, restockFiller, towerUp } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
@@ -33,12 +34,26 @@ function nearest(ctx: SkillContext, name: string, range: number, ok: (e: Entity)
     .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
 }
 
+/**
+ * At 8 health or less with blazes or wither skeletons (in the Nether, piglin brutes, hoglins and the
+ * like too) within 48 blocks (see netherCrowd): a blaze follows and shoots from as far as 48.
+ */
+function exposedLow(bot: Bot): boolean {
+  return bot.health <= 8 && netherCrowd(bot, 48) >= 1;
+}
+
 /** Walk up to `blocks` along a unit direction, tunnelling where there is no walking route. */
 async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number, wantY?: number): Promise<number> {
   const { bot } = ctx;
   const from = bot.entity.position.clone();
   const t = from.offset(dx * blocks, 0, dz * blocks);
   try {
+    // Low on health with blazes or wither skeletons about: through the rock, out of
+    // their sight, not along the walk the pathfinder likes best (out in the open, over a fortress's
+    // floors and bridges). A fireball or two is the end at this health. Recording 71's bot, at 2
+    // health with nothing to eat, set off back to its portal from a hole by a blaze spawner, with 3
+    // blazes about, and a blaze killed it 6 s later.
+    if (exposedLow(bot)) throw new SkillError(`health ${Math.round(bot.health)} with ${netherCrowd(bot, 48)} of the Nether's mobs about: through the rock instead`);
     await gotoGoal(ctx, new goals.GoalXZ(Math.round(t.x), Math.round(t.z)), Math.min(35_000, timeLeft(ctx) - 8000));
   } catch (err) {
     checkAbort(ctx);

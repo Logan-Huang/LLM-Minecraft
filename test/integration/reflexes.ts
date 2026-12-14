@@ -798,6 +798,67 @@ async function slipCase(c: Ctx, hole: boolean, via: 'slipAway' | 'explore' = 'sl
 }
 
 /**
+ * Recording 71's last hole: dug in by the reflexes from 3 live blazes, down to 2 health, nothing to
+ * eat (so no getting it back), then the code that sent it back for food runs: travelTo a place 44
+ * blocks south at the far end of a ridge of rock, as to its portal. Its walk set off up out of the
+ * hole among them, and a blaze killed it 6 s later. Here the floor is netherrack 5 deep and the ridge
+ * runs along beside the open floor, so there is rock to go through and an open floor to walk along.
+ * It has to get away and on through the rock, alive, with no reflex having to take over.
+ */
+async function lowCrowdTravel(c: Ctx): Promise<Check> {
+  const y = P + 38;
+  const x = CX + 14;
+  const z = CZ + 30;
+  cmd(`fill ${x - 10} ${y - 5} ${z - 10} ${x + 30} ${y} ${z + 50} netherrack`);
+  cmd(`fill ${x + 2} ${y + 1} ${z - 4} ${x + 30} ${y + 5} ${z + 50} netherrack`);
+  for (const item of ['iron_sword', 'shield', 'netherrack 32', 'diamond_pickaxe']) cmd(`give ${c.name} ${item}`);
+  // As recording 71's bot: its chestplate lost when it burned to death earlier.
+  for (const [slot, item] of [['head', 'golden_helmet'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await waitFor(() => countItem(c.bot, 'netherrack') === 32, 3000);
+  await tp(c, x + 0.5, y + 1, z + 0.5);
+  await sleep(500);
+  for (const [dx, dy, dz] of [[-6, 4, -4], [-7, 3, 3], [-5, 5, 0]] as const) cmd(`summon blaze ${x + dx} ${y + dy} ${z + dz}`);
+  const dug = await waitFor(() => c.reflexes.sheltered?.type === 'hole', 15_000);
+  await waitFor(() => !c.reflexes.busy, 8000);
+  // Nothing to eat: hunger drains food to nothing (no healing back), then down to 2 health.
+  cmd(`effect give ${c.name} minecraft:hunger 4 255`);
+  await waitFor(() => c.bot.food <= 0, 6000);
+  cmd(`effect clear ${c.name} minecraft:hunger`);
+  if (c.bot.health > 2.5) cmd(`damage ${c.name} ${(c.bot.health - 2).toFixed(1)} minecraft:starve`);
+  await waitFor(() => c.bot.health <= 2.5, 3000);
+  await sleep(1000);
+  const h0 = c.bot.health;
+  const start = c.bot.entity.position.clone();
+  const blazes = Object.values(c.bot.entities).filter((e) => e.name === 'blaze').length;
+  const action = await c.host.startAction();
+  const ac = new AbortController();
+  void action.interrupted.then(() => ac.abort());
+  let note = '';
+  try {
+    const ctx: SkillContext = { bot: c.bot, mcData: c.mcData, signal: ac.signal, deadline: Date.now() + 60_000, log: (m) => log.info(`  ${m}`) };
+    note = await travelTo(ctx, x + 4, y + 1, z + 44);
+  } catch (e) {
+    note = `error "${(e as Error).message}"`;
+  } finally {
+    action.stop();
+  }
+  const reason = c.host.interrupts.at(-1) ?? '';
+  const p = c.bot.entity.position.clone();
+  const went = Math.round(p.distanceTo(start));
+  const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 80)}`);
+  cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..60]`);
+  if (alive) await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+  cmd(`fill ${x - 10} ${y - 5} ${z - 10} ${x + 30} ${y + 8} ${z + 50} air`);
+  return {
+    ok: dug && alive && went >= 8 && !reason,
+    detail: `${notes.join(' / ')} | dug in ${dug}; ${blazes} blazes; health ${h0.toFixed(1)}, food ${c.bot.food}; travelTo: "${note.slice(0, 160)}" | went ${went} from ${start.floored()} to ${p.floored()}; interrupt "${reason}" | health ${c.bot.health.toFixed(1)}`,
+  };
+}
+
+/**
  * Recording 66's hole: dug in 3 deep, by the reflexes, into a block of nether bricks under a blaze
  * spawner at the end of a fortress bridge (open air under it and to every side but along the bridge,
  * so no rock to tunnel off into), a crowd of blazes (no AI) about, 126 blocks in the bag. Then the
@@ -3501,6 +3562,10 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   async 'slip-away-low'(c) {
     // As slip-away, at 9 health: the dig into the rock is cover too, not a reason to flee out of it.
     return slipCase(c, false, 'slipAway', 11);
+  },
+
+  async 'slip-away-travel-low'(c) {
+    return lowCrowdTravel(c);
   },
 
   async 'slip-away-explore'(c) {

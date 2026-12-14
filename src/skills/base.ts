@@ -240,7 +240,8 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
     const { netherCrowd } = await import('../reflex/senses.js');
     const kind = shelterOf(bot)?.type;
     const crowd = kind === 'hole' || kind === 'box' ? netherCrowd(bot) : 0;
-    if (crowd >= 4) {
+    const { crowdToLeaveUnderCover } = await import('./nether.js');
+    if (crowd >= crowdToLeaveUnderCover(bot.health)) {
       // Off through the rock, else a covered way walled in as it goes; with neither, out there is
       // among them, so it stays in for now (see leaveCrowdUnderCover).
       const { leaveCrowdUnderCover } = await import('./nether.js');

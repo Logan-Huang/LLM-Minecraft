@@ -1334,7 +1334,8 @@ export async function coveredWay(
 
 /**
  * Off somewhere else (travelTo, explore) from the reflexes' walls or hole with a crowd of 4 or more
- * blazes, wither skeletons and other mobs after the bot about (see netherCrowd): away from them under cover first, as killBlazes leaves a crowd, never out
+ * blazes, wither skeletons and other mobs after the bot about, any at 10 health or less (see
+ * netherCrowd, crowdToLeaveUnderCover): away from them under cover first, as killBlazes leaves a crowd, never out
  * among them. Off through the rock (slipAway), else a covered way walled in as it goes (with the
  * blocks for it). With neither, it stays in for now. Returns undefined with no crowd (or not in
  * cover), else what it did and whether the bot is still in. Recording 60's bot, out of food in its
@@ -1348,7 +1349,7 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
   const { bot } = ctx;
   const kind = shelterOf(bot)?.type;
   const crowd = kind === 'hole' || kind === 'box' ? netherCrowd(bot) : 0;
-  if (crowd < 4) return undefined;
+  if (crowd < crowdToLeaveUnderCover(bot.health)) return undefined;
   const where = kind === 'hole' ? 'hole' : 'walls';
   const them = describeCrowd(bot);
   const went = await slipAway(ctx).catch((err) => {
@@ -1384,6 +1385,16 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
   await sleepCtx(ctx, Math.min(15_000, Math.max(0, timeLeft(ctx) - 3000)));
   const why = tried || (fillerCount(ctx) < 20 ? ' or blocks for a covered way' : '');
   return { note: `Stayed in the reflexes' ${where}: ${describeCrowd(bot)} about, and no rock to tunnel off through${why}`, stayed: true };
+}
+
+/**
+ * How big a crowd (see netherCrowd) round the reflexes' hole or walls has the code leave them under
+ * cover rather than walk out: 4 at good health, any at 10 or less. Recording 71's bot, dug in 3 deep
+ * by a spawner, at 2 health with 3 blazes about and nothing to eat, was sent back for food: the walk
+ * set off up out of the hole among them, and a blaze killed it 6 s later.
+ */
+export function crowdToLeaveUnderCover(health: number): number {
+  return health <= 10 ? 1 : 4;
 }
 
 /**
