@@ -3,7 +3,7 @@
 // the LLM sees on its next turn.
 
 import type { Bot } from 'mineflayer';
-import { cliffEdge, dropNear, holdChaseMoves, isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, standNear, startCriticalHits, unsafeToChase } from '../bot/combat.js';
+import { cliffEdge, dropNear, holdChaseMoves, isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, shotInSight, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
 import type { IndexedData } from 'minecraft-data';
 import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
@@ -1775,8 +1775,11 @@ export async function fight(
         // in 30 turns with a bow and 64 arrows in its bag.
         // Anything past sword reach: a blaze hovering 3 to 4.5 blocks off, where the bow was not drawn
         // and the sword could not reach, shot a bot for 5 s untouched and then drifted off alive.
+        // In sight as the blaze skill's fight judges it (see shotInSight): from the eye, to its upper
+        // body or its middle.
         const l = isFlyer(target) && reach > 3 && reach < 30 && Date.now() - lastShot > 1200 ? launcher(skillCtx(c, 5000)) : undefined;
-        if (l && l.item !== 'egg' && canSee(bot, target)) {
+        const inSight = isFlyer(target) && shotInSight(bot, bot.entity.position.offset(0, 1.62, 0), target);
+        if (l && l.item !== 'egg' && inSight) {
           lastShot = Date.now();
           guardShield.lower();
           if (stepping) {
@@ -1806,8 +1809,26 @@ export async function fight(
             break;
           }
         } else outOfReachSince = undefined;
+        // Out of reach and out of sight, with a bow or snowballs: step to where it is in sight, as a
+        // player steps round a wall (and as the blaze skill's fight does). Side run 11's bot, at a
+        // fortress with a bow and 32 arrows, stood twice 8 s by a blaze 4 to 5.5 blocks off behind the
+        // fortress's walls, no shot and no step, until the fight gave up: the step under it found no
+        // spot to go to (in the blaze-behind-wall check, none with a floor under the blaze).
+        // With no such spot it steps under it as below.
+        const shooter = isFlyer(target) && !inSight && reach > 3 && reach < 30 && (launcher(skillCtx(c, 1000))?.item ?? 'egg') !== 'egg';
+        let sought = false;
+        if (shooter && Date.now() - lastStep > 2500) {
+          const spot = vantage(bot, target, 6);
+          if (spot && spot.distanceTo(bot.entity.position.floored()) >= 1) {
+            lastStep = Date.now();
+            bot.pathfinder.setGoal(new goals.GoalBlock(spot.x, spot.y, spot.z));
+            stepping = true;
+            sought = true;
+            log.debug(`fight: ${target.name} #${target.id} out of sight ${reach.toFixed(1)} off: stepping to ${spot} to see it`);
+          }
+        }
         // Out of reach: step to the safe spot nearest under it, as a player would.
-        if (reach > 3 && Date.now() - lastStep > 2500) {
+        if (!sought && reach > 3 && Date.now() - lastStep > 2500) {
           lastStep = Date.now();
           const spot = standNear(bot, target);
           if (spot && spot.distanceTo(bot.entity.position.floored()) >= 1) {

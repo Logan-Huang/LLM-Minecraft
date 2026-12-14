@@ -3301,6 +3301,59 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'blaze-behind-wall'(c) {
+    // A blaze that has just shot the bot, hanging over the drop behind a nether-brick wall: out of
+    // sword reach, out of sight, and no floor under it to step to; four steps along the wall, past its
+    // end, it is in plain sight. Side run 11's bot, with a bow and 32 arrows, stood twice 8 s by a
+    // blaze 4 to 5.5 blocks off behind a fortress's walls, no shot and no step, until the fight gave
+    // up. A player steps along to where the wall ends and shoots.
+    const y = P + 20;
+    const x = CX - 40;
+    const z = CZ + 40;
+    cmd(`fill ${x - 10} ${y} ${z - 10} ${x + 10} ${y} ${z + 2} nether_bricks`);
+    cmd(`fill ${x - 10} ${y} ${z + 3} ${x + 1} ${y + 7} ${z + 3} nether_bricks`);
+    for (const item of ['iron_sword', 'shield', 'bow', 'arrow 32', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'arrow') === 32, 3000);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    await sleep(500);
+    cmd(`summon blaze ${x - 0.5} ${y + 2.5} ${z + 7} {NoAI:1b,Tags:["bw"]}`);
+    const blaze = () => Object.values(c.bot.entities).find((e) => e.name === 'blaze' && !(e as { dying?: number }).dying);
+    const seen = await waitFor(() => Boolean(blaze()), 5000);
+    const start = c.bot.entity.position.clone();
+    const sight = (() => {
+      const b = blaze();
+      if (!b) return 'no blaze';
+      const eye = c.bot.entity.position.offset(0, 1.62, 0);
+      const to = b.position.offset(0, 1.44, 0);
+      const hit = (c.bot.world as unknown as { raycast: (f: Vec3, d: Vec3, r: number) => unknown }).raycast(eye, to.minus(eye).normalize(), eye.distanceTo(to));
+      return hit ? 'out of sight' : 'IN SIGHT (set-up failed)';
+    })();
+    const t0 = Date.now();
+    cmd(`damage ${c.name} 1 minecraft:mob_projectile by @e[type=blaze,tag=bw,limit=1]`);
+    let gone = 0;
+    let low = c.bot.health;
+    let moved = 0;
+    await waitFor(() => {
+      low = Math.min(low, c.bot.health);
+      moved = Math.max(moved, c.bot.entity.position.distanceTo(start));
+      if (!gone && !blaze()) gone = Date.now() - t0;
+      return Boolean(gone) || c.host.deaths.length > 0;
+    }, 25_000);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const arrowsLeft = countItem(c.bot, 'arrow');
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    cmd(`fill ${x - 10} ${y} ${z - 10} ${x + 10} ${y + 8} ${z + 12} air`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    return {
+      ok: seen && sight === 'out of sight' && Boolean(gone) && c.host.deaths.length === 0 && c.bot.health > 0,
+      detail: `${notes.join(' / ')} | at the start the blaze was ${sight}; it was ${gone ? `dead at ${(gone / 1000).toFixed(1)} s` : 'alive after 25 s'}, ${32 - arrowsLeft} arrows used, the bot went up to ${moved.toFixed(1)} blocks from its start | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
   async 'rod-outside-walls'(c) {
     // Walled in from three blazes (no AI: they hang there and never come or go), with no bow, so no
     // window fight; then a blaze rod lies 3 blocks off on the floor. A player dashes out for it and

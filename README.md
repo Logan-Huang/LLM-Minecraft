@@ -1475,7 +1475,14 @@ In the Nether the bot keeps away from lava: the pathfinder charges a lot for any
 (knock-back or a fireball there is death, with everything carried), the bot doesn't jump for
 critical hits near lava or an edge, and it does not chase a blaze or ghast hovering over lava, the
 void or a long drop: it steps to the firm spot nearest under it, keeps its shield raised and facing it
-(a raised shield takes a blaze's fireballs, fire and all) and lowers it only to swing and to walk. A floor a few blocks down (a spawner room below the stairs) doesn't count as a drop:
+(a raised shield takes a blaze's fireballs, fire and all) and lowers it only to swing and to walk. With a bow or
+snowballs and the flyer out of reach and out of sight (no clear line from its eye to the flyer's upper body or middle), it
+steps instead to the nearest firm spot within 6 blocks from which the flyer is in sight, as a player steps along a wall,
+and shoots from there (with no such spot it steps under the flyer as before). Side run 11's bot, at a fortress with a bow and 32 arrows, stood twice 8 s by a blaze 4 to 5.5
+blocks off behind the fortress's walls with no shot and no step, until the fight gave up. In the `blaze-behind-wall`
+check (a blaze that has just hit the bot, hanging over a drop behind a nether-brick wall, with no floor under it) the
+code before stood 25 s without a shot or a step in 2 runs of 2. Now the bot steps 4 blocks along the wall, past its end,
+and kills the blaze in 6.9 to 8.4 s with 3 or 4 arrows, 5 runs of 5. A floor a few blocks down (a spawner room below the stairs) doesn't count as a drop:
 it follows the blaze down to it. A fight that starts on a bridge or by
 lava starts with a step back onto firm ground. In any dimension no walk ends in a cell that lava is about
 to run into: one with a lava source straight beside the feet or the head, or lava over the head. The
