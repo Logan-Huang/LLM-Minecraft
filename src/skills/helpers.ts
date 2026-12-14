@@ -8,6 +8,7 @@ import { refreshScaffolding } from '../bot/scaffold.js';
 import { log } from '../log/logger.js';
 import { headUnderWater, isWaterBlock, readAir } from '../bot/water.js';
 import { countItem, familyOf, normalizeName } from '../bot/inventory.js';
+import { feetCell } from '../reflex/senses.js';
 import type { Bot } from 'mineflayer';
 import { SkillError, type SkillContext } from './types.js';
 
@@ -507,7 +508,7 @@ export async function gotoGoal(
   ctx: SkillContext,
   goal: Goal,
   maxMs = Infinity,
-  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean; slowDigs?: boolean; drops?: boolean; swum?: boolean; noClimb?: boolean; noBuild?: boolean } = {},
+  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean; slowDigs?: boolean; drops?: boolean; swum?: boolean; noClimb?: boolean; noBuild?: boolean; landed?: boolean } = {},
 ): Promise<void> {
   checkAbort(ctx);
   const { bot } = ctx;
@@ -710,6 +711,20 @@ export async function gotoGoal(
     }
   }
   checkAbort(ctx);
+  // The pathfinder counts the goal reached by the block the bot's feet are in, mid-jump too. A walk
+  // out of a one-block hole jumps, is "reached" in the air, lets go of the keys and drops back in:
+  // the bridge-up test's bot, dug up through its bridge's support into a hole in the deck, ended
+  // there in 4 runs of 24 and the next step, seeing it a block too low, gave up. Wait to land, and if
+  // that is not at the goal, walk again, once.
+  if (reached && !opts.landed && !steady(bot)) {
+    const until = Date.now() + 1500;
+    while (!steady(bot) && Date.now() < until) await sleepCtx(ctx, 50);
+    if (!atGoal(bot, goal)) {
+      const left = maxMs === Infinity ? Math.min(timeLeft(ctx) - 3000, 60_000) : maxMs - (Date.now() - started);
+      log.debug(`gotoGoal: reached in the air, came down at ${feetCell(bot)}, not at the goal: walking again`);
+      if (left > 2000) return gotoGoal(ctx, goal, left, { ...opts, landed: true });
+    }
+  }
   if (!reached && !atGoal(bot, goal)) {
     // Fire in the way (it never burns out on netherrack): put it out and try once more.
     if (!opts.firedOut && timeLeft(ctx) > 6000 && (await putOutFire(ctx).catch(() => 0)) > 0) {
@@ -774,11 +789,24 @@ export function watchPlans(bot: Bot): { describe: () => string; stop: () => void
   };
 }
 
-function atGoal(bot: Bot, goal: Goal): boolean {
+const CLIMBABLE = new Set(['ladder', 'vine', 'scaffolding', 'twisting_vines', 'twisting_vines_plant', 'weeping_vines', 'weeping_vines_plant', 'cave_vines', 'cave_vines_plant']);
+
+/** On something: the ground, in water or lava, or on a ladder or vines. Not mid-jump or falling. */
+function steady(bot: Bot): boolean {
+  const e = bot.entity as unknown as { onGround?: boolean; isInWater?: boolean; isInLava?: boolean };
+  if (e.onGround || e.isInWater || e.isInLava) return true;
+  const at = bot.blockAt(bot.entity.position.floored());
+  return !!at && CLIMBABLE.has(at.name);
+}
+
+/**
+ * Standing at the goal: judged by the cell the feet stand in (a block up on soul sand or a slab),
+ * and only once on something. A bot in a hole one block under the goal's level is not there.
+ */
+export function atGoal(bot: Bot, goal: Goal): boolean {
   const isEnd = (goal as { isEnd?: (p: Vec3) => boolean }).isEnd;
   if (typeof isEnd !== 'function') return true;
-  const p = bot.entity.position.floored();
-  return isEnd.call(goal, p) || isEnd.call(goal, p.offset(0, 1, 0));
+  return steady(bot) && isEnd.call(goal, feetCell(bot));
 }
 
 export function toVec3(a: unknown, b?: unknown, c?: unknown): Vec3 {

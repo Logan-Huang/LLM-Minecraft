@@ -60,7 +60,7 @@ function walkingBot(at: [number, number, number], drive: (bot: NodeJS.EventEmitt
   const { Vec3 } = require('vec3') as typeof import('vec3');
   const bot = new EventEmitter() as NodeJS.EventEmitter & Record<string, unknown>;
   Object.assign(bot, {
-    entity: { position: new Vec3(...at) },
+    entity: { position: new Vec3(...at), onGround: true },
     oxygenLevel: 20,
     blockAt: () => null,
     stopDigging: () => {},
@@ -101,6 +101,35 @@ test('gotoGoal succeeds on goal_reached, or when already at the goal', async () 
   await gotoGoal(reached, new goals.GoalNear(0, 77, 0, 2));
   const there = walkingBot([0.5, 64, 0.5], (bot) => bot.emit('path_update', { status: 'success', path: [] }));
   await gotoGoal(there, new goals.GoalNear(1, 64, 0, 2));
+});
+
+test('gotoGoal: "reached" mid-jump out of a hole, back down in it: walks again (bridge-up)', async () => {
+  const { gotoGoal, atGoal } = await import('../../src/skills/helpers.js');
+  const { goals } = (await import('mineflayer-pathfinder')).default;
+  const { Vec3 } = require('vec3') as typeof import('vec3');
+  let walks = 0;
+  const ctx = walkingBot([0.5, 64, 0.5], (b) => {
+    const e = (b as unknown as { entity: { position: InstanceType<typeof Vec3>; onGround: boolean } }).entity;
+    walks++;
+    if (walks === 1) {
+      // Up out of the hole: the feet's block is the goal's, in the air.
+      e.position = new Vec3(0.5, 65.3, 0.5);
+      e.onGround = false;
+      b.emit('goal_reached');
+      // The keys let go, it drops back in.
+      setTimeout(() => ((e.position = new Vec3(0.5, 64, 0.5)), (e.onGround = true)), 200);
+    } else {
+      e.position = new Vec3(0.5, 65, 0.5);
+      e.onGround = true;
+      b.emit('goal_reached');
+    }
+  });
+  const goal = new goals.GoalBlock(0, 65, 0);
+  // In the hole, a block under the goal, is not at it.
+  assert.equal(atGoal(ctx.bot, goal), false);
+  await gotoGoal(ctx, goal);
+  assert.equal(walks, 2);
+  assert.equal(ctx.bot.entity.position.y, 65);
 });
 
 test('gotoGoal gives up on one block put down or dug far past its time (recording 65)', async () => {
