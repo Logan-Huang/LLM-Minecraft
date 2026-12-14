@@ -2227,6 +2227,21 @@ async function throughPortal(ctx: SkillContext, portal: Block, from: string, cha
       // standing", for 12 minutes. The same spot, copied into a test server with the same bag, let
       // a fresh bot in within 10 s, so why its pathfinder never set off is not known.
       log.debug(`enterPortal: the walk to ${fmt(q)} failed (${(err as Error).message}); at ${fmt(bot.entity.position)} on ground ${bot.entity.onGround}, in water ${Boolean((bot.entity as unknown as { isInWater?: boolean }).isInWater)}; ${plans.describe()}`);
+      // Still off across a drop (the walk builds no bridge over one): over to it on a bridge of its own
+      // first, as the tunnels go (see approach). Recording 62's bot, back for food 24 blocks from its
+      // portal on the far side of a 10-block drop, found no way there, and the step in below then
+      // walked it blind off the edge and into lava, where it died.
+      const me2 = bot.entity.position;
+      if (Math.hypot(q.x + 0.5 - me2.x, q.z + 0.5 - me2.z) > 4 && timeLeft(ctx) > 20_000) {
+        const { approach } = await import('./nether.js');
+        const got = await approach(ctx, q.offset(0, -1, 0), { stand: true }).catch((e: Error) => {
+          checkAbort(ctx);
+          log.debug(`enterPortal: over to the portal: ${e.message}`);
+          return false;
+        });
+        if (String(bot.game.dimension) !== from) return arrived(ctx);
+        log.debug(`enterPortal: over to the portal at ${fmt(q)}: ${got ? 'there' : 'not there'}, at ${fmt(bot.entity.position)}`);
+      }
       await stepInto(ctx, q, ids[0]!, from);
     } finally {
       plans.stop();
@@ -2323,6 +2338,14 @@ async function stepInto(ctx: SkillContext, q: Vec3, portalId: number, from: stri
       for (const c of [s.offset(0, 1, 0), s]) await digAt(ctx, c, { water: true });
       await gotoGoal(ctx, new goals.GoalBlock(s.x, s.y, s.z), 6000).catch((e: Error) => log.debug(`enterPortal: to the doorway ${fmt(s)}: ${e.message}`));
       if (String(bot.game.dimension) !== from) return;
+      // The step in is blind (no pathfinder): only from the doorway or beside it. Recording 62's bot,
+      // 23 blocks off with both walks failed, held the key down from there and walked off a 10-block
+      // drop into lava.
+      const at = bot.entity.position;
+      if (Math.hypot(s.x + 0.5 - at.x, s.z + 0.5 - at.z) > 1.5 || at.y < s.y - 0.5 || at.y > s.y + 2) {
+        tried.push(`${fmt(s)}: did not get to it (at ${fmt(at)})`);
+        continue;
+      }
       const target = b.offset(0.5, 0, 0.5);
       const until = Date.now() + 5000;
       try {

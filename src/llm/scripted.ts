@@ -806,6 +806,25 @@ const demoRules: Script = (req, callIndex) => {
   ) {
     return viaSkill(req, 'Food for the Nether while animals are about: nothing to hunt there, and health only comes back on a full stomach.', 'food for the Nether', S.huntAndCook, 'huntAndCook(2)');
   }
+  // About to go through with less food than the way there and back takes (back from a death, or
+  // from a mine with no animals in sight): food first, up on the surface if need be. Recording 62's
+  // bot, back from a death, killed a cow, dug for iron through the night, went through its portal from
+  // the mine with 3 raw beef, walked 81 blocks toward a fortress and was sent straight back for food
+  // (under WAY_BACK_FOOD that far from the portal), the trip wasted. Six tries at most in ten turns.
+  const shortTries = recentActions.trim().split('\n').slice(-10).filter((l) => /\[(?:food before the Nether|up for food)\]/.test(l));
+  if (
+    !lastFailure &&
+    ['enter_nether', 'blaze_rods'].includes(milestone) &&
+    inOverworld(req.prompt) &&
+    foodPointsCarried(inventory) < 2 * WAY_BACK_FOOD &&
+    shortTries.length < 6 &&
+    !shortTries.some((l) => /FAILED/.test(l))
+  ) {
+    if (posY < 50 || /\bunder rock\b/.test(req.prompt)) {
+      return reply('Short of food for the Nether, and there is nothing to hunt down here: up to the surface for it first.', 'up for food', 'return await climbUp(64);');
+    }
+    return viaSkill(req, 'Short of food for the way there and back: hunt and cook before going through.', 'food before the Nether', S.huntAndCook, 'huntAndCook(2)');
+  }
   // The iron pickaxe wore out (or is about to) while diamonds are still to come: make another first,
   // as a player keeps a spare rather than find out at the diamond ore.
   const ironOrBetter = /(?:iron|diamond|netherite)_pickaxe x/.test(inventory);
