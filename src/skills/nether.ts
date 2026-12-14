@@ -1250,13 +1250,16 @@ export async function coveredWay(
 }
 
 /**
- * Off somewhere else (travelTo) from the reflexes' walls or hole with 4 or more blazes and wither
- * skeletons about: away from them under cover first, as killBlazes leaves a crowd, never out among
- * them. Off through the rock (slipAway), else a covered way walled in as it goes (from walls, with
- * the blocks for it). With neither, it stays in for now. Returns undefined with no crowd (or not in
+ * Off somewhere else (travelTo, explore) from the reflexes' walls or hole with 4 or more blazes and
+ * wither skeletons about: away from them under cover first, as killBlazes leaves a crowd, never out
+ * among them. Off through the rock (slipAway), else a covered way walled in as it goes (with the
+ * blocks for it). With neither, it stays in for now. Returns undefined with no crowd (or not in
  * cover), else what it did and whether the bot is still in. Recording 60's bot, out of food in its
  * walls by a spawner at 9 health, was sent back to its portal: the walk dug out of the walls among 7
- * blazes, and it was down to 6 health and in a hole within 10 s.
+ * blazes, and it was down to 6 health and in a hole within 10 s. Recording 66's bot, dug in 3 deep
+ * under a spawner in a block of bricks at the end of a fortress bridge (open air all round it, so no
+ * rock to tunnel off into), was sent back for food with 129 blocks in its bag; the covered way was
+ * for walls only, and it stayed in that hole turn after turn while the blazes went from 7 to 11.
  */
 export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: string; stayed: boolean } | undefined> {
   const { bot } = ctx;
@@ -1273,7 +1276,9 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
     crowdsLeftOf(bot).push({ p: bot.entity.position.clone(), at: Date.now() });
     return { note: `Tunnelled ${went} blocks off through the rock from the ${crowd} blazes and wither skeletons round the reflexes' ${where}`, stayed: false };
   }
-  if (shelterOf(bot)?.type === 'box' && fillerCount(ctx) >= 20 && timeLeft(ctx) > 20_000) {
+  let tried = '';
+  const inNow = shelterOf(bot)?.type;
+  if ((inNow === 'box' || inNow === 'hole') && fillerCount(ctx) >= 20 && timeLeft(ctx) > 20_000) {
     const me = bot.entity.position;
     const spawner = bot.findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: 24, count: 1 })[0];
     const them = Object.values(bot.entities).filter((e) => (e.name === 'blaze' || e.name === 'wither_skeleton') && e.position.distanceTo(me) < 24);
@@ -1285,14 +1290,16 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
     if (way.steps > 0) {
       crowdsLeftOf(bot).push({ p: from.clone(), at: Date.now() });
       return {
-        note: `Boxed a way out ${way.steps} steps from the ${crowd} blazes and wither skeletons round the reflexes' walls, walled in as it went (${way.why})`,
+        note: `Boxed a way out ${way.steps} steps from the ${crowd} blazes and wither skeletons round the reflexes' ${where}, walled in as it went (${way.why})`,
         stayed: way.why === 'the time limit',
       };
     }
+    tried = `; a covered way out got nowhere (${way.why})`;
   }
   if (went > 0) return { note: `Tunnelled ${went} blocks off through the rock from the ${crowd} blazes and wither skeletons round the reflexes' ${where}`, stayed: false };
   await sleepCtx(ctx, Math.min(15_000, Math.max(0, timeLeft(ctx) - 3000)));
-  return { note: `Stayed in the reflexes' ${where}: ${netherCrowd(bot)} blazes and wither skeletons about, and no rock to tunnel off through${kind === 'box' ? ' or blocks for a covered way' : ''}`, stayed: true };
+  const why = tried || (fillerCount(ctx) < 20 ? ' or blocks for a covered way' : '');
+  return { note: `Stayed in the reflexes' ${where}: ${netherCrowd(bot)} blazes and wither skeletons about, and no rock to tunnel off through${why}`, stayed: true };
 }
 
 /**
@@ -1902,7 +1909,8 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // No rock round the walls to tunnel off into (on its own pillar, on a bridge one wide): a way
         // out walled in as it goes, off out of the spawner's range. Waiting in the walls only grew the
         // crowd: recording 53's bot stayed 10 minutes on its pillar while 2 blazes became 19.
-        if (went < 8 && shelterOf(bot)?.type === 'box' && fillerCount(ctx) >= 20) {
+        const coverNow = shelterOf(bot)?.type;
+        if (went < 8 && (coverNow === 'box' || coverNow === 'hole') && fillerCount(ctx) >= 20) {
           const home = pickSpawner(32);
           const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 24);
           const from = home ?? blazes.reduce((v, e) => v.plus(e.position.scaled(1 / Math.max(1, blazes.length))), new Vec3(0, 0, 0)).floored();
@@ -1914,7 +1922,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           if (way.steps > 0) {
             if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
             crowdsLeftOf(bot).push({ p: from.clone(), at: Date.now() });
-            note = `; boxed a way out ${way.steps} steps from ${them} round the reflexes' walls${home ? ` by the spawner at ${fmt(home)}` : ''}, walled in as it went (${way.why}; too many at once, and they despawn with the bot 32 blocks off)${way.why === 'the time limit' ? ': call again to go on along it' : ': another spawner 40 blocks or more from them, or this one in 5 minutes'}`;
+            note = `; boxed a way out ${way.steps} steps from ${them} round the reflexes' ${coverNow === 'hole' ? 'hole' : 'walls'}${home ? ` by the spawner at ${fmt(home)}` : ''}, walled in as it went (${way.why}; too many at once, and they despawn with the bot 32 blocks off)${way.why === 'the time limit' ? ': call again to go on along it' : ': another spawner 40 blocks or more from them, or this one in 5 minutes'}`;
             break;
           }
           release();

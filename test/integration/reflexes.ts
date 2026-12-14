@@ -32,7 +32,7 @@ import { headUnderWater, readAir } from '../../src/bot/water.js';
 import { angry, safeInNook, travelTo } from '../../src/skills/endgame.js';
 import { explore } from '../../src/skills/base.js';
 import { gotoGoal } from '../../src/skills/helpers.js';
-import { slipAway } from '../../src/skills/nether.js';
+import { leaveCrowdUnderCover, slipAway } from '../../src/skills/nether.js';
 import type { SkillContext } from '../../src/skills/types.js';
 import pathfinderPkg from 'mineflayer-pathfinder';
 
@@ -787,6 +787,68 @@ async function slipCase(c: Ctx, hole: boolean, via: 'slipAway' | 'explore' = 'sl
   return {
     ok: walled && went >= 12 && !reason && c.bot.health > 0,
     detail: `${notes.join(' / ')} | walled ${walled}; went ${went} from ${start.floored()} to ${p.floored()}${err ? `, error "${err}"` : ''}; interrupt "${reason}"; way in closed ${sealed} | health ${c.bot.health.toFixed(1)}`,
+  };
+}
+
+/**
+ * Recording 66's hole: dug in 3 deep, by the reflexes, into a block of nether bricks under a blaze
+ * spawner at the end of a fortress bridge (open air under it and to every side but along the bridge,
+ * so no rock to tunnel off into), a crowd of blazes (no AI) about, 126 blocks in the bag. Then the
+ * code that sent it back for food runs (leaveCrowdUnderCover, travelTo's first step). It stayed in
+ * that hole turn after turn while the blazes went from 7 to 11. It has to box its way out along the
+ * bridge, out of the spawner's range.
+ */
+async function coveredHole(c: Ctx): Promise<Check> {
+  const y = P + 40;
+  const x = CX - 30;
+  const z = CZ - 30;
+  // The bridge: a deck 5 wide running east with a wall one high along each side.
+  cmd(`fill ${x} ${y} ${z - 2} ${x + 40} ${y} ${z + 2} nether_bricks`);
+  cmd(`fill ${x} ${y + 1} ${z - 2} ${x + 40} ${y + 1} ${z - 2} nether_bricks`);
+  cmd(`fill ${x} ${y + 1} ${z + 2} ${x + 40} ${y + 1} ${z + 2} nether_bricks`);
+  // At its west end, the block of bricks under the spawner, 3 high over the deck.
+  cmd(`fill ${x} ${y + 1} ${z - 2} ${x + 6} ${y + 3} ${z + 2} nether_bricks`);
+  cmd(`setblock ${x + 2} ${y + 4} ${z} spawner`);
+  for (const item of ['iron_sword', 'shield', 'netherrack 64', 'cobbled_deepslate 62', 'diamond_pickaxe']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await waitFor(() => countItem(c.bot, 'netherrack') === 64 && countItem(c.bot, 'cobbled_deepslate') === 62, 3000);
+  // Where recording 66's bot dug in: beside the spawner, a row in from the south wall.
+  await tp(c, x + 3.5, y + 4, z + 1.5);
+  await sleep(500);
+  const blaze = ([dx, dy, dz]: readonly [number, number, number]) => cmd(`summon blaze ${x + dx} ${y + dy} ${z + dz} {NoAI:1b}`);
+  for (const at of [[-4, 6, -3], [-3, 7, 4], [1, 8, -6]] as const) blaze(at);
+  const dug = await waitFor(() => c.reflexes.sheltered?.type === 'hole', 20_000);
+  for (const at of [[-6, 5, 0], [4, 9, 6], [-2, 6, -7], [-5, 8, 5]] as const) blaze(at);
+  await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'blaze').length >= 7, 3000);
+  await waitFor(() => !c.reflexes.busy, 8000);
+  const start = c.bot.entity.position.clone();
+  const spawner = new Vec3(x + 2.5, y + 4.5, z + 0.5);
+  const h0 = c.bot.health;
+  const action = await c.host.startAction();
+  const ac = new AbortController();
+  void action.interrupted.then(() => ac.abort());
+  let note = '';
+  try {
+    const ctx: SkillContext = { bot: c.bot, mcData: c.mcData, signal: ac.signal, deadline: Date.now() + 150_000, log: (m) => log.info(`  ${m}`) };
+    const left = await leaveCrowdUnderCover(ctx);
+    note = left ? `${left.note}${left.stayed ? ' (stayed)' : ''}` : 'no crowd';
+  } catch (e) {
+    note = `error "${(e as Error).message}"`;
+  } finally {
+    action.stop();
+  }
+  const reason = c.host.interrupts.at(-1) ?? '';
+  const p = c.bot.entity.position.clone();
+  const off = p.distanceTo(spawner);
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 80)}`);
+  cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..60]`);
+  await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+  cmd(`fill ${x - 2} ${y - 1} ${z - 6} ${x + 42} ${y + 6} ${z + 6} air`);
+  return {
+    ok: dug && off >= 16 && c.host.deaths.length === 0 && c.bot.health >= h0 - 2,
+    detail: `${notes.join(' / ')} | dug in ${dug} at ${start.floored()}; ${note.slice(0, 220)}; interrupt "${reason}" | ended at ${p.floored()}, ${off.toFixed(1)} blocks from the spawner | health ${h0}→${c.bot.health.toFixed(1)}`,
   };
 }
 
@@ -3237,6 +3299,10 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   async 'slip-away-explore'(c) {
     // As slip-away-hole, but the code that runs is explore('random', 32), the rethink's "move on".
     return slipCase(c, true, 'explore');
+  },
+
+  async 'covered-hole'(c) {
+    return coveredHole(c);
   },
 
   async 'blaze-pair-close'(c) {

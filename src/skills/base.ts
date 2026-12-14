@@ -240,16 +240,11 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
     const kind = shelterOf(bot)?.type;
     const crowd = kind === 'hole' || kind === 'box' ? netherCrowd(bot) : 0;
     if (crowd >= 4) {
-      const { slipAway } = await import('./nether.js');
-      const went = await slipAway(ctx).catch((err) => {
-        checkAbort(ctx);
-        log.debug(`explore: slipAway: ${(err as Error).message}`);
-        return 0;
-      });
-      if (went > 0) return `Tunnelled ${went} blocks off through the rock, away from the ${crowd} blazes and wither skeletons round the reflexes' ${kind}; call explore again to go on`;
-      // No rock to tunnel into: out there is among them. Stay in for now.
-      await sleepCtx(ctx, Math.min(15_000, Math.max(0, timeLeft(ctx) - 3000)));
-      return `Stayed in the reflexes' ${kind}: ${netherCrowd(bot)} blazes and wither skeletons about and no rock to tunnel off through; call again later`;
+      // Off through the rock, else a covered way walled in as it goes; with neither, out there is
+      // among them, so it stays in for now (see leaveCrowdUnderCover).
+      const { leaveCrowdUnderCover } = await import('./nether.js');
+      const left = await leaveCrowdUnderCover(ctx);
+      if (left) return `${left.note}; call ${left.stayed ? 'again later' : 'explore again to go on'}`;
     }
   }
   if (undergroundIn(bot)) {
