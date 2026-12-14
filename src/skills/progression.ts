@@ -2308,6 +2308,11 @@ async function throughPortal(ctx: SkillContext, portal: Block, from: string, cha
       // portal on the far side of a 10-block drop, found no way there, and the step in below then
       // walked it blind off the edge and into lava, where it died.
       const me2 = bot.entity.position;
+      // Well over it, close across: down in front of a doorway (see downToDoorway).
+      if (me2.y - q.y >= 4 && Math.hypot(q.x + 0.5 - me2.x, q.z + 0.5 - me2.z) <= 4 && timeLeft(ctx) > 20_000) {
+        log.debug(`enterPortal: ${await downToDoorway(ctx, q, ids[0]!).catch((e: Error) => (checkAbort(ctx), e.message))}`);
+        if (String(bot.game.dimension) !== from) return arrived(ctx);
+      }
       if (Math.hypot(q.x + 0.5 - me2.x, q.z + 0.5 - me2.z) > 4 && timeLeft(ctx) > 20_000) {
         const { approach } = await import('./nether.js');
         const got = await approach(ctx, q.offset(0, -1, 0), { stand: true }).catch((e: Error) => {
@@ -2327,6 +2332,33 @@ async function throughPortal(ctx: SkillContext, portal: Block, from: string, cha
     await abortableWithin(ctx, changed, Math.min(15_000, timeLeft(ctx) - 2000), 'waiting in the portal');
   }
   return arrived(ctx);
+}
+
+/**
+ * Down to a doorway of the portal whose bottom row `q` is in, from well over it and close across: over
+ * to the column in front of the nearer doorway at its own level (bridging), then down that column to
+ * the doorway (see buildDown), as a player comes down beside the portal and not onto its frame.
+ * Recording 69's bot, back for food, built down toward its portal, ran out of time 17 blocks over it
+ * and 1 across, and the walk from there found no way down; with the step in failed too, the trip home
+ * was given up 17 blocks short. Built straight down from there, the column stops on top of the frame,
+ * 4 over the doorway, where the walk found no way either and dug at the frame's corner.
+ */
+async function downToDoorway(ctx: SkillContext, q: Vec3, portalId: number): Promise<string> {
+  const { bot } = ctx;
+  const { netherLeg, buildDown } = await import('./nether.js');
+  const isPortal = (c: Vec3) => bot.blockAt(c)?.type === portalId;
+  const across = isPortal(q.offset(1, 0, 0)) || isPortal(q.offset(-1, 0, 0)) ? new Vec3(0, 0, 1) : new Vec3(1, 0, 0);
+  const me = bot.entity.position;
+  const door = [q.plus(across), q.minus(across)].sort((a, b) => Math.hypot(a.x + 0.5 - me.x, a.z + 0.5 - me.z) - Math.hypot(b.x + 0.5 - me.x, b.z + 0.5 - me.z))[0]!;
+  const y = Math.floor(me.y);
+  for (const [axis, pos, neg] of [['x', 'east', 'west'], ['z', 'south', 'north']] as const) {
+    const left = door[axis] + 0.5 - bot.entity.position[axis];
+    if (Math.abs(left) >= 0.8) await netherLeg(ctx, left > 0 ? pos : neg, Math.round(Math.abs(left)), y).catch(() => 0);
+  }
+  const at = bot.entity.position;
+  if (Math.hypot(door.x + 0.5 - at.x, door.z + 0.5 - at.z) > 0.8) return `could not get over the doorway ${fmt(door)} (at ${fmt(at)})`;
+  const down = await buildDown(ctx, door.y, Math.min(60_000, timeLeft(ctx) - 15_000));
+  return `built down ${down} blocks to the doorway ${fmt(door)}, now at ${fmt(bot.entity.position)}`;
 }
 
 async function arrived(ctx: SkillContext): Promise<string> {

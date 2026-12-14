@@ -619,6 +619,11 @@ test('the scripted provider goes back through the portal for food when it runs o
   // Not after another kind of turn, and not once the food carried is enough for the way.
   assert.notEqual(onWay('Turn 115 [blaze rods] OK in 52.1s → Travelled 54 blocks south | inventory: no change').subgoal, 'back for food');
   assert.notEqual(plan({ inv: `${kit}, cooked_mutton x3`, health: 20, food: 20, at: near, recent: walked }).subgoal, 'back for food');
+  // Recording 69: 1 block across and 17 over the portal, enterPortal failed and the bot went off for
+  // another fortress. One failed turn is tried again; two in the last six are not.
+  const fail = (n: number) => `Turn ${117 + n} [back for food] FAILED in 0.6s → SkillError: Could not get into the portal at (-300003, 58, -262495) | inventory: no change`;
+  assert.equal(plan({ inv: `${kit}, cooked_mutton x2`, health: 20, food: 20, at: byPortal, recent: `${walked}\n${fail(0)}` }).subgoal, 'back for food');
+  assert.notEqual(plan({ inv: `${kit}, cooked_mutton x2`, health: 20, food: 20, at: byPortal, recent: `${walked}\n${fail(0)}\n${fail(1)}` }).subgoal, 'back for food');
 });
 
 test('the scripted provider goes round a fortress whose floors it cannot get to, as killBlazes says', () => {

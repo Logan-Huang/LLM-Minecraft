@@ -556,7 +556,10 @@ const demoRules: Script = (req, callIndex) => {
   // 17 food, its health going nowhere. Over there the food milestone is taken up again.
   const health = Number(/Health: ([\d.]+)\/20/.exec(req.prompt)?.[1] ?? 20);
   const hunger = Number(/Food: (\d+)\/20/.exec(req.prompt)?.[1] ?? 20);
-  const backForFoodFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[back for food\] FAILED/.test(l));
+  // Twice: once is tried again, as a player at the portal does not turn back out for one slip.
+  // Recording 69's bot, its enterPortal failing 17 blocks over the portal, went off to look for
+  // another fortress with one cooked chicken and a carrot left.
+  const backForFoodFailed = recentActions.trim().split('\n').slice(-6).filter((l) => /\[back for food\] FAILED/.test(l)).length >= 2;
   // Raw meat in the bag, and a furnace and fuel to cook it: cook it here, as a player puts a furnace
   // down wherever they are. Recording 47 walked back to its portal with 11 raw chicken, a furnace and
   // 7 coal in its bag.
@@ -586,7 +589,9 @@ const demoRules: Script = (req, callIndex) => {
   // walk left it inside WAY_BACK_FAR of the portal (61 blocks off, then 22) it went back to the
   // blaze rods, and the first time it walked back out past WAY_BACK_FAR and was sent home again.
   const lastTurn = recentActions.trim().split('\n').filter((l) => /^Turn \d+ \[/.test(l)).slice(-1)[0] ?? '';
-  const goingBack = /\[back for food\] (?:OK[^\n]*call travelTo again|INTERRUPTED)/.test(lastTurn) && foodPointsCarried(inventory) < WAY_BACK_FOOD;
+  // A failed turn too, once (see backForFoodFailed): recording 69's bot, its last walk 1 block across
+  // and 17 over the portal, failed to get in and turned back out.
+  const goingBack = /\[back for food\] (?:OK[^\n]*call travelTo again|INTERRUPTED|FAILED)/.test(lastTurn) && foodPointsCarried(inventory) < WAY_BACK_FOOD;
   if (dimHere === 'the_nether' && ((foodPointsCarried(inventory) < 6 && (health < 14 || hunger < 18)) || lowForTheWay || goingBack) && portalHere && !backForFoodFailed) {
     return reply(
       goingBack && !lowForTheWay && foodPointsCarried(inventory) >= 6

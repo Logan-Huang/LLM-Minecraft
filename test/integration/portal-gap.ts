@@ -4,8 +4,11 @@
 // the portal then held the forward key from where it stood, walked it off the edge and into lava, and
 // it died.
 //
-//   npx tsx test/integration/portal-gap.ts [--server-cmd server/cmd.txt] [--blocks 64] [--axis z|x]
+//   npx tsx test/integration/portal-gap.ts [--server-cmd server/cmd.txt] [--blocks 64] [--axis z|x] [--above N]
 //
+// --above N: the bot starts instead on one block N blocks straight over the portal (its feet N + 1
+// over the portal's bottom row), air all round. Recording 69's bot, back for food, built down toward
+// its portal, ran out of time 17 blocks over it and 1 across, and enterPortal found no way down.
 // --blocks: netherrack carried to build with. --axis: z, the portal faces the bot (its doorways are
 // on the bot's side and the far side); x, it is side on (the bot comes to its frame's edge).
 //
@@ -28,10 +31,12 @@ const { values } = parseArgs({
     'server-cmd': { type: 'string', default: 'server/cmd.txt' },
     blocks: { type: 'string', default: '64' },
     axis: { type: 'string', default: 'z' },
+    above: { type: 'string', default: '0' },
   },
 });
 const BLOCKS = Number(values.blocks);
 const AXIS = values.axis === 'x' ? 'x' : 'z';
+const ABOVE = Number(values.above);
 const cmdFile = path.resolve(values['server-cmd']!);
 if (!fs.existsSync(cmdFile)) {
   console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
@@ -55,7 +60,7 @@ async function main() {
   await Promise.race([moved, sleep(15_000)]);
   await bot.waitForChunksToLoad();
   await sleep(3000);
-  const box = `${X - 10} ${GROUND} ${Z - 10} ${PX + 10} ${LEDGE + 16} ${Z + 10}`;
+  const box = `${X - 10} ${GROUND} ${Z - 10} ${PX + 10} ${LEDGE + Math.max(16, ABOVE + 6)} ${Z + 10}`;
   nether(`fill ${box} air`);
   nether(`fill ${X - 10} ${GROUND} ${Z - 10} ${PX + 10} ${GROUND} ${Z + 10} netherrack`);
   nether(`fill ${X - 6} ${LEDGE} ${Z - 3} ${X} ${LEDGE} ${Z + 3} netherrack`);
@@ -69,7 +74,13 @@ async function main() {
     nether(`fill ${PX} ${LEDGE + 1} ${Z + 2} ${PX + 1} ${LEDGE + 3} ${Z + 2} nether_portal[axis=x]`);
   }
   await sleep(1500);
-  nether(`tp ${name} ${X - 2.5} ${LEDGE + 1} ${Z + 0.5}`);
+  // Over the portal: over its bottom row's cell nearer the bot's side (z - 1 on the z axis, x on the x).
+  const over = AXIS === 'z' ? [PX, Z - 1] : [PX, Z + 2];
+  if (ABOVE > 0) {
+    nether(`setblock ${over[0]} ${LEDGE + ABOVE} ${over[1]} netherrack`);
+    await sleep(500);
+    nether(`tp ${name} ${over[0]! + 0.5} ${LEDGE + ABOVE + 1} ${over[1]! + 0.5}`);
+  } else nether(`tp ${name} ${X - 2.5} ${LEDGE + 1} ${Z + 0.5}`);
   await sleep(2000);
   cmd(`effect clear ${name}`);
   cmd(`give ${name} diamond_pickaxe`);
