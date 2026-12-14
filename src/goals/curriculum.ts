@@ -404,6 +404,11 @@ export const CURRICULUM: Milestone[] = [
       'Lava pools are common down there: carry the water bucket, and do not dig into blocks you cannot see behind. Mark your way back.',
     doneWhen: 'inventory has a diamond or netherite pickaxe',
     check: (c) => hasPickaxe(c, 'diamond'),
+    // Obsidian needs it: recording 63's bot lost its diamond pickaxe in a death at the obsidian stage,
+    // and every obsidian turn after that failed at once ("Obsidian can only be mined with a diamond
+    // pickaxe"), hundreds in a row.
+    keep: (c) => hasPickaxe(c, 'diamond'),
+    keepUntil: 'obsidian',
   },
   {
     id: 'obsidian',

@@ -1201,11 +1201,16 @@ nothing. (The test harnesses start a player at a random spot, so they make that 
 point, and the timelapse also the world spawn, as in a new world; before that a death respawned
 the bot thousands of blocks from everything it had.) Some milestones say what
 must still hold once they are done (a stone or better pickaxe, a sword or axe, food worth 8 hunger
-points, an iron or better chestplate and a shield), and when one of those no longer holds in the Overworld, the agent works on that milestone
+points, an iron or better chestplate and a shield, and a diamond pickaxe while the obsidian is still
+to come), and when one of those no longer holds in the Overworld, the agent works on that milestone
 again, worded as "(again)", before going on with the current one, as a player makes a pickaxe and
 a sword and finds food before anything else. The scripted plans start the pickaxe from wood when
 there is none, and a plan for the Nether with no portal on this side (none saved, as when a test
 starts in the Nether) builds a new one: obsidian cast with two buckets, flint and steel, the frame.
+Recording 63's bot lost its diamond pickaxe in lava at the obsidian stage, made its stone and iron
+things again, and then failed 417 obsidian turns in a row in 8 minutes, each at once ("Obsidian can
+only be mined with a diamond pickaxe"), until it was stopped; it now goes for the diamond pickaxe
+again first (a unit test; not yet seen in a run).
 
 It also learns where not to go back to. Running from three or more mobs at once, or dying to mobs
 twice within 30 blocks, marks the place as dangerous for 15 minutes (`src/bot/danger.ts`). Until the
