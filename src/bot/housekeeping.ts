@@ -146,6 +146,9 @@ const TIGHT_KEEP: Record<string, number> = {
   rotten_flesh: 4,
   bone: 0,
   raw_copper: 0,
+  // Nothing the agent makes uses them (no leather armour, no books).
+  rabbit_hide: 0,
+  leather: 0,
 };
 const isFlowerOrSapling = (n: string) =>
   /_sapling$|^(dandelion|poppy|blue_orchid|allium|azure_bluet|\w+_tulip|oxeye_daisy|cornflower|lily_of_the_valley|torchflower|wildflowers|pink_petals|cactus_flower|\w+_eyeblossom)$/.test(n);
@@ -176,8 +179,22 @@ export function junk(bot: Bot, tight = false): Array<{ name: string; type: numbe
   }
   const out: Array<{ name: string; type: number; count: number }> = [];
   const superseded = supersededTools(new Set(totals.keys()));
-  // Tight: a stone sword beside an iron or better one too (the spare stone pickaxe stays).
-  if (tight && ['iron', 'diamond', 'netherite'].some((t) => totals.has(`${t}_sword`))) superseded.add('stone_sword');
+  // Tight: a stone sword beside an iron or better one too (the spare stone pickaxe stays, unless it
+  // is all but worn out); wool beside the bed made of it (only a bed is), and eggs with a bow and
+  // arrows to shoot instead. Recording 62's bag, no slot free in a mine, held 3 wool beside its bed,
+  // an egg, a rabbit hide, 2 leather and a stone pickaxe with 6 uses left beside an iron and a diamond
+  // one, and only 3 diorite to give up: each makeRoom freed a slot, the stone dug on the way filled
+  // it, and the iron ore 1 block off was not got, 4 times in a turn ("There are no defined chest
+  // locations!").
+  if (tight) {
+    const better = (kind: string) => ['iron', 'diamond', 'netherite'].some((t) => totals.has(`${t}_${kind}`));
+    if (better('sword')) superseded.add('stone_sword');
+    const stonePicks = bot.inventory.items().filter((i) => i.name === 'stone_pickaxe');
+    const p = stonePicks[0] as unknown as { maxDurability?: number; durabilityUsed?: number } | undefined;
+    if (stonePicks.length === 1 && better('pickaxe') && p?.maxDurability && p.maxDurability - (p.durabilityUsed ?? 0) <= 10) superseded.add('stone_pickaxe');
+    if ([...totals.keys()].some((n) => n.endsWith('_bed'))) for (const n of totals.keys()) if (n.endsWith('_wool')) superseded.add(n);
+    if (totals.has('bow') && totals.has('arrow')) superseded.add('egg');
+  }
   for (const [name, t] of totals) {
     const keep =
       ALWAYS_JUNK.has(name) || superseded.has(name)

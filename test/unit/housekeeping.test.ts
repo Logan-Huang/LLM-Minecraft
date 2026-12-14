@@ -62,6 +62,28 @@ test('junk, tight: a bag full of what is kept gives up a stack of the bulk, neve
   assert.deepEqual(tight, { cobblestone: 112, cobbled_deepslate: 31, gravel: 10, dirt: 9, raw_copper: 5, bone: 2, flint: 1, stone_sword: 1 });
 });
 
+test('junk, tight: wool beside its bed, eggs beside a bow, hides, and a worn-out stone pickaxe beside a better one (recording 62)', () => {
+  // Recording 62's bag in a mine, no slot free (in part).
+  const bag: Array<[string, number]> = [
+    ['cobblestone', 61], ['arrow', 32], ['cobbled_deepslate', 21], ['gravel', 11], ['raw_iron', 7], ['torch', 7], ['chicken', 5], ['rotten_flesh', 4],
+    ['flint', 4], ['diorite', 3], ['gray_wool', 2], ['oak_log', 2], ['leather', 2], ['white_bed', 1], ['diamond', 1], ['rabbit_hide', 1], ['white_wool', 1],
+    ['egg', 1], ['bow', 1], ['string', 1], ['stick', 1], ['stone_shovel', 1], ['iron_sword', 1], ['stone_pickaxe', 1], ['stone_axe', 1], ['iron_pickaxe', 1], ['diamond_pickaxe', 1],
+  ];
+  const worn = (left: number) => {
+    const bot = botWith(bag);
+    const pick = bot.inventory.items().find((i) => i.name === 'stone_pickaxe') as unknown as { maxDurability: number; durabilityUsed: number };
+    pick.maxDurability = 131;
+    pick.durabilityUsed = 131 - left;
+    return Object.fromEntries(junk(bot, true).map((j) => [j.name, j.count]));
+  };
+  assert.deepEqual(worn(6), { gravel: 3, diorite: 3, gray_wool: 2, leather: 2, rabbit_hide: 1, white_wool: 1, egg: 1, stone_pickaxe: 1 });
+  // With uses left it stays (for the plain rock, so the iron one lasts for the ore); so does it all in a bag with room.
+  assert.equal(worn(60).stone_pickaxe, undefined);
+  assert.deepEqual(Object.fromEntries(junk(botWith(bag)).map((j) => [j.name, j.count])), { diorite: 3 });
+  // No bed: the wool is for one.
+  assert.equal(Object.fromEntries(junk(botWith(bag.filter(([n]) => n !== 'white_bed')), true).map((j) => [j.name, j.count])).gray_wool, undefined);
+});
+
 test('junk in the Nether: forest litter and bastion bricks go before the netherrack kept for bridging (recording 50)', () => {
   // Recording 50's bag at 11:19:35, 3 slots free, netherrack at its 64.
   const bag: Array<[string, number]> = [
