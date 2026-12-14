@@ -1432,7 +1432,7 @@ export async function digSpotBeside(ctx: SkillContext): Promise<Vec3 | undefined
 }
 
 /** Walk over item drops within `radius` blocks to pick them up. */
-export async function pickUpNearby(ctx: SkillContext, radius = 4, names?: string[]): Promise<void> {
+export async function pickUpNearby(ctx: SkillContext, radius = 4, names?: string[], opts: { noBuild?: boolean } = {}): Promise<void> {
   const { bot } = ctx;
   const me = bot.entity.position;
   const drops = Object.values(bot.entities).filter((e) => {
@@ -1443,7 +1443,7 @@ export async function pickUpNearby(ctx: SkillContext, radius = 4, names?: string
   });
   for (const d of drops.slice(0, 6)) {
     if (timeLeft(ctx) < 4000) break;
-    await gotoGoal(ctx, new goals.GoalNear(d.position.x, d.position.y, d.position.z, 0.3), 5000).catch(() => {});
+    await gotoGoal(ctx, new goals.GoalNear(d.position.x, d.position.y, d.position.z, 0.3), 5000, { noBuild: opts.noBuild }).catch(() => {});
   }
   await sleepCtx(ctx, 250);
 }

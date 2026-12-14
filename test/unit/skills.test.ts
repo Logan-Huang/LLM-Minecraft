@@ -172,6 +172,29 @@ test('fuel: logs cut into planks first, only as many as the batch needs', async 
   assert.equal(logsForFuel([{ name: 'stick', count: 4 }], 2), 0);
 });
 
+test('smelting: a big batch shared among furnaces, as the spare furnaces and the fuel allow', async () => {
+  const { furnaceShares } = await import('../../src/skills/base.js');
+  // Recording 59's 11 raw iron with 5 coal and furnaces to spare: three furnaces, the largest share first.
+  assert.deepEqual(furnaceShares(11, 2, 8, 5), [4, 4, 3]);
+  // Only 2 coal: three shares would need 3, so two furnaces (6 and 5, a coal each).
+  assert.deepEqual(furnaceShares(11, 2, 8, 2), [6, 5]);
+  // One coal: one furnace.
+  assert.deepEqual(furnaceShares(11, 2, 8, 1), [11]);
+  // One spare furnace: two.
+  assert.deepEqual(furnaceShares(11, 1, 8, 5), [6, 5]);
+  // None to spare, or a small batch: one.
+  assert.deepEqual(furnaceShares(11, 0, 8, 5), [11]);
+  assert.deepEqual(furnaceShares(4, 2, 8, 5), [4]);
+  // Five to eight: two.
+  assert.deepEqual(furnaceShares(5, 2, 8, 5), [3, 2]);
+  assert.deepEqual(furnaceShares(8, 2, 8, 5), [4, 4]);
+  // Planks (1.5 each): 4, 4 and 3 take 3, 3 and 2, the same 8 as one furnace for 11.
+  assert.deepEqual(furnaceShares(11, 2, 1.5, 8), [4, 4, 3]);
+  assert.deepEqual(furnaceShares(11, 2, 1.5, 7), [11]);
+  // Nothing that burns: one (the furnace itself says what it lacks).
+  assert.deepEqual(furnaceShares(11, 2, 0, 5), [11]);
+});
+
 test('drowned at the bottom of a lake: the drops are fetched from the surface above', async () => {
   const { waterSurfaceAbove } = await import('../../src/bot/deathSpot.js');
   const { Vec3 } = require('vec3') as typeof import('vec3');

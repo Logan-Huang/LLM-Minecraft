@@ -502,7 +502,23 @@ export class FollowCamera {
         want = trailEye;
         this.dist = trailEye.distanceTo(target);
         this.roomySince = this.clock;
-        eye = this.eye.step(want, TRAIL_GLIDE, this.o.eyeLag, dt, TRAIL_SPEED);
+        // Sideways (across the view) only a part of the way at each step while the bot is in sight:
+        // on the trail ~7 blocks behind a bot running through a wood, the camera went every zig and
+        // zag of its way, and each one slid the picture across and back (recording 59's wood: 40
+        // slides one way and back in 3 minutes, against 15 turns). Back and forth along the view,
+        // and with leaves between, the whole way as before.
+        const v = this.eye.p.minus(target);
+        const len = v.norm();
+        const seen = len < 1e-3 || this.clearance(target, v.scaled(1 / len), len, 0) >= len - 0.05;
+        let goal = want;
+        if (seen) {
+          const fwd = new Vec3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+          const d = want.minus(this.eye.p);
+          const along = fwd.scaled(d.dot(fwd));
+          const side = new Vec3(d.x - along.x, 0, d.z - along.z);
+          goal = this.eye.p.plus(along).plus(side.scaled(TRAIL_SIDEWAYS)).offset(0, d.y, 0);
+        }
+        eye = this.eye.step(goal, TRAIL_GLIDE, this.o.eyeLag, dt, TRAIL_SPEED);
       } else {
         // Pull in fast (the bot must not be hidden for long), ease back out slowly, and only once the
         // room has been there for outHold seconds.
@@ -562,9 +578,11 @@ export class FollowCamera {
       this.pitch = pitch;
     } else {
       const k = 1 - Math.exp(-dt / this.o.viewLag);
-      // Slower near the middle (see centreLag); not through the bot's eyes, which look its way.
+      // Slower near the middle (see centreLag); not through the bot's eyes, which look its way. On
+      // the trail in a wood the zone is wider (TRAIL_CENTRE_ZONE).
       const off = Math.abs(wrapAngle(yaw - this.yaw));
-      const slow = this.inside || this.o.centreLag <= this.o.viewLag ? 0 : Math.max(0, 1 - off / this.o.centreZone);
+      const zone = this.trailGoal ? TRAIL_CENTRE_ZONE : this.o.centreZone;
+      const slow = this.inside || this.o.centreLag <= this.o.viewLag ? 0 : Math.max(0, 1 - off / zone);
       const ky = 1 - Math.exp(-dt / (this.o.viewLag + (this.o.centreLag - this.o.viewLag) * slow));
       this.yaw = wrapAngle(this.yaw + wrapAngle(yaw - this.yaw) * ky);
       this.pitch += (pitch - this.pitch) * k;
@@ -617,10 +635,33 @@ export class FollowCamera {
       return len > 1e-3 && this.clearance(head, v.scaled(1 / len), len, 0) >= len - 0.05;
     };
     const had = this.trailGoal;
+    // Where it is making for, while that still does: TRAIL_KEEP_MIN to TRAIL_MAX blocks from the
+    // bot, at its level, the line clear. Chosen afresh at each step, the spot slid to and fro along
+    // the trail with each step the bot took to and fro in a fight, and the camera with it.
+    if (had) {
+      const h = Math.hypot(had.x - p.x, had.z - p.z);
+      if (h >= TRAIL_KEEP_MIN && h <= TRAIL_MAX && Math.abs(had.y - TRAIL_EYE - p.y) <= 2.5 && clear(had)) {
+        this.trailSeen = this.clock;
+        return had;
+      }
+    }
     // Nearest the camera and about TRAIL_DIST from the bot; failing that, closer in or further off.
+    // The way smoothed first (each point the mean of the points within TRAIL_SMOOTH steps of it): its
+    // zigs and zags flattened, as long as the line from there is clear; the way itself after.
+    const smooth = this.trail.map((_, k) => {
+      const a = Math.max(0, k - TRAIL_SMOOTH), b = Math.min(this.trail.length - 1, k + TRAIL_SMOOTH);
+      let x = 0, y = 0, z = 0;
+      for (let j = a; j <= b; j++) {
+        x += this.trail[j]!.x;
+        y += this.trail[j]!.y;
+        z += this.trail[j]!.z;
+      }
+      const n = b - a + 1;
+      return new Vec3(x / n, y / n, z / n);
+    });
     for (const [lo, hi] of [[TRAIL_MIN, TRAIL_MAX], [TRAIL_NEAR, TRAIL_FAR]] as const) {
       const near: Array<[number, Vec3]> = [];
-      for (const q of this.trail) {
+      for (const q of [...smooth, ...this.trail]) {
         const e = q.offset(0, TRAIL_EYE, 0);
         const h = Math.hypot(e.x - p.x, e.z - p.z);
         if (h < lo || h > hi || Math.abs(q.y - p.y) > 2.5) continue;
@@ -787,17 +828,37 @@ export class FollowCamera {
 /**
  * The camera in a wood (see trailSpot): on the bot's trail TRAIL_MIN to TRAIL_MAX blocks from it,
  * best TRAIL_DIST (else TRAIL_NEAR to TRAIL_FAR), TRAIL_EYE over where its feet were; the last spot
- * kept TRAIL_HOLD seconds when none is clear; gliding there with a lag of TRAIL_GLIDE seconds and no
- * faster than TRAIL_SPEED blocks a second (3 blocks between two pictures of a timelapse at most).
+ * kept TRAIL_HOLD seconds when none is clear, and kept while it is TRAIL_KEEP_MIN to TRAIL_MAX from
+ * the bot and clear; the way smoothed over TRAIL_SMOOTH points each side first; gliding there with a
+ * lag of TRAIL_GLIDE seconds and no faster than TRAIL_SPEED blocks a second (3 blocks between two
+ * pictures of a timelapse at most), sideways only TRAIL_SIDEWAYS of the way at each step while the
+ * bot is in sight. Over the camera bench's four woods those last three took the pictures that slide
+ * one way and straight back from 100 to 52, and that turn so from 49 to 31; the bot was behind leaves
+ * in 98 pictures against 87, and behind anything in 75 against 64. TRAIL_CENTRE_ZONE took the two
+ * first on to 44 and 23.
  */
 const TRAIL_MIN = 3.5;
 const TRAIL_MAX = 6.5;
 const TRAIL_NEAR = 2;
 const TRAIL_FAR = 8;
 const TRAIL_DIST = 4.5;
+const TRAIL_KEEP_MIN = 2.5;
 const TRAIL_EYE = 1.5;
 const TRAIL_HOLD = 1;
 const TRAIL_GLIDE = 0.35;
+const TRAIL_SIDEWAYS = 0.15;
+const TRAIL_SMOOTH = 8;
+/**
+ * The zone of slow turning round the middle of the picture (see centreLag) on the trail: wider than
+ * elsewhere. The camera there keeps to the bot's way and slides across it only slowly, so a bot
+ * weaving a block or two to each side 5 blocks off went out of the usual 0.25 rad and the view
+ * swung after it, one way and back. A made-up weave under leaves, over 3 speeds, 3 widths and 5
+ * points in the weave where the pictures fall: 153 turns one way and straight back at 0.25, 95
+ * here. Over the camera bench's four woods: 23 such turns against 31, 44 slides against 52, and the
+ * bot more than 0.55 rad off the middle in 125 pictures against 113 (0.45 halved the made-up turns
+ * but put it that far off in 161).
+ */
+const TRAIL_CENTRE_ZONE = 0.35;
 const TRAIL_SPEED = 6;
 /**
  * Fastest the camera is pulled in towards the bot when something comes between them (blocks a

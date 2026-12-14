@@ -413,7 +413,7 @@ export async function gotoGoal(
   ctx: SkillContext,
   goal: Goal,
   maxMs = Infinity,
-  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean; slowDigs?: boolean; drops?: boolean; swum?: boolean; noClimb?: boolean } = {},
+  opts: { stopIf?: () => string | undefined; firedOut?: boolean; forAir?: boolean; longSwim?: boolean; slowDigs?: boolean; drops?: boolean; swum?: boolean; noClimb?: boolean; noBuild?: boolean } = {},
 ): Promise<void> {
   checkAbort(ctx);
   const { bot } = ctx;
@@ -425,6 +425,16 @@ export async function gotoGoal(
   const stuckDigMs = opts.slowDigs ? 50_000 : 25_000;
   const budget = Math.min(maxMs, timeLeft(ctx) - 3000);
   if (budget <= 0) throw new SkillError('No time left in this action to walk anywhere; continue next turn.');
+  // No blocks put down on the way (no towers, no bridges): for a walk to get blocks, not spend them.
+  // Recording 59's bot, with its last 11 netherrack on its bridge over the lava sea, set off for rock
+  // up in the cavern's wall to dig more, and the pathfinder spent all 11 on a pillar towards it: on a
+  // pillar one block wide over open air with none left, every way failed in no time for 282 turns.
+  const moves = bot.pathfinder.movements as unknown as { scafoldingBlocks: number[]; allow1by1towers: boolean } | undefined;
+  const kept = opts.noBuild && moves ? { blocks: moves.scafoldingBlocks, towers: moves.allow1by1towers } : undefined;
+  if (kept && moves) {
+    moves.scafoldingBlocks = [];
+    moves.allow1by1towers = false;
+  }
   let drowning = false;
   let halted = false;
   let rejectWatch: (e: Error) => void = () => {};
@@ -549,6 +559,10 @@ export async function gotoGoal(
     clearInterval(watch);
     bot.removeListener('goal_reached', onReached);
     bot.removeListener('path_update', onPath as never);
+    if (kept && moves) {
+      moves.scafoldingBlocks = kept.blocks;
+      moves.allow1by1towers = kept.towers;
+    }
   }
   checkAbort(ctx);
   if (!reached && !atGoal(bot, goal)) {

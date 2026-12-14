@@ -136,6 +136,24 @@ const CASES: Array<{
   // server did not answer a click on slot 18 (window 0)", until it walked off far enough for the
   // server to shut it.
   { name: 'a furnace left open: planks in the inventory grid', give: [['oak_log', 1]], craft: ['oak_planks', 4], strayFurnace: true, expect: { oak_planks: 4 } },
+  // Recording 59's leggings and boots: 11 raw iron, coal, a furnace and cobblestone for two more by
+  // the table. In one furnace that is 110 s, two actions and more; in three, one action, and the
+  // furnaces come along after.
+  {
+    name: 'a big batch in three furnaces at once',
+    give: [['furnace', 1], ['stone_pickaxe', 1], ['raw_iron', 11], ['coal', 5], ['cobblestone', 40]],
+    smelt: ['raw_iron', 'auto', 11],
+    expect: { iron_ingot: 11, furnace: 3 },
+  },
+  // The same cut short: what is left in each of the three is collected by the next call.
+  {
+    name: 'a big batch past the time limit, then collect from every furnace',
+    give: [['furnace', 3], ['stone_pickaxe', 1], ['raw_iron', 11], ['coal', 5]],
+    smelt: ['raw_iron', 'auto', 11],
+    limitMs: 34_000,
+    collectAfter: true,
+    expect: { iron_ingot: 11, furnace: 3 },
+  },
 ];
 
 async function main() {
@@ -206,6 +224,11 @@ async function main() {
     const inv = bot.inventory.items().map((i) => `${i.count} ${i.name}`).join(', ');
     log.info(`${ok ? 'PASS' : 'FAIL'} ${c.name}: ${result} | inventory: ${inv}`);
     if (c.strayFurnace) cmd(`setblock ${X - 2} ${Y + 1} ${Z} air`);
+    if (c.smelt) {
+      // Furnaces left standing (with something still in them, say): gone before the next case.
+      cmd(`fill ${X - 4} ${Y + 1} ${Z - 4} ${X + 4} ${Y + 4} ${Z + 4} air replace furnace`);
+      await sleep(500);
+    }
     if (c.noTable || c.farTable) {
       // Take away a table the craft put down, and put the platform's back.
       cmd(`fill ${X - 4} ${Y + 1} ${Z - 4} ${X + 4} ${Y + 4} ${Z + 4} air`);

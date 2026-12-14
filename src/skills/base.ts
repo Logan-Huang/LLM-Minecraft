@@ -1435,6 +1435,166 @@ async function ensureFurnace(ctx: SkillContext, prefer?: Vec3): Promise<Block> {
   return bot.blockAt(furnace.position) ?? furnace;
 }
 
+/**
+ * How to share a batch of `want` items among furnaces side by side, as players smelt a big one: 10 s
+ * an item in each, so 11 raw iron take some 40 s in three rather than 110 in one. Two furnaces for 5
+ * items or more, three for 9 or more, no more than `spare` besides the first, and only as many as the
+ * fuel splits into: `fuelCount` items of a kind that burns `per` items each, every share its own (one
+ * coal each for three shares of 4, where one furnace burns 2 for all 11). Largest first; the last,
+ * the smallest, is for the furnace already there, which is lit last.
+ */
+export function furnaceShares(want: number, spare: number, per: number, fuelCount: number): number[] {
+  const split = (n: number) => Array.from({ length: n }, (_, i) => Math.floor(want / n) + (i < want % n ? 1 : 0));
+  let n = Math.max(1, Math.min(want >= 9 ? 3 : want >= 5 ? 2 : 1, 1 + Math.max(0, Math.floor(spare))));
+  while (n > 1 && (per <= 0 || split(n).reduce((t, x) => t + Math.ceil(x / per), 0) > fuelCount)) n--;
+  return split(n);
+}
+
+/**
+ * Put down furnaces beside `main` for a big batch (see furnaceShares) and load each with its share
+ * and its fuel. Recording 59 waited at one furnace for the 11 ingots of its leggings and boots over
+ * four actions (00:06 to 00:10), the fire out once in between. Only with furnaces to spare (carried,
+ * or 8 stone each with a table at hand, keeping 16 for climbing and bridging) and coal or planks to
+ * share out. Returns how many items went into how many furnaces; the rest is for `main`.
+ */
+async function loadMoreFurnaces(ctx: SkillContext, main: Block, inputName: string, want: number): Promise<{ items: number; furnaces: number }> {
+  const { bot, mcData } = ctx;
+  const none = { items: 0, furnaces: 0 };
+  if (want < 5 || timeLeft(ctx) < 25_000) return none;
+  const fuel = pickFuel(ctx, want);
+  if (!fuel || !/^(coal|charcoal)$|_planks$/.test(fuel.name)) return none;
+  const stones = have(ctx, 'cobblestone') + have(ctx, 'cobbled_deepslate') + have(ctx, 'blackstone');
+  const tableNear = have(ctx, 'crafting_table') > 0 || Boolean(nearestBlock(ctx, ['crafting_table'], 4));
+  const spare = have(ctx, 'furnace') + (tableNear ? Math.floor(Math.max(0, stones - 16) / 8) : 0);
+  const shares = furnaceShares(want, spare, fuelValue(fuel.name), countItem(bot, fuel.name));
+  if (shares.length < 2) return none;
+  const dim = String(bot.game?.dimension ?? '');
+  const id = mcData.itemsByName[inputName]!.id;
+  const furnacesNear = () => bot.findBlocks({ matching: mcData.blocksByName.furnace!.id, maxDistance: 6, count: 20 }).map((p) => p.toString());
+  let loaded = 0;
+  let furnaces = 0;
+  try {
+    // The biggest shares here: these are lit first, and the one beside them, lit last, gets the
+    // smallest (what is left), so all three finish about together.
+    for (const share of shares.slice(0, -1)) {
+      if (timeLeft(ctx) < 20_000) break;
+      // One at a time, as each is needed: the bag can still show the furnace just put down for a
+      // moment, and counted ahead the test's batch made one furnace for two shares.
+      const oneInHand = async (): Promise<boolean> => {
+        if (have(ctx, 'furnace') > 0) return true;
+        const stonesNow = have(ctx, 'cobblestone') + have(ctx, 'cobbled_deepslate') + have(ctx, 'blackstone');
+        if (!tableNear || stonesNow - 16 < 8) return false;
+        await craftItem(ctx, 'furnace', 1);
+        return true;
+      };
+      if (!(await oneInHand())) break;
+      await goNear(ctx, main.position, 2);
+      const before = new Set(furnacesNear());
+      try {
+        await placeBlock(ctx, 'furnace');
+      } catch (err) {
+        // A furnace the bag still showed was the one just put down: the server refused the place.
+        // Once the bag has caught up, make one if need be and try once more.
+        checkAbort(ctx);
+        log.debug(`smeltItem: more furnaces: ${(err as Error).message}; again once the bag has caught up`);
+        await sleepCtx(ctx, 700);
+        if (!(await oneInHand())) break;
+        await goNear(ctx, main.position, 2);
+        await placeBlock(ctx, 'furnace');
+      }
+      for (let i = 0; i < 10 && !furnacesNear().some((k) => !before.has(k)); i++) await sleepCtx(ctx, 100);
+      const at = bot.findBlocks({ matching: mcData.blocksByName.furnace!.id, maxDistance: 6, count: 20 }).find((p) => !before.has(p.toString()));
+      if (!at) break;
+      placedFurnaces.add(at.toString());
+      furnaceDims.set(at.toString(), dim);
+      const block = bot.blockAt(at);
+      if (!block || !withinReach(bot, at)) break;
+      const w = await abortable(ctx, bot.openFurnace(block));
+      try {
+        await abortable(ctx, w.putInput(id, null, share));
+        loaded += share;
+        furnaces++;
+        cooking.set(at.toString(), { pos: at.clone(), dim, input: inputName, count: share });
+        const f = w.items().find((i) => i.name === fuel.name);
+        if (f) await abortable(ctx, w.putFuel(f.type, null, Math.min(f.count, Math.ceil(share / fuelValue(f.name)))));
+      } finally {
+        w.close();
+      }
+    }
+  } catch (err) {
+    checkAbort(ctx);
+    log.debug(`smeltItem: more furnaces: ${(err as Error).message}`);
+  }
+  if (loaded) log.debug(`smeltItem: ${loaded} ${inputName} in ${furnaces} more furnace(s) beside the one at (${main.position.x}, ${main.position.y}, ${main.position.z})`);
+  return { items: loaded, furnaces };
+}
+
+/** Time kept for each furnace still to collect: the walk, the window, the dig and the pickup. */
+const PER_FURNACE_MS = 4500;
+
+/**
+ * Collect from the other furnaces within 8 blocks of `main` with `inputName` in them (put there by
+ * loadMoreFurnaces, now or on an earlier call), waiting for what is still cooking while the time
+ * allows, and pick each up once empty. Returns what was taken and what is left in them.
+ */
+async function collectMoreFurnaces(ctx: SkillContext, main: Vec3, inputName: string): Promise<{ taken: number; left: number; output: string; carried: number }> {
+  const { bot } = ctx;
+  const dim = String(bot.game?.dimension ?? '');
+  const others = [...cooking.values()].filter((c) => c.input === inputName && c.dim === dim && !c.pos.equals(main) && c.pos.distanceTo(main) <= 8);
+  const out = { taken: 0, left: 0, output: '', carried: 0 };
+  for (const [i, c] of others.entries()) {
+    const key = c.pos.toString();
+    // Time kept for the ones still to come (see smeltItem's wait).
+    const keep = PER_FURNACE_MS * (others.length - 1 - i);
+    if (timeLeft(ctx) < 5000 + keep) {
+      out.left += c.count;
+      continue;
+    }
+    await goNear(ctx, c.pos, 2).catch(() => {});
+    const block = bot.blockAt(c.pos);
+    if (block?.name !== 'furnace') {
+      cooking.delete(key);
+      continue;
+    }
+    if (!withinReach(bot, c.pos)) {
+      out.left += c.count;
+      continue;
+    }
+    const w = await abortable(ctx, bot.openFurnace(block));
+    let left = c.count;
+    try {
+      for (let i = 0; i < 10 && !w.inputItem() && !w.outputItem(); i++) await sleepCtx(ctx, 100);
+      let cold = 0;
+      while (timeLeft(ctx) >= 4000 + keep) {
+        const o = w.outputItem();
+        if (o) {
+          out.output = o.name;
+          const got = await abortable(ctx, w.takeOutput());
+          out.taken += got?.count ?? o.count;
+        }
+        if (!w.inputItem()) break;
+        const lit = (typeof w.fuel === 'number' && w.fuel > 0) || (bot.blockAt(c.pos)?.getProperties() as { lit?: unknown } | undefined)?.lit?.toString() === 'true';
+        if (!lit && !w.fuelItem() && ++cold >= 2) break;
+        await sleepCtx(ctx, 1000);
+      }
+      left = (w.inputItem()?.count ?? 0) + (w.outputItem()?.count ?? 0);
+    } finally {
+      w.close();
+    }
+    if (left > 0) {
+      cooking.set(key, { ...c, count: left });
+      out.left += left;
+      continue;
+    }
+    cooking.delete(key);
+    await sleepCtx(ctx, 300);
+    const before = have(ctx, 'furnace');
+    if (bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'))) await pickUpPlaced(ctx, block, 'furnace', placedFurnaces).catch(() => {});
+    if (have(ctx, 'furnace') > before) out.carried++;
+  }
+  return out;
+}
+
 export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto', count = 1): Promise<string> {
   const { bot, mcData } = ctx;
   const want = Math.max(0, Math.floor(Number(count) || 0));
@@ -1459,9 +1619,13 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
     log.debug(`smeltItem: no fuel, so lava: ${r}`);
   }
   const block = await ensureFurnace(ctx, cookingFurnace(ctx, inputName));
-  const furnace = await abortable(ctx, bot.openFurnace(block));
+  // A big batch: shares in more furnaces beside this one, cooking at the same time (see loadMoreFurnaces).
+  const spread = want > 0 && auto && !lavaFuel ? await loadMoreFurnaces(ctx, block, inputName, want) : { items: 0, furnaces: 0 };
+  const here = want - spread.items;
+  if (spread.items) await goNear(ctx, block.position, 2);
+  const furnace = await abortable(ctx, bot.openFurnace(bot.blockAt(block.position) ?? block));
   let taken = 0;
-  let goal = want;
+  let goal = here;
   let outputName = '';
   let outOfFuel = false;
   let tookBack = 0;
@@ -1512,12 +1676,12 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
       // with nothing to burn, and left them there to go and mine coal.
       const loaded = furnace.fuelItem();
       const loadedUnits = loaded ? fuelValue(loaded.name) * loaded.count : 0;
-      const neededUnits = Math.max(0, want - loadedUnits - (lit() ? 1 : 0));
+      const neededUnits = Math.max(0, here - loadedUnits - (lit() ? 1 : 0));
       const fuelItem = neededUnits > 0 ? chooseFuel(neededUnits) : undefined;
       if (neededUnits > 0 && !fuelItem) throw new SkillError(`No fuel (coal, charcoal, planks or logs) in inventory; nothing put in the furnace`);
       const current = furnace.inputItem();
       if (current && current.type !== inputItem.id) await abortable(ctx, furnace.takeInput());
-      await abortable(ctx, furnace.putInput(inputItem.id, null, want));
+      await abortable(ctx, furnace.putInput(inputItem.id, null, here));
       if (neededUnits > 0 && fuelItem) {
         if (loaded && loaded.type !== fuelItem.type) {
           throw new SkillError(`Furnace fuel slot holds ${loaded.name}; cannot add ${fuelItem.name}`);
@@ -1532,9 +1696,13 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
     // after it opens (the fuel left can come before the fuel's full burn time, and reads as 0), and
     // 2 checks in 3 of the crafting tests took a furnace burning coal for a cold one.
     let coldLooks = 0;
+    // A few seconds kept for each furnace beside this one with more of the batch, to empty them too
+    // (see collectMoreFurnaces): the test's batch ran this one to the end and left 4 ingots in the other.
+    const dim = String(bot.game?.dimension ?? '');
+    const others = [...cooking.values()].filter((c) => c.input === inputName && c.dim === dim && !c.pos.equals(block.position) && c.pos.distanceTo(block.position) <= 8).length;
     while (taken < goal) {
       checkAbort(ctx);
-      if (timeLeft(ctx) < 4000) break;
+      if (timeLeft(ctx) < 4000 + PER_FURNACE_MS * others) break;
       const before = taken;
       await collect();
       if (taken === before && !furnace.inputItem() && !furnace.outputItem()) break;
@@ -1574,17 +1742,24 @@ export async function smeltItem(ctx: SkillContext, input: string, fuel = 'auto',
     await pickUpPlaced(ctx, block, 'furnace', placedFurnaces).catch(() => {});
     if (have(ctx, 'furnace') > before) carried = '; picked the furnace up again to carry it on';
   }
-  const where = `(${block.position.x}, ${block.position.y}, ${block.position.z})`;
+  // The rest of the batch, in the furnaces beside this one: done by now, or nearly (they cook at the
+  // same time, with no more in each than in this one).
+  const more = await collectMoreFurnaces(ctx, block.position, inputName);
+  taken += more.taken;
+  outputName ||= more.output;
+  if (more.carried) carried += `${carried ? ', and' : '; picked up'} ${more.carried} more furnace${more.carried === 1 ? '' : 's'} put down for the batch`;
+  const where = `(${block.position.x}, ${block.position.y}, ${block.position.z})${more.left ? ' and the furnaces beside it' : ''}`;
   if (want === 0) {
     const cold = tookBack ? `; it had gone out with nothing to burn, so took ${tookBack} ${inputName} back out to smelt with fuel` : '';
-    return `Collected ${taken} ${outputName || 'items'} from the furnace at ${where}${cold}`;
+    return `Collected ${taken} ${outputName || 'items'} from the furnace at ${where}${cold}${carried}`;
   }
-  return remaining > 0
-    ? `Smelted ${taken} ${outputName || 'items'} so far; ${remaining} ${inputName} still in the furnace at ${where}.` +
+  const still = remaining + more.left;
+  return still > 0
+    ? `Smelted ${taken} ${outputName || 'items'} so far; ${still} ${inputName} still in the furnace at ${where}.` +
         (outOfFuel
           ? ` The fuel ran out and there is none left to burn: get coal or wood, then call smeltItem('${inputName}', 'auto', 0) by that furnace.`
           : ` Call smeltItem('${inputName}', 'auto', 0) later to collect.`)
-    : `Smelted ${taken} ${outputName || inputName}${carried}`;
+    : `Smelted ${taken} ${outputName || inputName}${spread.furnaces ? ` in ${1 + spread.furnaces} furnaces at once` : ''}${carried}`;
 }
 
 // ---------------------------------------------------------------- equipment, food, combat

@@ -82,6 +82,7 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
   const start = fillerCount(ctx);
   const until = Date.now() + 25_000;
   const tried: Vec3[] = [];
+  let floorDug = false;
   for (let round = 0; round < 6 && fillerCount(ctx) < want && timeLeft(ctx) > 12_000 && Date.now() < until; round++) {
     const feet = bot.entity.position.floored();
     const eye = bot.entity.position.offset(0, 1.62, 0);
@@ -89,15 +90,43 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
       .findBlocks({ matching: ids, maxDistance: 32, count: 300 })
       .filter((p) => p.y >= feet.y && digSafety(bot, p).ok)
       .sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet));
-    if (!spots.length) break;
     const inReach = spots.filter((p) => eye.distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4.3);
-    if (!inReach.length) {
+    const t = inReach.length ? undefined : spots.find((p) => tried.every((q) => q.distanceTo(p) > 8));
+    if (!inReach.length && (!t || tried.length >= 3)) {
+      // Nothing beside or over it to get to: the floor round its feet, as a player out of blocks on a
+      // flat of netherrack digs the blocks beside them. Never the block it stands on, only blocks
+      // with rock under them (not a bridge over the lava sea), open above, and no lava beside or
+      // under (digSafety); once a call. A run at the top of a shore 7 blocks wide, out of blocks with
+      // nothing at its own height in reach or on foot, walked 20 blocks and dug nothing.
+      const floor = floorDug
+        ? []
+        : bot
+            .findBlocks({ matching: ids, maxDistance: 6, count: 80 })
+            .filter(
+              (p) =>
+                p.y === feet.y - 1 &&
+                (p.x !== feet.x || p.z !== feet.z) &&
+                eye.distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4.3 &&
+                passable(bot.blockAt(p.offset(0, 1, 0))) &&
+                standable(bot.blockAt(p.offset(0, -1, 0))) &&
+                digSafety(bot, p).ok,
+            )
+            .sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet));
+      if (!floor.length) break;
+      floorDug = true;
+      log.debug(`restockFiller: no rock beside or over it to get to; the floor round ${fmt(feet)} (${floor.length} blocks)`);
+      for (const p of floor.slice(0, Math.max(1, Math.min(24, want - fillerCount(ctx))))) {
+        if (timeLeft(ctx) < 10_000) break;
+        await digAt(ctx, p).catch(() => {});
+      }
+      await pickUpNearby(ctx, 5, NETHER_ROCK, { noBuild: true }).catch(() => {});
+      continue;
+    }
+    if (!inReach.length && t) {
       // Walk to rock: the nearest, then (if that can't be reached: across lava, say) the nearest
       // somewhere else, up to three places.
-      const t = spots.find((p) => tried.every((q) => q.distanceTo(p) > 8));
-      if (!t || tried.length >= 3) break;
       tried.push(t);
-      await gotoGoal(ctx, new goals.GoalNear(t.x, t.y, t.z, 2), Math.max(3000, Math.min(15_000, until - Date.now()))).catch(() => {});
+      await gotoGoal(ctx, new goals.GoalNear(t.x, t.y, t.z, 2), Math.max(3000, Math.min(15_000, until - Date.now())), { noBuild: true }).catch(() => {});
       continue;
     }
     for (const p of inReach.slice(0, Math.max(1, want - fillerCount(ctx)))) {
@@ -173,21 +202,104 @@ async function backToRock(ctx: SkillContext): Promise<string | undefined> {
   const way = rockOnFoot(bot);
   if (!way || way.length < 2) return undefined;
   const from = bot.entity.position.clone();
-  // A waypoint every 10 cells: one goal 100 blocks off over open air can take the path search
-  // longer than it is given.
-  for (let i = Math.min(10, way.length - 1); timeLeft(ctx) > 15_000; i = Math.min(i + 10, way.length - 1)) {
-    const w = way[i]!;
-    const ok = await gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1), 15_000).then(
-      () => true,
-      () => (checkAbort(ctx), false),
-    );
-    if (!ok || i === way.length - 1) break;
-  }
+  const reached = await walkWay(ctx, way, 15_000);
   const walked = Math.round(bot.entity.position.distanceTo(from));
   noRock.delete(bot);
   const had = fillerCount(ctx);
   const now = await restockFiller(ctx);
+  // The way back out to the end of the bridge, for the search to go on from there (see findFortress).
+  if (reached && walked >= 8 && now - had >= 16) bridgeBack.set(bot, { way: [...way].reverse(), at: Date.now() });
   return `out of blocks, walked ${walked} blocks back to rock and dug ${now - had} (now ${now})`;
+}
+
+/** The way back out along its own bridge after backToRock, by bot (rock end first). */
+const bridgeBack = new WeakMap<object, { way: Vec3[]; at: number }>();
+
+/**
+ * Walk a way found cell by cell (rockOnFoot's), a waypoint every 10 cells: one goal 100 blocks off
+ * over open air can take the path search longer than it is given. No blocks put down: the way is
+ * there to walk. True if it got to the end; stops with `keep` ms or less left.
+ */
+async function walkWay(ctx: SkillContext, way: Vec3[], keep: number): Promise<boolean> {
+  for (let i = Math.min(10, way.length - 1); timeLeft(ctx) > keep; i = Math.min(i + 10, way.length - 1)) {
+    const w = way[i]!;
+    const ok = await gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1), 15_000, { noBuild: true }).then(
+      () => true,
+      () => (checkAbort(ctx), false),
+    );
+    if (!ok) return false;
+    if (i === way.length - 1) return true;
+  }
+  return false;
+}
+
+/**
+ * Down a pillar one block wide that the bot stands on, as a player gets down one: dig the block under
+ * the feet and drop onto the next, each block back in the bag. Stops on a floor with something beside
+ * it (the bridge or ground the pillar stands on), above a drop of more than one block, by lava, or out
+ * of time. Returns the blocks gone down. Recording 59's bot stood 4 minutes on an 11-block pillar of
+ * its own over its bridge, out of blocks, every way "blocked" and the way back to rock a drop of 11.
+ */
+export async function offPillar(ctx: SkillContext, maxBlocks = 40): Promise<number> {
+  const { bot } = ctx;
+  const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  const top = feetCell(bot).y;
+  let why = 'out of time';
+  let stuck = 0;
+  let last = Infinity;
+  while (top - feetCell(bot).y < maxBlocks && timeLeft(ctx) > 4000) {
+    checkAbort(ctx);
+    for (let t = 0; t < 30 && !bot.entity.onGround; t++) await sleepCtx(ctx, 50);
+    // A breath on each block: mineflayer marks a dug block air at once, and digs sent back to back
+    // got ahead of the server, which put some back and lifted the bot up again (the first try went
+    // 7 blocks down on its own screen and ended 3 down).
+    await sleepCtx(ctx, 250);
+    const feet = feetCell(bot);
+    if (feet.y >= last) {
+      if (++stuck >= 3) {
+        why = `the digs at ${fmt(feet.offset(0, -1, 0))} did not take`;
+        break;
+      }
+    } else stuck = 0;
+    last = feet.y;
+    const floor = feet.offset(0, -1, 0);
+    // A pillar: open air beside the block stood on and beside the bot.
+    if (!sides.every((d) => passable(bot.blockAt(floor.plus(d))) && passable(bot.blockAt(feet.plus(d))))) {
+      why = 'something beside it';
+      break;
+    }
+    const fb = bot.blockAt(floor);
+    if (!fb || !standable(fb) || !standable(bot.blockAt(floor.offset(0, -1, 0)))) {
+      why = `no floor under ${fmt(floor)}`;
+      break;
+    }
+    const safe = digSafety(bot, floor);
+    if (!safe.ok) {
+      why = safe.why ?? 'not safe to dig';
+      break;
+    }
+    await abortable(ctx, bot.tool.equipForBlock(fb, {})).catch(() => {});
+    try {
+      await abortable(ctx, bot.dig(fb, true));
+    } catch (err) {
+      // A dig cut short ("Digging aborted": something else stopped digging) is tried again, up to
+      // the stuck limit: a run that gave up on one went 5 blocks down and no further, and spent the
+      // blocks it had back on a bridge out west from the pillar.
+      checkAbort(ctx);
+      log.debug(`offPillar: the dig at ${fmt(floor)} stopped (${(err as Error).message}); again`);
+      continue;
+    }
+    for (let t = 0; t < 30 && !(bot.entity.onGround && bot.entity.position.y < floor.y + 0.5); t++) await sleepCtx(ctx, 50);
+  }
+  await sleepCtx(ctx, 300);
+  const down = Math.max(0, top - feetCell(bot).y);
+  if (down || why !== 'something beside it') log.debug(`offPillar: stopped at ${fmt(feetCell(bot))}: ${why}`);
+  if (down) {
+    // Drops still falling are above the bot: a walk to one would pillar back up with them.
+    await pickUpNearby(ctx, 3, NETHER_ROCK, { noBuild: true }).catch(() => {});
+    log.debug(`offPillar: down ${down} blocks to ${fmt(feetCell(bot))}`);
+  }
+  return down;
 }
 
 /**
@@ -244,7 +356,11 @@ async function netherLeg(ctx: SkillContext, dirName: string, blocks: number, wan
     }
   }
   // Level is right, or it could not change level here: on along the way.
-  if (Math.abs(bot.entity.position.y - from.y) < 1 && timeLeft(ctx) > 8000) await tunnel(ctx, dirName, blocks).catch(() => '');
+  if (Math.abs(bot.entity.position.y - from.y) < 1 && timeLeft(ctx) > 8000) {
+    const r = await tunnel(ctx, dirName, blocks).catch((e: Error) => (checkAbort(ctx), `failed: ${e.message}`));
+    // Why a leg got nowhere, for the log: recording 59's 212 findFortress turns in 4 minutes said nothing of it.
+    if (/^Tunnelled 0 |^failed: /.test(r)) log.debug(`netherLeg ${dirName}: ${r}`);
+  }
   const moved = bot.entity.position.minus(from);
   return moved.x * d.x + moved.z * d.z;
 }
@@ -526,6 +642,26 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   while (!seen) {
     checkAbort(ctx);
     if (timeLeft(ctx) < 10_000) break;
+    // Restocked at the shore after running out at the end of its bridge: back out along the bridge
+    // to its end and on from there, as a player would. Going on from the shore, the test's bot
+    // bridged a new line beside the old one with 39 of its 51 new blocks.
+    const ret = bridgeBack.get(bot);
+    if (ret && fillerCount(ctx) >= 16 && timeLeft(ctx) > 20_000) {
+      bridgeBack.delete(bot);
+      // Digging for blocks can take it a way off and down (the test's bot dug from 15 blocks off).
+      if (Date.now() - ret.at < 10 * 60_000 && ret.way[0]!.distanceTo(bot.entity.position) < 32) {
+        const from = bot.entity.position.clone();
+        await walkWay(ctx, ret.way, 10_000);
+        const n = Math.round(bot.entity.position.distanceTo(from));
+        if (n >= 4) {
+          wentBack = [wentBack, `walked ${n} blocks back out along its bridge`].filter(Boolean).join('; ');
+          blockedHere.clear();
+          trail.push({ p: bot.entity.position.clone(), at: Date.now() });
+        }
+        seen = fortressInSight(ctx);
+        continue;
+      }
+    }
     // On the way back over ground this search has been over (its own tunnel, this call or one
     // before): off to one side instead, where that is not known to be blocked from here.
     if (!(chosen && !turns.length) && offTrail < 6 && overTrail(walked(), bot.entity.position, dirName)) {
@@ -560,7 +696,14 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
       // Out of blocks with none to dig here: first back on foot to rock (once a call, and with the
       // time for it: with less, the next call starts with it).
       if (wentBack === undefined && fillerCount(ctx) < 8 && timeLeft(ctx) > 25_000) {
-        wentBack = (await backToRock(ctx)) ?? '';
+        // Up a pillar one block wide: down it first, its blocks back in the bag (see offPillar).
+        const down = await offPillar(ctx).catch((e: Error) => {
+          checkAbort(ctx);
+          log.debug(`findFortress: down the pillar: ${e.message}`);
+          return 0;
+        });
+        const back = (await backToRock(ctx)) ?? '';
+        wentBack = [down ? `out of blocks on a pillar, dug down its ${down} blocks` : '', back].filter(Boolean).join('; ');
         if (wentBack) {
           blockedHere.clear();
           seen = fortressInSight(ctx);

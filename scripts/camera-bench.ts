@@ -122,7 +122,10 @@ for (const s of [1, 2, 3]) {
 // 11. Recording 58's wood (wood58): 3 minutes of its own bot, the same way, fighting spiders, breaking
 // gravel for flint and looking for chickens among oaks, where its pictures turned one way and straight
 // back most (the camera on its trail).
-for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58']) {
+// 12. Recording 59's wood (wood59): 3 minutes of its own bot at night among spruce, oak and birch,
+// hunting chickens for feathers and fighting what came, where its pictures turned one way and
+// straight back most (67 of its 223, the camera on its trail under the leaves).
+for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());
@@ -149,14 +152,15 @@ const firstFace = (w: any, from: Vec3, dir: Vec3, len: number) => {
   for (let s = 0.02; s < len; s += 0.02) { const solid = isRock(w.getBlock(from.plus(dir.scaled(s)).floored())); if (!solid) air = true; else if (air) return s; }
   return Infinity;
 };
-let tot = { frames: 0, filled: 0, hidden: 0, jumps: 0, turns: 0, off: 0, inBot: 0, eyes: 0, leafHid: 0, inLeaf: 0, wobble: 0 };
+let tot = { frames: 0, filled: 0, hidden: 0, jumps: 0, turns: 0, off: 0, inBot: 0, eyes: 0, leafHid: 0, inLeaf: 0, wobble: 0, sway: 0 };
 for (const sc of scenes.filter((x) => !process.env.SCENES || process.env.SCENES.split(',').includes(x.name))) {
   const entity = { position: sc.path[0]!.clone(), yaw: 0, pitch: 0 };
   const cam = new FollowCamera({ entity, world: sc.world } as unknown as Bot, STEADY_CAMERA);
   for (let i = 0; i < 60; i++) cam.step(0.05);
-  let frames = 0, filled = 0, hidden = 0, jumps = 0, turns = 0, off = 0, inBot = 0, eyes = 0, leafHid = 0, inLeaf = 0, wobble = 0;
+  let frames = 0, filled = 0, hidden = 0, jumps = 0, turns = 0, off = 0, inBot = 0, eyes = 0, leafHid = 0, inLeaf = 0, wobble = 0, sway = 0;
   let last: any;
   let lastTurn = 0;
+  let lastShift = 0;
   const marks: string[] = [];
   let lastMode = '';
   sc.path.forEach((p, i) => {
@@ -193,14 +197,21 @@ for (const sc of scenes.filter((x) => !process.env.SCENES || process.env.SCENES.
       const turn = wrapPi(r.yaw - last.yaw);
       if (Math.abs(turn) > 0.03 && Math.abs(lastTurn) > 0.03 && Math.sign(turn) !== Math.sign(lastTurn)) { wobble++; marks.push(`W@${(i * 0.05).toFixed(1)}`); }
       lastTurn = turn;
+      // The picture sliding one way and then straight back: the turn, and the camera moving sideways
+      // (the trees 6 blocks off move across the picture by that over 6 radians). Recording 59's
+      // camera log in its wood: 15 turns one way and back in 3 minutes, and 40 slides sideways.
+      const right = new Vec3(Math.cos(last.yaw), 0, -Math.sin(last.yaw));
+      const shift = -turn + r.eye.minus(last.eye).dot(right) / 6;
+      if (Math.abs(shift) > 0.03 && Math.abs(lastShift) > 0.03 && Math.sign(shift) !== Math.sign(lastShift)) { sway++; marks.push(`S@${(i * 0.05).toFixed(1)}`); }
+      lastShift = shift;
       if (r.eye.distanceTo(last.eye) > 3) { jumps++; marks.push(`J@${(i * 0.05).toFixed(1)}:${r.eye.distanceTo(last.eye).toFixed(1)}`); }
       const a = Math.acos(Math.max(-1, Math.min(1, view(r).dot(view(last)))));
       if (a > 0.5) { turns++; marks.push(`T@${(i * 0.05).toFixed(1)}:${a.toFixed(2)}`); }
     }
     last = r;
   });
-  tot = { frames: tot.frames + frames, filled: tot.filled + filled, hidden: tot.hidden + hidden, jumps: tot.jumps + jumps, turns: tot.turns + turns, off: tot.off + off, inBot: tot.inBot + inBot, eyes: tot.eyes + eyes, leafHid: tot.leafHid + leafHid, inLeaf: tot.inLeaf + inLeaf, wobble: tot.wobble + wobble };
+  tot = { frames: tot.frames + frames, filled: tot.filled + filled, hidden: tot.hidden + hidden, jumps: tot.jumps + jumps, turns: tot.turns + turns, off: tot.off + off, inBot: tot.inBot + inBot, eyes: tot.eyes + eyes, leafHid: tot.leafHid + leafHid, inLeaf: tot.inLeaf + inLeaf, wobble: tot.wobble + wobble, sway: tot.sway + sway };
   const n3 = (v: number) => String(v).padStart(3);
-  console.log(`${sc.name.padEnd(10)} frames ${String(frames).padStart(4)}  face-filled ${n3(filled)}  bot hidden ${n3(hidden)}  jumps>3 ${n3(jumps)}  turns>0.5rad ${n3(turns)}  off-frame ${n3(off)}  in-bot ${n3(inBot)}  eyes ${n3(eyes)}  leaf-hidden ${n3(leafHid)}  in-leaves ${n3(inLeaf)}  wobble ${n3(wobble)}  ${marks.slice(0, Number(process.env.MARKS ?? 14)).join(' ')}`);
+  console.log(`${sc.name.padEnd(10)} frames ${String(frames).padStart(4)}  face-filled ${n3(filled)}  bot hidden ${n3(hidden)}  jumps>3 ${n3(jumps)}  turns>0.5rad ${n3(turns)}  off-frame ${n3(off)}  in-bot ${n3(inBot)}  eyes ${n3(eyes)}  leaf-hidden ${n3(leafHid)}  in-leaves ${n3(inLeaf)}  wobble ${n3(wobble)}  sway ${n3(sway)}  ${marks.slice(0, Number(process.env.MARKS ?? 14)).join(' ')}`);
 }
-console.log(`TOTAL      frames ${tot.frames}  face-filled ${tot.filled}  bot hidden ${tot.hidden}  jumps>3 ${tot.jumps}  turns>0.5rad ${tot.turns}  off-frame ${tot.off}  in-bot ${tot.inBot}  eyes ${tot.eyes}  leaf-hidden ${tot.leafHid}  in-leaves ${tot.inLeaf}  wobble ${tot.wobble}`);
+console.log(`TOTAL      frames ${tot.frames}  face-filled ${tot.filled}  bot hidden ${tot.hidden}  jumps>3 ${tot.jumps}  turns>0.5rad ${tot.turns}  off-frame ${tot.off}  in-bot ${tot.inBot}  eyes ${tot.eyes}  leaf-hidden ${tot.leafHid}  in-leaves ${tot.inLeaf}  wobble ${tot.wobble}  sway ${tot.sway}`);
