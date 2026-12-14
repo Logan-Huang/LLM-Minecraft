@@ -1627,8 +1627,8 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
    * reached.
    */
   function pickBlaze(): Entity | undefined {
-    const l = launcher(ctx);
-    const shooter = Boolean(l && l.item !== 'egg');
+    // Snowballs as no bow (see hasBow): the walls by the spawner, not shots from the open.
+    const shooter = hasBow();
     const home = pickSpawner(48);
     const here = bot.entity.position;
     const offLevel = home !== undefined && (Math.abs(home.y + 1 - here.y) > 4 || home.distanceTo(here) > 16);
@@ -1657,13 +1657,18 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
    * blazes it then left be, and went round that loop until its turn ran out.
    */
   function blazeToStopFor(): boolean {
-    return shoots() ? Boolean(nearestBlaze(ctx, 20, inView)) : Boolean(pickBlaze());
+    return hasBow() ? Boolean(nearestBlaze(ctx, 20, inView)) : Boolean(pickBlaze());
   }
 
-  /** Something to shoot blazes with (not eggs, which only knock them about). */
-  function shoots(): boolean {
-    const l = launcher(ctx);
-    return Boolean(l && l.item !== 'egg');
+  /**
+   * A bow with arrows, to hold a spawner's blazes off from the open. Snowballs hit blazes too (3 a
+   * hit, seven to a blaze), but too few and too short for that: with only those, walls by the spawner
+   * as with a sword (see campBy), the reflexes throwing them through the window. Recording 67 carried
+   * 32 snowballs, left the spawner's crowd as a bot with a bow does, sat in perch walls for 7 of its 10
+   * minutes at the fortress and killed no blaze; bots with a sword in camp walls got 10 and 9 rods.
+   */
+  function hasBow(): boolean {
+    return launcher(ctx)?.item === 'bow';
   }
 
   /**
@@ -1831,7 +1836,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // In camp walls by a spawner with no bow (see campBy): the reflexes do the fighting from them,
       // between turns; nothing for this code to do in there.
       const camp = shelterOf(bot);
-      if (camp?.camp && Date.now() - camp.since < CAMP_MS && !shoots()) {
+      if (camp?.camp && Date.now() - camp.since < CAMP_MS && !hasBow()) {
         note = `; in the walls at ${fmt(camp.origin)} by the spawner (health ${Math.round(bot.health)}/20): the reflexes hit each blaze that comes within reach of them through a window; call again to go on`;
         break;
       }
@@ -1878,7 +1883,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // Further off (blazes keep coming while the bot is within 16 blocks of the spawner, and those
       // that lose sight of it hover 20 blocks off, out of reach): healed, over to the spawner and walls
       // up beside it, rather than off through the rock as with a bow.
-      if (hidIn === 'box' && !shoots() && !shelterOf(bot)?.camp) {
+      if (hidIn === 'box' && !hasBow() && !shelterOf(bot)?.camp) {
         const sp = spawnerNear(24);
         if (sp && feetCell(bot).distanceTo(sp) <= 5) {
           const r = await campWalls(bot, ctx.signal);
@@ -1977,7 +1982,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // (a bot hid by one for four minutes; 4 blazes became 16, and they killed it). Leave it: they
       // despawn once the bot is 32 blocks or more off. Another spawner, or this one in a few minutes.
       // No bow, by the spawner: into walls beside it (see campBy), not back from them in the open.
-      if (crowd >= 4 && !shoots()) {
+      if (crowd >= 4 && !hasBow()) {
         const sp = spawnerNear(12);
         const camped = sp && (await campBy(sp));
         if (camped) {
@@ -2083,7 +2088,8 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         }
         await walkUntil(ctx, () => Boolean(pickBlaze()), (c) => fetchDrops(c, at, ['blaze_rod'])).catch(() => {});
       }
-      // With a bow (or snowballs), any one in sight up to 32 blocks off: fightEntity shoots it.
+      // With a bow, any one in sight up to 32 blocks off: fightEntity shoots it. With only a sword (or
+      // snowballs, which fightEntity throws at it till it is in reach), one it can walk up to.
       const blaze = pickBlaze();
       if (blaze) {
         const d = Math.round(blaze.position.distanceTo(bot.entity.position));
@@ -2192,7 +2198,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // No bow and close by on its level: straight to a spot beside it and walls up there (see campBy),
       // the reflexes leaving the blazes on the way to it. Run from in the open by the flee reflex,
       // three blazes or more about, a sword-only stage bot never got nearer than 10 blocks in 4 turns.
-      if (!shoots() && spawner.distanceTo(me) <= 24 && Math.abs(spawner.y + 1 - me.y) <= 4 && timeLeft(ctx) > 25_000) {
+      if (!hasBow() && spawner.distanceTo(me) <= 24 && Math.abs(spawner.y + 1 - me.y) <= 4 && timeLeft(ctx) > 25_000) {
         const camped = await campBy(spawner);
         if (camped) {
           note = camped;
@@ -2232,7 +2238,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         note = `; reached the spawner at ${fmt(spawner)} with no time left to wait there: killBlazes() again waits by it`;
         break;
       }
-      if (!shoots()) {
+      if (!hasBow()) {
         const camped = await campBy(spawner);
         if (camped) {
           note = camped;
