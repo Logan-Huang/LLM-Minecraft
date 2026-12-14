@@ -685,4 +685,18 @@ test('the scripted provider takes a few logs from a tree close by before going d
   assert.notEqual(plan({ inv: `${kit}, oak_log x1`, recent: "Turn 20 [wood to take down] FAILED in 30.0s → SkillError: Could not mine any log" }).subgoal, 'wood to take down');
   assert.notEqual(plan({ inv: `${kit}, oak_log x1, diamond_pickaxe x1` }).subgoal, 'wood to take down');
   assert.notEqual(plan({ inv: `${kit}, oak_log x1`, milestone: 'obsidian', time: 14000 }).subgoal, 'wood to take down');
+  // Bound for the Nether: more, diamond pickaxe or not. Recording 69 by a spruce before it dug down
+  // for diamonds, with 2 logs, 2 planks and 5 sticks (12 planks' worth), went through with a log and
+  // a stick.
+  const r69 = 'iron_pickaxe x1, stone_pickaxe x1, iron_sword x1, cobblestone x40, oak_log x2, oak_planks x2, stick x5';
+  for (const milestone of ['bow_arrows', 'diamond_pickaxe', 'nether_portal', 'enter_nether']) {
+    const nether = plan({ inv: r69, milestone, armor: 'iron_chestplate' });
+    assert.equal(nether.subgoal, 'wood for the Nether', milestone);
+    assert.equal(nether.code, "return await mineBlock('log', 3);");
+  }
+  assert.equal(plan({ inv: `${r69}, diamond_pickaxe x1`, milestone: 'obsidian', armor: 'iron_chestplate' }).subgoal, 'wood for the Nether');
+  assert.notEqual(plan({ inv: `${r69}, birch_log x3`, milestone: 'diamond_pickaxe', armor: 'iron_chestplate' }).subgoal, 'wood for the Nether');
+  assert.notEqual(plan({ inv: r69, milestone: 'diamond_pickaxe', armor: 'iron_chestplate', recent: "Turn 20 [wood for the Nether] FAILED in 30.0s → SkillError: Could not mine any log" }).subgoal, 'wood for the Nether');
+  // Not bound there yet: 12 is enough for a mine.
+  assert.notEqual(plan({ inv: r69, milestone: 'iron_armor', armor: 'iron_chestplate' }).subgoal, 'wood to take down');
 });
