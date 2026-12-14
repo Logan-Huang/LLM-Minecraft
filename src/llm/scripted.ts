@@ -581,9 +581,17 @@ const demoRules: Script = (req, callIndex) => {
   const here = /Position: x=(-?[\d.]+) y=(-?[\d.]+) z=(-?[\d.]+)/.exec(req.prompt);
   const portalDist = portalAt && here ? Math.hypot(Number(portalAt[1]) - Number(here[1]), Number(portalAt[3]) - Number(here[3])) : 0;
   const lowForTheWay = foodPointsCarried(inventory) < WAY_BACK_FOOD && portalDist > WAY_BACK_FAR;
-  if (dimHere === 'the_nether' && ((foodPointsCarried(inventory) < 6 && (health < 14 || hunger < 18)) || lowForTheWay) && portalHere && !backForFoodFailed) {
+  // Once on the way back, on to the portal: a player who turned for home does not turn round again
+  // halfway. Recording 67's bot set off 246 blocks out with too little food for the way; each time a
+  // walk left it inside WAY_BACK_FAR of the portal (61 blocks off, then 22) it went back to the
+  // blaze rods, and the first time it walked back out past WAY_BACK_FAR and was sent home again.
+  const lastTurn = recentActions.trim().split('\n').filter((l) => /^Turn \d+ \[/.test(l)).slice(-1)[0] ?? '';
+  const goingBack = /\[back for food\] (?:OK[^\n]*call travelTo again|INTERRUPTED)/.test(lastTurn) && foodPointsCarried(inventory) < WAY_BACK_FOOD;
+  if (dimHere === 'the_nether' && ((foodPointsCarried(inventory) < 6 && (health < 14 || hunger < 18)) || lowForTheWay || goingBack) && portalHere && !backForFoodFailed) {
     return reply(
-      lowForTheWay && foodPointsCarried(inventory) >= 6
+      goingBack && !lowForTheWay && foodPointsCarried(inventory) >= 6
+        ? `On back to the portal for food, ${Math.round(portalDist)} blocks off: nearly there, and too little food carried to go back out.`
+        : lowForTheWay && foodPointsCarried(inventory) >= 6
         ? `Nearly out of food in the Nether, ${Math.round(portalDist)} blocks from the portal: back through it to eat and stock up while I still have some for the way.`
         : 'Out of food in the Nether, and my health will not come back on an empty stomach: back through the portal to eat.',
       'back for food',
@@ -1101,6 +1109,11 @@ const demoRules: Script = (req, callIndex) => {
         const way = ['north', 'east', 'south', 'west'][callIndex % 4];
         return reply(`No blaze spawner I can get to in this part of the fortress: round it ${way}, then look again.`, 'round the fortress', `return await findFortress('${way}');`);
       }
+      // Out of sight of the fortress it found (saved under "Places you know"): back to it, as a player
+      // goes back to the fortress they know. Recording 67's bot came back from a walk toward its portal
+      // 250 blocks south of its fortress and searched on south for a new one. Not while going round a
+      // fortress with no spawner to be got at: then the search is for another side or another fortress.
+      const roundingFortress = recentActions.trim().split('\n').slice(-10).some((l) => /^Turn \d+ \[round the fortress\]/.test(l));
       return replyUsing(
         req,
         'Blaze rods: find a nether fortress, then fight blazes by a spawner.',
@@ -1117,6 +1130,13 @@ const demoRules: Script = (req, callIndex) => {
           `const need = Math.max(1, 7 - countItem('blaze_rod'));`,
           `// A fortress (its blaze spawners sit among nether bricks; a bastion's spawners hold magma cubes).`,
           `if (findBlocks('nether_bricks', 64, 1).length) return await killBlazes(need);`,
+          ...(roundingFortress
+            ? []
+            : [
+                `// A fortress found before but out of sight now: back to it, not a new search the other way.`,
+                `const fort = recall('nether fortress');`,
+                `if (fort && typeof fort === 'object' && fort.dimension === 'the_nether') return await travelTo(fort.x, fort.y, fort.z);`,
+              ]),
           `return await findFortress();`,
         ].join('\n'),
         ['getIronIngots'],

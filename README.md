@@ -775,7 +775,15 @@ within 18 minutes, by the blaze spawner, and sat there at 6 health and food 17, 
 come back. Out of food in the Nether (under 6 points
 carried) and hurt (health under 14) or hungry (food under 18), with a portal known on that side, it
 goes back through the portal to eat (`back for food`), not again while a try at it is among the last 6
-actions; the unit tests check both. Raw meat is cooked before going through (`cook for the Nether`):
+actions; the unit tests check both. With under 16 points carried 64 blocks or more from the portal it
+goes back at any health, and once on its way it goes on to the portal even where a walk leaves it
+closer than 64 blocks: recording 67's bot set off back 246 blocks out, and each time a walk left it
+inside that (61 blocks off, then 22) it turned round for the blaze rods, the first time walking back
+out past 64 blocks and being sent home again. And for blaze rods with no fortress in sight but one
+found before (saved under "Places you know"), it walks back to that one rather than search anew,
+unless it went round a fortress with no spawner to be got at in its last 10 turns: the same bot, 250
+blocks south of its fortress after that walk, searched on south for a new one. Both checked by the
+unit tests only. Raw meat is cooked before going through (`cook for the Nether`):
 for the gold helmet, the way in, or blaze rods while in the Overworld, with 3 or more raw meat of a
 kind, a furnace and fuel in the bag, it smelts them four at a time (40 s a turn), but not after a
 failure or a failed try among the last 6 actions. Recording 53 went in with 13 raw chicken and 3 raw

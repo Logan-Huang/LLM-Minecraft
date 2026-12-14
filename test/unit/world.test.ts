@@ -582,8 +582,8 @@ test('the scripted provider stocks blocks to build with before the Nether', () =
 
 test('the scripted provider goes back through the portal for food when it runs out in the Nether', () => {
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
-  const p = (o: { inv: string; health?: number; food?: number; notes?: boolean; dim?: string; at?: string }) =>
-    `[milestone:blaze_rods]\nPosition: ${o.at ?? 'x=-300222 y=87 z=-262853'} (${o.dim ?? 'the_nether'}, standing on nether_bricks)\nHealth: ${o.health ?? 6}/20  Food: ${o.food ?? 17}/20  Saturation: 0\nEquipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate\nInventory (6 kinds): ${o.inv}\nEntities within 32: blaze(hostile) 14m\n\n${o.notes === false ? '' : '# Your notes\n- nether portal (the_nether): (-300003, 58, -262495)\n- nether fortress: (-300077, 58, -262803)\n\n'}# Your learned skills\nNone yet.`;
+  const p = (o: { inv: string; health?: number; food?: number; notes?: boolean; dim?: string; at?: string; recent?: string }) =>
+    `[milestone:blaze_rods]\nPosition: ${o.at ?? 'x=-300222 y=87 z=-262853'} (${o.dim ?? 'the_nether'}, standing on nether_bricks)\nHealth: ${o.health ?? 6}/20  Food: ${o.food ?? 17}/20  Saturation: 0\nEquipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate\nInventory (6 kinds): ${o.inv}\nEntities within 32: blaze(hostile) 14m\n\n${o.notes === false ? '' : '# Your notes\n- nether portal (the_nether): (-300003, 58, -262495)\n- nether fortress: (-300077, 58, -262803)\n\n'}${o.recent ? `# Recent actions (oldest first)\n${o.recent}\n\n` : ''}# Your learned skills\nNone yet.`;
   const plan = (o: Parameters<typeof p>[0]) => JSON.parse(demoScript(req(p(o)), 8)) as { subgoal: string; code: string };
   const kit = 'diamond_pickaxe x1, iron_sword x1, cobblestone x40, flint_and_steel x1';
   // Recording 43: no food left, 6 health and 17 food, in a hole by a blaze spawner for 8 minutes.
@@ -604,6 +604,18 @@ test('the scripted provider goes back through the portal for food when it runs o
   assert.equal(plan({ inv: kit, health: 20, food: 20 }).subgoal, 'back for food');
   assert.notEqual(plan({ inv: `${kit}, cooked_mutton x2`, health: 20, food: 20, at: byPortal }).subgoal, 'back for food');
   assert.notEqual(plan({ inv: `${kit}, cooked_mutton x3`, health: 20, food: 20 }).subgoal, 'back for food');
+  // Recording 67: on the way back, a walk left it 61 blocks from the portal, inside WAY_BACK_FAR, and
+  // it turned round for the fortress. Once on the way, on to the portal.
+  const near = 'x=-300030 y=58 z=-262540';
+  const onWay = (r: string) => plan({ inv: `${kit}, cooked_mutton x2`, health: 20, food: 20, at: near, recent: r });
+  const walked = 'Turn 115 [back for food] OK in 52.1s → Travelled 94 blocks and 4 down towards (-300003, 58, -262495); 61 and 52 down left: call travelTo again | inventory: +120 netherrack';
+  const on = onWay(walked);
+  assert.equal(on.subgoal, 'back for food');
+  assert.match(on.code, /travelTo/);
+  assert.equal(onWay('Turn 122 [back for food] INTERRUPTED after 4.0s → reflex: fight a piglin | inventory: no change').subgoal, 'back for food');
+  // Not after another kind of turn, and not once the food carried is enough for the way.
+  assert.notEqual(onWay('Turn 115 [blaze rods] OK in 52.1s → Travelled 54 blocks south | inventory: no change').subgoal, 'back for food');
+  assert.notEqual(plan({ inv: `${kit}, cooked_mutton x3`, health: 20, food: 20, at: near, recent: walked }).subgoal, 'back for food');
 });
 
 test('the scripted provider goes round a fortress whose floors it cannot get to, as killBlazes says', () => {
@@ -616,7 +628,14 @@ test('the scripted provider goes round a fortress whose floors it cannot get to,
   for (const w of ways) assert.equal(w.subgoal, 'round the fortress');
   assert.deepEqual(ways.map((w) => /findFortress\('(\w+)'\)/.exec(w.code)?.[1]), ['north', 'east', 'south', 'west']);
   // Without that failure: killBlazes, the fortress being in sight.
-  assert.match(JSON.parse(demoScript(req(p('')), 0)).code, /killBlazes/);
+  const code = JSON.parse(demoScript(req(p('')), 0)).code as string;
+  assert.match(code, /killBlazes/);
+  // Out of sight of it: back to the fortress it knows (recording 67 searched on south for a new one),
+  // but not while going round one with no spawner to be got at.
+  assert.match(code, /recall\('nether fortress'\)[\s\S]*travelTo\(fort\.x, fort\.y, fort\.z\)[\s\S]*findFortress\(\)/);
+  const round = JSON.parse(demoScript(req(p("# Recent actions (oldest first)\nTurn 40 [round the fortress] OK in 50.0s → Travelled 30 blocks north | inventory: no change\n")), 0)).code as string;
+  assert.doesNotMatch(round, /recall\('nether fortress'\)/);
+  assert.match(round, /findFortress\(\)/);
 });
 
 test('the scripted provider cuts wood once up from a mine for it, before going back down (recording 58)', () => {
