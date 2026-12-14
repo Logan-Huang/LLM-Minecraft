@@ -11,7 +11,7 @@ import { dimensionOf } from '../goals/curriculum.js';
 import { log } from '../log/logger.js';
 import { craftItem, eat, fightEntity } from './base.js';
 import { launcher } from './end.js';
-import { angryPiglins, canSee, describeCrowd, feetCell, isOnFire, netherCrowd, seals } from '../reflex/senses.js';
+import { angryPiglins, canSee, crowdEntities, describeCrowd, feetCell, isOnFire, netherCrowd, seals } from '../reflex/senses.js';
 import { CAMP_MS, campWalls, handOverShelter, shelterOf, walkingCovered, walkingToCamp } from '../reflex/index.js';
 import { boxPlan } from '../reflex/behaviours.js';
 import { clearShot } from '../bot/combat.js';
@@ -1061,8 +1061,9 @@ async function backOff(ctx: SkillContext, range: number): Promise<void> {
 export async function slipAway(ctx: SkillContext, blocks = 24): Promise<number> {
   const { bot } = ctx;
   const me = bot.entity.position.clone();
-  // Away from the wither skeletons about as much as the blazes.
-  const blazes = Object.values(bot.entities).filter((e) => (e.name === 'blaze' || e.name === 'wither_skeleton') && e.position.distanceTo(me) < 24);
+  // Away from the wither skeletons about as much as the blazes, and in the Nether from the other mobs
+  // after the bot too (see netherCrowd).
+  const blazes = crowdEntities(bot, 24);
   if (!blazes.length) return 0;
   const cx = blazes.reduce((n, e) => n + e.position.x, 0) / blazes.length;
   const cz = blazes.reduce((n, e) => n + e.position.z, 0) / blazes.length;
@@ -1091,10 +1092,7 @@ export async function slipAway(ctx: SkillContext, blocks = 24): Promise<number> 
     .filter((o) => o.rock >= 3)
     .sort((a, b) => b.dot - a.dot)[0];
   if (!way) return 0;
-  const nb = blazes.filter((e) => e.name === 'blaze').length;
-  const nw = blazes.length - nb;
-  const who = [nb ? `${nb} blaze${nb > 1 ? 's' : ''}` : '', nw ? `${nw} wither skeleton${nw > 1 ? 's' : ''}` : ''].filter(Boolean).join(' and ');
-  ctx.log(`${who} round the ${shelterOf(bot)?.type === 'hole' ? 'hole' : 'walls'}: tunnelling off ${way.name} through the rock`);
+  ctx.log(`${describeCrowd(bot, 24)} round the ${shelterOf(bot)?.type === 'hole' ? 'hole' : 'walls'}: tunnelling off ${way.name} through the rock`);
   // Out through its own wall into the rock is under cover too, up to the way in closed behind it: the
   // reflexes leave those steps to it (see walkingCovered) unless something follows it in and hits.
   // Side run 10's bot, alight at 11 health with 6 blazes round its walls, had its wall dug for the
@@ -1352,6 +1350,7 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
   const crowd = kind === 'hole' || kind === 'box' ? netherCrowd(bot) : 0;
   if (crowd < 4) return undefined;
   const where = kind === 'hole' ? 'hole' : 'walls';
+  const them = describeCrowd(bot);
   const went = await slipAway(ctx).catch((err) => {
     checkAbort(ctx);
     log.debug(`leaveCrowdUnderCover: slipAway: ${(err as Error).message}`);
@@ -1359,15 +1358,15 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
   });
   if (went >= 8) {
     crowdsLeftOf(bot).push({ p: bot.entity.position.clone(), at: Date.now() });
-    return { note: `Tunnelled ${went} blocks off through the rock from the ${crowd} blazes and wither skeletons round the reflexes' ${where}`, stayed: false };
+    return { note: `Tunnelled ${went} blocks off through the rock from ${them} round the reflexes' ${where}`, stayed: false };
   }
   let tried = '';
   const inNow = shelterOf(bot)?.type;
   if ((inNow === 'box' || inNow === 'hole') && fillerCount(ctx) >= 20 && timeLeft(ctx) > 20_000) {
     const me = bot.entity.position;
     const spawner = bot.findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: 24, count: 1 })[0];
-    const them = Object.values(bot.entities).filter((e) => (e.name === 'blaze' || e.name === 'wither_skeleton') && e.position.distanceTo(me) < 24);
-    const from = spawner ?? them.reduce((v, e) => v.plus(e.position.scaled(1 / Math.max(1, them.length))), new Vec3(0, 0, 0)).floored();
+    const mobs = crowdEntities(bot, 24);
+    const from = spawner ?? mobs.reduce((v, e) => v.plus(e.position.scaled(1 / Math.max(1, mobs.length))), new Vec3(0, 0, 0)).floored();
     const way = await coveredWay(ctx, from).catch((err: Error) => {
       checkAbort(ctx);
       return { steps: 0, why: err.message };
@@ -1375,13 +1374,13 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
     if (way.steps > 0) {
       crowdsLeftOf(bot).push({ p: from.clone(), at: Date.now() });
       return {
-        note: `Boxed a way out ${way.steps} steps from the ${crowd} blazes and wither skeletons round the reflexes' ${where}, walled in as it went (${way.why})`,
+        note: `Boxed a way out ${way.steps} steps from ${them} round the reflexes' ${where}, walled in as it went (${way.why})`,
         stayed: way.why === 'the time limit',
       };
     }
     tried = `; a covered way out got nowhere (${way.why})`;
   }
-  if (went > 0) return { note: `Tunnelled ${went} blocks off through the rock from the ${crowd} blazes and wither skeletons round the reflexes' ${where}`, stayed: false };
+  if (went > 0) return { note: `Tunnelled ${went} blocks off through the rock from ${them} round the reflexes' ${where}`, stayed: false };
   await sleepCtx(ctx, Math.min(15_000, Math.max(0, timeLeft(ctx) - 3000)));
   const why = tried || (fillerCount(ctx) < 20 ? ' or blocks for a covered way' : '');
   return { note: `Stayed in the reflexes' ${where}: ${describeCrowd(bot)} about, and no rock to tunnel off through${why}`, stayed: true };
@@ -2078,7 +2077,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         const coverNow = shelterOf(bot)?.type;
         if (went < 8 && (coverNow === 'box' || coverNow === 'hole') && fillerCount(ctx) >= 20) {
           const home = pickSpawner(32);
-          const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 24);
+          const blazes = crowdEntities(bot, 24);
           const from = home ?? blazes.reduce((v, e) => v.plus(e.position.scaled(1 / Math.max(1, blazes.length))), new Vec3(0, 0, 0)).floored();
           const way = await coveredWay(ctx, from).catch((err) => {
             checkAbort(ctx);

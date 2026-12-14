@@ -214,13 +214,18 @@ export function netherCrowd(bot: Bot, range = 20): number {
   return crowdMobs(bot, range).reduce((n, m) => n + m.weight, 0);
 }
 
+/** The mobs netherCrowd counts, for which way is away from them. */
+export function crowdEntities(bot: Bot, range = 20): Entity[] {
+  return crowdMobs(bot, range).map((m) => m.entity);
+}
+
 const CROWD_MOBS = new Set(['skeleton', 'piglin_brute', 'hoglin', 'zoglin']);
 
-function crowdMobs(bot: Bot, range: number): Array<{ name: string; weight: number }> {
+function crowdMobs(bot: Bot, range: number): Array<{ name: string; weight: number; entity: Entity }> {
   const me = bot.entity.position;
   const nether = /nether/.test(String(bot.game?.dimension ?? ''));
   const angry = nether ? new Set(angryPiglins(bot, range).map((e) => e.id)) : new Set<number>();
-  const out: Array<{ name: string; weight: number }> = [];
+  const out: Array<{ name: string; weight: number; entity: Entity }> = [];
   for (const e of Object.values(bot.entities)) {
     const name = e.name ?? '';
     if (e === bot.entity || e.position.distanceTo(me) >= range || isDying(e)) continue;
@@ -229,7 +234,7 @@ function crowdMobs(bot: Bot, range: number): Array<{ name: string; weight: numbe
     else if (!nether) continue;
     else if (CROWD_MOBS.has(name) || (name === 'zombified_piglin' && angry.has(e.id))) weight = 1;
     else if (name === 'magma_cube') weight = cubeSize(e) >= 4 ? 1 : cubeSize(e) === 2 ? 0.5 : 0;
-    if (weight > 0) out.push({ name, weight });
+    if (weight > 0) out.push({ name, weight, entity: e });
   }
   return out;
 }
