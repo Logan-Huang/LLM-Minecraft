@@ -8,7 +8,7 @@ import { Vec3 } from 'vec3';
 import { claim } from '../bot/claims.js';
 import { log } from '../log/logger.js';
 import { clearShot, cliffEdge, riskyFooting, safeFooting } from '../bot/combat.js';
-import { stareAt } from '../bot/gaze.js';
+import { angry, stareAt } from '../bot/gaze.js';
 import { countItem } from '../bot/inventory.js';
 import { bestWeapon } from '../bot/gear.js';
 import { dimensionOf } from '../goals/curriculum.js';
@@ -187,12 +187,7 @@ export function onNetherRoof(bot: Bot, e: { position: Vec3 }): boolean {
   return dimensionOf(bot) === 'the_nether' && e.position.y >= 127.5;
 }
 
-/** An enderman that has turned on someone (the game's "creepy" flag: it shakes and screams). */
-export function angry(bot: Bot, e: Entity): boolean {
-  const keys = (bot.registry?.entitiesByName?.enderman as { metadataKeys?: string[] } | undefined)?.metadataKeys;
-  const i = keys?.indexOf('creepy') ?? -1;
-  return i >= 0 && (e.metadata as unknown[] | undefined)?.[i] === true;
-}
+export { angry };
 
 /** Nothing solid between the bot's eyes and the enderman's. */
 function inView(bot: Bot, e: Entity): boolean {

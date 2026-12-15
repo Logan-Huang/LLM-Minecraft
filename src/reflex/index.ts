@@ -25,6 +25,10 @@ import { log } from '../log/logger.js';
 import { isWaterBlock } from '../bot/water.js';
 import { watchHurts } from './hurtLog.js';
 import {
+  angryEndermen,
+  pourCell,
+  waterAgainstEndermen,
+  waterForEndermen,
   boxIn,
   boxPlan,
   coverItem,
@@ -1270,6 +1274,38 @@ export class Reflexes {
           return s.oxygen * 0.75 <= need * 1.5 + 1.5 ? `running low on air (${s.oxygen}/20), ${airSeen.moves} blocks of swimming from the nearest air` : undefined;
         },
         run: (c) => leaveWater(c, 'Was running out of air'),
+      },
+      {
+        // Angry endermen upon the bot with a water bucket carried: water at its feet, as a player
+        // pours it. An enderman will not step or teleport into water, and the water runs out round the
+        // bot, so none comes within reach while their anger passes. One action, so it works with them
+        // at its side, where digging a nook takes too long and a pillar is no use. dragon1's bot, two
+        // angry endermen at its side and the dragon's breath about, went from 20 health to dead in
+        // 10 s in iron armour, the fight cut short by the breath and the pillar refused with an
+        // enderman in the cell. Over the nook: that is for one still on its way.
+        name: 'enderman-water',
+        priority: 77,
+        urgent: true,
+        maxMs: 45_000,
+        check: (s) => {
+          if (!s.onGround || s.inWater || s.inLava || this.shelter || inNook(bot)) return undefined;
+          if ((this.cooldown.get('enderman-water') ?? 0) > s.now) return undefined;
+          if (!bot.inventory.items().some((i) => i.name === 'water_bucket')) return undefined;
+          // Out of the breath first (the breath reflex): water is no help against it.
+          if (breathAt(bot, 0.6)) return undefined;
+          const near = angryEndermen(bot, 12);
+          if (!near.length) return undefined;
+          const d = near[0]!.position.distanceTo(bot.entity.position);
+          if (!waterForEndermen(s.health, d, near.length)) return undefined;
+          // The pearl hunt fights them on purpose while health holds.
+          if (s.acting && claimed(bot, 'mob:enderman') && s.health > 10) return undefined;
+          if (!pourCell(bot)) return undefined;
+          return `${near.length} angry enderm${near.length === 1 ? 'an' : 'en'}, the nearest ${d.toFixed(1)} blocks off, at health ${Math.round(s.health)}/20: water at its feet`;
+        },
+        run: async (c) => {
+          this.cooldown.set('enderman-water', Date.now() + 8000);
+          return waterAgainstEndermen(c);
+        },
       },
       {
         // Angry endermen: running is no use (they teleport after the bot), nor is a pillar (they

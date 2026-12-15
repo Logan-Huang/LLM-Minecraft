@@ -6,6 +6,14 @@
 // walking directions and hits are not affected (the server doesn't check where a hit was looking).
 
 import type { Bot } from 'mineflayer';
+import type { Entity } from 'prismarine-entity';
+
+/** An enderman that has turned on someone (the game's "creepy" flag: it shakes and screams). */
+export function angry(bot: Bot, e: Entity): boolean {
+  const keys = (bot.registry?.entitiesByName?.enderman as { metadataKeys?: string[] } | undefined)?.metadataKeys;
+  const i = keys?.indexOf('creepy') ?? -1;
+  return i >= 0 && (e.metadata as unknown[] | undefined)?.[i] === true;
+}
 
 /** Enderman eye height above its feet. */
 const EYE = 2.55;

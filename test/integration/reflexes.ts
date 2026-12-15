@@ -139,6 +139,47 @@ interface Ctx {
   name: string;
 }
 
+/** Two angry endermen beside a bot at 16 health in iron with a sword and a water bucket, for 45 s. */
+async function endermenWater(c: Ctx): Promise<Check> {
+  for (const item of ['iron_sword', 'water_bucket']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  // Saturation spent, or health comes back a point every half second.
+  cmd(`effect give ${c.name} hunger 10 255 true`);
+  await waitFor(() => c.bot.food <= 17, 10_000);
+  cmd(`effect clear ${c.name} hunger`);
+  cmd(`damage ${c.name} 4 minecraft:generic`);
+  await waitFor(() => c.bot.health <= 16 && countItem(c.bot, 'water_bucket') === 1, 3000);
+  const h0 = c.bot.health;
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  const here = `x=${CX},y=${P},z=${CZ},distance=..24`;
+  cmd(`summon enderman ${CX + 0.5 + 1.6} ${P + 1} ${CZ + 0.5}`);
+  cmd(`summon enderman ${CX + 0.5} ${P + 1} ${CZ + 0.5 + 1.6}`);
+  await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'enderman').length >= 2, 5000);
+  cmd(`damage @e[type=enderman,${here}] 1 minecraft:player_attack by ${c.name}`);
+  let low = h0;
+  const until = Date.now() + 45_000;
+  while (Date.now() < until && !died) {
+    low = Math.min(low, c.bot.health);
+    await sleep(250);
+  }
+  const alive = !died && c.bot.health > 0;
+  cmd(`kill @e[type=enderman,${here}]`);
+  await waitFor(() => died || !c.reflexes.busy, 10_000);
+  c.bot.removeListener('death', onDeath);
+  const bucket = countItem(c.bot, 'water_bucket') === 1;
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+  return {
+    ok: alive && bucket,
+    detail: `${notes.join(' / ')} | health ${h0}→${died ? 'dead' : c.bot.health} (lowest ${low.toFixed(1)}) | water bucket ${bucket ? 'carried' : 'not carried'} | at ${c.bot.entity.position.floored()}`,
+  };
+}
+
 /** An angry enderman pressed against a bot at 6 health; held at the bot for `pinMs` if given. */
 async function endermanPressed(c: Ctx, pinMs: number): Promise<{ ok: boolean; detail: string }> {
   for (const item of ['iron_sword', 'iron_pickaxe', 'iron_shovel', 'netherrack 16']) cmd(`give ${c.name} ${item}`);
@@ -3235,6 +3276,14 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // The same, with the enderman held for 3 s where its body takes a fifth of the bot's own cell, so
     // the pillar's first block cannot go in there: the bot steps to a free cell and builds up from it.
     return endermanPressed(c, 3000);
+  },
+
+  async 'enderman-water'(c) {
+    // Two angry endermen at the side of a bot at 16 health in iron, with a sword and a water bucket
+    // (dragon1's bot, so caught on the End island with the dragon's breath about, went from 20 to
+    // dead in 10 s). Water at its feet, which they will not walk or teleport into, until their anger
+    // passes; then the water back in the bucket. Live through 45 s, the bucket carried at the end.
+    return endermenWater(c);
   },
 
   async 'junk-in-tunnel'(c) {

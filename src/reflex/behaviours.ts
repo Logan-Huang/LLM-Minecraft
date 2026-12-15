@@ -24,6 +24,7 @@ import type { JunkHole } from '../bot/housekeeping.js';
 import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { launcher, shootMoving } from '../skills/end.js';
+import { angry } from '../bot/gaze.js';
 import { angryPiglins, canSee, feetCell, findSafeSpots, headInWater, isDying, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, smallCube, swimRoute, threatWeight, touchingLava, tridentThrower, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
@@ -394,6 +395,93 @@ export async function digLip(c: ReflexCtx, spot: Vec3): Promise<boolean> {
   );
   if (dug) log.debug(`escape-lava: dug out the lip at ${lip}`);
   return dug;
+}
+
+/** Angry endermen (shaking, the game's "creepy" flag) within range of the bot, nearest first. */
+export function angryEndermen(bot: Bot, range: number): Entity[] {
+  const me = bot.entity?.position;
+  if (!me) return [];
+  return Object.values(bot.entities ?? {})
+    .filter((e) => e.name === 'enderman' && e.position && !isDying(e) && angry(bot, e) && e.position.distanceTo(me) <= range)
+    .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
+}
+
+/**
+ * The cell at the bot's feet, if a water bucket poured there stays: air (or a plant water washes
+ * away) over a full block, and not in the Nether, where water boils away as it is poured.
+ */
+export function pourCell(bot: Bot): Vec3 | undefined {
+  if (/nether/.test(String(bot.game?.dimension ?? ''))) return undefined;
+  const feet = bot.entity.position.floored();
+  const here = bot.blockAt(feet);
+  const below = bot.blockAt(feet.offset(0, -1, 0));
+  if (!here || !below || below.boundingBox !== 'block' || /water|lava|ice|powder_snow/.test(below.name)) return undefined;
+  if (here.name !== 'air' && here.name !== 'cave_air' && !(here.boundingBox === 'empty' && !/water|lava|fire|portal|ladder|vine|scaffolding|web/.test(here.name))) return undefined;
+  return feet;
+}
+
+/**
+ * When angry endermen close in calls for water at the bot's feet: one within 6 blocks and either
+ * health at 14 or under, or a second within 12. One at full health is fought (the fight reflex, or
+ * the pearl hunt that wants it).
+ */
+export function waterForEndermen(health: number, near: number, within12: number): boolean {
+  return near <= 6 && (health <= 14 || within12 >= 2);
+}
+
+/**
+ * Endermen upon the bot: pour the water bucket at its feet, as a player does. An enderman will not
+ * walk into water (it hurts it, and it teleports away), nor teleport into it, and the water runs out
+ * round the bot, so none can come within reach. Stay in it, eyes on the ground, until no angry one
+ * is within 16 blocks for 3 s (their anger passes in 20 to 40 s with nothing to keep it up), or 40 s,
+ * or the dragon's breath comes (the breath reflex's then); then scoop the water back up.
+ */
+export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undefined> {
+  const { bot } = c;
+  const bucket = bot.inventory.items().find((i) => i.name === 'water_bucket');
+  const cell = pourCell(bot);
+  if (!bucket || !cell) return undefined;
+  const hp0 = Math.round(bot.health);
+  const n0 = angryEndermen(bot, 12).length;
+  await guard(bot.equip(bucket, 'hand'), c.signal);
+  await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
+  bot.activateItem();
+  for (let i = 0; i < 10 && bot.heldItem?.name !== 'bucket'; i++) await sleep(100, c.signal);
+  if (bot.heldItem?.name !== 'bucket') return `Tried to pour water at its feet against ${n0} angry enderm${n0 === 1 ? 'an' : 'en'}; it did not go down (health ${Math.round(bot.health)}/20).`;
+  const started = Date.now();
+  let calmSince: number | undefined;
+  let why = 'held 40 s';
+  try {
+    while (Date.now() - started < 40_000) {
+      await sleep(250, c.signal);
+      if (breathAt(bot, 0.6)) {
+        why = "the dragon's breath came";
+        break;
+      }
+      if (!bot.blockAt(cell)?.name.includes('water')) {
+        why = 'the water was gone';
+        break;
+      }
+      if (angryEndermen(bot, 16).length) calmSince = undefined;
+      else if ((calmSince ??= Date.now()) <= Date.now() - 3000) {
+        why = 'none angry within 16 blocks';
+        break;
+      }
+      // Eyes on the ground: an enderman looked in the eye turns on the bot again.
+      if (bot.entity.pitch > -1.2) await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
+    }
+  } finally {
+    // Scoop it back up (from the bot's own cell: straight down from its eyes).
+    // Not when stopped for something more urgent (lava, air): that reflex has the bot's hands then.
+    for (let i = 0; i < 4 && !c.signal.aborted && bot.heldItem?.name === 'bucket' && bot.blockAt(cell)?.name.includes('water'); i++) {
+      await bot.look(bot.entity.yaw, -Math.PI / 2, true).catch(() => {});
+      bot.activateItem();
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+  const secs = Math.round((Date.now() - started) / 1000);
+  const back = countItem(bot, 'water_bucket') > 0 ? 'picked the water back up' : 'the water is left there';
+  return `Poured water at its feet against ${n0} angry enderm${n0 === 1 ? 'an' : 'en'} at health ${hp0}/20 and stood in it ${secs} s (${why}); ${back} (health ${Math.round(bot.health)}/20).`;
 }
 
 /** If burning: pour a water bucket at our feet, or run into water nearby. Returns true if it helped. */
