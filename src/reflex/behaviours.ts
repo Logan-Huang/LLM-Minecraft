@@ -4103,18 +4103,69 @@ export async function leaveBreath(c: ReflexCtx): Promise<string | undefined> {
   const cloud = breathAt(bot, 1);
   if (!cloud) return undefined;
   const start = Math.round(bot.health);
+  let dug = 0;
   // On the End's arrival platform every way off is a drop of 5 or more, which no walk takes: off its
   // west side, down onto the island toward the middle, a fall of 2 health against 3-4 a second in
   // the breath. A late-chain bot on seed 12345, its call shooting at crystals 69 blocks off, took
   // four hits there in 6 s and died; the reflex could only go round on the platform.
   if (onArrivalPlatform(bot)) {
     await withDrops(bot, () => gotoGoal(skillCtx(c, 6000), new goals.GoalNearXZ(88, 0, 3), 6000), 3).catch(() => {});
+  } else if (noStepOff(bot)) {
+    // Up a column with nowhere to step at this height: down out of it.
+    dug = await digOutOfBreath(c);
   } else {
+    const from = bot.entity.position.clone();
     const to = outOfCloud(bot, cloud, 3);
     await gotoGoal(skillCtx(c, 6000), new goals.GoalNearXZ(Math.round(to.x), Math.round(to.z), 1), 6000).catch(() => {});
+    // No way off found (or none taken): down out of it where it stands.
+    if (breathAt(bot, 0.3) && bot.entity.position.distanceTo(from) < 1) dug = await digOutOfBreath(c);
   }
   const out = !breathAt(bot, 0.3);
-  return `${out ? 'Stepped out of' : 'Tried to get out of'} the dragon's breath near ${at(cloud.position)} (health ${start} → ${Math.round(bot.health)}/20).`;
+  const how = dug ? `Dug ${dug} block${dug === 1 ? '' : 's'} down ${out ? 'out of' : 'in'}` : out ? 'Stepped out of' : 'Tried to get out of';
+  return `${how} the dragon's breath near ${at(cloud.position)} (health ${start} → ${Math.round(bot.health)}/20).`;
+}
+
+/**
+ * Nowhere to step at this height: every side a wall or a drop of more than 3 blocks (a tower of its
+ * own beside a cage, a pillar's top, a one-block hole). A late-chain bot 14 blocks up its tower beside
+ * a crystal's cage, the pillar's obsidian on one side, was caught there by a fireball's cloud: the
+ * walk out found no way, and it took four hits of 4 in 4 s and died.
+ */
+export function noStepOff(bot: Bot): boolean {
+  const feet = bot.entity.position.floored();
+  const free = (p: Vec3) => bot.blockAt(p)?.boundingBox !== 'block';
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    const cell = feet.offset(dx, 0, dz);
+    if (!free(cell) || !free(cell.offset(0, 1, 0))) continue;
+    for (let d = 1; d <= 4; d++) if (!free(cell.offset(0, -d, 0))) return false;
+  }
+  return true;
+}
+
+/**
+ * Dig straight down out of the breath, a block at a time, each a drop of one block onto the next,
+ * while a cloud is about the feet or head (a cloud below the feet only gets closer): 4 blocks at
+ * most. Nothing slow to dig (obsidian, bedrock), and never a block with nothing under it (a longer
+ * fall, or the void). How many it dug.
+ */
+async function digOutOfBreath(c: ReflexCtx): Promise<number> {
+  const { bot } = c;
+  let dug = 0;
+  while (dug < 4 && !c.signal.aborted) {
+    const cloud = breathAt(bot, 0.3);
+    if (!cloud || cloud.position.y < bot.entity.position.y - 0.5) break;
+    const feet = bot.entity.position.floored();
+    const under = bot.blockAt(feet.offset(0, -1, 0));
+    if (!under || under.boundingBox !== 'block' || !bot.canDigBlock(under) || fastestDigMs(bot, under) > 1500) break;
+    if (bot.blockAt(feet.offset(0, -2, 0))?.boundingBox !== 'block') break;
+    const y = bot.entity.position.y;
+    await guard(bot.tool.equipForBlock(under, {}), c.signal).catch(() => {});
+    await guard(bot.dig(under, true), c.signal);
+    // The dig is over before the next physics tick: wait for the fall, not just "on the ground".
+    if (!(await waitUntil(c, () => bot.entity.onGround && bot.entity.position.y < y - 0.5, 1500))) break;
+    dug++;
+  }
+  return dug;
 }
 
 /** Blocks to shut a junk hole with, commonest first. */

@@ -79,17 +79,3 @@ export function outOfCloud(bot: Bot, cloud: Entity, extra = 3): Vec3 {
   const d = 2 * cloudRadius(cloud) + extra;
   return new Vec3(me.x + ux * d, me.y, me.z + uz * d);
 }
-
-/** On a one-block pillar: nowhere to step to at this height. */
-export function onPillar(bot: Bot): boolean {
-  const feet = bot.entity.position.floored();
-  for (const [dx, dz] of [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ]) {
-    if (bot.blockAt(feet.offset(dx!, -1, dz!))?.boundingBox === 'block') return false;
-  }
-  return true;
-}

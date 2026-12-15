@@ -74,3 +74,24 @@ test('the flame cloud shows which way the perched dragon faces', async () => {
   assert.equal(f.id, 2);
   assert.ok(Math.abs(f.dir.z + 1) < 1e-9 && Math.abs(f.dir.x) < 1e-9);
 });
+
+test('noStepOff: up a tower against a pillar there is nowhere to step; a floor or a short drop beside is a way', async () => {
+  const { noStepOff } = await import('../../src/reflex/behaviours.js');
+  const solid = new Set<string>();
+  const put = (x: number, y: number, z: number) => solid.add(`${x},${y},${z}`);
+  const bot = (feet: Vec3) =>
+    ({
+      entity: { position: feet },
+      blockAt: (p: Vec3) => ({ boundingBox: solid.has(`${p.x},${p.y},${p.z}`) ? 'block' : 'empty' }),
+    }) as unknown as Bot;
+  // A tower at x 0 from y 1 to 13 on a floor at y 0, the pillar's obsidian at x 1 up to y 20.
+  for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) put(x, 0, z);
+  for (let y = 1; y <= 13; y++) put(0, y, 0);
+  for (let y = 1; y <= 20; y++) put(1, y, 0);
+  assert.equal(noStepOff(bot(new Vec3(0.5, 14, 0.5))), true, 'top of the tower: a wall one side, drops of 13 the others');
+  assert.equal(noStepOff(bot(new Vec3(0.5, 4, 0.5))), false, 'three up: a drop of 3 beside is a way down');
+  assert.equal(noStepOff(bot(new Vec3(-2.5, 1, 0.5))), false, 'on the floor');
+  // A one-block hole in the floor, walls all round at the feet.
+  for (const [x, z] of [[-4, 2], [-3, 1], [-3, 3], [-2, 2]]) put(x!, 1, z!);
+  assert.equal(noStepOff(bot(new Vec3(-2.5, 1, 2.5))), true, 'in a one-block hole');
+});

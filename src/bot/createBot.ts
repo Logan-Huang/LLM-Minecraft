@@ -109,6 +109,11 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   m.allow1by1towers = true;
   m.allowParkour = true;
   m.maxDropDown = 3; // drops of 4+ blocks cause fall damage
+  // Players pass through the dragon. Left out of the default list, its box (16 wide, 8 high) counted
+  // as an entity in every cell it covered, and the pathfinder digs no block with one standing on it:
+  // a late-chain bot 14 blocks up its own tower beside a cage found "no way" down from it while the
+  // dragon circled close, stood there 17 s, and was killed by its breath.
+  m.passableEntities.add('ender_dragon');
   // The default list has plain fire only: soul fire (all over soul sand valleys), campfires and berry
   // bushes hurt as much to walk through.
   for (const name of ['soul_fire', 'campfire', 'soul_campfire', 'sweet_berry_bush']) {

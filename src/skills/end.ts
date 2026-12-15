@@ -373,14 +373,25 @@ async function towerTo(ctx: SkillContext, top: number, ground?: number): Promise
   }
 }
 
-/** Dig the tower it stands on back down, a block at a time, to feet at y `bottom`. */
+/**
+ * Dig the tower it stands on back down, a block at a time, to feet at y `bottom`. Each dig waits for
+ * the fall onto the next block: the dig is over before the next physics tick, with the bot still
+ * "on the ground" on the block just dug, and a wait for onGround alone let the loop run out its 80
+ * rounds at once. It came down one block of 18, left the rest to the next walk, and a late-chain bot
+ * died 14 blocks up its tower (see `passableEntities` in createBot).
+ */
 async function digTowerDown(ctx: SkillContext, bottom: number): Promise<void> {
   const { bot } = ctx;
   for (let n = 0; n < 80 && bot.entity.position.y > bottom + 0.5; n++) {
     checkAbort(ctx);
+    const y = bot.entity.position.y;
     const under = bot.blockAt(bot.entity.position.floored().offset(0, -1, 0));
     if (!under || under.boundingBox !== 'block') {
+      // Falling (or about to): a tick at least before looking again. Held up at the same height (by
+      // the edge of a block beside the column): stop, and leave the rest to the walk that follows.
+      await sleepCtx(ctx, 50);
       await waitFor(ctx, () => bot.entity.onGround, 1500);
+      if (bot.entity.onGround && bot.entity.position.y > y - 0.5) return;
       continue;
     }
     try {
@@ -389,7 +400,8 @@ async function digTowerDown(ctx: SkillContext, bottom: number): Promise<void> {
       /* by hand */
     }
     await abortable(ctx, bot.dig(under));
-    await waitFor(ctx, () => bot.entity.onGround, 1500);
+    // Down a block and on the next one (out of the loop when held up: see above).
+    await waitFor(ctx, () => bot.entity.onGround && bot.entity.position.y < y - 0.5, 1500);
   }
 }
 
@@ -423,6 +435,20 @@ export async function openCage(ctx: SkillContext, c: Entity): Promise<string> {
   if (ground === undefined) throw new SkillError(`No ground beside the caged crystal at ${fmt(c.position)} to build up from`);
   if (buildBlocks(ctx) < cy - ground + 2) throw new SkillError(`Need ${cy - ground + 2} blocks to build up to the caged crystal at ${fmt(c.position)} (have ${buildBlocks(ctx)})`);
   await gotoGoal(ctx, new goals.GoalBlock(col.x, ground, col.z), Math.min(20_000, timeLeft(ctx) - 30_000));
+  // Up the tower this digs down out of the dragon's breath itself (outOfBreath): the leave-breath
+  // reflex gives it a little longer before stopping it.
+  const release = claim(bot, 'breath-tower');
+  try {
+    return await upAndOpen(ctx, c, ground, { cx, cy, cz, sx, sz });
+  } finally {
+    release();
+  }
+}
+
+/** openCage's climb, window and way back down. */
+async function upAndOpen(ctx: SkillContext, c: Entity, ground: number, at: { cx: number; cy: number; cz: number; sx: number; sz: number }): Promise<string> {
+  const { bot } = ctx;
+  const { cx, cy, cz, sx, sz } = at;
   const climb = async () => {
     await towerTo(ctx, cy, ground);
     if (bot.entity.position.y < cy - 0.5) throw new SkillError(`Could not build up to the caged crystal at ${fmt(c.position)}`);
@@ -467,7 +493,8 @@ export async function openCage(ctx: SkillContext, c: Entity): Promise<string> {
   }
   opened.set(c.id, { sx, sz });
   await digTowerDown(ctx, ground);
-  return `opened the cage at ${fmt(c.position)} (${broken} bars)`;
+  const up = Math.round(bot.entity.position.y - ground);
+  return `opened the cage at ${fmt(c.position)} (${broken} bars)${up > 1 ? `; still ${up} blocks up the tower` : ''}`;
 }
 
 /** A crystal inside an iron cage: projectiles can't get at it. */

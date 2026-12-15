@@ -13,7 +13,7 @@ import type { IndexedData } from 'minecraft-data';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import type { ControlLock } from '../agent/control.js';
-import { breathAt, onPillar } from '../bot/breath.js';
+import { breathAt } from '../bot/breath.js';
 import { claimed } from '../bot/claims.js';
 import { bestFood, bestWeapon, mildBadFood } from '../bot/gear.js';
 import { ShieldGuard } from '../bot/combat.js';
@@ -66,6 +66,7 @@ import {
   inReachBelow,
   sleep,
   leaveBreath,
+  noStepOff,
   hotFloor,
   leaveFire,
   leaveHotFloor,
@@ -243,6 +244,8 @@ export function walkingToCamp(bot: Bot, on: boolean): void {
 
 /** How long a skill that handles the dragon's breath itself gets to step out before the reflex does. */
 export const BREATH_GRACE_MS = 1200;
+/** Up its tower by a cage, where the cage skill digs down out of the breath itself (3 blocks, about 2 s). */
+export const PILLAR_BREATH_GRACE_MS = 3000;
 
 export class Reflexes {
   private timer?: NodeJS.Timeout;
@@ -1754,20 +1757,24 @@ export class Reflexes {
       },
       {
         // The dragon's breath: 3-4 health a second, so out of it before anything else but lava and air.
-        // Not on a one-block pillar (nowhere to step): the cage skill digs down out of it there.
+        // Up a pillar or tower (nowhere to step) it digs down out of it; the cage skill, building up
+        // its tower or breaking bars at the top, digs down itself, and is given longer to.
         name: 'leave-breath',
         priority: 70,
         urgent: true,
         maxMs: 8000,
         check: (s) => {
           // Not only on the ground: a fight's jumps (critical hits) would keep it from ever firing.
-          if (s.inLava || !breathAt(bot, 0.6) || onPillar(bot)) {
+          if (s.inLava || !breathAt(bot, 0.6)) {
             this.breathSince = undefined;
             return undefined;
           }
           this.breathSince ??= s.now;
-          // The dragon fight steps out of it itself: give it a moment before stopping the fight.
-          if (claimed(bot, 'breath') && s.now - this.breathSince < BREATH_GRACE_MS) return undefined;
+          // The cage skill up its tower digs down out of it itself: a little longer for that.
+          if (claimed(bot, 'breath-tower') && s.now - this.breathSince < PILLAR_BREATH_GRACE_MS) return undefined;
+          // The dragon fight steps out of it itself: give it a moment before stopping the fight. Not
+          // with nowhere to step (the fight's walks find no way there).
+          if (claimed(bot, 'breath') && !noStepOff(bot) && s.now - this.breathSince < BREATH_GRACE_MS) return undefined;
           return "standing in the dragon's breath";
         },
         run: (c) => leaveBreath(c),
