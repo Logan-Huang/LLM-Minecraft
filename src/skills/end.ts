@@ -571,7 +571,13 @@ export function partInReach(eye: Vec3, parts: { head?: Box; body: Box }, reach =
  * `fwd` is the way its head points, when known; not known, the body's box is taken 2 blocks round
  * its middle (it lies half a block towards the head) and only spots near the middle count.
  */
-export function perchSpot(bot: Bot, d: Vec3, fwd: { x: number; z: number } | undefined, phase: number | undefined): { at: Vec3; part: 'head' | 'body'; under: boolean } | undefined {
+export function perchSpot(
+  bot: Bot,
+  d: Vec3,
+  fwd: { x: number; z: number } | undefined,
+  phase: number | undefined,
+  opts: { facingFixed?: boolean } = {},
+): { at: Vec3; part: 'head' | 'body'; under: boolean } | undefined {
   const me = bot.entity.position;
   const sitting = phase === undefined || SITTING.has(phase);
   const parts = fwd ? dragonParts(d, fwd, sitting) : undefined;
@@ -580,18 +586,24 @@ export function perchSpot(bot: Bot, d: Vec3, fwd: { x: number; z: number } | und
   let best: { at: Vec3; part: 'head' | 'body'; under: boolean; score: number } | undefined;
   const cx = Math.floor(d.x);
   const cz = Math.floor(d.z);
-  for (let y = Math.floor(d.y) - 6; y <= Math.floor(d.y) - 1; y++) {
+  // Feet two blocks or more below its middle: on the ground or in the pit, never up the pillar to
+  // where it sits (a bench bot pillared up beside the fountain for a spot on top, the dragon still
+  // high as it came down, and stood on its own blocks in the pit when it landed).
+  for (let y = Math.floor(d.y) - 6; y <= Math.floor(d.y) - 2; y++) {
     for (let x = cx - 7; x <= cx + 7; x++) {
       for (let z = cz - 7; z <= cz + 7; z++) {
         const feet = new Vec3(x + 0.5, y, z + 0.5);
         const off = Math.hypot(feet.x - d.x, feet.z - d.z);
         if (off > 7) continue;
+        // Out from under it only while the way it faces is fixed (it breathes ahead of it), and
+        // only for its head: sitting otherwise it turns to face a player near it, and its head and
+        // neck sweep round from 1.5 to 8 blocks out.
         const under = clearOfHead(feet, d);
-        if (!under && !(parts && !touched(feet, parts, 0.6))) continue;
+        if (!under && !(opts.facingFixed && parts && !touched(feet, parts, 0.6))) continue;
         if (sitting && (flame ? Math.hypot(feet.x - flame.x, feet.z - flame.z) < 5.6 : off > 3.4)) continue;
         const eye = feet.offset(0, 1.62, 0);
         const part = partInReach(eye, { head: parts?.head, body }, REACH - 0.1);
-        if (!part || !aimPoint(eye, part === 'head' ? parts!.head : body, (a, b) => clearSight(bot, a, b))) continue;
+        if (!part || (!under && part !== 'head') || !aimPoint(eye, part === 'head' ? parts!.head : body, (a, b) => clearSight(bot, a, b))) continue;
         if (breathOver(bot, feet, 0.8)) continue;
         if (!standable(bot.blockAt(new Vec3(x, y - 1, z))) || bot.blockAt(new Vec3(x, y, z))?.boundingBox !== 'empty' || bot.blockAt(new Vec3(x, y + 1, z))?.boundingBox !== 'empty') continue;
         const score = (part === 'head' ? 0 : 6) + (under ? 0 : 4) + Math.hypot(feet.x - me.x, feet.z - me.z) * 0.3 + Math.abs(feet.y - me.y) * 0.3;
@@ -650,7 +662,8 @@ export function ringSpot(bot: { entity: { position: Vec3 }; entities: Record<str
 export async function fightDragon(ctx: SkillContext): Promise<string> {
   const { bot } = ctx;
   inEnd(ctx);
-  const top = fountain(ctx) ?? new Vec3(0, 64, 0);
+  const found = fountain(ctx);
+  const top = found ?? new Vec3(0, 64, 0);
   let hits = 0;
   let shots = 0;
   let note = '';
@@ -674,8 +687,19 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   let flameLogged: number | undefined;
   // This loop steps out of the breath itself; the reflex only steps in if it doesn't.
   const release = claim(bot, 'breath');
-  // Walking somewhere else: stop at the edge of a cloud rather than walk through it.
-  const intoBreath = () => (breathAt(bot, 1) ? "the dragon's breath is in the way" : undefined);
+  // Walking somewhere else: stop at the edge of a cloud rather than walk through it. Not at once
+  // for a walk that sets off within that margin of one (it would stop before its first step, and
+  // the step out of the breath below only takes the bot to 0.8 from it).
+  const intoBreath = () => {
+    const startedIn = breathAt(bot, 1);
+    return () => (!startedIn && breathAt(bot, 1) ? "the dragon's breath is in the way" : undefined);
+  };
+  // Where it sits on the fountain: its middle a block over the top bedrock (where it is, if no
+  // fountain was found).
+  const perchY = found ? found.y + 1 : Infinity;
+  let lastHp = bot.health;
+  let whyLogged = 0;
+  let phaseSince = Date.now();
   try {
     while (timeLeft(ctx) > 6000) {
       checkAbort(ctx);
@@ -731,6 +755,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       // taking off, charging). Low over the fountain but not sitting: keep well clear of it.
       const phase = dragonPhase(dragon);
       if (phase !== lastPhase) {
+        phaseSince = Date.now();
         log.debug(`fightDragon: dragon phase ${lastPhase ?? '-'} -> ${phase ?? '?'} at ${fmt(d.floored())}, bot ${Math.round(Math.hypot(me.x - d.x, me.z - d.z))} blocks off`);
         lastPhase = phase;
       }
@@ -747,7 +772,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
             phase === CHARGING
               ? sidestep(me, d, 6)
               : new Vec3(top.x + ((me.x - top.x) / off) * 16, me.y, top.z + ((me.z - top.z) / off) * 16);
-          await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 2), 3000, { stopIf: intoBreath }).catch(() => {});
+          await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 2), 3000, { stopIf: intoBreath() }).catch(() => {});
           continue;
         }
       }
@@ -768,11 +793,52 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
         }
         const yawDir = headDir(dragon.yaw);
         const fwd = flame ? flame.dir : headSide !== 0 ? { x: yawDir.x * headSide, z: yawDir.z * headSide } : undefined;
-        const parts = fwd ? dragonParts(d, fwd, perched) : undefined;
-        const body: Box = parts?.body ?? { min: new Vec3(d.x - 2, d.y, d.z - 2), max: new Vec3(d.x + 2, d.y + 3, d.z + 2) };
+        // Coming down: where it will sit, over the fountain; sitting: where it is, no higher than that.
+        const dd = landing && found ? new Vec3(top.x + 0.5, perchY, top.z + 0.5) : new Vec3(d.x, Math.min(d.y, perchY), d.z);
+        // The way it faces is fixed while it breathes (the flame shows it), 10 s; otherwise it turns
+        // to face a player near it, and only right under its middle is out of its head's way. Under
+        // it again before the 10 s are up.
+        const facingFixed = phase === 5 && flame !== undefined && Date.now() - phaseSince < 8000;
+        const parts = fwd ? dragonParts(dd, fwd, true) : undefined;
+        const body: Box = parts?.body ?? { min: new Vec3(dd.x - 2, dd.y, dd.z - 2), max: new Vec3(dd.x + 2, dd.y + 3, dd.z + 2) };
         const eye = me.offset(0, 1.62, 0);
-        const part = partInReach(eye, { head: parts?.head, body });
-        const safe = clearOfHead(me, d, 0.05) || (parts !== undefined && !touched(me, parts, 0.3));
+        const part = landing ? undefined : partInReach(eye, { head: parts?.head, body });
+        const under = clearOfHead(me, dd, 0.05);
+        const safe = under || (facingFixed && part === 'head' && parts !== undefined && !touched(me, parts, 0.3));
+        // Where the bot is from it: how far ahead of it (its head side) and to the side.
+        const r = Math.hypot(me.x - dd.x, me.z - dd.z);
+        const rel = fwd ? { along: (me.x - dd.x) * fwd.x + (me.z - dd.z) * fwd.z, side: (me.z - dd.z) * fwd.x - (me.x - dd.x) * fwd.z } : undefined;
+        const ahead = rel !== undefined && rel.along > 0 && Math.abs(rel.side) < 4.5;
+        const hurt = bot.health < lastHp - 1.5;
+        lastHp = bot.health;
+        if (hurt) {
+          log.debug(
+            `fightDragon: hurt to ${bot.health.toFixed(1)} at ${fmt(me.floored())} (phase ${phase}, dragon at ${fmt(d.floored())}), ${r.toFixed(1)} blocks from its middle${rel ? `, ${rel.along.toFixed(1)} ahead of it and ${rel.side.toFixed(1)} to the side` : ''}${parts && touched(me, parts, 0) ? ', in its head or neck' : ''}${under ? ', under it' : ''}`,
+          );
+        }
+        // Out from under it and in its head's way: sideways out of its line at once if ahead of it
+        // (straight back would keep the bot in it), else back. When it got the bot, or while it
+        // scans (it turns to face whoever is near, so its head comes round onto a player 3 to 8
+        // blocks off, and its next flame lands 4 to 14 blocks ahead of it): well out, 15 blocks,
+        // then in again once it stops turning (attacking, then breathing for 10 s). From close in
+        // (under 5.5 blocks) in is quicker out of its reach than out.
+        if (!under && !landing && r >= 2 && ((hurt && r < 10) || (phase === 6 && r >= 5.5 && r < 15))) {
+          const s = rel && rel.side >= 0 ? 1 : -1;
+          const away =
+            ahead && fwd
+              ? new Vec3(me.x - fwd.z * s * (6 - Math.abs(rel!.side)) + fwd.x * 2, me.y, me.z + fwd.x * s * (6 - Math.abs(rel!.side)) + fwd.z * 2)
+              : new Vec3(dd.x + ((me.x - dd.x) / r) * (phase === 6 ? 16 : Math.min(16, r + 4)), me.y, dd.z + ((me.z - dd.z) / r) * (phase === 6 ? 16 : Math.min(16, r + 4)));
+          if (hurt || Date.now() - whyLogged > 2000) {
+            whyLogged = Date.now();
+            log.debug(`fightDragon: out of its head's way (${hurt ? 'hurt' : 'it is turning to face the bot'}): ${ahead ? 'sideways' : 'back'} to ${fmt(away.floored())}`);
+          }
+          await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 1), 3000, { stopIf: intoBreath() }).catch(() => {});
+          continue;
+        }
+        if (!under && !landing && phase === 6 && r >= 15) {
+          await sleepCtx(ctx, 200);
+          continue;
+        }
         const b = part === 'head' ? parts!.head : body;
         const aim = part ? aimPoint(eye, b, (from, to) => clearSight(bot, from, to)) : undefined;
         if (part && aim && safe && !breathAt(bot, 0.5)) {
@@ -803,7 +869,13 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
           await sleepCtx(ctx, 100);
           continue;
         }
-        const spot = perchSpot(bot, d, fwd, phase);
+        const spot = perchSpot(bot, dd, fwd, landing ? 6 : phase, { facingFixed });
+        if (Date.now() - whyLogged > 2000) {
+          whyLogged = Date.now();
+          log.debug(
+            `fightDragon: perched (phase ${phase}${facingFixed ? ', facing fixed' : ''}) ${Math.hypot(me.x - dd.x, me.z - dd.z).toFixed(1)} blocks from its middle at ${fmt(me.floored())}: no hit (${[!part && 'nothing in reach', part && !aim && `no clear line to its ${part}`, !safe && 'not out of its head\'s way', breathAt(bot, 0.5) && 'in breath'].filter(Boolean).join(', ') || 'swing not ready'}); spot ${spot ? `${fmt(spot.at)} (${spot.part}${spot.under ? ', under' : ''})` : 'none'}`,
+          );
+        }
         if (!spot) {
           // Nowhere in reach out of harm (breath over the pit, say): wait outside it, as players do,
           // and go back in once it clears.
@@ -825,7 +897,26 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
           pitLogged = true;
           log.debug(`fightDragon: into the pit under the perch at ${fmt(spot.at)} to hit its ${spot.part} (dragon at ${fmt(d.floored())})`);
         }
-        await gotoGoal(ctx, new goals.GoalBlock(spot.at.x, spot.at.y, spot.at.z), 5000, { stopIf: intoBreath }).catch(() => {});
+        const from = me.clone();
+        // Walks go round its head and neck (a path cost) as they are when the walk starts: one that
+        // set off before it turned is planned again.
+        const yaw0 = dragon.yaw;
+        const breathStop = intoBreath();
+        const stopIf = () => breathStop() ?? (Math.abs(Math.atan2(Math.sin(dragon.yaw - yaw0), Math.cos(dragon.yaw - yaw0))) > 0.35 ? 'it turned' : undefined);
+        const walked = await gotoGoal(ctx, new goals.GoalBlock(spot.at.x, spot.at.y, spot.at.z), 5000, { stopIf }).then(
+          () => 'there',
+          (err) => {
+            if (/it turned/.test((err as Error).message)) return 'turned';
+            log.debug(`fightDragon: walk to ${fmt(spot.at)} stopped: ${(err as Error).message}`);
+            return 'stopped';
+          },
+        );
+        // No way in, and where it stands its head can reach: off out of its reach, as a player would.
+        if (walked === 'stopped' && bot.entity.position.distanceTo(from) < 0.5 && !clearOfHead(bot.entity.position, dd, 0.05) && Math.hypot(me.x - d.x, me.z - d.z) < 10) {
+          const off = Math.hypot(me.x - d.x, me.z - d.z) || 1;
+          const away = new Vec3(d.x + ((me.x - d.x) / off) * 10, me.y, d.z + ((me.z - d.z) / off) * 10);
+          await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(away.x), Math.round(away.z), 1), 3000).catch(() => {});
+        }
         continue;
       }
       // Flying: shoot it, leading it, while it is in range (a full-strength arrow carries a long way);
@@ -845,7 +936,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       const off = Math.hypot(me.x - top.x, me.z - top.z);
       if (off > 16 || off < 11) {
         const spot = ringSpot(bot, top, 13);
-        if (spot) await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 2), 6000, { stopIf: intoBreath }).catch(() => {});
+        if (spot) await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 2), 6000, { stopIf: intoBreath() }).catch(() => {});
       }
       await sleepCtx(ctx, 250);
     }

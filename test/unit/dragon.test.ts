@@ -89,6 +89,25 @@ test('on the perch the bot goes into the empty portal under it to hit the body, 
   assert.equal(perchSpot(botAt(new Vec3(12.5, 65, 0.5), { 9: cloud }), d, { x: 0, z: 1 }, 6), undefined);
 });
 
+test('sitting, the bot stands only right under its middle unless the way it faces is fixed; never up by where it sits', () => {
+  // Low on the pillar, breath over the pit round the pillar: the cells under its middle are out.
+  const d = new Vec3(0.5, 67.3, 0.5);
+  const cloud = { id: 9, name: 'area_effect_cloud', position: new Vec3(0.5, 64, 0.5), metadata: { 8: 2 } };
+  const bot = botAt(new Vec3(-12.5, 65, 0.5), { 9: cloud });
+  // Scanning (it turns to face the bot): nowhere, not a spot beside it that its head comes round to.
+  assert.equal(perchSpot(bot, d, { x: 0, z: 1 }, 6), undefined);
+  // Breathing ahead of it, the way it faces fixed: still no spot out from under it for its body.
+  const fixed = perchSpot(bot, d, { x: 0, z: 1 }, 5, { facingFixed: true });
+  assert.ok(!fixed || (fixed.part === 'head' && !fixed.under), `${fixed?.at} ${fixed?.part}`);
+  // Still high as it comes down, its body out of reach from the pit and the ground: not on top of
+  // the pillar either (a bench bot stood on its own blocks there and was hit to death).
+  assert.equal(perchSpot(botAt(new Vec3(12.5, 65, 0.5)), new Vec3(0.5, 69.5, 0.5), { x: 0, z: 1 }, 6), undefined);
+  // Sat off the middle: a spot within reach of right under it.
+  const off = perchSpot(botAt(new Vec3(12.5, 65, 0.5)), new Vec3(-0.5, 67.2, 1.5), { x: 1, z: 0 }, 6)!;
+  assert.equal(off.under, true);
+  assert.ok(Math.hypot(off.at.x + 0.5 - -0.5, off.at.z + 0.5 - 1.5) <= 5.5 - 2.8 * Math.SQRT2 + 1e-9, `${off.at}`);
+});
+
 test('walks are charged for spots the head or neck would touch, not for the pit under the perch', () => {
   const md: unknown[] = [];
   md[16] = 6;
