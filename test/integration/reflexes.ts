@@ -158,11 +158,12 @@ async function endermenWater(c: Ctx): Promise<Check> {
   };
   c.bot.on('death', onDeath);
   const here = `x=${CX},y=${P},z=${CZ},distance=..24`;
-  cmd(`summon enderman ${CX + 0.5 + 1.6} ${P + 1} ${CZ + 0.5}`);
-  cmd(`summon enderman ${CX + 0.5} ${P + 1} ${CZ + 0.5 + 1.6}`);
+  cmd(`summon enderman ${CX + 0.5 + 1.6} ${P + 1} ${CZ + 0.5} {Tags:["ew1"]}`);
+  cmd(`summon enderman ${CX + 0.5} ${P + 1} ${CZ + 0.5 + 1.6} {Tags:["ew2"]}`);
   await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'enderman').length >= 2, 5000);
-  // One target a command: with two in the selector the damage command does nothing.
-  for (const sort of ['nearest', 'furthest']) cmd(`damage @e[type=enderman,${here},sort=${sort},limit=1] 1 minecraft:player_attack by ${c.name}`);
+  // One target a command: with two in the selector the damage command does nothing. By tag, as
+  // the two stand as far from any point a selector sorts by.
+  for (const tag of ['ew1', 'ew2']) cmd(`damage @e[type=enderman,tag=${tag},limit=1] 1 minecraft:player_attack by ${c.name}`);
   const angered = await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'enderman' && angry(c.bot, e)).length >= 2, 5000);
   let low = h0;
   const until = Date.now() + 45_000;
