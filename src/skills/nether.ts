@@ -479,7 +479,7 @@ function towards(from: Vec3, to: Vec3): string[] {
  * and lava is checked before every block is broken), bridging gaps one block at a time, and keeping
  * between y 40 (the lava sea is at 31) and y 90. Returns how far it got along d.
  */
-export async function netherLeg(ctx: SkillContext, dirName: string, blocks: number, wantY?: number, keep?: number): Promise<number> {
+export async function netherLeg(ctx: SkillContext, dirName: string, blocks: number, wantY?: number, keep?: number, overLava?: boolean): Promise<number> {
   const { bot } = ctx;
   const d = COMPASS[dirName]!;
   const from = bot.entity.position.clone();
@@ -500,7 +500,7 @@ export async function netherLeg(ctx: SkillContext, dirName: string, blocks: numb
   }
   // Level is right, or it could not change level here: on along the way.
   if (Math.abs(bot.entity.position.y - from.y) < 1 && timeLeft(ctx) > 8000) {
-    const r = await tunnel(ctx, dirName, blocks, undefined, keep !== undefined ? { keep } : {}).catch((e: Error) => (checkAbort(ctx), `failed: ${e.message}`));
+    const r = await tunnel(ctx, dirName, blocks, undefined, { ...(keep !== undefined ? { keep } : {}), ...(overLava ? { overLava } : {}) }).catch((e: Error) => (checkAbort(ctx), `failed: ${e.message}`));
     // Why a leg got nowhere, for the log: recording 59's 212 findFortress turns in 4 minutes said nothing of it.
     if (/^Tunnelled 0 |^failed: /.test(r)) log.debug(`netherLeg ${dirName}: ${r}`);
   }
@@ -689,8 +689,10 @@ function standNear(target: Vec3, range: number) {
  * Get next to a far block. With `stand`, the block is a floor to stand on (a fortress corridor's):
  * only being up on it counts, not being near it underneath.
  */
-export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: boolean } = {}): Promise<boolean> {
+export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: boolean; overLava?: boolean } = {}): Promise<boolean> {
   const { bot } = ctx;
+  // Legs toward it, bridging over lava where the caller allows it (see tunnel's `overLava`).
+  const leg = (dir: string, n: number) => netherLeg(ctx, dir, n, target.y + 1, undefined, opts.overLava);
   let stuck = 0;
   let detours = 0;
   let towered = false;
@@ -711,7 +713,7 @@ export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: 
     for (const dir of towards(bot.entity.position, target)) {
       const p = bot.entity.position;
       const left = Math.abs(dir === 'east' || dir === 'west' ? target.x + 0.5 - p.x : target.z + 0.5 - p.z);
-      if (left >= 1) await netherLeg(ctx, dir, Math.round(left), target.y + 1).catch(() => 0);
+      if (left >= 1) await leg(dir, Math.round(left)).catch(() => 0);
     }
     if (onIt()) ctx.log(`bridged over to the floor at ${fmt(target)}`);
   };
@@ -776,7 +778,7 @@ export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: 
       // in turn, then try again from there.
       const before = bot.entity.position.y;
       const dir = COMPASS_ORDER[stuck % 4]!;
-      await netherLeg(ctx, dir, 3, target.y + 1).catch(() => 0);
+      await leg(dir, 3).catch(() => 0);
       // On a floor one block thick over open air (a bridge or a roof), with the floor below out of a
       // safe drop: two ways tried are enough. Four took 55 s a call, and a bot spent nine calls so.
       const feet = bot.entity.position.floored();
@@ -787,7 +789,7 @@ export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: 
     if (fillerCount(ctx) < 16) await restockFiller(ctx);
     const dirs = towards(me, target);
     const left = Math.max(Math.abs(target.x - me.x), Math.abs(target.z - me.z));
-    const moved = await netherLeg(ctx, dirs[stuck % 2]!, Math.min(12, Math.max(2, Math.floor(left) - 3)), target.y + 1);
+    const moved = await leg(dirs[stuck % 2]!, Math.min(12, Math.max(2, Math.floor(left) - 3)));
     if (moved < 1 && Math.abs(bot.entity.position.y - me.y) < 1) {
       stuck++;
       if (stuck === 2) {
@@ -815,7 +817,7 @@ export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: 
       if (stuck >= 3 && detours < 4 && bot.entity.position.distanceTo(me) < 1) {
         const side = [OPPOSITE[dirs[1]!]!, OPPOSITE[dirs[0]!]!][detours % 2]!;
         detours++;
-        const went = await netherLeg(ctx, side, 6, target.y + 1).catch(() => 0);
+        const went = await leg(side, 6).catch(() => 0);
         ctx.log(`both ways toward ${fmt(target)} blocked: ${went >= 2 ? `round by ${Math.round(went)} blocks ${side}` : `nor ${side}`}`);
         if (went >= 2) {
           stuck = 0;

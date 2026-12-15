@@ -1219,7 +1219,18 @@ export async function plugLava(ctx: SkillContext, cells: Vec3[], own: Vec3[]): P
   return placed > 0;
 }
 
-export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16, stopNear?: string[], opts: { maxDrop?: number; keep?: number } = {}): Promise<string> {
+/**
+ * Whether a bridge may go out over lava here, for a caller that asked for one (see `overLava` in
+ * tunnel): nothing near that shoots, as a fireball's knock-back off a bridge one block wide is a fall
+ * into the lava (no blaze within 32 blocks, no ghast within 64), and health for a slip (10 or more).
+ */
+export function lavaBridgeOk(bot: Bot): boolean {
+  if (bot.health < 10) return false;
+  const me = bot.entity.position;
+  return !Object.values(bot.entities).some((e) => (e.name === 'ghast' && e.position.distanceTo(me) < 64) || (e.name === 'blaze' && e.position.distanceTo(me) < 32));
+}
+
+export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16, stopNear?: string[], opts: { maxDrop?: number; keep?: number; overLava?: boolean } = {}): Promise<string> {
   const { bot } = ctx;
   let dirName = String(direction).toLowerCase();
   if (!COMPASS[dirName]) dirName = heading.get(bot) ?? facing(bot);
@@ -1282,10 +1293,17 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
           break;
         }
         const filler = buildBlock(bot);
-        if (!filler || fall.onto === 'lava' || nameAt(bot, floor) === 'lava') {
+        // Over lava only where the caller asked for it (`overLava`: a short way to a place it knows,
+        // as a player bridges a lava inlet to get back to its portal) and nothing near shoots (see
+        // lavaBridgeOk); the walk crouches at the bridge's edges (see guardEdges). Recording 71's bot,
+        // back for food on a spit in a lava lake 16 blocks from its portal, the lava two blocks under
+        // the floor between, spent three turns there: every leg stopped at "lava ahead".
+        const toLava = fall.onto === 'lava' || nameAt(bot, floor) === 'lava';
+        if (!filler || (toLava && !(opts.overLava && lavaBridgeOk(bot)))) {
           note = ` (stopped: ${fall.onto === 'lava' ? 'lava' : fall.depth === 0 ? 'water' : 'a gap'} ahead at ${fmt(floor)})`;
           break;
         }
+        if (toLava) log.debug(`tunnel: bridging over lava at ${fmt(floor)}`);
         // The last `keep` blocks not laid in a bridge (see WALL_KEEP in nether.ts).
         if (opts.keep !== undefined && buildBlockCount(bot) <= opts.keep) {
           note = ` (stopped: a gap ahead at ${fmt(floor)}, the last ${buildBlockCount(bot)} blocks kept for walls)`;
@@ -2366,9 +2384,10 @@ async function throughPortal(ctx: SkillContext, portal: Block, from: string, cha
       // a fresh bot in within 10 s, so why its pathfinder never set off is not known.
       log.debug(`enterPortal: the walk to ${fmt(q)} failed (${(err as Error).message}); at ${fmt(bot.entity.position)} on ground ${bot.entity.onGround}, in water ${Boolean((bot.entity as unknown as { isInWater?: boolean }).isInWater)}; ${plans.describe()}`);
       // Still off across a drop (the walk builds no bridge over one): over to it on a bridge of its own
-      // first, as the tunnels go (see approach). Recording 62's bot, back for food 24 blocks from its
-      // portal on the far side of a 10-block drop, found no way there, and the step in below then
-      // walked it blind off the edge and into lava, where it died.
+      // first, as the tunnels go (see approach), out over lava too if nothing near shoots (see
+      // tunnel). Recording 62's bot, back for food 24 blocks from its portal on the far side of a
+      // 10-block drop, found no way there, and the step in below then walked it blind off the edge
+      // and into lava, where it died.
       const me2 = bot.entity.position;
       // Well over it, close across: down in front of a doorway (see downToDoorway).
       if (me2.y - q.y >= 4 && Math.hypot(q.x + 0.5 - me2.x, q.z + 0.5 - me2.z) <= 4 && timeLeft(ctx) > 20_000) {
@@ -2377,7 +2396,7 @@ async function throughPortal(ctx: SkillContext, portal: Block, from: string, cha
       }
       if (Math.hypot(q.x + 0.5 - me2.x, q.z + 0.5 - me2.z) > 4 && timeLeft(ctx) > 20_000) {
         const { approach } = await import('./nether.js');
-        const got = await approach(ctx, q.offset(0, -1, 0), { stand: true }).catch((e: Error) => {
+        const got = await approach(ctx, q.offset(0, -1, 0), { stand: true, overLava: true }).catch((e: Error) => {
           checkAbort(ctx);
           log.debug(`enterPortal: over to the portal: ${e.message}`);
           return false;
