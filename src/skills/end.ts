@@ -9,6 +9,7 @@ import { ARROW, lookSent, placeUnderFeet, SNOWBALL, solveArcs, type Arc, type Pr
 import { breathAt, breathOver, clearLine, cloudRadius, outOfCloud } from '../bot/breath.js';
 import { aimPoint, CHARGING, clearOfHead, dragonParts, dragonPhase, gap, headDir, HOLDING, LANDING, SITTING, STRAFING, TAKEOFF, touched, type Box } from '../bot/dragon.js';
 import { claim } from '../bot/claims.js';
+import { allowDropDig, dropIfDug, fallCost } from '../bot/digGuard.js';
 import { countItem } from '../bot/inventory.js';
 import { log } from '../log/logger.js';
 import { dimensionOf } from '../goals/curriculum.js';
@@ -323,33 +324,56 @@ async function waitFor(ctx: SkillContext, ok: () => boolean, ms: number): Promis
   return ok();
 }
 
-/** Jump and put a block underfoot, again and again, until the feet are at y `top`. */
+/** A cloud round the bot level with its body: one's half-block height from the feet to the head. */
+function breathLevel(bot: Bot): boolean {
+  const c = breathAt(bot);
+  const y = bot.entity.position.y;
+  return Boolean(c && c.position.y > y - 0.6 && c.position.y < y + 1.9);
+}
+
 /**
- * Caught by the dragon's breath up on a tower, where there is no stepping aside: dig three blocks
- * down, out from under it, wait for it to fade, and say so. False if there was no breath.
+ * Caught by the dragon's breath up on a tower, where there is no stepping aside: dig down out of it,
+ * three blocks and on while the cloud is level with the bot (it hurts only what is in its half-block
+ * height). False if there was no breath. With `fired`, the time a fireball was fired at the bot up
+ * there: down four at once, before it lands (1 to 3 s later, where the bot's middle was): the game
+ * puts its cloud on anyone within 4 blocks of where it lands. Then wait for it to land, on down while
+ * its cloud is level with the bot. The late-chain bot that killed the dragon stood on its tower top by
+ * a cage as one came down there: the dig began only once it stood in the cloud, and it took three hits
+ * of 4 on the way down, 17 health to 5. Then, with a cloud on the column between the feet and `top`
+ * (the top of the climb), a SkillError: a cloud lasts 30 s from its landing, growing from 3 blocks
+ * round to 7, and the bot neither climbs back into it nor waits under it on a one-wide tower, where
+ * the dragon can strafe it again. The caller gets down (see offOwnTower) and opens the cage later.
  */
-async function outOfBreath(ctx: SkillContext, ground: number): Promise<boolean> {
+async function outOfBreath(ctx: SkillContext, ground: number, top: number, fired?: number): Promise<boolean> {
   const { bot } = ctx;
   const cloud = breathAt(bot);
-  if (!cloud) return false;
-  ctx.log?.(`The dragon's breath landed on the tower at ${fmt(bot.entity.position)}: going down out of it`);
-  await digTowerDown(ctx, Math.max(ground, Math.floor(bot.entity.position.y) - 3));
-  // Gone when no cloud hangs over the column from here up.
-  const near = () => breathOver(bot, bot.entity.position.offset(0, 2, 0), 1) || breathOver(bot, bot.entity.position, 1);
-  await waitFor(ctx, () => !near(), Math.min(30_000, Math.max(0, timeLeft(ctx) - 20_000)));
+  if (!cloud && fired === undefined) return false;
+  ctx.log?.(cloud ? `The dragon's breath landed on the tower at ${fmt(bot.entity.position)}: going down out of it` : `A fireball fired at the bot up its tower at ${fmt(bot.entity.position)}: going down out from under it`);
+  await digTowerDown(ctx, Math.max(ground, Math.floor(bot.entity.position.y) - (fired === undefined ? 3 : 4)));
+  for (let n = 0; n < 40 && bot.entity.position.y > ground + 0.5; n++) {
+    if (breathLevel(bot)) await digTowerDown(ctx, Math.max(ground, Math.floor(bot.entity.position.y) - 1));
+    else if (fired !== undefined && Date.now() < fired + 4000) await sleepCtx(ctx, 100);
+    else break;
+  }
+  const at = bot.entity.position;
+  for (let y = Math.floor(at.y); y <= top + 1; y += 2) {
+    if (breathOver(bot, new Vec3(at.x, y, at.z), 1)) throw new SkillError(`The dragon's breath lies over the tower at ${fmt(at.floored())}, ${y - Math.floor(at.y)} blocks up: open the cage once it is gone`);
+  }
   return true;
 }
 
-async function towerTo(ctx: SkillContext, top: number, ground?: number): Promise<void> {
+/** Jump and put a block underfoot, again and again, until the feet are at y `top`. */
+async function towerTo(ctx: SkillContext, top: number, ground?: number, watch?: FireballWatch): Promise<void> {
   const { bot } = ctx;
   let dodged = 0;
   try {
     for (let n = 0; n < 80 && bot.entity.position.y < top - 0.05; n++) {
       checkAbort(ctx);
-      if (ground !== undefined && breathAt(bot)) {
+      const inc = ground !== undefined && bot.entity.position.y > ground + 2.5 ? watch?.take() : undefined;
+      if (ground !== undefined && (breathAt(bot) || inc)) {
         if (++dodged > 3) throw new SkillError(`The dragon's breath kept landing on the tower at ${fmt(bot.entity.position)}`);
         bot.setControlState('jump', false);
-        await outOfBreath(ctx, ground);
+        await outOfBreath(ctx, ground, top, inc?.at);
         continue;
       }
       const cell = bot.entity.position.floored();
@@ -380,7 +404,7 @@ async function towerTo(ctx: SkillContext, top: number, ground?: number): Promise
  * rounds at once. It came down one block of 18, left the rest to the next walk, and a late-chain bot
  * died 14 blocks up its tower (see `passableEntities` in createBot).
  */
-async function digTowerDown(ctx: SkillContext, bottom: number): Promise<void> {
+async function digTowerDown(ctx: SkillContext, bottom: number, keep = 8): Promise<void> {
   const { bot } = ctx;
   for (let n = 0; n < 80 && bot.entity.position.y > bottom + 0.5; n++) {
     checkAbort(ctx);
@@ -394,15 +418,83 @@ async function digTowerDown(ctx: SkillContext, bottom: number): Promise<void> {
       if (bot.entity.onGround && bot.entity.position.y > y - 0.5) return;
       continue;
     }
+    // A gap in the tower under this block (the dragon breaks the blocks it flies through): down onto
+    // what is left of it, or the island, where the fall leaves `keep` health; else stay up (and the
+    // caller says so). A late-chain bot up its tower by a cage was refused "a drop of 6 blocks" by the
+    // dig guard, fought the dragon from up there for two turns and was killed by its breath on the top.
+    const drop = dropIfDug((p) => bot.blockAt(p), bot.entity.position, under.position);
+    if (drop > 3) {
+      if (fallCost(drop) > bot.health - keep) {
+        log.debug(`digTowerDown: a drop of ${drop} under ${fmt(under.position)} at health ${Math.round(bot.health)}: staying up`);
+        return;
+      }
+      log.debug(`digTowerDown: a gap in the tower under ${fmt(under.position)}: a drop of ${drop}`);
+      allowDropDig(bot, under.position, 5000);
+    }
     try {
       await abortable(ctx, bot.tool.equipForBlock(under, {}));
     } catch {
       /* by hand */
     }
-    await abortable(ctx, bot.dig(under));
+    try {
+      await abortable(ctx, bot.dig(under));
+    } finally {
+      if (drop > 3) allowDropDig(bot);
+    }
     // Down a block and on the next one (out of the loop when held up: see above).
-    await waitFor(ctx, () => bot.entity.onGround && bot.entity.position.y < y - 0.5, 1500);
+    await waitFor(ctx, () => bot.entity.onGround && bot.entity.position.y < y - 0.5, drop > 3 ? 4000 : 1500);
   }
+}
+
+/** Blocks the End is made of: what is under a tower of the bot's own (end stone it builds with aside). */
+const END_GROUND = ['end_stone', 'obsidian', 'bedrock'];
+
+/** Feet height on the End's own ground under `at` (blocks the bot put down skipped), up to 64 down. */
+function islandUnder(bot: Bot, at: Vec3): number | undefined {
+  for (let y = at.y - 1; y >= at.y - 64; y--) {
+    const b = bot.blockAt(new Vec3(at.x, y, at.z));
+    if (!b) return undefined;
+    if (b.boundingBox === 'block' && END_GROUND.includes(b.name)) return y + 1;
+  }
+  return undefined;
+}
+
+/** A side cell to step off onto at the feet, with ground within 3 below it. */
+function stepOff(bot: Bot): boolean {
+  const feet = bot.entity.position.floored();
+  const free = (p: Vec3) => bot.blockAt(p)?.boundingBox !== 'block';
+  return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => {
+    const cell = feet.offset(dx!, 0, dz!);
+    if (!free(cell) || !free(cell.offset(0, 1, 0))) return false;
+    for (let d = 1; d <= 4; d++) if (!free(cell.offset(0, -d, 0))) return true;
+    return false;
+  });
+}
+
+/**
+ * Up a tower of its own with no way to step off it (one a cage's opening left standing, its lower
+ * blocks broken by the dragon flying through it): dig it down to the island first, a drop where a
+ * block is gone. A late-chain bot, refused the dig down by the dig guard, fought from 18 blocks up
+ * its tower ("nowhere to step to" from fireballs) until the dragon's breath landed on the top and
+ * killed it. '' if not up one.
+ */
+export async function offOwnTower(ctx: SkillContext): Promise<string> {
+  const { bot } = ctx;
+  if (!bot.entity.onGround) return '';
+  const feet = bot.entity.position.floored();
+  const under = bot.blockAt(feet.offset(0, -1, 0));
+  if (!under || END_GROUND.includes(under.name)) return '';
+  const ground = islandUnder(bot, feet);
+  if (ground === undefined || feet.y - ground <= 3 || stepOff(bot)) return '';
+  const from = feet.y;
+  await digTowerDown(ctx, ground).catch((e: Error) => {
+    checkAbort(ctx);
+    log.debug(`offOwnTower: ${e.message}`);
+  });
+  const now = Math.floor(bot.entity.position.y);
+  const at = fmt(bot.entity.position.floored());
+  if (now - ground > 3) return `still ${now - ground} blocks up a tower of its own at ${at}`;
+  return `came down ${from - now} blocks off a tower of its own to ${at}`;
 }
 
 /** Crystals whose cage has a window broken in it, and the side it faces (a unit step in x or z). */
@@ -433,24 +525,37 @@ export async function openCage(ctx: SkillContext, c: Entity): Promise<string> {
     }
   }
   if (ground === undefined) throw new SkillError(`No ground beside the caged crystal at ${fmt(c.position)} to build up from`);
+  // Back down to the island at the end, not to the top of a tower left there before (see offOwnTower).
+  const base = Math.min(ground, islandUnder(bot, new Vec3(col.x, ground, col.z)) ?? ground);
   if (buildBlocks(ctx) < cy - ground + 2) throw new SkillError(`Need ${cy - ground + 2} blocks to build up to the caged crystal at ${fmt(c.position)} (have ${buildBlocks(ctx)})`);
   await gotoGoal(ctx, new goals.GoalBlock(col.x, ground, col.z), Math.min(20_000, timeLeft(ctx) - 30_000));
   // Up the tower this digs down out of the dragon's breath itself (outOfBreath): the leave-breath
   // reflex gives it a little longer before stopping it.
   const release = claim(bot, 'breath-tower');
   try {
-    return await upAndOpen(ctx, c, ground, { cx, cy, cz, sx, sz });
+    return await upAndOpen(ctx, c, ground, { cx, cy, cz, sx, sz }, base);
   } finally {
     release();
   }
 }
 
 /** openCage's climb, window and way back down. */
-async function upAndOpen(ctx: SkillContext, c: Entity, ground: number, at: { cx: number; cy: number; cz: number; sx: number; sz: number }): Promise<string> {
+async function upAndOpen(ctx: SkillContext, c: Entity, ground: number, at: { cx: number; cy: number; cz: number; sx: number; sz: number }, base = ground): Promise<string> {
+  const { bot } = ctx;
+  // Fireballs fired at the bot up there: down out from under each before it lands (see outOfBreath).
+  const watch = new FireballWatch(bot);
+  try {
+    return await upAndOpenWatched(ctx, c, ground, at, base, watch);
+  } finally {
+    watch.dispose();
+  }
+}
+
+async function upAndOpenWatched(ctx: SkillContext, c: Entity, ground: number, at: { cx: number; cy: number; cz: number; sx: number; sz: number }, base: number, watch: FireballWatch): Promise<string> {
   const { bot } = ctx;
   const { cx, cy, cz, sx, sz } = at;
   const climb = async () => {
-    await towerTo(ctx, cy, ground);
+    await towerTo(ctx, cy, ground, watch);
     if (bot.entity.position.y < cy - 0.5) throw new SkillError(`Could not build up to the caged crystal at ${fmt(c.position)}`);
   };
   await climb();
@@ -460,9 +565,10 @@ async function upAndOpen(ctx: SkillContext, c: Entity, ground: number, at: { cx:
   for (let k = -1; k <= 1; k++) {
     for (let dy = -1; dy <= 1; dy++) {
       checkAbort(ctx);
-      if (breathAt(bot)) {
+      const inc = watch.take();
+      if (breathAt(bot) || inc) {
         if (++dodged > 3) throw new SkillError(`The dragon's breath kept landing on the tower by the cage at ${fmt(c.position)}`);
-        await outOfBreath(ctx, ground);
+        await outOfBreath(ctx, ground, cy, inc?.at);
         await climb();
       }
       const p = new Vec3(cx + sx * 2 + (sz !== 0 ? k : 0), cy + dy, cz + sz * 2 + (sx !== 0 ? k : 0));
@@ -473,27 +579,33 @@ async function upAndOpen(ctx: SkillContext, c: Entity, ground: number, at: { cx:
       } catch {
         /* by hand */
       }
-      // A dig the server ignores (out of reach, or the block changed) never finishes on its own.
+      // A dig the server ignores (out of reach, or the block changed) never finishes on its own. And
+      // one is put down as a fireball is fired: a second counts (it lands 1 to 3 s later).
       let timer: NodeJS.Timeout | undefined;
+      let poll: NodeJS.Timeout | undefined;
       const dug = await Promise.race([
         bot.dig(b).then(
           () => true,
           () => false,
         ),
         new Promise<boolean>((r) => (timer = setTimeout(() => r(false), 3000))),
+        new Promise<boolean>((r) => (poll = setInterval(() => watch.pending() && r(false), 50))),
       ]);
       clearTimeout(timer);
+      clearInterval(poll);
       checkAbort(ctx);
       if (!dug) {
         bot.stopDigging();
+        // The same bar again after the way down and back up (or the next, if it was not that).
+        if (watch.pending()) dy--;
         continue;
       }
       broken++;
     }
   }
   opened.set(c.id, { sx, sz });
-  await digTowerDown(ctx, ground);
-  const up = Math.round(bot.entity.position.y - ground);
+  await digTowerDown(ctx, base);
+  const up = Math.round(bot.entity.position.y - base);
   return `opened the cage at ${fmt(c.position)} (${broken} bars)${up > 1 ? `; still ${up} blocks up the tower` : ''}`;
 }
 
@@ -592,6 +704,8 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
   const notes: string[] = [];
   const off = await offArrivalPlatform(ctx);
   if (off) notes.push(off);
+  const down = await offOwnTower(ctx);
+  if (down) notes.push(down);
   // Its fireballs leave clouds about the island: this steps out of them itself (and the walks go
   // round them), so the leave-breath reflex needn't stop the shooting.
   const release = claim(bot, 'breath');
@@ -644,6 +758,9 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
           checkAbort(ctx);
           notes.push(`could not open the cage at ${fmt(cage.position)}: ${(err as Error).message}`);
           skipped.add(cage.id);
+          // Left up its tower: down before anything else (see offOwnTower).
+          const left = await offOwnTower(ctx);
+          if (left) notes.push(left);
           continue;
         }
         c = cage;
@@ -920,7 +1037,7 @@ export function ringSpot(bot: { entity: { position: Vec3 }; entities: Record<str
 export async function fightDragon(ctx: SkillContext): Promise<string> {
   const { bot } = ctx;
   inEnd(ctx);
-  const off = await offArrivalPlatform(ctx);
+  const off = [await offArrivalPlatform(ctx), await offOwnTower(ctx)].filter(Boolean).join('; ');
   // Just through the portal, the dragon may not be in sight yet: a late-chain bot called this 0.2 s
   // after it got there and was told "the dragon is gone (dead?)".
   await waitFor(ctx, () => entities(ctx, 'ender_dragon').length > 0, 5000);

@@ -35,6 +35,11 @@ export function dropIfDug(blockAt: (p: Vec3) => BlockLike, feet: Vec3, pos: Vec3
   return 99;
 }
 
+/** The health a fall of `drop` blocks takes: n - 3 for n blocks; lava or no ground in sight, all of it. */
+export function fallCost(drop: number): number {
+  return drop >= 99 ? Infinity : Math.max(0, drop - 3);
+}
+
 /** A drop the code has looked at first, per bot: the block to dig and until when. */
 const planned = new WeakMap<object, { key: string; until: number }>();
 const keyOf = (p: Vec3) => `${p.x},${p.y},${p.z}`;

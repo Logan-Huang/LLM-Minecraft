@@ -6,7 +6,7 @@
 // blocks up beside the pillar's obsidian; a fireball's cloud landed on it there, the reflex's walk out
 // found no way either, and it took four hits of 4 in 4 s and died.
 //
-//   npx tsx test/integration/cage-tower.ts [--server-cmd server/cmd.txt] [--case cage|breath]
+//   npx tsx test/integration/cage-tower.ts [--server-cmd server/cmd.txt] [--case cage|breath|gap|gap-breath|fireball]
 //
 // Builds, in the sky at x 8400, z 8000 (y 150), a stone floor, a 3x3 obsidian pillar 20 high with a crystal
 // on bedrock at its top in an iron-bar cage (as on two of the End's pillars), and gives the bot a
@@ -23,6 +23,28 @@
 // obsidian a wall at its feet), the dragon fight's claim on the breath held, the reflexes on, and a
 // cloud like a dragon fireball's (instant damage II, 3.5 blocks round) put at its feet. Passes when
 // the bot is alive and out of the cloud after 15 s.
+//
+// The gap cases: the dragon breaks the blocks it flies through, and a tower of the bot's own can be
+// left with blocks gone from its middle. A late-chain bot up its tower by a cage was refused the dig
+// down by the dig guard ("a drop of 6 blocks below it"), opened the cage from up there next turn, and
+// fought the dragon from the top until its breath landed there and killed it. The floor is end stone.
+//
+// --case gap: a tower of its own 17 high at openCage's column, with the 6 blocks under its top block
+// gone, the bot on top; openCage, then the walk 9 blocks out as in the cage case, no dragon. Passes
+// when the bot stands on the floor, alive, within 60 s.
+//
+// --case gap-breath: the breath case, with the 5 blocks under the tower's top block gone.
+//
+// --case fireball: the cage case with no dragon, an end stone floor, and a dragon fireball fired at
+// the bot from 30 blocks west and 8 up as it first stands at the top of its tower (the dragon ends
+// each strafe with one at the bot; its cloud lasts 30 s, growing from 3 blocks round to 7). The
+// late-chain bot that killed the dragon was caught by one on its tower top by a cage: 17 health to 5.
+// If openCage throws, offOwnTower, as destroyCrystals does. Passes when a cloud came down and the bot
+// stands on the floor, alive, within 60 s, hit by the cloud once at most. Once is as few as digging
+// down allows: the fireball lands 1.6 s after it is fired, the game puts its cloud at the feet of
+// anyone within 4 blocks of where it lands, and a bot with a diamond pickaxe digs a block of its
+// tower about every 0.6 s; the cloud, half a block high, first hurts 1 s after it lands, and the bot
+// is out of it two blocks under it. The verdict gives the hits and the heights the feet passed.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,13 +60,15 @@ import { loadConfig } from '../../src/config.js';
 import type { DeathRecord } from '../../src/goals/progress.js';
 import { log } from '../../src/log/logger.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
-import { openCage } from '../../src/skills/end.js';
+import * as end from '../../src/skills/end.js';
 import { gotoGoal } from '../../src/skills/helpers.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
 const { goals } = pathfinderPkg;
 const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' }, case: { type: 'string', default: 'cage' } } });
-const CASE = values.case === 'breath' ? 'breath' : 'cage';
+const CASE = (['breath', 'gap', 'gap-breath', 'fireball'] as const).find((c) => c === values.case) ?? 'cage';
+const END_FLOOR = CASE === 'gap' || CASE === 'gap-breath' || CASE === 'fireball';
+const BREATH = CASE === 'breath' || CASE === 'gap-breath';
 const cmdFile = path.resolve(values['server-cmd']!);
 if (!fs.existsSync(cmdFile)) {
   console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
@@ -87,7 +111,7 @@ async function main() {
   cmd(`kill @e[type=minecraft:area_effect_cloud,${area}]`);
   cmd(`kill @e[type=minecraft:item,${area}]`);
   cmd(`fill ${X - 16} ${Y + 1} ${Z - 12} ${X + 6} ${Y + 30} ${Z + 12} air`);
-  cmd(`fill ${X - 16} ${Y} ${Z - 12} ${X + 6} ${Y} ${Z + 12} stone`);
+  cmd(`fill ${X - 16} ${Y} ${Z - 12} ${X + 6} ${Y} ${Z + 12} ${END_FLOOR ? 'end_stone' : 'stone'}`);
   cmd(`fill ${X - 1} ${Y + 1} ${Z - 1} ${X + 1} ${TOP - 1} ${Z + 1} obsidian`);
   cmd(`setblock ${X} ${TOP} ${Z} bedrock`);
   for (const [x1, z1, x2, z2] of [[-2, -2, 2, -2], [-2, 2, 2, 2], [-2, -2, -2, 2], [2, -2, 2, 2]]) {
@@ -96,9 +120,15 @@ async function main() {
   cmd(`fill ${X - 2} ${TOP + 3} ${Z - 2} ${X + 2} ${TOP + 3} ${Z + 2} iron_bars`);
   cmd(`summon end_crystal ${X + 0.5} ${TOP + 1} ${Z + 0.5} {ShowBottom:0b}`);
   // The breath case: a tower of its own against the pillar's west side, 13 high, the bot on top.
-  if (CASE === 'breath') cmd(`fill ${X - 2} ${Y + 1} ${Z} ${X - 2} ${Y + 13} ${Z} cobblestone`);
+  if (BREATH) cmd(`fill ${X - 2} ${Y + 1} ${Z} ${X - 2} ${Y + 13} ${Z} cobblestone`);
+  if (CASE === 'gap-breath') cmd(`fill ${X - 2} ${Y + 8} ${Z} ${X - 2} ${Y + 12} ${Z} air`);
+  // The gap case: at openCage's column, 3 west of the crystal, 17 high, its blocks 11 to 16 gone.
+  if (CASE === 'gap') {
+    cmd(`fill ${X - 3} ${Y + 1} ${Z} ${X - 3} ${Y + 17} ${Z} cobblestone`);
+    cmd(`fill ${X - 3} ${Y + 11} ${Z} ${X - 3} ${Y + 16} ${Z} air`);
+  }
   await sleep(1500);
-  const start = CASE === 'breath' ? new Vec3(X - 1.5, Y + 14, Z + 0.5) : new Vec3(X - 8.5, Y + 1, Z + 0.5);
+  const start = BREATH ? new Vec3(X - 1.5, Y + 14, Z + 0.5) : CASE === 'gap' ? new Vec3(X - 2.5, Y + 18, Z + 0.5) : new Vec3(X - 8.5, Y + 1, Z + 0.5);
   const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
   cmd(`tp ${name} ${start.x} ${start.y} ${start.z} 90 0`);
   await Promise.race([moved, sleep(8000)]);
@@ -141,11 +171,45 @@ async function main() {
     return dragon;
   };
   const t0 = Date.now();
-  if (CASE === 'cage') {
+  if (CASE === 'cage' || CASE === 'gap' || CASE === 'fireball') {
     // Once the bot is up its tower (standing level with the crystal, where openCage's climb ends).
     let seen: boolean | undefined;
+    let fired = 0;
+    let cloud = false;
+    const hurts: string[] = [];
+    let last = bot.health;
+    bot.on('health', () => {
+      if (bot.health < last - 0.5) hurts.push(`${Math.round(last)}→${Math.round(bot.health)} at y ${Math.floor(bot.entity.position.y)}, ${Math.round((Date.now() - fired) / 100) / 10} s after the fireball`);
+      last = bot.health;
+    });
+    // The way down after the fireball: each height the feet reach, with the time.
+    const trail: string[] = [];
+    let lastY = NaN;
+    bot.on('move', () => {
+      const y = Math.floor(bot.entity.position.y);
+      if (!fired || y === lastY || trail.length >= 10) return;
+      lastY = y;
+      trail.push(`${y} at ${((Date.now() - fired) / 1000).toFixed(1)} s`);
+    });
+    bot.on('entitySpawn', (e) => {
+      if (e.name === 'dragon_fireball') log.info(`fireball seen at ${e.position.floored()}; bot at ${bot.entity.position.floored()}`);
+      if (e.name === 'area_effect_cloud' && !cloud) {
+        cloud = true;
+        log.info(`cloud at ${e.position.floored()}, ${Math.round((Date.now() - fired) / 100) / 10} s after the fireball; bot at ${bot.entity.position.floored()}`);
+      }
+    });
     const watch = setInterval(() => {
-      if (seen !== undefined || bot.entity.position.y < TOP + 0.9 || !bot.entity.onGround) return;
+      if (CASE === 'gap' || seen !== undefined || bot.entity.position.y < TOP + 0.9 || !bot.entity.onGround) return;
+      if (CASE === 'fireball') {
+        seen = true;
+        fired = Date.now();
+        const me = bot.entity.position;
+        const from = new Vec3(me.x - 30, me.y + 8, me.z);
+        const d = me.offset(0, 0.9, 0).minus(from).normalize().scaled(0.1);
+        cmd(`summon minecraft:dragon_fireball ${from.x.toFixed(2)} ${from.y.toFixed(2)} ${from.z.toFixed(2)} {Motion:[${d.x.toFixed(4)}d,${d.y.toFixed(4)}d,${d.z.toFixed(4)}d],acceleration_power:0.1d}`);
+        log.info(`fireball fired from ${from.floored()} at the bot at ${me.floored()}`);
+        return;
+      }
       seen = false;
       void summonDragon(X - 3, Y + 14).then((d) => (seen = !!d));
     }, 100);
@@ -155,10 +219,23 @@ async function main() {
       quit(2);
       return;
     }
-    const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: t0 + 60_000, log: (...m: unknown[]) => log.info(`  ${m.map(String).join(' ')}`) };
+    const ctx: SkillContext = {
+      bot,
+      mcData,
+      signal: new AbortController().signal,
+      deadline: t0 + 60_000,
+      log: (...m: unknown[]) => log.info(`  ${fired ? `(${((Date.now() - fired) / 1000).toFixed(1)} s) ` : ''}${m.map(String).join(' ')}`),
+    };
     let note = '';
     try {
-      note = await openCage(ctx, crystal);
+      try {
+        note = await end.openCage(ctx, crystal);
+      } catch (err) {
+        // As destroyCrystals does (offOwnTower is not in the code before).
+        if (CASE !== 'fireball' || !('offOwnTower' in end)) throw err;
+        log.info(`openCage threw: ${(err as Error).message}`);
+        note = await (end as unknown as { offOwnTower: (c: SkillContext) => Promise<string> }).offOwnTower(ctx);
+      }
       log.info(`openCage: ${note}; at ${bot.entity.position.floored()}`);
       // As destroyCrystals does next: out from the window, to a spot to shoot from.
       await gotoGoal(ctx, new goals.GoalNearXZ(X - 12, Z, 2), Math.min(20_000, t0 + 60_000 - Date.now()));
@@ -171,11 +248,17 @@ async function main() {
       quit(2);
       return;
     }
-    if (seen === undefined) log.info('no dragon: the bot never got up its tower');
+    if (seen === undefined) log.info(`no ${CASE === 'fireball' ? 'fireball' : 'dragon'}: the bot never got up its tower`);
+    if (CASE === 'fireball' && !cloud) {
+      log.info('NO VERDICT cage-tower --case fireball: no cloud came down');
+      quit(2);
+      return;
+    }
     const p = bot.entity.position;
     const down = p.y < Y + 1.5 && bot.entity.onGround;
-    const ok = down && !died;
-    log.info(`${ok ? 'PASS' : 'FAIL'} cage-tower: ${down ? 'down on the floor' : `still ${Math.round(p.y - Y - 1)} blocks up`} at ${p.floored()}${died ? ', died' : ''}; health ${Math.round(bot.health)}; ${Math.round((Date.now() - t0) / 1000)} s`);
+    const ok = down && !died && (CASE !== 'fireball' || hurts.length <= 1);
+    const hurt = CASE === 'fireball' ? `; hurt ${hurts.join(', ') || 'never'}; feet at y ${trail.join(', ')}` : '';
+    log.info(`${ok ? 'PASS' : 'FAIL'} cage-tower${CASE === 'cage' ? '' : ` --case ${CASE}`}: ${down ? 'down on the floor' : `still ${Math.round(p.y - Y - 1)} blocks up`} at ${p.floored()}${died ? ', died' : ''}; health ${Math.round(bot.health)}${hurt}; ${Math.round((Date.now() - t0) / 1000)} s`);
     quit(ok ? 0 : 1);
     return;
   }
@@ -214,7 +297,7 @@ async function main() {
   const out = !breathAt(bot, 0);
   const ok = out && !died;
   const ran = reflexes.history.map((h) => h.name);
-  log.info(`${ok ? 'PASS' : 'FAIL'} cage-tower --case breath: ${out ? 'out of the cloud' : 'still in the cloud'}${died ? ', died' : ''} at ${bot.entity.position.floored()} (${Math.round(Y + 14 - bot.entity.position.y)} blocks down); health ${Math.round(bot.health)}; hurt ${hurts.join(', ') || 'never'}; reflexes: ${ran.join(', ') || 'none'}`);
+  log.info(`${ok ? 'PASS' : 'FAIL'} cage-tower --case ${CASE}: ${out ? 'out of the cloud' : 'still in the cloud'}${died ? ', died' : ''} at ${bot.entity.position.floored()} (${Math.round(Y + 14 - bot.entity.position.y)} blocks down); health ${Math.round(bot.health)}; hurt ${hurts.join(', ') || 'never'}; reflexes: ${ran.join(', ') || 'none'}`);
   quit(ok ? 0 : 1);
 }
 

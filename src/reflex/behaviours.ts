@@ -28,6 +28,7 @@ import { angry } from '../bot/gaze.js';
 import { angryPiglins, canSee, feetCell, findSafeSpots, headInWater, isDying, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, smallCube, swimRoute, threatWeight, touchingLava, tridentThrower, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
+import { allowDropDig, dropIfDug, fallCost } from '../bot/digGuard.js';
 
 const { goals } = pathfinderPkg;
 
@@ -4149,8 +4150,11 @@ export function noStepOff(bot: Bot): boolean {
 /**
  * Dig straight down out of the breath, a block at a time, each a drop of one block onto the next,
  * while a cloud is about the feet or head (a cloud below the feet only gets closer): 4 blocks at
- * most. Nothing slow to dig (obsidian, bedrock), and never a block with nothing under it (a longer
- * fall, or the void). How many it dug.
+ * most. Nothing slow to dig (obsidian, bedrock). A block with a gap under it only where the fall
+ * leaves 4 health (the breath takes 3-4 a second): a late-chain bot on a tower by a cage, its lower
+ * blocks broken by the dragon flying through, stood in the cloud on the top trying to get out,
+ * this dig refused by the 6-block gap under it, and was killed there. Never over the void or lava.
+ * How many it dug.
  */
 async function digOutOfBreath(c: ReflexCtx): Promise<number> {
   const { bot } = c;
@@ -4161,12 +4165,18 @@ async function digOutOfBreath(c: ReflexCtx): Promise<number> {
     const feet = bot.entity.position.floored();
     const under = bot.blockAt(feet.offset(0, -1, 0));
     if (!under || under.boundingBox !== 'block' || !bot.canDigBlock(under) || fastestDigMs(bot, under) > 1500) break;
-    if (bot.blockAt(feet.offset(0, -2, 0))?.boundingBox !== 'block') break;
+    const drop = bot.blockAt(feet.offset(0, -2, 0))?.boundingBox === 'block' ? 1 : dropIfDug((p) => bot.blockAt(p), bot.entity.position, under.position);
+    if (drop === 0 || fallCost(drop) > bot.health - 4) break;
     const y = bot.entity.position.y;
     await guard(bot.tool.equipForBlock(under, {}), c.signal).catch(() => {});
-    await guard(bot.dig(under, true), c.signal);
+    if (drop > 3) allowDropDig(bot, under.position, 3000);
+    try {
+      await guard(bot.dig(under, true), c.signal);
+    } finally {
+      if (drop > 3) allowDropDig(bot);
+    }
     // The dig is over before the next physics tick: wait for the fall, not just "on the ground".
-    if (!(await waitUntil(c, () => bot.entity.onGround && bot.entity.position.y < y - 0.5, 1500))) break;
+    if (!(await waitUntil(c, () => bot.entity.onGround && bot.entity.position.y < y - 0.5, drop > 1 ? 4000 : 1500))) break;
     dug++;
   }
   return dug;
