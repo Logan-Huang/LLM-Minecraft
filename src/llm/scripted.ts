@@ -1124,9 +1124,8 @@ const demoRules: Script = (req, callIndex) => {
   // Through the portal next with no bow and under 3 string, by day with the night no more than 7½
   // minutes off: up top for the night's spiders first (looking round for one in the shade meanwhile),
   // as a player short of string waits for them rather than go to the blazes with only a sword. Not in
-  // the morning (a whole day's wait), nor after a night's looks that found none. Recording 76's bot
-  // lost its bow in blaze fire, hunted spiders through its next night to 2 string of 3, and went back
-  // through its portal near dusk with only a sword: no blaze killed in its next 35 minutes there.
+  // the morning (a whole day's wait), nor after looks that found none. With only a sword, recording 36
+  // was killed by the blazes round a spawner, and recording 54 shot none of the 12 round its walls.
   const upBeforeNightFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[up before the night\] FAILED/.test(l));
   if (
     (milestone === 'blaze_rods' || milestone === 'enter_nether') && inOverworld(req.prompt) &&

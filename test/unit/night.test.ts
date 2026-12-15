@@ -467,7 +467,7 @@ test('scripted: no bow and short of string with the portal next and the night ne
     );
     return code(o.recent ? p.replace('# Observation', `# Recent actions\n${o.recent}\n\n# Observation`) : p);
   };
-  // Recording 76: 2 string of 3, back through its portal near dusk with only a sword.
+  // 2 string of 3 by day, the portal next: stay up for the night's spiders.
   assert.equal(go(), 'return await getString(3);');
   assert.equal(go({ m: 'enter_nether', tick: 4500 }), 'return await getString(3);');
   // Down its mine, or in the rock: up to the open sky first; not after such a climb failed.

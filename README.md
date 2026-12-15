@@ -673,10 +673,7 @@ of looking for spiders. By day with the night near (time 4000 to 12999), on its 
 in the same kit with no bow and under 3 string, it climbs to the open sky if it is below y 55 or in
 the rock and stays up there for the night's spiders (`getString(3)`, which looks round for one in the
 shade meanwhile) instead of going through with only a sword; not in the morning, a whole day's wait,
-nor once a hunt in its last turns found no spider in sight: recording 76's bot lost its bow in blaze
-fire, hunted spiders through its next night to 2 string of 3, went back through its portal near dusk
-with only a sword, and killed no blaze in its next 35 minutes in the Nether (unit test only; not yet
-in a live run). The climb up from a mine for food before the Nether (under 48 food points
+nor once a hunt in its last turns found no spider in sight (unit test only; not yet in a live run). The climb up from a mine for food before the Nether (under 48 food points
 carried, about to go through) goes to the open sky the same way: from y 64 in the rock its next
 `climbUp(64)` went nowhere. That too is checked by the unit tests only.
 It used
