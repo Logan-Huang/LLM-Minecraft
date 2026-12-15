@@ -835,8 +835,10 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       const phase = dragonPhase(dragon);
       if (phase !== lastPhase) {
         // A strafe ends with the shot (it goes back to circling the moment it fires): if the fireball
-        // itself wasn't seen, step off the line from where it was.
-        if (lastPhase === STRAFING && phase === HOLDING && Date.now() - lastFired > 2000 && d.distanceTo(me) < 64) {
+        // itself wasn't seen, step off the line from where it was. Not when one was seen in the last
+        // 5 s: the change is often read late, after the step out of that one's way (a bench bot
+        // stepped twice for one fireball).
+        if (lastPhase === STRAFING && phase === HOLDING && Date.now() - lastFired > 5000 && d.distanceTo(me) < 64) {
           lastFired = Date.now();
           incoming = { at: Date.now(), dir: { x: me.x - d.x, z: me.z - d.z }, from: d.clone() };
         }
