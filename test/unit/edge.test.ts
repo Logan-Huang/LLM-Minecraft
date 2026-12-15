@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import { createRequire } from 'node:module';
-import { airborneOverDrop, coastsOverDrop, deepDropAt, edgeAhead, guardJumps, standLevel } from '../../src/bot/edge.js';
+import { airborneOverDrop, coastsOverDrop, deepDropAt, edgeAhead, guardJumps, guardRecentre, standLevel } from '../../src/bot/edge.js';
 
 /** A world from a function of the block position to a name ('air' and the like are empty). */
 function world(name: (p: Vec3) => string) {
@@ -168,4 +168,42 @@ test('coastsOverDrop: in the air over a step with a shaft past it, going on down
   // A drop the pathfinder may take (3 blocks) is fine; on the ground there is nothing to coast.
   assert.equal(coastsOverDrop(sim([[-7299837, 57, true, 0], [-7299837, 57, true, 0]]), air, 60, 3), false);
   assert.equal(coastsOverDrop(down, { ...air, onGround: true }, 60, 3), false);
+});
+
+// Recording 73's basalt delta: the bot came down off a hop onto the edge of a block at z 350 (y 49),
+// its middle just past it over z 349, open down to the lava at y 31.
+const delta73 = world((p) => (p.y <= 31 ? 'lava' : p.y === 49 && p.z >= 350 ? 'basalt' : 'air'));
+
+test('guardRecentre: a full stop that puts the bot in the middle of an open cell over lava is undone; one onto a floor, or in the air, is not', async () => {
+  const fake = (pos: Vec3, onGround: boolean) => {
+    let cleared = 0;
+    const bot = {
+      entity: { position: pos, onGround, velocity: new Vec3(0, 0, 0) },
+      blockAt: delta73,
+      pathfinder: { movements: { maxDropDown: 3 } },
+      clearControlStates: () => void cleared++,
+    };
+    guardRecentre(bot as never);
+    // The pathfinder's fullStop: let go of the keys, then the middle of the block.
+    const fullStop = () => {
+      bot.clearControlStates();
+      bot.entity.position.z = Math.floor(bot.entity.position.z) + 0.5;
+    };
+    return { bot, fullStop, cleared: () => cleared };
+  };
+  const over = fake(new Vec3(-216.5, 50, 349.95), true);
+  over.fullStop();
+  assert.equal(over.cleared(), 1);
+  await Promise.resolve();
+  assert.equal(over.bot.entity.position.z, 349.95, 'back on the edge of its block');
+  // Onto the floor: let be.
+  const floor = fake(new Vec3(-216.5, 50, 350.95), true);
+  floor.fullStop();
+  await Promise.resolve();
+  assert.equal(floor.bot.entity.position.z, 350.5);
+  // In the air: not this guard's to undo.
+  const air = fake(new Vec3(-216.5, 50.4, 349.95), false);
+  air.fullStop();
+  await Promise.resolve();
+  assert.equal(air.bot.entity.position.z, 349.5);
 });

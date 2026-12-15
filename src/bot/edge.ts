@@ -120,8 +120,36 @@ export function holdEdge(bot: Bot, before: Footing | undefined): boolean {
   }
 }
 
+/**
+ * The pathfinder's full stop lets go of the keys (bot.clearControlStates) and then puts the bot in the
+ * middle of its block; called outside the physics tick (a stop from a block update or a finished dig,
+ * between ticks) holdEdge's watch on the tick never sees the move. Look at the bot's footing at each
+ * let-go of the keys and, once the code that let go has run, put it back if it was moved off its
+ * footing over a deep drop. Recording 73's bot, walking through a basalt delta 20 blocks over the lava
+ * sea, came down off a hop onto the edge of a block with its middle just past it; a tick later it was
+ * in the middle of the open cell beside it (moved 0.45 at once, on the ground), fell 20 blocks into
+ * the lava, and burned to death with all it had.
+ */
+export function guardRecentre(bot: Bot): void {
+  // The physics plugin that holds the keys is put on the bot after createBot returns.
+  if (typeof bot.clearControlStates !== 'function') {
+    bot.once('login', () => guardRecentre(bot));
+    return;
+  }
+  const clear = bot.clearControlStates.bind(bot);
+  (bot as unknown as { clearControlStates: () => void }).clearControlStates = () => {
+    const before = footing(bot);
+    clear();
+    if (!before?.onGround) return;
+    queueMicrotask(() => {
+      if (holdEdge(bot, before)) log.debug(`edge: a full stop would have put the bot over the drop; kept at ${fmtPos(bot.entity.position)}`);
+    });
+  };
+}
+
 /** Hold sneak at deep edges for as long as the bot runs. */
 export function guardEdges(bot: Bot): void {
+  guardRecentre(bot);
   let held = false;
   const release = () => {
     if (held && bot.getControlState('sneak')) bot.setControlState('sneak', false);
