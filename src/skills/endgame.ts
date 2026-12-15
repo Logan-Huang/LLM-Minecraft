@@ -12,7 +12,7 @@ import { stareAt } from '../bot/gaze.js';
 import { countItem } from '../bot/inventory.js';
 import { bestWeapon } from '../bot/gear.js';
 import { dimensionOf } from '../goals/curriculum.js';
-import { throwEnderEye, useItemOn, compass } from './advanced.js';
+import { throwEnderEye, triangulate, useItemOn, compass } from './advanced.js';
 import { fightEntity, placeAt, segmentNear } from './base.js';
 import { coverItem, ENDER_HOLDABLE } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
@@ -1130,15 +1130,45 @@ interface EyeTrail {
   lastThrow: Vec3;
   /** Where the stronghold must be: where an eye went down, or between two throws that pointed opposite ways. */
   near?: { x: number; z: number };
+  /**
+   * The first throw of a pair: the bot walks off its line, at an angle, and throws the second from
+   * the side, so that the two lines cross where the stronghold is.
+   */
+  first?: { from: { x: number; z: number }; dx: number; dz: number };
+  /** Where the last two throws' lines cross: walked to without throwing on the way. */
+  estimate?: { x: number; z: number };
+  /** Blocks to follow the line before the next throw (STRIDE unless the stronghold is known to be far). */
+  stride?: number;
+  /** The next throw starts a new pair. */
+  pairNext?: boolean;
+  /** Which side of the first throw's line the bot walks out to: 60° to its right, or -60° when that way was shut. */
+  sideDeg?: number;
 }
 const trails = new WeakMap<Bot, EyeTrail>();
-/** Blocks between throws: few enough eyes lost (one in five breaks), often enough not to overshoot far. */
+/** Blocks between throws when following one line: few enough eyes lost (one in five breaks), often enough not to overshoot far. */
 const STRIDE = 220;
+/** Blocks walked off the first throw's line, at 60° to it, before the second throw. */
+const SIDESTEP = 200;
+/** A crossing farther off than this is no guess worth walking to. */
+const ESTIMATE_MAX = 6000;
+/**
+ * Two lines thrown 170 blocks apart that do not cross by 5° or more: the stronghold is 2000 blocks or
+ * more on. Followed this far before a new pair of throws.
+ */
+const FAR_STRIDE = 800;
+
+/** The direction `deg` degrees clockwise (seen from above) of (dx, dz). */
+function turned(dx: number, dz: number, deg: number): { dx: number; dz: number } {
+  const a = (deg * Math.PI) / 180;
+  return { dx: dx * Math.cos(a) - dz * Math.sin(a), dz: dx * Math.sin(a) + dz * Math.cos(a) };
+}
 
 /**
- * findStronghold(): throw an eye of ender, follow it about 220 blocks, throw again, and so on; when an
- * eye goes down, or points back the way it came, the stronghold is close and the bot digs down to it
- * until the End portal is in sight. Long trips take several calls.
+ * findStronghold(): find the End portal with as few eyes of ender as a player would use. Throw one,
+ * walk off its line at an angle for 200 blocks and throw a second: where the two lines cross is where
+ * the stronghold is. Walk there without throwing, throw a third there to correct the guess, and so on
+ * until the portal room is in sight; an eye that goes down means the stronghold is below. Every eye
+ * that drops is picked up again. Long trips take several calls.
  */
 export async function findStronghold(ctx: SkillContext): Promise<string> {
   const { bot, mcData } = ctx;
@@ -1146,6 +1176,13 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
   const frameId = mcData.blocksByName.end_portal_frame!.id;
   const frameInSight = () => bot.findBlocks({ matching: frameId, maxDistance: 128, count: 1 })[0];
   const log: string[] = [];
+  const eyesLying = () =>
+    Object.values(bot.entities).some(
+      (e) =>
+        e.name === 'item' &&
+        e.position.distanceTo(bot.entity.position) < 24 &&
+        (e as Entity & { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name === 'ender_eye',
+    );
   while (timeLeft(ctx) > 12_000) {
     checkAbort(ctx);
     const f = frameInSight();
@@ -1167,6 +1204,14 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
       checkAbort(ctx);
       return `${log.join('; ')}${log.length ? '; ' : ''}the End portal is in sight at ${fmt(f)}, ${Math.round(bot.entity.position.distanceTo(f))} blocks away; not there yet: call findStronghold() again`;
     }
+    // An eye lying about (one that dropped where the walk could not get to it at once, or a throw a
+    // reflex cut short): every eye is needed for the portal, so pick it up first. The chain run's bot
+    // lost 2 of its 12 eyes that way, and found the portal 3 eyes short.
+    if (eyesLying()) {
+      const had = countItem(bot, 'ender_eye');
+      await pickUpNearby(ctx, 24, ['ender_eye']);
+      if (countItem(bot, 'ender_eye') > had) log.push(`picked up ${countItem(bot, 'ender_eye') - had} eye${countItem(bot, 'ender_eye') - had > 1 ? 's' : ''} of ender lying about`);
+    }
     let trail = trails.get(bot);
     const me = bot.entity.position;
     if (trail?.near) {
@@ -1174,6 +1219,7 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
       if (d > 16) {
         const moved = await travel(ctx, (trail.near.x - me.x) / d, (trail.near.z - me.z) / d, Math.min(d, 64));
         log.push(`walked ${Math.round(moved)} blocks towards (${trail.near.x}, ${trail.near.z})`);
+        if (moved < 4) break;
         continue;
       }
       // Right above it: the portal room lies deep, usually below y 40.
@@ -1183,26 +1229,81 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
       }
       trail.near = undefined; // nothing here after all: throw again
     }
-    if (!trail || Math.hypot(me.x - trail.lastThrow.x, me.z - trail.lastThrow.z) >= STRIDE || (trail.dx === 0 && trail.dz === 0)) {
+    let throwNow = !trail || (trail.dx === 0 && trail.dz === 0);
+    let atEstimate = false;
+    const sinceLast = trail ? Math.hypot(me.x - trail.lastThrow.x, me.z - trail.lastThrow.z) : 0;
+    if (trail?.estimate) {
+      // On the way to where the last two throws cross: no throw until there.
+      const d = Math.hypot(trail.estimate.x - me.x, trail.estimate.z - me.z);
+      if (d > 40) {
+        const moved = await travel(ctx, (trail.estimate.x - me.x) / d, (trail.estimate.z - me.z) / d, Math.min(d, 64));
+        log.push(`walked ${Math.round(moved)} blocks towards (${trail.estimate.x}, ${trail.estimate.z}), where the throws cross`);
+        if (moved < 4) break;
+        continue;
+      }
+      trail.estimate = undefined;
+      throwNow = true; // there, and no portal in sight: throw again to see how far off the guess was
+      atEstimate = true;
+    } else if (trail?.first) {
+      // Off the first throw's line for the second, at 60° to it.
+      const off = Math.hypot(me.x - trail.first.from.x, me.z - trail.first.from.z);
+      if (off < SIDESTEP) {
+        const side = turned(trail.first.dx, trail.first.dz, trail.sideDeg ?? 60);
+        const moved = await travel(ctx, side.dx, side.dz, Math.min(64, SIDESTEP - off + 4));
+        log.push(`walked ${Math.round(moved)} blocks ${compass(side.dx, side.dz)}, off the eye's line`);
+        if (moved >= 4) continue;
+        // The way to that side is shut: the other side, or a throw from here if far enough out already.
+        if (off < 60 && trail.sideDeg === undefined) {
+          trail.sideDeg = -60;
+          continue;
+        }
+        throwNow = true;
+      } else throwNow = true;
+    } else if (trail && sinceLast >= (trail.stride ?? STRIDE)) throwNow = true;
+    if (throwNow) {
       if (countItem(bot, 'ender_eye') < 1) throw new SkillError('No eyes of ender left to throw');
+      const at = bot.entity.position.clone(); // where it was thrown from (picking it up again moves the bot)
       const r = await throwEnderEye(ctx);
       const v = r.vector as { dx: number; dz: number } | undefined;
+      const here = { x: at.x, z: at.z };
+      const lost = r.pickedUp === true ? '' : r.eyeDropped ? ` (it dropped and was not picked up: ${String(r.pickedUp ?? 'no time left')})` : ' (it broke)';
       if (r.wentDown || !v) {
-        trails.set(bot, { dx: trail?.dx ?? 0, dz: trail?.dz ?? 0, lastThrow: me.clone(), near: { x: Math.round(me.x), z: Math.round(me.z) } });
-        log.push('the eye went down here');
+        trails.set(bot, { dx: trail?.dx ?? 0, dz: trail?.dz ?? 0, lastThrow: at.clone(), near: { x: Math.round(at.x), z: Math.round(at.z) } });
+        log.push(`the eye went down here${lost}`);
         continue;
       }
-      if (trail && trail.dx * v.dx + trail.dz * v.dz < 0) {
-        // It points back: the stronghold is between this throw and the last.
-        const near = { x: Math.round((me.x + trail.lastThrow.x) / 2), z: Math.round((me.z + trail.lastThrow.z) / 2) };
-        trails.set(bot, { dx: v.dx, dz: v.dz, lastThrow: me.clone(), near });
-        log.push(`the eye flew back ${compass(v.dx, v.dz)}: the stronghold is between here and the last throw`);
+      const followed = trail && !trail.first && (trail.dx !== 0 || trail.dz !== 0);
+      if (followed && !atEstimate && trail!.dx * v.dx + trail!.dz * v.dz < 0 && sinceLast <= STRIDE + 20) {
+        // It points back along the line it followed: the stronghold is between this throw and the last.
+        const near = { x: Math.round((at.x + trail!.lastThrow.x) / 2), z: Math.round((at.z + trail!.lastThrow.z) / 2) };
+        trails.set(bot, { dx: v.dx, dz: v.dz, lastThrow: at.clone(), near });
+        log.push(`the eye flew back ${compass(v.dx, v.dz)}${lost}: the stronghold is between here and the last throw`);
         continue;
       }
-      trail = { dx: v.dx, dz: v.dz, lastThrow: me.clone() };
-      trails.set(bot, trail);
-      log.push(`the eye flew ${compass(v.dx, v.dz)}${r.pickedUp === true ? ' (picked it up again)' : r.eyeDropped ? '' : ' (it broke)'}`);
+      if (trail?.first) {
+        // The second of a pair, thrown from the side: where the two lines cross is the stronghold.
+        const cross = triangulate(trail.first, { from: here, dx: v.dx, dz: v.dz });
+        const far = cross ? Math.hypot(cross.x - at.x, cross.z - at.z) : Infinity;
+        if (cross && far <= ESTIMATE_MAX) {
+          trails.set(bot, { dx: v.dx, dz: v.dz, lastThrow: at.clone(), ...(far > 40 ? { estimate: cross } : {}) });
+          log.push(`the eye flew ${compass(v.dx, v.dz)}${lost}; its line and the first throw's cross at (${cross.x}, ${cross.z}), ${Math.round(far)} blocks off`);
+          continue;
+        }
+        // The lines hardly differ: the stronghold is far on. Follow this one a long way, then a new pair.
+        trails.set(bot, { dx: v.dx, dz: v.dz, lastThrow: at.clone(), stride: FAR_STRIDE, pairNext: true });
+        log.push(`the eye flew ${compass(v.dx, v.dz)}${lost}, nearly along the first throw's line: the stronghold is far on that way`);
+      } else if (!trail || trail.pairNext) {
+        // The first of a pair: the next throw is from off this line.
+        trails.set(bot, { dx: v.dx, dz: v.dz, lastThrow: at.clone(), first: { from: here, dx: v.dx, dz: v.dz } });
+        log.push(`the eye flew ${compass(v.dx, v.dz)}${lost}`);
+        continue;
+      } else {
+        // Where two throws crossed, or on along a line: follow this one.
+        trails.set(bot, { dx: v.dx, dz: v.dz, lastThrow: at.clone() });
+        log.push(`the eye flew ${compass(v.dx, v.dz)}${lost}`);
+      }
     }
+    trail = trails.get(bot)!;
     const moved = await travel(ctx, trail.dx, trail.dz, 64);
     log.push(`walked ${Math.round(moved)} blocks ${compass(trail.dx, trail.dz)}`);
     if (moved < 4) break;

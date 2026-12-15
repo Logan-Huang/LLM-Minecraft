@@ -1262,7 +1262,29 @@ const demoRules: Script = (req, callIndex) => {
         ].join('\n'),
       );
     case 'end_portal':
-      return reply('Fill the End portal frames with eyes of ender.', 'open the end portal', `return await fillEndPortal();`);
+      return reply(
+        'Fill the End portal frames with eyes of ender; short of eyes, make more, or get the pearls for them.',
+        'open the end portal',
+        [
+          `const frames = findBlocks('end_portal_frame', 24, 12);`,
+          `const empty = frames.filter((p) => String(bot.blockAt(p)?.getProperties().eye) !== 'true').length;`,
+          `// Every eye in hand goes in first. Then, frames still empty: more eyes from the pearls and powder`,
+          `// carried, or pearls from endermen (out at night here) when there is powder for them. The chain`,
+          `// run's bot found its portal 3 eyes short and tried to fill it 20 times with none.`,
+          `if (frames.length && empty > 0 && countItem('ender_eye') === 0) {`,
+          `  const powder = countItem('blaze_powder') + 2 * countItem('blaze_rod');`,
+          `  if (countItem('ender_pearl') > 0 && powder > 0) {`,
+          `    const n = Math.min(empty, countItem('ender_pearl'), powder);`,
+          `    if (countItem('blaze_powder') < n) await craftItem('blaze_powder', Math.ceil((n - countItem('blaze_powder')) / 2));`,
+          `    await craftItem('ender_eye', n);`,
+          `    return await fillEndPortal();`,
+          `  }`,
+          `  if (powder > 0) return await huntEndermen(Math.min(empty, powder));`,
+          `  throw new Error(\`\${empty} frames still empty, no eyes of ender left and no blaze powder for more: blaze rods come from the Nether's fortresses\`);`,
+          `}`,
+          `return await fillEndPortal();`,
+        ].join('\n'),
+      );
     case 'enter_end':
       return reply('Jump into the End portal.', 'enter the end', BACK_TO_THE_END + `\nreturn await enterPortal();`);
     case 'ender_dragon':

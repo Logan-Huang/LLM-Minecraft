@@ -326,8 +326,10 @@ export async function throwEnderEye(ctx: SkillContext): Promise<Record<string, u
   result.eyeDropped = Boolean(drop);
   if (drop && timeLeft(ctx) > 8000) {
     try {
-      await gotoGoal(ctx, new goals.GoalNear(drop.position.x, drop.position.y, drop.position.z, 0), Math.min(15_000, timeLeft(ctx) - 3000));
-      await sleepCtx(ctx, 500);
+      // Within a block of it is close enough to pick it up; its own block may be one the bot cannot
+      // stand in (leaves, a slope's edge).
+      await gotoGoal(ctx, new goals.GoalNear(drop.position.x, drop.position.y, drop.position.z, 1), Math.min(20_000, timeLeft(ctx) - 3000));
+      for (let i = 0; i < 6 && bot.entities[drop.id]; i++) await sleepCtx(ctx, 250);
       result.pickedUp = !bot.entities[drop.id];
     } catch (err) {
       checkAbort(ctx);
