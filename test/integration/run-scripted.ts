@@ -64,6 +64,7 @@ const { values } = parseArgs({
     give: { type: 'string' },
     nether: { type: 'boolean', default: false },
     end: { type: 'boolean', default: false },
+    'end-platform': { type: 'boolean', default: false },
     dragon: { type: 'boolean', default: false },
     at: { type: 'string' },
     then: { type: 'string' },
@@ -187,46 +188,54 @@ for (let i = 0; i < runs; i++) {
           }
         }
         if (tp) await teleport(bot, `tp ${bot.username} ${tp}`);
-        else if (values.end) {
+        else if (values.end && values['end-platform']) {
+          // Where a player coming through an End portal arrives: the obsidian platform the game
+          // makes at (100, 48, 0), five by five, three blocks of air cleared over it, facing west
+          // towards the island.
+          fs.appendFileSync(cmdFile, 'execute in minecraft:the_end run fill 98 48 -2 102 48 2 minecraft:obsidian\n');
+          fs.appendFileSync(cmdFile, 'execute in minecraft:the_end run fill 98 49 -2 102 51 2 minecraft:air\n');
+          await new Promise((r) => setTimeout(r, 1000));
+          await teleport(bot, `execute in minecraft:the_end run tp ${bot.username} 100.5 49 0.5 90 0`);
+        } else if (values.end) {
           // Onto the End's main island, within --spread blocks of --at (default the middle).
           await teleport(bot, `execute in minecraft:the_end run spreadplayers ${cx} ${cz} 0 ${spread ?? 40} under 100 false ${bot.username}`);
-          if (values.dragon) {
-            // A dragon to fight in a world whose dragon is dead: close the exit portal, take the egg
-            // away (both count as a win) and summon a new one. Once the bot is there, so the chunks
-            // in the middle are loaded.
-            for (const c of [
-              'kill @e[type=minecraft:ender_dragon]',
-              // What an earlier test bot dropped when it died here (chunks out of sight keep it).
-              'execute in minecraft:the_end run kill @e[type=minecraft:item,x=0,y=64,z=0,distance=..160]',
-              'execute in minecraft:the_end run fill -4 30 -4 4 100 4 minecraft:air replace minecraft:end_portal',
-              'execute in minecraft:the_end run fill -4 30 -4 4 100 4 minecraft:air replace minecraft:dragon_egg',
-              // A summoned dragon starts hovering in place for good; phase 0 is the circling of a real fight.
-              'execute in minecraft:the_end run summon minecraft:ender_dragon 0 110 0 {DragonPhase:0}',
-            ]) fs.appendFileSync(cmdFile, `${c}\n`);
-            await new Promise((r) => setTimeout(r, 1500));
-            // A crystal back on every pillar, as in a first fight (earlier runs shot them off): the ten
-            // pillars stand 42 blocks out, each with a bedrock block on top that the crystal sits on.
-            await Promise.race([bot.waitForChunksToLoad(), new Promise((r) => setTimeout(r, 10_000))]);
-            let placed = 0;
-            for (let i = 0; i < 10; i++) {
-              const a = 2 * (-Math.PI + (Math.PI / 10) * i);
-              const x = Math.floor(42 * Math.cos(a));
-              const z = Math.floor(42 * Math.sin(a));
-              let top: number | undefined;
-              for (let y = 130; y > 50 && top === undefined; y--) if (bot.blockAt(new Vec3(x, y, z))?.name === 'bedrock') top = y;
-              if (top === undefined) continue;
-              const has = Object.values(bot.entities).some((e) => e.name === 'end_crystal' && Math.hypot(e.position.x - (x + 0.5), e.position.z - (z + 0.5)) < 1.5);
-              if (has) continue;
-              fs.appendFileSync(cmdFile, `execute in minecraft:the_end run summon minecraft:end_crystal ${x + 0.5} ${top + 1} ${z + 0.5}\n`);
-              placed++;
-            }
-            log.info(`dragon fight set up: ${placed} crystals put back on their pillars`);
-            await new Promise((r) => setTimeout(r, 1000));
-          }
         } else if (values.nether) {
           // Into the Nether, on solid ground under the roof, within --spread blocks of --at (default 0 0).
           await teleport(bot, `execute in minecraft:the_nether run spreadplayers ${cx} ${cz} 0 ${spread ?? 200} under 110 false ${bot.username}`);
         } else if (spread !== undefined) await teleport(bot, `spreadplayers ${cx} ${cz} 0 ${spread} false ${bot.username}`);
+        if (values.end && values.dragon) {
+          // A dragon to fight in a world whose dragon is dead: close the exit portal, take the egg
+          // away (both count as a win) and summon a new one. Once the bot is there, so the chunks
+          // in the middle are loaded.
+          for (const c of [
+            'kill @e[type=minecraft:ender_dragon]',
+            // What an earlier test bot dropped when it died here (chunks out of sight keep it).
+            'execute in minecraft:the_end run kill @e[type=minecraft:item,x=0,y=64,z=0,distance=..160]',
+            'execute in minecraft:the_end run fill -4 30 -4 4 100 4 minecraft:air replace minecraft:end_portal',
+            'execute in minecraft:the_end run fill -4 30 -4 4 100 4 minecraft:air replace minecraft:dragon_egg',
+            // A summoned dragon starts hovering in place for good; phase 0 is the circling of a real fight.
+            'execute in minecraft:the_end run summon minecraft:ender_dragon 0 110 0 {DragonPhase:0}',
+          ]) fs.appendFileSync(cmdFile, `${c}\n`);
+          await new Promise((r) => setTimeout(r, 1500));
+          // A crystal back on every pillar, as in a first fight (earlier runs shot them off): the ten
+          // pillars stand 42 blocks out, each with a bedrock block on top that the crystal sits on.
+          await Promise.race([bot.waitForChunksToLoad(), new Promise((r) => setTimeout(r, 10_000))]);
+          let placed = 0;
+          for (let i = 0; i < 10; i++) {
+            const a = 2 * (-Math.PI + (Math.PI / 10) * i);
+            const x = Math.floor(42 * Math.cos(a));
+            const z = Math.floor(42 * Math.sin(a));
+            let top: number | undefined;
+            for (let y = 130; y > 50 && top === undefined; y--) if (bot.blockAt(new Vec3(x, y, z))?.name === 'bedrock') top = y;
+            if (top === undefined) continue;
+            const has = Object.values(bot.entities).some((e) => e.name === 'end_crystal' && Math.hypot(e.position.x - (x + 0.5), e.position.z - (z + 0.5)) < 1.5);
+            if (has) continue;
+            fs.appendFileSync(cmdFile, `execute in minecraft:the_end run summon minecraft:end_crystal ${x + 0.5} ${top + 1} ${z + 0.5}\n`);
+            placed++;
+          }
+          log.info(`dragon fight set up: ${placed} crystals put back on their pillars`);
+          await new Promise((r) => setTimeout(r, 1000));
+        }
         // An Overworld start is this player's home, as world spawn is for a new player: a death
         // respawns here, not at the world's spawn thousands of blocks away.
         if ((tp || spread !== undefined) && /overworld/.test(String(bot.game.dimension))) {

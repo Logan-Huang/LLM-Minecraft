@@ -1699,6 +1699,9 @@ console reading from `server/cmd.txt`:
 - `--at=x,z`: centre the `--spread` on that spot instead of 0,0 (use the `=` form; coordinates can
   be negative).
 - `--nether` / `--end`: start in the Nether (on the ground below y 110) or on the End island.
+- `--end-platform` (with `--end`): start where a player coming through an End portal arrives, on
+  the obsidian platform the game makes at 100, 48, 0 (five by five, three blocks of air over it)
+  instead of on the island, facing west towards it.
 - `--dragon` (with `--end`): close the exit portal, take the dragon egg away, summon a new dragon
   (circling, as in a real fight) and put an end crystal back on every pillar that lost its own, to
   test the fight in a world whose dragon is dead.
@@ -1718,6 +1721,12 @@ cd server && : > cmd.txt && tail -n0 -f cmd.txt | java -Xmx2G -jar server.jar no
 
 ```bash
 npm run test:integration -- --runs 5 --spread 2000
+```
+
+The dragon fight from where a player arrives in the End, with a kit for it:
+
+```bash
+npm run test:integration -- --runs 1 --end --end-platform --dragon --from ender_dragon --until ender_dragon --give "diamond_pickaxe, iron_sword, bow, arrow 64, cobblestone 64, cooked_beef 32"
 ```
 
 The reflex scenarios need the console pipe too. They build an arena in the sky at x/z 5000
