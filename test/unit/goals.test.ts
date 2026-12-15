@@ -213,7 +213,7 @@ test('after losing everything in the Overworld, the basics come back before the 
   assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(ctx({ stone_pickaxe: 1 })))!.id, 'stone_sword');
   assert.equal(regearTarget(CURRICULUM, at, 'overworld', holds(ctx({ stone_pickaxe: 1, stone_axe: 1 })))!.id, 'food');
   // A worn-out iron pickaxe is made again while the diamonds are still to come, not later.
-  const noIron = holds(ctx({ stone_pickaxe: 1, iron_sword: 1, cooked_beef: 4, shield: 1 }, [], { worn: { chest: 'iron_chestplate' } }));
+  const noIron = holds(ctx({ stone_pickaxe: 1, iron_sword: 1, cooked_beef: 4, shield: 1, bow: 1, arrow: 32 }, [], { worn: { chest: 'iron_chestplate' } }));
   const diamonds = CURRICULUM.findIndex((m) => m.id === 'diamond_pickaxe');
   assert.equal(regearTarget(CURRICULUM, diamonds, 'overworld', noIron)!.id, 'iron_pickaxe');
   assert.equal(regearTarget(CURRICULUM, at, 'overworld', noIron), undefined);
@@ -221,7 +221,16 @@ test('after losing everything in the Overworld, the basics come back before the 
   const obsidian = CURRICULUM.findIndex((m) => m.id === 'obsidian');
   assert.equal(regearTarget(CURRICULUM, obsidian, 'overworld', noIron)!.id, 'diamond_pickaxe');
   assert.equal(regearTarget(CURRICULUM, obsidian + 1, 'overworld', noIron), undefined);
-  assert.equal(regearTarget(CURRICULUM, obsidian, 'overworld', holds(ctx({ diamond_pickaxe: 1, iron_sword: 1, cooked_beef: 4, shield: 1 }, [], { worn: { chest: 'iron_chestplate' } }))), undefined);
+  assert.equal(regearTarget(CURRICULUM, obsidian, 'overworld', holds(ctx({ diamond_pickaxe: 1, iron_sword: 1, cooked_beef: 4, shield: 1, snowball: 32 }, [], { worn: { chest: 'iron_chestplate' } }))), undefined);
+  // The bow and its arrows (or snowballs) before going back for the blazes, not for the pearls.
+  const blazes = CURRICULUM.findIndex((m) => m.id === 'blaze_rods');
+  const armed = { diamond_pickaxe: 1, iron_sword: 1, cooked_beef: 4, shield: 1 };
+  const worn = { worn: { chest: 'iron_chestplate' } };
+  assert.equal(regearTarget(CURRICULUM, blazes, 'overworld', holds(ctx(armed, [], worn)))!.id, 'bow_arrows');
+  assert.equal(regearTarget(CURRICULUM, blazes, 'overworld', holds(ctx({ ...armed, bow: 1, arrow: 3 }, [], worn)))!.id, 'bow_arrows');
+  assert.equal(regearTarget(CURRICULUM, blazes, 'overworld', holds(ctx({ ...armed, bow: 1, arrow: 8 }, [], worn))), undefined);
+  assert.equal(regearTarget(CURRICULUM, blazes, 'overworld', holds(ctx({ ...armed, snowball: 12 }, [], worn))), undefined);
+  assert.equal(regearTarget(CURRICULUM, blazes + 1, 'overworld', holds(ctx(armed, [], worn))), undefined);
   // Not in the Nether or the End, and not for milestones not reached yet.
   assert.equal(regearTarget(CURRICULUM, at, 'the_nether', holds(empty)), undefined);
   assert.equal(regearTarget(CURRICULUM, CURRICULUM.findIndex((m) => m.id === 'stone_sword'), 'overworld', holds(ctx({ stone_pickaxe: 1 }))), undefined);

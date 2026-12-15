@@ -360,6 +360,12 @@ export const CURRICULUM: Milestone[] = [
       '(there is no way back). 32 snowballs do as well.',
     doneWhen: 'a bow and 32 or more arrows (or 32 snowballs)',
     check: (c) => (c.count('bow') >= 1 && c.count('arrow') >= 32) || c.count('snowball') >= 32,
+    // Lost in a death (or shot away), made again before going back for the blazes, as a player does
+    // not go back to a spawner with only a sword. Recording 73's bot lost its 32 snowballs in lava in
+    // the Nether, came back with a bow it made but no arrows, and sat in its walls by the spawner for
+    // an hour with 7 to 13 blazes about, killing none. Given up after its turns like the first time.
+    keep: (c) => (c.count('bow') >= 1 && c.count('arrow') >= 8) || c.count('snowball') >= 8,
+    keepUntil: 'blaze_rods',
     // No chickens or spiders about: into the Nether with the sword, and the bow when they turn up,
     // or before the stronghold at the latest.
     setAside: {

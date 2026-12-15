@@ -196,6 +196,8 @@ export class Agent {
     // The cause, the lost items and the note for the LLM come from the reflex layer's DeathTracker.
     this.state.stats.deaths += 1;
     this.diedSinceLastTurn = true;
+    // What it gave up making again after the last death (no chickens about) is tried again after this one.
+    this.regearDropped.clear();
     // Whatever the action was doing no longer applies: the inventory is gone and the bot is at spawn.
     // Nor does the one a reflex broke into just before (a blaze fight that ended in the death).
     this.resume = undefined;
@@ -262,6 +264,8 @@ export class Agent {
     // Lost the basics (a death far from the items): make them again first.
     const again = current
       ? regearTarget(curriculum, st.milestoneIndex, cc.dimension, (m) => {
+          // Set aside and never done (no chickens about for the bow): not "lost", still put off.
+          if (this.regearDropped.has(m.id) || st.setAside?.includes(m.id)) return true;
           try {
             return m.keep!(cc);
           } catch {
@@ -271,10 +275,22 @@ export class Agent {
       : undefined;
     if (again?.id !== this.regearing) {
       this.regearing = again?.id;
+      this.regearStall = undefined;
       if (again) {
         log.goal(`Lost what "${again.title.replace(/ \(again\)$/, '')}" gave: working on it again before "${current!.title}"`);
         this.d.turnLog.event('regear', { milestone: again.id, before: current!.id });
       }
+    }
+    if (again && this.regearStalled(again, cc)) {
+      this.regearDropped.add(again.id);
+      const why = again.setAside!.why;
+      log.goal(`Not making "${again.title.replace(/ \(again\)$/, '')}" again for now (${why}): on with "${current!.title}"`);
+      this.d.turnLog.event('regear_dropped', { milestone: again.id, before: current!.id, why });
+      this.note(`Stopped making "${again.title.replace(/ \(again\)$/, '')}" again for now (${why}): on with "${current!.title}".`);
+      this.regearing = undefined;
+      this.regearStall = undefined;
+      this.clearSubgoal();
+      return this.updateMilestones();
     }
     if (again) return again;
     const pick = this.resumable(cc) ?? current;
@@ -395,6 +411,41 @@ export class Agent {
   }
 
   private regearing?: string;
+  /** Turns on the milestone being made again, for one that can be set aside (see regearStalled). */
+  private regearStall?: StallTrack;
+  /** Milestones no longer made again (given up after their turns, see regearStalled) until the next death. */
+  private readonly regearDropped = new Set<string>();
+
+  /**
+   * A lost milestone being made again that the world may not offer (the bow: no chickens or spiders
+   * about), past its turns without progress as when first worked on (Milestone.setAside): left until
+   * the next death rather than worked on for ever. One per turn, as updateMilestones is called.
+   */
+  private regearStalled(m: Milestone, cc: CheckContext): boolean {
+    const aside = m.setAside;
+    if (!aside) return false;
+    let progress = 0;
+    try {
+      progress = aside.progress(cc);
+    } catch {
+      /* counts as none */
+    }
+    if (this.regearStall?.id === m.id && !usesUpATurn(aside, this.state.subgoal)) {
+      this.regearStall = { ...this.regearStall, best: Math.max(this.regearStall.best, progress) };
+      return false;
+    }
+    let holding = false;
+    let here: boolean | undefined;
+    try {
+      holding = aside.inHand?.(cc) ?? false;
+      if (aside.lookHere) here = aside.lookHere(cc);
+    } catch {
+      here = aside.lookHere ? false : undefined;
+    }
+    const { track, stalled } = trackStall(this.regearStall, m.id, progress, aside.afterTurns * (holding ? 3 : 1), 3, here);
+    this.regearStall = track;
+    return stalled;
+  }
 
   async run(): Promise<RunOutcome> {
     let turns = 0;
