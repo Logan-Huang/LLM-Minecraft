@@ -2694,6 +2694,15 @@ npm run test:crowd-gone
 npm run test:crowd-gone -- --case crowd
 ```
 
+From a bot's first call to `killBlazes` on, the debug log also says what became of each blaze rod
+that drops within 48 blocks of it (`rods:` lines): where it dropped, and whether the bot picked it
+up, it burnt in lava or fire, or it went out of sight, with how long it lay. A blaze-stage bench of
+three 20-turn runs on the test server saw 28 blazes die near the bot, which kept 6 rods (a blaze drops
+one half the time), and its log could not tell where the rest went. Checked once on the test server
+with a scratch script: three rods summoned by the bot, at its feet, on the floor 5 blocks off and over
+a lava cell 8 blocks off, logged as picked up, out of sight once the bot was moved 160 blocks away,
+and burnt in lava.
+
 The creeper-chase check walls in a stone platform 81 across in the sky at x/z 7300, puts the bot in
 its middle in daytime with nothing in its hands and only the reflexes running, and summons a creeper
 10 blocks off. It passes when the bot ran from it at most 3 times in 60 s (`--seconds`) and lost no

@@ -1808,6 +1808,43 @@ function watchBlazeDeaths(bot: Bot): void {
     noteBlazeDeath(bot, e.position);
     log.debug(`a blaze died at ${e.position.floored()} between calls to killBlazes, ${e.position.distanceTo(bot.entity.position).toFixed(1)} blocks off`);
   });
+  watchRods(bot);
+}
+
+/**
+ * Logs each blaze rod that drops near the bot and what became of it: picked up, burnt in lava or
+ * fire, or out of sight. A bench of three 20-turn runs saw 28 blazes die and kept 6 rods, and the
+ * log could not tell where the rest went (a blaze drops one half the time).
+ */
+export function watchRods(bot: Bot): void {
+  const lying = new Map<number, { from: Vec3; at: number }>();
+  const near = (e: Entity) => !!bot.entity && e.position.distanceTo(bot.entity.position) <= 48;
+  bot.on('itemDrop', (e: Entity) => {
+    if (lying.has(e.id) || !near(e)) return;
+    const item = (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
+    if (item?.name !== 'blaze_rod') return;
+    lying.set(e.id, { from: e.position.clone(), at: Date.now() });
+    log.debug(`rods: a blaze rod dropped at ${e.position.floored()}, ${e.position.distanceTo(bot.entity.position).toFixed(1)} blocks off`);
+  });
+  bot.on('playerCollect', (by: Entity, e: Entity) => {
+    const r = lying.get(e.id);
+    if (!r) return;
+    lying.delete(e.id);
+    const who = by === bot.entity ? 'picked up' : `taken by ${by?.name ?? 'something'}`;
+    log.debug(`rods: the blaze rod dropped at ${r.from.floored()} ${who} after ${((Date.now() - r.at) / 1000).toFixed(0)} s`);
+  });
+  bot.on('entityGone', (e: Entity) => {
+    const r = lying.get(e.id);
+    if (!r) return;
+    lying.delete(e.id);
+    const cell = bot.blockAt(e.position.floored());
+    const off = bot.entity ? e.position.distanceTo(bot.entity.position) : NaN;
+    const why = cell && /lava|fire/.test(cell.name) ? `burnt (in ${cell.name})` : off > 40 ? 'out of sight' : 'gone';
+    log.debug(
+      `rods: the blaze rod dropped at ${r.from.floored()} ${why} after ${((Date.now() - r.at) / 1000).toFixed(0)} s, ` +
+        `last at ${e.position.floored()}, ${off.toFixed(1)} blocks off`,
+    );
+  });
 }
 
 export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
