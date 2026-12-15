@@ -200,3 +200,23 @@ test('the fireball watch: one fired is given once; a strafe ending unseen counts
     watch2.dispose();
   }
 });
+
+test('the fireball watch: after a sidestep, stands till the fireball is down, or another is fired', async () => {
+  const bot = Object.assign(new EventEmitter(), { entity: { position: new Vec3(13.5, 65, 0.5) }, entities: {} as Record<string, unknown> }) as unknown as Bot;
+  const watch = new FireballWatch(bot);
+  const ctx = { bot, signal: new AbortController().signal, deadline: Date.now() + 60_000, log: () => {} } as never;
+  try {
+    let t = Date.now();
+    await watch.holdUntilLanded(ctx, t - 3000);
+    let took = Date.now() - t;
+    assert.ok(took >= 400 && took < 1000, `held ${took} ms for one fired 3 s before`);
+    t = Date.now();
+    setTimeout(() => bot.emit('entitySpawn', { name: 'dragon_fireball', position: new Vec3(-10, 90, 0.5) } as never), 300);
+    await watch.holdUntilLanded(ctx, t);
+    took = Date.now() - t;
+    assert.ok(took >= 250 && took < 900, `another fired 300 ms in: held ${took} ms`);
+    assert.ok(watch.pending() && watch.take() && !watch.pending(), 'the new one is there to step from');
+  } finally {
+    watch.dispose();
+  }
+});

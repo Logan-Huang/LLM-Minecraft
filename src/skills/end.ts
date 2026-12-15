@@ -484,10 +484,23 @@ export class FireballWatch {
     this.lastPhase = phase;
   }
   /** One fired at the bot in the last 2.5 s and not yet stepped from (each is given once). */
-  take(): { dir: { x: number; z: number }; from: Vec3 } | undefined {
+  take(): { at: number; dir: { x: number; z: number }; from: Vec3 } | undefined {
     const inc = this.incoming;
     this.incoming = undefined;
     return inc && Date.now() - inc.at < 2500 ? inc : undefined;
+  }
+  /** One fired at the bot in the last 2.5 s and not yet taken. */
+  pending(): boolean {
+    return Boolean(this.incoming && Date.now() - this.incoming.at < 2500);
+  }
+  /**
+   * After a step out of the way of the fireball fired at `at`, stand there until it has come down
+   * (3.5 s after it was fired), unless another is fired or the bot is in the dragon's breath: going
+   * straight on with the fight took a bench bot back over the spot it was aimed at as it landed, and
+   * its cloud took 4 health.
+   */
+  async holdUntilLanded(ctx: SkillContext, at: number): Promise<void> {
+    while (Date.now() < at + 3500 && !this.pending() && !breathAt(this.bot, 0.8)) await sleepCtx(ctx, 150);
   }
   /** A context for a shot: its signal also ends as a fireball is fired (the draw put down). */
   draw(ctx: SkillContext): SkillContext {
@@ -532,6 +545,7 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
     await gotoGoal(ctx, new goals.GoalNearXZ(Math.floor(spot.x), Math.floor(spot.z), 1), 2500, {
       stopIf: () => (!startedIn && breathAt(bot, 1) ? "the dragon's breath is in the way" : undefined),
     }).catch(() => {});
+    await watch.holdUntilLanded(ctx, inc.at);
     return true;
   };
   try {
@@ -908,6 +922,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
           dodges++;
           await gotoGoal(ctx, new goals.GoalNearXZ(Math.floor(spot.x), Math.floor(spot.z), 1), 2500, { stopIf: intoBreath() }).catch(() => {});
           await equipBest(ctx, 'weapon').catch(() => {});
+          await watch.holdUntilLanded(ctx, inc.at);
         }
         continue;
       }
