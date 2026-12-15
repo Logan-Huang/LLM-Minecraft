@@ -57,8 +57,8 @@ test('the dragon phase comes from entity data 16, and a sidestep is square to it
   assert.ok(Math.abs(s.x - 10) < 1e-9 && Math.abs(Math.abs(s.z) - 6) < 1e-9, `${s}`);
 });
 
-test('the flame cloud shows which way the perched dragon faces; the strike spot is behind the flame', async () => {
-  const { flameDir, strikeSpot } = await import('../../src/skills/end.js');
+test('the flame cloud shows which way the perched dragon faces', async () => {
+  const { flameDir } = await import('../../src/skills/end.js');
   const dragon = new Vec3(0, 68, 0);
   const seen = new Map<number, number | undefined>();
   const bot = (clouds: Array<{ id: number; p: Vec3; r?: number }>) =>
@@ -73,10 +73,4 @@ test('the flame cloud shows which way the perched dragon faces; the strike spot 
   const f = flameDir(bot([old, flame]), dragon, 5, seen)!;
   assert.equal(f.id, 2);
   assert.ok(Math.abs(f.dir.z + 1) < 1e-9 && Math.abs(f.dir.x) < 1e-9);
-  // 2.5 out towards the head, outside the flame (its edge is 4 out), and within reach of the head (6.5 out).
-  const spot = strikeSpot(bot([flame]), dragon, f.dir, 64)!;
-  assert.ok(Math.abs(spot.z + 2.5) < 1e-9 && Math.abs(spot.x) < 1e-9, `${spot}`);
-  // An old cloud over that spot: turn a little round the dragon instead.
-  const turned = strikeSpot(bot([flame, { id: 3, p: new Vec3(0, 64, -2), r: 1 }]), dragon, f.dir, 64)!;
-  assert.ok(Math.abs(turned.x) > 0.5, `${turned}`);
 });

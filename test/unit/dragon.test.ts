@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Vec3 } from 'vec3';
+import type { Bot } from 'mineflayer';
+import { aimPoint, clearOfHead, dragonCost, dragonParts, gap, headDir, touched } from '../../src/bot/dragon.js';
+import { partInReach, perchSpot, REACH } from '../../src/skills/end.js';
+import { STRIKE_REACH } from '../../src/reflex/behaviours.js';
+
+// The exit portal as the game builds it, origin (0, 64, 0): a bedrock floor at 63 within 2.5 of the
+// middle (the portal itself, empty while the dragon lives, at 64), a bedrock rim at 64 out to 3.5,
+// end stone round it at 64 and below, the pillar from 64 to 67 with torches on its sides at 66.
+function podium(): (p: Vec3) => { name: string; boundingBox: string } {
+  return (p) => {
+    const r = Math.hypot(p.x + 0.5 - 0.5, p.z + 0.5 - 0.5);
+    if (p.x === 0 && p.z === 0 && p.y >= 64 && p.y <= 67) return { name: 'bedrock', boundingBox: 'block' };
+    if (p.y === 66 && Math.abs(p.x) + Math.abs(p.z) === 1) return { name: 'wall_torch', boundingBox: 'empty' };
+    if (r < 2.5) return p.y <= 63 ? { name: 'bedrock', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+    return p.y <= 64 ? { name: r < 3.5 ? 'bedrock' : 'end_stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+  };
+}
+
+const botAt = (me: Vec3, entities: Record<string, unknown> = {}) => ({ entity: { position: me }, entities, blockAt: podium(), world: {} }) as unknown as Bot;
+
+test('the reach for a hit on the dragon is the fight reflex\'s', () => {
+  assert.equal(REACH, STRIKE_REACH);
+});
+
+test('the dragon\'s parts sit where the server puts them; head and neck hurt within a block of their boxes', () => {
+  const d = new Vec3(0.5, 68, 0.5);
+  const p = dragonParts(d, { x: 0, z: 1 }, true);
+  assert.deepEqual([p.head.min.x, p.head.max.x, p.head.min.z, p.head.max.z, p.head.min.y, p.head.max.y], [0, 1, 6.5, 7.5, 67, 68]);
+  assert.deepEqual([p.neck.min.z, p.neck.max.z, p.neck.min.y, p.neck.max.y], [4.5, 7.5, 67, 70]);
+  assert.deepEqual([p.body.min.z, p.body.max.z, p.body.min.y, p.body.max.y], [-1.5, 3.5, 68, 71]);
+  // Recording-like: a dragon facing north-east, a player on the ground 2.2 out under its neck is touched.
+  const ne = { x: Math.SQRT1_2, z: Math.SQRT1_2 };
+  const slant = dragonParts(d, ne, true);
+  assert.equal(touched(new Vec3(d.x + 1.56, 65, d.z + 1.56), slant, 0), true);
+  // Right under its middle nothing touches, whichever way it turns; nor in the pit below the ground.
+  assert.equal(clearOfHead(new Vec3(1.5, 65, 0.5), d), true);
+  assert.equal(clearOfHead(new Vec3(2.5, 64, 2.5), d), true);
+  assert.equal(clearOfHead(new Vec3(2.5, 65, 2.5), d), false);
+  for (let a = 0; a < 2 * Math.PI; a += Math.PI / 36) assert.equal(touched(new Vec3(1.5, 65, 0.5), dragonParts(d, headDir(a), true), 0), false, `yaw ${a}`);
+});
+
+test('the head is out of vanilla reach from under the neck, where the old spot stood; the body is in reach', () => {
+  const d = new Vec3(0.5, 68, 0.5);
+  const p = dragonParts(d, { x: 0, z: 1 }, true);
+  const eye = new Vec3(0.5, 65 + 1.62, 3);
+  assert.ok(gap(eye, p.head) > REACH, `${gap(eye, p.head)}`);
+  assert.equal(partInReach(eye, p), 'body');
+  // Beside the head, clear of the neck: the head.
+  assert.equal(partInReach(new Vec3(3.4, 66.62, 7), p), 'head');
+});
+
+test('a hit is aimed along a clear line: past a torch on the pillar, or not at all', () => {
+  const box = { min: new Vec3(-2, 68, -2), max: new Vec3(3, 71, 3) };
+  const eye = new Vec3(1.5, 65.62, 0.5);
+  const torch = { min: new Vec3(1, 66.19, 0.34), max: new Vec3(1.31, 66.81, 0.66) };
+  const clear = (a: Vec3, b: Vec3) => {
+    for (let t = 0; t <= 1; t += 0.01) {
+      const q = a.plus(b.minus(a).scaled(t));
+      if (q.x > torch.min.x && q.x < torch.max.x && q.y > torch.min.y && q.y < torch.max.y && q.z > torch.min.z && q.z < torch.max.z) return false;
+    }
+    return true;
+  };
+  const aim = aimPoint(eye, box, clear)!;
+  assert.ok(Math.abs(aim.x - 1.5) < 1e-9 && Math.abs(aim.y - 68.2) < 1e-9, `straight up: ${aim}`);
+  assert.equal(aimPoint(eye, box, () => false), undefined);
+});
+
+test('on the perch the bot goes into the empty portal under it to hit the body, not onto the ground under its neck', () => {
+  const d = new Vec3(0.5, 68, 0.5);
+  const s = perchSpot(botAt(new Vec3(12.5, 65, 0.5)), d, { x: 0, z: 1 }, 6)!;
+  assert.ok(s, 'a spot');
+  assert.equal(s.part, 'body');
+  assert.equal(s.under, true);
+  assert.equal(s.at.y, 64);
+  assert.ok(Math.hypot(s.at.x + 0.5 - 0.5, s.at.z + 0.5 - 0.5) < 2.5, `${s.at}`);
+  // Sat half a block low on the pillar, the pit is no longer below its neck: only right under its middle.
+  const low = perchSpot(botAt(new Vec3(12.5, 65, 0.5)), new Vec3(0.5, 67.3, 0.5), { x: 0, z: 1 }, 6)!;
+  assert.equal(low.under, true);
+  assert.ok(Math.hypot(low.at.x, low.at.z) <= 1.01, `${low.at}`);
+  // Which way it faces not known: still the pit, near its middle.
+  const blind = perchSpot(botAt(new Vec3(-12.5, 65, 0.5)), d, undefined, 5)!;
+  assert.equal(blind.under, true);
+  assert.equal(blind.at.y, 64);
+  // Breath over the whole pit and round it: nowhere.
+  const cloud = { id: 9, name: 'area_effect_cloud', position: new Vec3(0.5, 64, 0.5), metadata: { 8: 7 } };
+  assert.equal(perchSpot(botAt(new Vec3(12.5, 65, 0.5), { 9: cloud }), d, { x: 0, z: 1 }, 6), undefined);
+});
+
+test('walks are charged for spots the head or neck would touch, not for the pit under the perch', () => {
+  const md: unknown[] = [];
+  md[16] = 6;
+  const dragon = { id: 5, name: 'ender_dragon', position: new Vec3(0.5, 68, 0.5), yaw: 0, metadata: md };
+  const cost = dragonCost(botAt(new Vec3(10, 65, 0), { 5: dragon }));
+  assert.equal(cost(0, 65, 5), 60);
+  assert.equal(cost(1, 64, 0), 0);
+  assert.equal(cost(10, 65, 10), 0);
+});

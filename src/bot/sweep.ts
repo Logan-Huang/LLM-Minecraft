@@ -43,8 +43,9 @@ export function installSweepGuard(bot: Bot): void {
   let lastLog = 0;
   (bot as unknown as { attack: Bot['attack'] }).attack = (target: Entity, swing?: boolean) => {
     const sword = /_sword$/.test(bot.heldItem?.name ?? '');
-    // Already fighting piglins, the others near have come for the bot anyway.
-    if (target && sword && bot.entity?.onGround && !/piglin/.test(target.name ?? '')) {
+    // Already fighting piglins, the others near have come for the bot anyway. A target with no
+    // position (a part of the dragon, hit by its id alone) is let through.
+    if (target?.position && sword && bot.entity?.onGround && !/piglin/.test(target.name ?? '')) {
       const me = bot.entity.position;
       const spare = Object.values(bot.entities).find(
         (e) => e !== target && e !== bot.entity && e.isValid !== false && SWEEP_SPARE.has(e.name ?? '') && sweepCatches(me, box(target), box(e)),

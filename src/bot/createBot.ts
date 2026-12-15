@@ -8,6 +8,7 @@ import type { Config } from '../config.js';
 import { Vec3 } from 'vec3';
 import type { Block } from 'prismarine-block';
 import { cloudCost } from './breath.js';
+import { dragonCost } from './dragon.js';
 import { cliffEdge, lavaDropEdge } from './combat.js';
 import { installFastBlockSearch } from './fastSearch.js';
 import { installGazeGuard } from './gaze.js';
@@ -327,6 +328,8 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   // The dragon's breath: walk round the clouds (a cost on every move into one, diagonals and jumps
   // included), as a player does, not through them.
   const inCloud = cloudCost(bot);
+  // And round the dragon's head and neck, which hurt whoever they touch.
+  const byDragon = dragonCost(bot);
   // And no move that ends where lava is about to run in (see lavaRunsIn): whatever the move, a step,
   // a drop or a jump, the cell its feet end in. (The step costs above see only the cells a move passes
   // through at the top of a drop, not where it lands.)
@@ -346,7 +349,7 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   const neighbours = mn.getNeighbors;
   mn.getNeighbors = function (this: unknown, node) {
     const out = neighbours.call(this, node).filter((mv) => !lavaComing(mv.x, mv.y, mv.z));
-    for (const mv of out) mv.cost += inCloud(mv.x, mv.y, mv.z);
+    for (const mv of out) mv.cost += inCloud(mv.x, mv.y, mv.z) + byDragon(mv.x, mv.y, mv.z);
     return out;
   };
   // No parkour jumps in the Nether or the End: a missed one lands in lava or the void (and on the
