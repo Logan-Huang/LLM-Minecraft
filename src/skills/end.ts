@@ -7,7 +7,7 @@ import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import { ARROW, lookSent, placeUnderFeet, SNOWBALL, solveArcs, type Arc, type Projectile } from '../bot/aim.js';
 import { breathAt, breathOver, clearLine, outOfCloud } from '../bot/breath.js';
-import { aimPoint, CHARGING, clearOfHead, dragonParts, dragonPhase, gap, headDir, LANDING, SITTING, touched, type Box } from '../bot/dragon.js';
+import { aimPoint, CHARGING, clearOfHead, dragonParts, dragonPhase, gap, headDir, LANDING, SITTING, TAKEOFF, touched, type Box } from '../bot/dragon.js';
 import { claim } from '../bot/claims.js';
 import { countItem } from '../bot/inventory.js';
 import { log } from '../log/logger.js';
@@ -766,6 +766,14 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       // from the fountain): keep clear then, and go in once it sits.
       const underPerch = found !== undefined && clearOfHead(me, new Vec3(top.x + 0.5, perchY, top.z + 0.5), 0.05);
       const landing = phase === LANDING && (Math.hypot(d.x - top.x, d.z - top.z) >= 20 || underPerch);
+      // Taking off from the perch: its head goes up and away, and its wings sweep a box from 2 below
+      // its middle up, over the pit floor (feet a block below the ground round it) but not over the
+      // ground round the pit. Stay in the pit till it is off (bench bots climbing out as it rose were
+      // hit by a wing).
+      if (phase === TAKEOFF && found !== undefined && me.y <= top.y - 2.5 && Math.hypot(me.x - (top.x + 0.5), me.z - (top.z + 0.5)) < 2.6) {
+        await sleepCtx(ctx, 150);
+        continue;
+      }
       if ((low && !perched && !landing) || phase === CHARGING || (phase === LANDING && !landing && Math.hypot(me.x - d.x, me.z - d.z) < 12)) {
         const near = Math.hypot(me.x - d.x, me.z - d.z);
         if (near < 12) {

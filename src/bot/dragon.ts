@@ -24,6 +24,7 @@ export interface Box {
 export const SITTING = new Set([5, 6, 7]);
 export const CHARGING = 8;
 export const LANDING = 3;
+export const TAKEOFF = 4;
 
 /** The phase the server sends in the dragon's entity data (16), or undefined when it hasn't. */
 export function dragonPhase(dragon: Entity): number | undefined {
