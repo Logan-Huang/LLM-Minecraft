@@ -16,7 +16,7 @@ import { dropJunk, freeSlots, pileDistance } from '../bot/housekeeping.js';
 import { log } from '../log/logger.js';
 import { explore, mineBlock, placeAt } from './base.js';
 import { markAvoid, zonesToAvoid } from '../bot/danger.js';
-import { abortable, abortableWithin, checkAbort, FALLS, fallsSettled, gotoGoal, headUnderWater, resolveBlockNames, blockIds, sleepCtx, surface, timeLeft, watchPlans } from './helpers.js';
+import { abortable, abortableWithin, checkAbort, FALLS, fallsSettled, gotoGoal, headUnderWater, resolveBlockNames, blockIds, sleepCtx, surface, swimOver, timeLeft, watchPlans } from './helpers.js';
 import { isWaterBlock, readAir } from '../bot/water.js';
 import { lavaRunsIn } from '../bot/lavaFlow.js';
 import { burnAhead } from '../bot/burns.js';
@@ -374,6 +374,56 @@ export function dryGround(bot: Bot, from: Vec3, radius = 48): Vec3 | undefined {
 }
 
 /**
+ * The dry ground at the surface nearest the column of `near` (across only), within `radius`, and
+ * at least `margin` blocks from any water or lava for 4 blocks down: somewhere to come ashore on
+ * the way to a place out over (or under) the sea or a lake, and to dig down from without the shaft
+ * opening into the water at its side. The ground is looked for from 12 over `near.y` down to 12 under
+ * it, the first ground block with room to stand on it from the top of each column.
+ */
+export function dryShore(bot: Bot, near: Vec3, radius = 40, margin = 2): Vec3 | undefined {
+  const c = near.floored();
+  const fluidNear = (p: Vec3): boolean => {
+    for (let dy = -4; dy <= 1; dy++) {
+      for (let dx = -margin; dx <= margin; dx++) {
+        for (let dz = -margin; dz <= margin; dz++) {
+          if (FLUIDS.has(nameAt(bot, p.offset(dx, dy, dz)))) return true;
+        }
+      }
+    }
+    return false;
+  };
+  let best: Vec3 | undefined;
+  let bestD = Infinity;
+  for (let r = 0; r <= radius; r++) {
+    if (best && r > bestD + 1) break;
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dz = -r; dz <= r; dz++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+        for (let dy = 12; dy >= -12; dy--) {
+          const p = c.offset(dx, dy, dz);
+          const b = bot.blockAt(p);
+          if (!b) break;
+          // Down through the air, plants and trees to the column's top: water there is the sea, and
+          // anything else under the top is rock, not the shore (a cave's floor).
+          if (passable(b) || WOOD.test(b.name)) continue;
+          if (FLUIDS.has(b.name) || !GROUND.test(b.name)) break;
+          if (!passable(bot.blockAt(p.offset(0, 1, 0))) || !passable(bot.blockAt(p.offset(0, 2, 0)))) break;
+          if (!fluidNear(p)) {
+            const d = Math.hypot(dx, dz);
+            if (d < bestD) {
+              best = p;
+              bestD = d;
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/**
  * Standing on ice or a thin floor over water (a frozen lake or river): a shaft or stairs down from
  * here only open into the water. A bot on a frozen lake sidestepped across the ice, tunnel after
  * tunnel, and every way down ended in "water below".
@@ -392,6 +442,54 @@ export function overWater(bot: Bot): boolean {
  */
 function inWater(bot: Bot): boolean {
   return Boolean((bot.entity as unknown as { isInWater?: boolean }).isInWater);
+}
+
+/**
+ * The lip of a bank one block over the water, just ahead of a bot at the surface swimming toward
+ * `aim`: the block to cut a step into, or undefined for none. A player gets out over such a lip with
+ * a jump; the bot's physics lifts it 0.9 of the 1.1 blocks and it falls back: the sea-portal test's
+ * bot swam 60 blocks to the far shore and bobbed at the bank's foot until the swim gave up. The lip
+ * must stand on the bank's own block at the water's level, with room over it to step into, and be
+ * no harder than stone.
+ */
+export function bankLip(bot: Bot, aim: Vec3): Vec3 | undefined {
+  const p = bot.entity.position;
+  const at = (v: Vec3) => bot.blockAt(v);
+  let w = p.floored();
+  if (at(w)?.name !== 'water') w = w.offset(0, -1, 0);
+  for (let i = 0; i < 2 && at(w.offset(0, 1, 0))?.name === 'water'; i++) w = w.offset(0, 1, 0);
+  if (at(w)?.name !== 'water' || at(w.offset(0, 1, 0))?.name === 'water') return undefined;
+  const dx = aim.x - p.x;
+  const dz = aim.z - p.z;
+  const len = Math.hypot(dx, dz);
+  if (len < 0.5) return undefined;
+  for (const reach of [0.8, 1.3]) {
+    const c = new Vec3(Math.floor(p.x + (dx / len) * reach), w.y, Math.floor(p.z + (dz / len) * reach));
+    if (c.x === w.x && c.z === w.z) continue;
+    const lip = at(c.offset(0, 1, 0));
+    if (!standable(at(c)) || !standable(lip) || !passable(at(c.offset(0, 2, 0)))) continue;
+    if (!lip || lip.hardness === null || lip.hardness < 0 || lip.hardness > 3) return undefined;
+    return c.offset(0, 1, 0);
+  }
+  return undefined;
+}
+
+/**
+ * Swim over to `stand` at the surface (see swimOver), cutting a step into a bank one block over the
+ * water when it can't get out over it (see bankLip): the lip dug from the water, the bot steps up
+ * into the cut from the surface and on up to the land, as a player does.
+ */
+export function swimAshore(ctx: SkillContext, stand: Vec3, maxMs: number): Promise<string> {
+  return swimOver(ctx, stand, maxMs, async () => {
+    const lip = bankLip(ctx.bot, stand.offset(0.5, 0, 0.5));
+    if (!lip) return false;
+    const r = await digAt(ctx, lip).then(
+      () => 'cut',
+      (e: Error) => (checkAbort(ctx), e.message),
+    );
+    log.debug(`swimAshore: a step into the bank at ${fmt(lip)}: ${r}`);
+    return r === 'cut';
+  });
 }
 
 /**
@@ -437,6 +535,15 @@ export async function toDryLand(ctx: SkillContext, radius = 48): Promise<string>
   let noPath = 0;
   let swam = '';
   let scrambled = false;
+  // Out in open water under the sky (the sea, a lake): over to it at the surface, as a player swims,
+  // breathing all the way. The walk's way through water goes down along the bottom: a bot 30 blocks
+  // out in the sea-portal test's sea, 10 deep, drowned on it.
+  if (inWater(bot) && skyOver(bot, bot.entity.position.offset(0, 1, 0)) && timeLeft(ctx) > 8000) {
+    const r = await swimAshore(ctx, spot.offset(0, 1, 0), Math.min(45_000, timeLeft(ctx) - 4000)).catch((e: Error) => (checkAbort(ctx), `could not: ${e.message}`));
+    log.debug(`toDryLand: at the surface: ${r}`);
+    if (r.startsWith('swam over')) return `Swam to dry ground at ${fmt(spot.offset(0, 1, 0))}`;
+    if (r.startsWith('landed')) swam = ` (${r.replace(/ \(.*\)$/, '')})`;
+  }
   for (;;) {
     let low = false;
     const lowAir = () => {

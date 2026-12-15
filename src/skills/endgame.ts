@@ -20,7 +20,7 @@ import { netherCrowd } from '../reflex/senses.js';
 import { restUp } from './survival.js';
 import { approach, fetchDrops, fillerCount, keepPickaxe, lavaOverhead, netherLeg, outFromUnderLava, pickaxeMakings, pickaxeUsesLeft, restockFiller, towerUp } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
-import { centre, climbUp, digAt, digDown, digSafety, digTowards, fmt, pickUpNearby, standable, tunnel } from './progression.js';
+import { centre, climbUp, digAt, digDown, digSafety, digTowards, dryShore, fmt, pickUpNearby, standable, swimAshore, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 export { safeDrop };
@@ -42,8 +42,12 @@ function exposedLow(bot: Bot): boolean {
   return bot.health <= 8 && netherCrowd(bot, 48) >= 1;
 }
 
-/** Walk up to `blocks` along a unit direction, tunnelling where there is no walking route. */
-async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number, wantY?: number): Promise<number> {
+/**
+ * Walk up to `blocks` along a unit direction, tunnelling where there is no walking route. `seen.wet`
+ * is set when water stopped it: the walk turned down for a long swim under water, or the tunnel
+ * stopped at water.
+ */
+async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number, wantY?: number, seen: { wet?: boolean } = {}): Promise<number> {
   const { bot } = ctx;
   const from = bot.entity.position.clone();
   const t = from.offset(dx * blocks, 0, dz * blocks);
@@ -58,6 +62,7 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number,
   } catch (err) {
     checkAbort(ctx);
     log.debug(`travel ${dx},${dz} from ${fmt(from)}: walk failed at ${fmt(bot.entity.position)}: ${(err as Error).message}`);
+    if (/under water/.test((err as Error).message)) seen.wet = true;
     const overworld = /overworld/.test(String(bot.game?.dimension ?? ''));
     if (timeLeft(ctx) > 10_000) {
       const dir = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north';
@@ -66,6 +71,7 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number,
       const opts = overworld ? { maxDrop: 3 } : {};
       let r = await tunnel(ctx, dir, 12, undefined, opts).catch((e: Error) => e.message);
       log.debug(`travel: tunnel ${dir} 12: ${r}`);
+      if (/stopped: water/.test(r)) seen.wet = true;
       // A gap ahead and no blocks to bridge it: dig some out of the rock round about, then on. Recording
       // 56's bot, on its way back to its portal for food, stopped at a drop in its tunnel with no
       // netherrack left, and called travelTo every 3 s for minutes, 0 blocks each time.
@@ -1254,6 +1260,44 @@ function rockOver(bot: Bot, p: Vec3): boolean {
  * blocks, walking where there is a way and tunnelling where there is none, then the last few blocks
  * on foot. Long trips take several calls; each says how far is left.
  */
+/** The shore a bot began digging down from for a place under the water, by bot (see ashore). */
+const shoreShaft = new WeakMap<object, { at: Vec3; target: Vec3 }>();
+
+/**
+ * Over the water (the sea, a lake) to dry ground, as a player crosses without a boat: the shore
+ * nearest the place when it is near enough to be in sight, else the shore nearest a point 48 blocks
+ * on toward it; on foot where the walk goes, else swimming at the surface (see swimAshore), and on foot
+ * again from land met on the way. `at` is where it stands, when it got there.
+ */
+async function ashore(ctx: SkillContext, target: Vec3): Promise<{ at?: Vec3; note: string }> {
+  const { bot } = ctx;
+  const me = bot.entity.position;
+  const d = Math.hypot(target.x - me.x, target.z - me.z);
+  const toward = d > 80 ? me.offset(((target.x - me.x) / d) * 48, 0, ((target.z - me.z) / d) * 48) : new Vec3(target.x, me.y, target.z);
+  const ground = dryShore(bot, toward, 40);
+  if (!ground) return { note: `no dry ground within 40 blocks of ${fmt(toward.floored())}` };
+  const stand = ground.offset(0, 1, 0);
+  const there = () => bot.entity.onGround && Math.hypot(stand.x + 0.5 - bot.entity.position.x, stand.z + 0.5 - bot.entity.position.z) <= 2.5 && Math.abs(bot.entity.position.y - stand.y) < 1.5;
+  const walk = (ms: number) =>
+    gotoGoal(ctx, new goals.GoalNear(stand.x, stand.y, stand.z, 1), ms).then(
+      () => 'walked',
+      (e: Error) => (checkAbort(ctx), `walk: ${e.message.slice(0, 90)}`),
+    );
+  const inWater = () => (bot.entity as unknown as { isInWater?: boolean }).isInWater === true;
+  const steps: string[] = [];
+  // On foot first, from dry land (a beach round a bay); in the water, straight to the swim.
+  if (!inWater()) steps.push(await walk(Math.min(12_000, timeLeft(ctx) - 15_000)));
+  for (let i = 0; i < 3 && !there() && timeLeft(ctx) > 10_000; i++) {
+    const swam = await swimAshore(ctx, stand, timeLeft(ctx) - 8000).catch((e: Error) => (checkAbort(ctx), `swim: ${e.message}`));
+    steps.push(swam);
+    if (there() || !/^landed/.test(swam) || timeLeft(ctx) < 10_000) break;
+    // Landed short of it (an island, a spit of land, a bank too high to climb at the shore): on foot from there.
+    steps.push(await walk(Math.min(15_000, timeLeft(ctx) - 8000)));
+  }
+  const ok = there();
+  return { at: ok ? bot.entity.position.floored() : undefined, note: `${ok ? 'ashore' : 'not ashore'} at ${fmt(bot.entity.position.floored())}, for ${fmt(stand)}: ${steps.join('; ')}` };
+}
+
 export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unknown): Promise<string> {
   const { bot } = ctx;
   const tx = Number(x);
@@ -1266,11 +1310,15 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   if (left0?.stayed) return `${left0.note}; call travelTo again to go on`;
   const pre = left0 ? `${left0.note}. ` : '';
   const start = bot.entity.position.clone();
+  const target = new Vec3(tx, ty, tz);
+  const overworld = /overworld/.test(String(bot.game?.dimension ?? ''));
   let stalls = 0;
   let wentDown = false;
   let wentUp = false;
   let wentOut = false;
   let pickFailed = false;
+  const leg: { wet?: boolean } = {};
+  let ashored = 0;
   while (timeLeft(ctx) > 12_000) {
     checkAbort(ctx);
     // The last pickaxe worn out, or all but: the next one from what the bag holds before the next leg
@@ -1282,13 +1330,40 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
     if (!pickFailed && pickaxeUsesLeft(bot) < 48 && pickaxeMakings(bot) && !(await keepPickaxe(ctx))) pickFailed = true;
     const me = bot.entity.position;
     const d = Math.hypot(tx - me.x, tz - me.z);
+    // The sea or a lake in the way, where the last leg turned back: over it to the far shore, as a
+    // player crosses, swimming at the surface where the walk will not go, and, with the place far
+    // below (a portal built down a mine under the water), down from that shore and across under the
+    // water floor. Recording 72's bot came up from its portal 114 blocks under the sea floor, broke
+    // into the sea and swam up; back from its food trip, every leg toward the portal was a walk
+    // turned down as "11 to 24 blocks under water" and a tunnel stopped at water. It drifted out
+    // into the sea a block or two a leg and stayed there, 0 blocks a call, coming up for air.
+    // Afloat with the place far below, the same before any dig down: a shaft from the water floods,
+    // and digDown's way to dry land is a swim to the nearest bank along the bottom. A bot in the
+    // sea-portal test, swum out 32 blocks by a walk, drowned so in 10 blocks of water.
+    const afloat = (bot.entity as unknown as { isInWater?: boolean }).isInWater === true;
+    if ((leg.wet || (afloat && me.y - ty >= 24)) && overworld && ashored < 2 && timeLeft(ctx) > 20_000) {
+      leg.wet = false;
+      ashored++;
+      const r = await ashore(ctx, target);
+      log.debug(`travelTo: water on the way to (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}): ${r.note}`);
+      if (r.at && bot.entity.position.y - ty >= 24 && timeLeft(ctx) > 20_000) {
+        wentDown = true;
+        shoreShaft.set(bot, { at: r.at, target });
+        const down = await digDown(ctx, ty).catch((err: Error) => (checkAbort(ctx), err.message));
+        log.debug(`travelTo: down from the shore at ${fmt(r.at)}: ${down}`);
+      }
+      continue;
+    }
     // Close across and far down (a portal built down a mine): down to its level first, straight or by
     // stairs, as mineBlock goes down to ore, then across. Recording 40, 114 blocks over its portal at
     // y -59 and 7 blocks across, took 2½ minutes to get back to it, two of them on walks through
     // the rock: a leg of 7 blocks, one of 3, then a 20 s plan that found no way. Only from 24 or more
     // over: in the pit-out test 60 down and 7 across this got there in 68 and 69 s against 77 and 77,
     // but 18 down and 14 across the walk alone got as close or closer, as fast.
-    if (d <= 32 && me.y - ty >= 24 && !wentDown && timeLeft(ctx) > 20_000) {
+    // (Or by the shaft begun at the shore for it, further off: see ashore.)
+    const shaft = shoreShaft.get(bot);
+    const byShaft = !!shaft && shaft.target.distanceTo(target) < 2 && Math.hypot(shaft.at.x - me.x, shaft.at.z - me.z) <= 6;
+    if ((d <= 32 || byShaft) && me.y - ty >= 24 && !wentDown && timeLeft(ctx) > 20_000) {
       wentDown = true;
       const r = await digDown(ctx, ty).catch((err: Error) => {
         checkAbort(ctx);
@@ -1335,9 +1410,11 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
     // walk-pickaxe test a wooden one (59 uses) wore out partway along a leg of 44 blocks through
     // netherrack, and the rest of the call was dug by hand.
     const uses = pickaxeUsesLeft(bot);
-    const leg = uses > 0 && uses < 128 ? Math.max(8, Math.floor(uses / 2) - 12) : 64;
-    const moved = await travel(ctx, (tx - me.x) / d, (tz - me.z) / d, Math.min(leg, d - 16), ty);
-    stalls = moved < 4 ? stalls + 1 : 0;
+    const span = uses > 0 && uses < 128 ? Math.max(8, Math.floor(uses / 2) - 12) : 64;
+    leg.wet = false;
+    const moved = await travel(ctx, (tx - me.x) / d, (tz - me.z) / d, Math.min(span, d - 16), ty, leg);
+    // A leg turned back by water is no stall while a way over it is still to be tried.
+    stalls = moved < 4 && !(leg.wet && overworld && ashored < 2) ? stalls + 1 : 0;
     if (stalls >= 2) break;
   }
   const p = bot.entity.position;

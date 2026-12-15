@@ -245,6 +245,68 @@ export async function swimAcross(ctx: SkillContext, to: Vec3, maxMs = 40_000): P
   }
 }
 
+/**
+ * Swim at the surface straight over to `stand` (the cell for the feet on a bank), however far, as a
+ * player crosses the sea without a boat: look at it, hold forward, jump to keep the head up and to
+ * climb out. Done once out of the water on the ground, at `stand` or on land met on the way (then the
+ * walk goes on from there); fails when no headway is made for 4 s. The pathfinder's way over open
+ * water goes down under it, and the walk refuses a long swim under water (see gotoGoal). Up against
+ * a bank with no headway for 1.5 s, it calls `atBank` (twice at most), which may cut a step into it
+ * (see swimAshore) and says whether it did.
+ */
+export async function swimOver(ctx: SkillContext, stand: Vec3, maxMs: number, atBank?: () => Promise<boolean>): Promise<string> {
+  const { bot } = ctx;
+  const aim = stand.offset(0.5, 0, 0.5);
+  const flat = (p: Vec3) => Math.hypot(aim.x - p.x, aim.z - p.z);
+  const inWater = () => (bot.entity as unknown as { isInWater?: boolean }).isInWater === true;
+  const started = Date.now();
+  const from = bot.entity.position.floored();
+  let best = flat(bot.entity.position);
+  let bestAt = Date.now();
+  let swam = false;
+  let cuts = 0;
+  stopMotion(ctx);
+  try {
+    while (Date.now() - started < maxMs) {
+      checkAbort(ctx);
+      const p = bot.entity.position;
+      const d = flat(p);
+      swam ||= inWater();
+      const out = bot.entity.onGround && !inWater();
+      const took = `${Math.round(Math.hypot(p.x - from.x, p.z - from.z))} blocks in ${((Date.now() - started) / 1000).toFixed(1)}s`;
+      if (out && d <= 1.3) return `swam over to ${stand} (${took})`;
+      if (out && swam && d > 3) return `landed at ${p.floored()} on the way to ${stand}, ${Math.round(d)} blocks short (${took})`;
+      const collided = (bot.entity as unknown as { isCollidedHorizontally?: boolean }).isCollidedHorizontally === true;
+      if (d < best - 0.7) {
+        best = d;
+        bestAt = Date.now();
+      } else if (atBank && cuts < 2 && swam && collided && inWater() && !headUnderWater(bot as Bot) && Date.now() - bestAt > 1500) {
+        // Up against a bank it can't get out over: the caller may cut a step into it, the bot held
+        // up at the surface while it digs.
+        cuts++;
+        bot.setControlState('forward', false);
+        bot.setControlState('jump', true);
+        if (await atBank()) {
+          best = flat(bot.entity.position);
+          bestAt = Date.now();
+        }
+        continue;
+      } else if (Date.now() - bestAt > 4000) {
+        throw new SkillError(`no headway swimming over to ${stand} (${d.toFixed(1)} blocks off, at ${p.floored()})`);
+      }
+      await bot.lookAt(new Vec3(aim.x, p.y + 1.62, aim.z), true);
+      bot.setControlState('forward', true);
+      bot.setControlState('sprint', false);
+      bot.setControlState('jump', inWater() || headUnderWater(bot as Bot) || (collided && swam));
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new SkillError(`the swim over to ${stand} took longer than ${Math.round(maxMs / 1000)}s (at ${bot.entity.position.floored()}, ${flat(bot.entity.position).toFixed(0)} blocks off)`);
+  } finally {
+    bot.setControlState('forward', false);
+    bot.setControlState('jump', false);
+  }
+}
+
 /** Where a goal is, for a straight line to it: its block, its column, or the entity it follows. */
 function goalPoint(bot: Bot, goal: Goal): Vec3 | undefined {
   const g = goal as { x?: number; y?: number; z?: number; entity?: { position?: Vec3 } };

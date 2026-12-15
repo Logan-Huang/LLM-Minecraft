@@ -16,6 +16,7 @@
     "test:full-bag": "tsx test/integration/full-bag.ts",
     "test:portal-door": "tsx test/integration/portal-door.ts",
     "test:lake-swim": "tsx test/integration/lake-swim.ts",
+    "test:sea-portal": "tsx test/integration/sea-portal.ts",
     "test:bucket-pool": "tsx test/integration/bucket-pool.ts",
     "test:obsidian-cast": "tsx test/integration/obsidian-cast.ts",
     "test:recover": "tsx test/integration/recover.ts",
