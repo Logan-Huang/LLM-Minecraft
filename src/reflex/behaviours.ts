@@ -553,6 +553,7 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
   if (bot.heldItem?.name !== 'bucket') return `Tried to pour water at its feet against ${them}; it did not go down (health ${Math.round(bot.health)}/20).`;
   const started = Date.now();
   let calmSince: number | undefined;
+  let oneSince: number | undefined;
   let lastBite = 0;
   let why = `held ${WATER_HOLD_MS / 1000} s`;
   try {
@@ -591,10 +592,16 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
         why = 'none angry within 16 blocks';
         break;
       }
-      if (near === 1 && bot.health >= 19) {
-        why = 'health back with one angry enderman left';
-        break;
-      }
+      // One left and health back: out to fight it, once that holds for 2 s, counting those up to 32
+      // blocks off (as far as one teleports). A bench bot left after 1 s, the second enderman just
+      // gone out of the 16-block count, and both were on it again 3 s later (20 to 10 health, with a
+      // dragon fireball).
+      if (angryEndermen(bot, 32).length === 1 && bot.health >= 19) {
+        if ((oneSince ??= Date.now()) <= Date.now() - 2000) {
+          why = 'health back with one angry enderman left';
+          break;
+        }
+      } else oneSince = undefined;
       // Eat while it waits (health comes back with food at 18 or more), as a player does in the water.
       if (off <= 0.2 && bot.health < 20 && bot.food < 18 && Date.now() - lastBite > 3000 && bestFood(bot, c.mcData)) {
         lastBite = Date.now();
