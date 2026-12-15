@@ -2709,6 +2709,24 @@ npm run test:crowd-gone
 npm run test:crowd-gone -- --case crowd
 ```
 
+A walk to a blaze spawner that a reflex stops (perch walls going up for a blaze in sight, a magma
+cube to fight) ends the `killBlazes` call there; it no longer counts as the spawner being out of
+reach. It did: two such stops within 5 minutes and the spawner was passed over for the next 5. A
+bench bot on the blaze stage, its walks to a fortress's two spawners, 40 to 109 blocks off, stopped
+again and again by magma cubes and perch walls, passed each over in turn; it spent three stretches,
+about 5 minutes in all, walking on through the fortress saying "no spawner in sight" with both known,
+and ended its 20 turns with no rods (fixed; scenario `spawner-abort`, old the third call on through
+the fortress in 2 of 2, new to the spawner in 3 of 3; not yet in a live run). The check lays a floor
+of nether bricks 70 long at x -8800, z -8800 in the Nether with a blaze spawner that never spawns at its west end and the
+bot 60 blocks east, with a bow and arrows, on peaceful. It calls `killBlazes` three times, stopping
+the first two 4 s in, as a reflex stops an action, and passes when all three walk to that spawner.
+With another spawner within 128 blocks (at x 8800 a fortress of the world's own drew the first calls
+away) it gives no verdict.
+
+```bash
+npm run test:spawner-abort
+```
+
 From a bot's first call to `killBlazes` on, the debug log also says what became of each blaze rod
 that drops within 48 blocks of it (`rods:` lines): where it dropped, and whether the bot picked it
 up, it burnt in lava or fire, or it went out of sight, with how long it lay. A blaze-stage bench of

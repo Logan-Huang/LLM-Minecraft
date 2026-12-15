@@ -2681,9 +2681,14 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // blocks to one), the last blocks on foot.
         if (spawner.distanceTo(me) > 16 || Math.abs(spawner.y + 1 - me.y) > 4) {
           await walkUntil(ctx, () => blazeToStopFor(), (c) => approach(c, spawner)).catch(() => {});
+          // Stopped by a reflex (walls up for a blaze, a magma cube to fight): the action ends here,
+          // the walk not counted as the spawner out of reach. Counted, two such stops in a minute had a
+          // benchmark bot pass over a spawner 84 blocks off for 5 minutes ("no spawner in sight").
+          checkAbort(ctx);
         }
         if (blazeToStopFor()) continue;
         await walkUntil(ctx, () => blazeToStopFor(), (c) => gotoGoal(c, new goals.GoalNear(spawner.x, spawner.y, spawner.z, 5), Math.min(20_000, timeLeft(ctx) - 8000))).catch(() => {});
+        checkAbort(ctx);
         if (blazeToStopFor()) continue;
         // Blazes only spawn with a player within 16 blocks of the spawner.
         const left = bot.entity.position.distanceTo(spawner);
