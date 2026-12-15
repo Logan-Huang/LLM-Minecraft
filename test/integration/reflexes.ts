@@ -2896,7 +2896,9 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
 
   async 'tower-blaze-far'(c) {
     // The tower of tower-ghast-bow, with a blaze 28 blocks off that shoots but does not come closer
-    // (its speed set to 0, on a pad of its own). Recording 74's bot, on its own bridge one wide 32
+    // (its speed set to 0, on a pad of its own, walled on its two far sides and roofed: an arrow's
+    // knock-back carried a first one from 28 to 42 blocks off, and with no speed it never came back,
+    // where a live one flies back in). Recording 74's bot, on its own bridge one wide 32
     // blocks over the drop, a lone blaze hovering 26 to 32 blocks off, was walled in for the perch
     // each time it went on, and its window fight shot only at blazes within 24: 8 times in 16
     // minutes, a block or two each. From a window in the walls it should shoot the blaze down.
@@ -2909,6 +2911,9 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     for (let y0 = y - 26; y0 <= y + 12; y0 += 10) nether(`fill ${x - 24} ${y0} ${z - 24} ${x + 24} ${Math.min(y + 12, y0 + 9)} ${z + 24} air`);
     nether(`fill ${x} ${y - 26} ${z} ${x} ${y - 1} ${z} netherrack`);
     nether(`fill ${x + 19} ${y + 1} ${z + 18} ${x + 21} ${y + 1} ${z + 20} netherrack`);
+    nether(`fill ${x + 21} ${y + 2} ${z + 18} ${x + 21} ${y + 3} ${z + 20} netherrack`);
+    nether(`fill ${x + 19} ${y + 2} ${z + 20} ${x + 21} ${y + 3} ${z + 20} netherrack`);
+    nether(`fill ${x + 19} ${y + 4} ${z + 18} ${x + 21} ${y + 4} ${z + 20} netherrack`);
     nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
     for (const item of ['iron_sword', 'iron_pickaxe', 'shield', 'bow', 'arrow 32', 'cobblestone 64', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
     for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
