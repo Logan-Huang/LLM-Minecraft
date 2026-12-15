@@ -1987,6 +1987,23 @@ time. Now a full bag at the pickup makes room again and goes back to the same bl
 npm run test:full-bag
 ```
 
+Recording 76's bot, its stone pickaxe just worn out at the foot of a netherrack shaft with no slot
+free and 204 netherrack in its bag, could not make the sticks for the next pickaxe: "no free slot in
+the bag for it, and nothing to drop as junk". The junk hole needs its two blocks dug, and with no
+pickaxe it dug none of the netherrack. It now digs by hand a block that needs a pickaxe to drop if it
+is quick to break all the same (netherrack, 2 s by hand; not stone), the block lost as a player's
+would be. And a stack still falling through the hole
+when it was covered was pushed back up and picked up again (the server tells where a falling item is
+only about once a second); the cover now waits, up to 2.5 s more, until every stack is down at the
+bottom. The shaft case puts recording 76's bag on a bot at the foot of a 1x1 netherrack shaft in the
+sky with no pickaxe, and has it make sticks and a stone pickaxe (fixed; scenario `full-bag --case
+shaft`, old 0 of 2, new 7 of 7; in 1 of the first 4 new runs one of the 3 stacks came back up, 64
+netherrack, and in the 3 runs since the wait none did; not yet in a live run).
+
+```bash
+npm run test:full-bag -- --case shaft
+```
+
 Recording 46's bot lit a portal and then failed `enterPortal` 14 times in 12 minutes, each time
 standing still for 20 s while the pathfinder made plans of 4 or 5 moves and dropped them. Why its
 steps went nowhere there is not known: a fresh bot in a copy of that spot got in within 10 s each

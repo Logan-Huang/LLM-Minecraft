@@ -1287,7 +1287,7 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
       const r = await throwEnderEye(ctx);
       const v = r.vector as { dx: number; dz: number } | undefined;
       const here = { x: at.x, z: at.z };
-      const lost = r.pickedUp === true ? '' : r.eyeDropped ? ` (it dropped and was not picked up: ${String(r.pickedUp ?? 'no time left')})` : ' (it broke)';
+      const lost = r.pickedUp === true ? '' : r.eyeDropped ? ` (it dropped and was not picked up: ${String(r.pickedUp ?? 'no time left').replace(/^no: /, '')})` : ' (it broke)';
       if (r.wentDown || !v) {
         trails.set(bot, { dx: trail?.dx ?? 0, dz: trail?.dz ?? 0, lastThrow: at.clone(), near: { x: Math.round(at.x), z: Math.round(at.z) } });
         log.push(`the eye went down here${lost}`);

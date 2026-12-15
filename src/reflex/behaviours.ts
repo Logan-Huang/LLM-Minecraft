@@ -4127,7 +4127,11 @@ export function junkHoleSpot(bot: Bot, cutOpening = false): Vec3 | undefined {
   const quick = (p: Vec3) => {
     const b = bot.blockAt(p);
     if (!b || !isStandable(b) || (b.hardness ?? 99) > 3 || (b.hardness ?? 99) < 0) return false;
-    if (b.harvestTools && !pickaxe) return false;
+    // With no pickaxe, by hand only what is quick that way (netherrack 2 s): the block is lost, not
+    // wanted. Recording 76's bot, its stone pickaxe just worn out at the foot of a netherrack shaft,
+    // could not make sticks for the next one: no slot free and "nothing to drop as junk", 204
+    // netherrack in the bag.
+    if (b.harvestTools && !pickaxe && (b.hardness ?? 99) > 0.8) return false;
     return digSafety(bot, p).ok;
   };
   // With cutOpening, a side shut at the feet and the head will do too, dug open first (see

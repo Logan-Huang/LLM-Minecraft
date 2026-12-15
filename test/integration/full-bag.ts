@@ -2,7 +2,7 @@
 // kept (cobblestone a block over two stacks), gravel behind stone. mineBlock makes room first; one
 // slot freed is filled by the stone dug on the way, and the gravel has nowhere to go.
 //
-//   npm run test:full-bag -- [--server-cmd server/cmd.txt] [--case gravel|hunt]
+//   npm run test:full-bag -- [--server-cmd server/cmd.txt] [--case gravel|hunt|shaft]
 //
 // A box of stone in the sky at x/z 5400, y 200: the bot in a cell two high, andesite two blocks deep
 // in front of it, then two gravel. mineBlock('gravel', 2) has to dig through to them.
@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { once } from 'node:events';
+import { Vec3 } from 'vec3';
 import { createAgentBot } from '../../src/bot/createBot.js';
 import { freeSlots } from '../../src/bot/housekeeping.js';
 import { countItem } from '../../src/bot/inventory.js';
@@ -91,8 +92,70 @@ async function hunt() {
   setTimeout(() => process.exit(ok ? 0 : 1), 300);
 }
 
+// Recording 76's bag in the Nether (turn 180): no slot free, 204 netherrack, the stone pickaxe just
+// worn out, at the foot of a shaft it had dug 17 down. Crafting sticks for a new pickaxe "produced
+// nothing: no free slot in the bag for it, and nothing to drop as junk". The 'shaft' case: a 1x1
+// netherrack shaft in the sky, the bot at its foot with that bag (armour and shield worn), and the
+// plan's own two crafts, sticks and then a stone pickaxe.
+const R76: Array<[string, number]> = [
+  ['netherrack', 204], ['arrow', 29], ['cobblestone', 23], ['oak_planks', 4], ['cooked_mutton', 4], ['string', 4], ['coal', 3], ['cooked_porkchop', 3],
+  ['cooked_chicken', 3], ['raw_iron', 3], ['oak_log', 3], ['porkchop', 3], ['torch', 2], ['mossy_cobblestone', 2], ['raw_gold', 2], ['feather', 2],
+  ['gravel', 2], ['crimson_stem', 2], ['furnace', 2], ['stone_axe', 1], ['flint_and_steel', 1], ['bucket', 1], ['white_bed', 1], ['chicken', 1],
+  ['bow', 1], ['oak_sapling', 1], ['iron_sword', 1], ['snowball', 1], ['beef', 1], ['stone_sword', 1], ['leather', 1], ['crafting_table', 1],
+  ['water_bucket', 1],
+];
+
+async function shaft() {
+  const config = loadConfig([], { ...process.env, MC_USERNAME: `Shaft${Math.random().toString(16).slice(2, 7)}` });
+  const { bot, mcData } = await createAgentBot(config);
+  const name = bot.username;
+  const SX = X + 80;
+  cmd(`forceload add ${SX - 10} ${Z - 10} ${SX + 10} ${Z + 10}`);
+  cmd(`fill ${SX - 4} ${Y - 3} ${Z - 4} ${SX + 4} ${Y + 6} ${Z + 4} netherrack`);
+  cmd(`fill ${SX} ${Y + 1} ${Z} ${SX} ${Y + 6} ${Z} air`);
+  cmd(`kill @e[type=item,x=${SX},y=${Y},z=${Z},distance=..20]`);
+  cmd(`gamemode survival ${name}`);
+  await sleep(1500);
+  // A loaded server runs the commands late (18 s behind once, generating these chunks): wait for each.
+  const until = async (done: () => boolean, ms: number) => {
+    for (const end = Date.now() + ms; !done() && Date.now() < end; ) await sleep(250);
+  };
+  cmd(`tp ${name} ${SX + 0.5} ${Y + 1} ${Z + 0.5} 0 0`);
+  await until(() => bot.entity.position.distanceTo(new Vec3(SX + 0.5, Y + 1, Z + 0.5)) < 1 && bot.blockAt(new Vec3(SX + 1, Y + 1, Z))?.name === 'netherrack', 40_000);
+  await sleep(1000);
+  cmd(`clear ${name}`);
+  await sleep(500);
+  cmd(`item replace entity ${name} armor.head with golden_helmet`);
+  cmd(`item replace entity ${name} armor.chest with iron_chestplate`);
+  cmd(`item replace entity ${name} armor.feet with iron_boots`);
+  cmd(`item replace entity ${name} weapon.offhand with shield`);
+  for (const [item, n] of R76) cmd(`give ${name} ${item} ${n}`);
+  await until(() => countItem(bot, 'water_bucket') > 0 && bot.inventory.slots[45]?.name === 'shield', 40_000);
+  await sleep(1000);
+  const free0 = freeSlots(bot);
+  const { craftItem } = await import('../../src/skills/base.js');
+  const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 60_000, log: (m) => log.info(`  ${m}`) };
+  let result: string;
+  try {
+    if (countItem(bot, 'stick') < 2) await craftItem(ctx, 'stick', 4);
+    result = String(await craftItem(ctx, 'stone_pickaxe', 1));
+  } catch (err) {
+    result = `threw: ${(err as Error).message}`;
+  }
+  const picks = countItem(bot, 'stone_pickaxe');
+  const ok = free0 === 0 && picks >= 1;
+  log.info(`${ok ? 'PASS' : 'FAIL'} full bag, shaft: ${result} | free slots at the start ${free0}, stone pickaxes ${picks}, sticks ${countItem(bot, 'stick')}, netherrack ${countItem(bot, 'netherrack')}, now free ${freeSlots(bot)}`);
+  cmd(`clear ${name}`);
+  cmd(`kill @e[type=item,x=${SX},y=${Y},z=${Z},distance=..20]`);
+  cmd(`fill ${SX - 4} ${Y - 3} ${Z - 4} ${SX + 4} ${Y + 6} ${Z + 4} air`);
+  cmd(`forceload remove ${SX - 10} ${Z - 10} ${SX + 10} ${Z + 10}`);
+  bot.quit();
+  setTimeout(() => process.exit(ok ? 0 : 1), 300);
+}
+
 async function main() {
   if (values.case === 'hunt') return hunt();
+  if (values.case === 'shaft') return shaft();
   const config = loadConfig([], { ...process.env, MC_USERNAME: `Bag${Math.random().toString(16).slice(2, 7)}` });
   const { bot, mcData } = await createAgentBot(config);
   const name = bot.username;

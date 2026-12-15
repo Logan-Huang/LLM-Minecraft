@@ -471,6 +471,15 @@ export async function dropJunk(bot: Bot, want = 4, opts: DropOptions = {}): Prom
       dropped.push(`${j.count} ${j.name}${where}`);
     }
     if (watch && dropped.length) await new Promise((r) => setTimeout(r, 900));
+    // Into a hole: until every stack is down at the bottom (2.5 s more at most). The server tells
+    // where a falling item is about once a second; the cover put over the top cell on a stack still
+    // falling through it pushes the stack back up to the bot. A full-bag bot in a netherrack shaft
+    // had one of its 3 stacks seen at 1.4 blocks up, covered, and 64 netherrack back in its bag.
+    const low = () => [...spawned].every((id) => {
+      const p = bot.entities?.[id]?.position;
+      return !p || p.y <= hole!.at.y + 0.9;
+    });
+    for (let t = 0; hole && watch && dropped.length && t < 2500 && !low(); t += 100) await new Promise((r) => setTimeout(r, 100));
   } finally {
     if (watch) bot.removeListener('entitySpawn', onSpawn as never);
   }
