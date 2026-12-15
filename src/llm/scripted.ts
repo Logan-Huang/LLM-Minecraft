@@ -297,6 +297,8 @@ const FOOD_POINTS: Record<string, number> = {
  * portal: back for food then, at any health (see "back for food").
  */
 export const WAY_BACK_FOOD = 16;
+/** Food points to stock before the Nether while animals are about: a stack and a half of cooked meat's worth. */
+export const NETHER_FOOD = 96;
 export const WAY_BACK_FAR = 64;
 /** Wood to carry into the Nether, in planks' worth: the sticks for many pickaxes, and planks to spare. */
 export const NETHER_WOOD = 24;
@@ -889,11 +891,13 @@ const demoRules: Script = (req, callIndex) => {
     );
   }
   // Food for the Nether, as a player stocks up before going in: there is nothing to hunt there, and
-  // health comes back only on a full stomach. On the surface with animals in sight, up to 60 hunger
-  // points. Recording 43 went in with less, ate its last raw mutton at a blaze spawner, and sat 5
-  // minutes in a hole at 9 health that went down to 6 instead of up. Recording 60 went in with about
-  // 60 counting raw meat and a potato, and ate the lot in 35 minutes, 15 blazes killed from walls
-  // with a sword; the last WAY_BACK_FOOD of them are for the way back.
+  // health comes back only on a full stomach. On the surface with animals in sight, up to
+  // NETHER_FOOD hunger points. Recording 43 went in with less, ate its last raw mutton at a blaze
+  // spawner, and sat 5 minutes in a hole at 9 health that went down to 6 instead of up. Recording 60
+  // went in with about 60 counting raw meat and a potato, and ate the lot in 35 minutes, 15 blazes
+  // killed from walls with a sword; the last WAY_BACK_FOOD of them are for the way back. Recording 74
+  // went in with about 70, healed after a skeleton's arrows, blaze fire and two wither skeletons at
+  // the fortress, and was sent back for food 24 minutes in, 565 blocks from its portal, no rods yet.
   const foodFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[food for the Nether\] FAILED/.test(l));
   // The pearls' plan goes back through the portal by day, or from deep down (see 'ender_pearls'):
   // that trip wants the same food. Recording 70's bot set out for its portal at y -54 for pearls with
@@ -903,7 +907,7 @@ const demoRules: Script = (req, callIndex) => {
     !lastFailure &&
     (['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether', 'blaze_rods'].includes(milestone) || pearlsThrough) &&
     inOverworld(req.prompt) && posY >= 50 && !/\bunder rock\b/.test(req.prompt) &&
-    foodPointsCarried(inventory) < 60 && !foodFailed &&
+    foodPointsCarried(inventory) < NETHER_FOOD && !foodFailed &&
     /Entities within 32: [^\n]*\b(?:cow|pig|sheep|chicken|rabbit|mooshroom) \d+m/.test(req.prompt) &&
     !(milestone === 'obsidian' && /\bobsidian x/.test(inventory))
   ) {

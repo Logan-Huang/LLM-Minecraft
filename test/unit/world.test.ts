@@ -503,9 +503,11 @@ test('the scripted provider stocks food for the Nether while animals are about',
   // Recording 43: 2 cooked chicken and some mutton when it went in.
   assert.equal(subgoal({ inv: `${kit}, cooked_chicken x2, mutton x2` }), 'food for the Nether');
   // Enough carried, no animals in sight, down a mine, in the Nether, or after a failure: no.
-  assert.notEqual(subgoal({ inv: `${kit}, cooked_beef x8` }), 'food for the Nether');
-  // Recording 60: about 60 points, eaten in 35 minutes at a spawner. Up to 60 now.
+  assert.notEqual(subgoal({ inv: `${kit}, cooked_beef x12` }), 'food for the Nether');
+  // Recording 60: about 60 points, eaten in 35 minutes at a spawner; recording 74: about 70, sent
+  // back for food 24 minutes in. Up to 96 now.
   assert.equal(subgoal({ inv: `${kit}, cooked_beef x5` }), 'food for the Nether');
+  assert.equal(subgoal({ inv: `${kit}, cooked_beef x8, cooked_chicken x2` }), 'food for the Nether');
   assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, ents: 'zombie(hostile) 20m' }), 'food for the Nether');
   assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, y: 12 }), 'food for the Nether');
   assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, milestone: 'blaze_rods', dim: 'the_nether' }), 'food for the Nether');
