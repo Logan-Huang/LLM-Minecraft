@@ -1917,6 +1917,7 @@ export async function flee(
   c: ReflexCtx,
   threats: () => Threat[],
   why: string,
+  chasers: ReadonlySet<number> = new Set(),
 ): Promise<{ note: string; cornered: boolean; safe: boolean; stuck: boolean; pinned: boolean; moved: number; hurt: boolean; targets: Entity[] }> {
   const { bot } = c;
   const first = threats();
@@ -2014,7 +2015,10 @@ export async function flee(
                 // or the next step back towards it sets it off again ("got clear after 1 block").
                 x.visible && x.dist < (x.attackedUs ? SAFE_RANGED : 10)
               : // A warden's boom reaches 15 blocks through rock, and it follows: clear only once out of sensing.
-                x.name === 'warden' || x.dist < SAFE),
+                // One that came back after a run (a creeper) follows to 16 blocks and keeps the bot as
+                // its target there: clear past 22 in its sight, or 16 out of it. Recording 71's bot,
+                // with no weapon, ran from creepers 17 times in 88 s, each run clear at 12 blocks.
+                x.name === 'warden' || x.dist < (chasers.has(x.entity.id) ? (x.visible ? SAFE_RANGED : 16) : SAFE)),
       );
       if (!t.length) {
         safe = true;

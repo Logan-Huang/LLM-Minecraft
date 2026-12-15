@@ -1554,7 +1554,9 @@ export class Reflexes {
           return ch?.action === 'flee' ? ch.why : undefined;
         },
         run: async (c, _s, reason) => {
-          const r = await flee(c, () => this.threatsNow().filter((t) => t.engage || t.dist < 12 || (t.kind === 'ranged' && t.attackedUs)), reason);
+          // Creepers it ran from in the last 3 minutes and that are back: run past their follow range.
+          const chasers = new Set([...this.creeperFlees].filter(([, ts]) => ts.some((t) => Date.now() - t < 180_000)).map(([id]) => id));
+          const r = await flee(c, () => this.threatsNow().filter((t) => t.engage || t.dist < 12 || (t.kind === 'ranged' && t.attackedUs) || (chasers.has(t.entity.id) && t.dist < 22)), reason, chasers);
           if (r.cornered) this.corneredAt = Date.now();
           this.lastFlee = { at: Date.now(), safe: r.safe, pinned: r.pinned, stuck: r.stuck, low: /^low health/.test(reason ?? ''), ids: r.targets.map((e) => e.id) };
           for (const e of r.targets) {
