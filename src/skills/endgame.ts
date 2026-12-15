@@ -17,6 +17,7 @@ import { fightEntity, placeAt, segmentNear } from './base.js';
 import { coverItem, ENDER_HOLDABLE } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { netherCrowd } from '../reflex/senses.js';
+import { trailThisVisit, trailToward } from '../bot/trail.js';
 import { restUp } from './survival.js';
 import { approach, fetchDrops, fillerCount, keepPickaxe, lavaOverhead, netherLeg, outFromUnderLava, pickaxeMakings, pickaxeUsesLeft, restockFiller, towerUp } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
@@ -1419,6 +1420,40 @@ async function ashore(ctx: SkillContext, target: Vec3): Promise<{ at?: Vec3; not
   return { at: ok ? bot.entity.position.floored() : undefined, note: `${ok ? 'ashore' : 'not ashore'} at ${fmt(bot.entity.position.floored())}, for ${fmt(stand)}: ${steps.join('; ')}` };
 }
 
+/** Where travelTo last went back along the bot's own trail to, by bot, and when (see backAlongTrail). */
+const alongTrail = new WeakMap<object, { target: Vec3; at: number }>();
+
+/**
+ * Back along the bot's own trail in the Nether toward a place (its portal): the way it came, cut of
+ * its loops, waypoint by waypoint, as a player who has walked out onto the end of a bridge with no
+ * blocks to go on turns round and goes back the way they came. Returns the waypoints reached and
+ * how many there were, or undefined if the trail comes no nearer the place.
+ */
+async function backAlongTrail(ctx: SkillContext, target: Vec3): Promise<{ done: number; of: number } | undefined> {
+  const { bot } = ctx;
+  const route = trailToward(trailThisVisit(bot), bot.entity.position, target);
+  if (!route) return undefined;
+  alongTrail.set(bot, { target: target.clone(), at: Date.now() });
+  let done = 0;
+  let missed = 0;
+  for (const w of route) {
+    if (timeLeft(ctx) < 12_000) break;
+    if (bot.entity.position.distanceTo(w) <= 2) continue;
+    try {
+      await gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1.5), Math.min(15_000, timeLeft(ctx) - 10_000));
+      done++;
+      missed = 0;
+    } catch (err) {
+      checkAbort(ctx);
+      log.debug(`travelTo: trail waypoint ${fmt(w)} not reached from ${fmt(bot.entity.position)}: ${(err as Error).message.slice(0, 120)}`);
+      if (++missed >= 3) break;
+    }
+  }
+  // At the trail's nearest point to the place: on from here as usual.
+  if (bot.entity.position.distanceTo(route.at(-1)!) <= 6) alongTrail.delete(bot);
+  return { done, of: route.length };
+}
+
 export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unknown): Promise<string> {
   const { bot } = ctx;
   const tx = Number(x);
@@ -1440,6 +1475,21 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   let pickFailed = false;
   const leg: { wet?: boolean } = {};
   let ashored = 0;
+  // Back along its own trail, once a call (see backAlongTrail): when the legs on the straight line get
+  // nowhere, and from the start of a call while a walk back along it toward the same place is under
+  // way, so that the straight line does not take it back out to where it got stuck. Recording 75's
+  // bot, sent back for food 543 blocks from its portal at 7 health, out of food and blocks, stood at
+  // the end of a fortress bridge that stopped short over the lava sea: each leg toward the portal
+  // was a walk refused at its health with blazes about and a tunnel stopped at "a gap ahead", 0
+  // blocks, 15 calls in 90 s, until a blaze set it on fire there. It had come to the fortress through
+  // its own tunnel 30 blocks south.
+  let traced: { done: number; of: number } | undefined;
+  let tracedTried = false;
+  const sticky = alongTrail.get(bot);
+  if (!overworld && sticky && sticky.target.distanceTo(target) < 4 && Date.now() - sticky.at < 10 * 60_000 && timeLeft(ctx) > 20_000) {
+    tracedTried = true;
+    traced = await backAlongTrail(ctx, target);
+  }
   while (timeLeft(ctx) > 12_000) {
     checkAbort(ctx);
     // The last pickaxe worn out, or all but: the next one from what the bag holds before the next leg
@@ -1536,6 +1586,16 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
     const moved = await travel(ctx, (tx - me.x) / d, (tz - me.z) / d, Math.min(span, d - 16), ty, leg);
     // A leg turned back by water is no stall while a way over it is still to be tried.
     stalls = moved < 4 && !(leg.wet && overworld && ashored < 2) ? stalls + 1 : 0;
+    if (stalls >= 2 && !overworld && !tracedTried && timeLeft(ctx) > 20_000) {
+      tracedTried = true;
+      const from = bot.entity.position.clone();
+      traced = await backAlongTrail(ctx, target);
+      log.debug(`travelTo: the straight way to (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}) goes nowhere: back along its trail, ${traced ? `${traced.done} of ${traced.of} waypoints` : 'none toward it'}`);
+      if (traced && bot.entity.position.distanceTo(from) >= 4) {
+        stalls = 0;
+        continue;
+      }
+    }
     if (stalls >= 2) break;
   }
   const p = bot.entity.position;
@@ -1543,7 +1603,8 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   // Up and down too: side run 2's bot, 16 blocks across from its portal and 116 over it, dug down for
   // eight turns told "Travelled 0 blocks ... 16 left" each time.
   const upDown = (dy: number) => (Math.abs(dy) < 3 ? '' : ` and ${Math.abs(Math.round(dy))} ${dy > 0 ? 'up' : 'down'}`);
-  return `${pre}Travelled ${Math.round(Math.hypot(p.x - start.x, p.z - start.z))} blocks${upDown(p.y - start.y)} towards (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}); ${left}${upDown(ty - p.y)} left: call travelTo again`;
+  const back = traced && traced.done ? ` (back the way it came for ${traced.done} of ${traced.of} waypoints of its trail)` : '';
+  return `${pre}Travelled ${Math.round(Math.hypot(p.x - start.x, p.z - start.z))} blocks${upDown(p.y - start.y)}${back} towards (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}); ${left}${upDown(ty - p.y)} left: call travelTo again`;
 }
 
 export const ENDGAME_SKILLS: SkillDef[] = [

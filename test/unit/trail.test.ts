@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
-import { routeBack } from '../../src/bot/trail.js';
+import { recordTrail, routeBack, trailThisVisit, trailToward } from '../../src/bot/trail.js';
 import { CROWD_ZONE, crowdGone, nearCrowdLeft } from '../../src/skills/nether.js';
 
 /** Points every 3 blocks along straight legs through the given corners. */
@@ -45,6 +45,57 @@ test('routeBack: from a respawn closer to the death spot in a straight line, sti
   const trail = path(new Vec3(0, 196, 0), new Vec3(29, 167, 0));
   const route = routeBack(trail, new Vec3(101, 196, 0));
   assert.ok(route[0]!.equals(trail[0]!), `joined at ${route[0]}`);
+});
+
+test('trailToward: back the way it came to its portal, not across the lava sea (recording 75)', () => {
+  // From the portal west through its own tunnel along z 24, into a fortress, then north-east out along
+  // a bridge to its end over the lava sea, 30 blocks nearer the portal in a straight line.
+  const portal = new Vec3(-33, 36, 88);
+  const trail = path(new Vec3(-36, 37, 86), new Vec3(-40, 50, 24), new Vec3(-450, 50, 24), new Vec3(-620, 55, 66), new Vec3(-576, 55, 66));
+  const end = new Vec3(-576, 55, 66);
+  const route = trailToward(trail, end, portal)!;
+  assert.ok(route, 'a way back along the trail');
+  assert.ok(route.at(-1)!.distanceTo(portal) <= 8, `ends by the portal: ${route.at(-1)}`);
+  assert.ok(route[0]!.distanceTo(end) <= 6, `starts by the bot: ${route[0]}`);
+  // West first, back along the bridge (not east over the lava sea).
+  assert.ok(route[1]!.x < end.x, `first steps west: ${route[1]}`);
+  for (let i = 1; i < route.length; i++) assert.ok(route[i]!.distanceTo(route[i - 1]!) <= 6.01, `waypoint ${i} within 6 of the last`);
+  // Through the tunnel along z 24.
+  assert.ok(route.some((w) => Math.abs(w.x + 200) < 4 && Math.abs(w.z - 24) < 1), 'by way of its tunnel');
+});
+
+test('trailToward: no way when the trail comes no nearer the place', () => {
+  const trail = path(new Vec3(0, 50, 0), new Vec3(60, 50, 0));
+  // The place 100 east of the trail's end: the trail's nearest point is the bot's own spot.
+  assert.equal(trailToward(trail, new Vec3(60, 50, 0), new Vec3(160, 50, 0)), undefined);
+  // 20 blocks nearer at best: not worth the walk.
+  assert.equal(trailToward(trail, new Vec3(60, 50, 0), new Vec3(40, 50, 30)), undefined);
+  assert.equal(trailToward([], new Vec3(0, 50, 0), new Vec3(100, 50, 0)), undefined);
+});
+
+test('trailToward: of the times it passed by the place, the latest', () => {
+  // Out from the portal east 60 and back to it, then out west 90: back from there, not out east again.
+  const trail = path(new Vec3(0, 50, 0), new Vec3(60, 50, 0), new Vec3(0, 50, 1), new Vec3(-90, 50, 1));
+  const route = trailToward(trail, new Vec3(-90, 50, 1), new Vec3(0, 50, 0))!;
+  assert.ok(route.every((w) => w.x <= 1), `never out east: ${route.map((w) => w.x.toFixed(0)).join(',')}`);
+});
+
+test('trailThisVisit: only the trail since the bot came into this dimension, cut at a jump', () => {
+  const bot = { health: 20, entity: { onGround: true, position: new Vec3(0, 64, 0) }, game: { dimension: 'overworld' } };
+  const at = (x: number, z: number, dim: string, t: number) => {
+    bot.game.dimension = dim;
+    bot.entity.position = new Vec3(x, 64, z);
+    recordTrail(bot as never, t);
+  };
+  for (let x = 0; x <= 30; x += 5) at(x, 0, 'overworld', x);
+  for (let x = 0; x <= 30; x += 5) at(x, 50, 'the_nether', 100 + x);
+  // Respawned: back in the Overworld, then a jump of 200 blocks (a second respawn) and on.
+  for (let x = 0; x <= 20; x += 5) at(x, 0, 'overworld', 200 + x);
+  for (let x = 200; x <= 220; x += 5) at(x, 0, 'overworld', 300 + x);
+  const t = trailThisVisit(bot as never);
+  assert.deepEqual(t.map((p) => p.x), [200, 205, 210, 215, 220]);
+  bot.game.dimension = 'the_nether';
+  assert.deepEqual(trailThisVisit(bot as never), [], 'nothing yet on this visit');
 });
 
 test('findFortress turns off its own search trail instead of going back along it', async () => {

@@ -65,6 +65,12 @@ export function routeBack(trail: Vec3[], from: Vec3, spacing = 6): Vec3[] {
       start = i;
     }
   }
+  return followTrail(trail, start, spacing);
+}
+
+/** Waypoints along a trail from point `start` to its end, at most `spacing` apart, its loops cut. */
+function followTrail(trail: Vec3[], start: number, spacing: number): Vec3[] {
+  const n = trail.length;
   const route = [trail[start]!];
   let j = start;
   while (j < n - 1) {
@@ -79,4 +85,37 @@ export function routeBack(trail: Vec3[], from: Vec3, spacing = 6): Vec3[] {
     j = k;
   }
   return route;
+}
+
+/**
+ * The trail since the bot last came into the dimension it is in (through a portal, or respawned),
+ * oldest first: cut where the dimension changes or the trail jumps (more than 24 blocks across from
+ * one point to the next, a respawn or a teleport).
+ */
+export function trailThisVisit(bot: Bot): Vec3[] {
+  const pts = trails.get(bot) ?? [];
+  const dim = dimensionName(bot);
+  let i = pts.length;
+  while (i > 0 && pts[i - 1]!.dim === dim && (i === pts.length || Math.hypot(pts[i]!.pos.x - pts[i - 1]!.pos.x, pts[i]!.pos.z - pts[i - 1]!.pos.z) <= 24)) i--;
+  return pts.slice(i).map((p) => p.pos);
+}
+
+/**
+ * The way back along a trail toward a place, from `from`: from the trail's point nearest the bot to
+ * its point nearest the place (the latest such point, within 4 blocks of the nearest), along the trail
+ * walked backwards, its loops cut. Not joined where a straight walk off the trail would be shorter, as
+ * routeBack does: this is for when the straight way goes nowhere. Undefined when the trail comes no
+ * nearer the place than 24 blocks closer than `from` is.
+ */
+export function trailToward(trail: Vec3[], from: Vec3, place: Vec3, spacing = 6): Vec3[] | undefined {
+  if (trail.length < 2) return undefined;
+  const best = Math.min(...trail.map((p) => p.distanceTo(place)));
+  if (best > from.distanceTo(place) - 24) return undefined;
+  let k = trail.length - 1;
+  while (trail[k]!.distanceTo(place) > best + 4) k--;
+  const back = trail.slice(k).reverse();
+  let start = 0;
+  for (let i = 1; i < back.length; i++) if (back[i]!.distanceTo(from) < back[start]!.distanceTo(from)) start = i;
+  const route = followTrail(back, start, spacing);
+  return route.length >= 2 ? route : undefined;
 }
