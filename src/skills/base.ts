@@ -20,6 +20,7 @@ import { headUnderWater, readAir } from '../bot/water.js';
 import { cliffEdge, holdChaseMoves, isFlyer, lavaNear, PvpWatch, riskyFooting, safeFooting, ShieldGuard, shotInSight, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
 import { lowerShield } from '../bot/halt.js';
 import { eatHeld } from '../bot/eating.js';
+import { dropStaleCollect } from '../bot/collect.js';
 import { dangerAt, geared, zonesToAvoid } from '../bot/danger.js';
 import { launcher, shootMoving } from './end.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
@@ -650,11 +651,16 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         break;
       }
       const collect = async (ms: number) => {
+        // A collect of before still waiting on a drop it cannot pick up holds up this one, standing,
+        // until the drop despawns (see dropStaleCollect): recording 71, five minutes of no block got.
+        if (dropStaleCollect(bot)) log.debug(`mineBlock: dropped a collect left over from before (it was waiting on a drop)`);
         const plans = watchPlans(bot);
         try {
           await abortableWithin(ctx, bot.collectBlock.collect(block, { ignoreNoPath: false }), ms, `Reaching ${block.name} at ${block.position}`, () => {
             bot.collectBlock.cancelTask().catch(() => {});
             stopMotion(ctx);
+            // Given up on: nothing waits for it to end (cancelTask does not end a wait for a drop).
+            dropStaleCollect(bot);
           });
         } catch (err) {
           if (err instanceof SkillError && /took longer than/.test(err.message)) throw new SkillError(`${err.message} (${plans.describe()})`);

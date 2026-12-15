@@ -54,6 +54,10 @@ export async function eatHeld(bot: Bot, food: Item, hooks: BiteHooks): Promise<b
     if (bot.heldItem?.name !== name) return false;
     // A slot update for the hand can trail the equip: let it in before the bite starts.
     await sleep(100);
+    // The update can also take the food away: the last piece was eaten a moment ago and the bag had not
+    // caught up when this meal was picked. mineflayer's consume() reads the hand's name and threw "Cannot
+    // read properties of null" on an empty hand (recording 71's eat at 00:08:27, a snack in job929).
+    if (bot.heldItem?.name !== name) return false;
     const t0 = now();
     await wrap(bot.consume());
     const ms = now() - t0;

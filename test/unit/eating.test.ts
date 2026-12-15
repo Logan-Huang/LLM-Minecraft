@@ -93,6 +93,18 @@ test('waits for the food to be in hand before the bite', async () => {
   assert.equal(never.bot.consumes, 0);
 });
 
+test('no bite on an empty hand: the last piece was already eaten when the meal was picked (recording 71)', async () => {
+  const gone = fakeBot([{ ms: 1600, eats: true }]);
+  const sleep = gone.hooks.sleep;
+  // The slot update emptying the hand lands during the wait before the bite.
+  gone.hooks.sleep = async (ms: number) => {
+    await sleep(ms);
+    if (ms === 100) gone.bot.heldItem = null as never;
+  };
+  assert.equal(await eatHeld(gone.bot as never, gone.food as never, gone.hooks), false);
+  assert.equal(gone.bot.consumes, 0);
+});
+
 test('emptyBite: only a short bite that changed nothing', () => {
   assert.equal(emptyBite(10, 17, 17, 5, 5), true);
   assert.equal(emptyBite(SHORT_BITE_MS, 17, 17, 5, 5), false);
