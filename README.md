@@ -848,6 +848,17 @@ until recording 67, whose bot went through from its mine with 42, was down to 12
 reaching a fortress (fires and fights burn food as health comes back), and walked back with no
 blaze rods. Checked by the unit tests only; not yet seen in a run.
 
+The scripted provider hunts and cooks with its `huntAndCook` skill, which now kills the animals close
+by, a few in one go, before it puts a furnace down, as a player does with a herd. It first takes
+out any meat left cooking in a furnace; then, while there are fewer than 5 pieces of raw meat in the
+bag and under 30 s gone, it kills the nearest cow, pig, sheep, chicken or rabbit within 16 blocks; then
+it cooks the most it has of one kind (2 or more), in the same call if that looks to fit (10 s a piece,
+done by 40 s into the call), else in the next. An animal further off is still hunted one a call, and
+with none in sight it walks back to animals seen on the way or looks round, as before. The skill before
+killed one animal a call and cooked as soon as it had 2 pieces of a kind: recording 76's bot, re-gearing
+after a death, killed 5 animals and put a furnace down four times in 9 turns (158:18 to 160:55) (fixed:
+hunt first, then one furnace; scenario `hunt-cook`, old 0 of 2, new 3 of 3; not yet in a live run).
+
 Arrows for the blazes: from the diamond pickaxe to blaze rods, in the Overworld above y 50 and under
 the open sky, with a bow, fewer than 48 arrows, a chicken in sight within 32 blocks and 4 flint carried
 or gravel in sight, the scripted provider tops the arrows up to 64 (`makeArrows(64)`), as a player
@@ -2856,6 +2867,18 @@ nether bricks within 96 at y 90 or higher, it gives no verdict.
 
 ```bash
 npm run test:bridge-out
+```
+
+The `huntAndCook` skill against a real server (`hunt-cook`): a grass pen in the sky at x/z 6000, walled
+with glass, with 4 pigs and 2 sheep in it, and a bot with an iron sword, a stone pickaxe, 16 coal, a
+furnace, 32 cobblestone and a crafting table, on peaceful by day. It calls `huntAndCook(2)` as turns do
+(in the sandbox, 60 s a call) until every animal is dead and all their meat is cooked, at most 12 calls,
+and passes when that takes 6 calls or fewer. The skill before took 12 and 10 calls (200 and 149 s), one
+kill or one furnace load a call; the new one took 4, 5 and 5 calls (128, 146 and 163 s), killing 3 or 4
+animals in its first call.
+
+```bash
+npm run test:hunt-cook
 ```
 
 From a bot's first call to `killBlazes` on, the debug log also says what became of each blaze rod
