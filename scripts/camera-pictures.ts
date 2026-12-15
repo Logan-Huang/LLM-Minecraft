@@ -182,9 +182,14 @@ for (const name of names) {
   }
   const line: string[] = [];
   for (const [ci, src] of checkouts.entries()) {
-    const { FollowCamera, STEADY_CAMERA } = await import(`${src}/src/viewer/index.ts`);
+    const { FollowCamera, STEADY_CAMERA, ShellPainter } = await import(`${src}/src/viewer/index.ts`);
     const entity = { position: sc.path[0]!.clone(), yaw: 0, pitch: 0 };
     const cam = new FollowCamera({ entity, world: sc.world.sync } as unknown as Bot, STEADY_CAMERA);
+    // A checkout whose camera has a shell (walls drawn as glass): painted in the page as startViewer does.
+    const painter = ShellPainter && typeof cam.shellCells === 'function'
+      ? new ShellPainter((pos: Vec3, stateId: number) => sock.emit('blockUpdate', { pos, stateId }), mcData.blocksByName.glass.defaultState, (pos: Vec3) => sc.world.sync.getBlock(pos)?.stateId ?? 0)
+      : undefined;
+    let painted = -1;
     for (let i = 0; i < 60; i++) cam.step(0.05);
     let sent: number = await page.evaluate('window.__pos || 0');
     const specs: Array<[Float64Array, Float64Array]> = [];
@@ -197,7 +202,14 @@ for (const name of names) {
       if (Math.hypot(now.x - prev.x, now.z - prev.z) > 0.05) entity.yaw = Math.atan2(-(now.x - prev.x), -(now.z - prev.z));
       entity.position = now;
       const r = cam.step(0.05);
+      if (painter?.paint(cam.shellCells()) && painted < 0) painted = await page.evaluate('window.__geo || 0');
       if (i % 10) continue;
+      // Glass painted since the last picture: wait (up to 3 s) for the worker's new meshes.
+      if (painted >= 0) {
+        await page.waitForFunction(`(window.__geo || 0) > ${painted}`, undefined, { polling: 20, timeout: 3000 }).catch(() => undefined);
+        await sleep(100);
+        painted = -1;
+      }
       sock.emit('position', { pos: now, yaw: entity.yaw, addMesh: true });
       sock.emit('position', { pos: r.eye.offset(0, -1.6, 0), yaw: r.yaw, pitch: r.pitch });
       sent += 2;
@@ -210,6 +222,8 @@ for (const name of names) {
       views.push({ eye: r.eye.clone(), yaw: r.yaw });
       if (saveDir) fs.writeFileSync(path.join(saveDir, `${String(i / 10).padStart(5, '0')}.jpg`), await page.screenshot({ type: 'jpeg', quality: 80 }));
     }
+    // The real blocks back for the next checkout.
+    if (painter?.paint([])) await sleep(1000);
     const dx: number[] = [];
     for (let i = 1; i < specs.length; i++) dx.push(slide(specs[i - 1]!, specs[i]!));
     const rev = reversalsOf(dx);

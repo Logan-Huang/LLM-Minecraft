@@ -422,6 +422,24 @@ blocks (39, 82; 39, 88); both, at 2.5 or 3 (41, 55; 42, 54); the trail 0.7 times
 and the view from the bot's eyes under the canopy (56, 91). Over all eight woods the aim at 2.5 with
 the room check had 425 turns back against 386 and 661 such pictures against 616, and the aim at 2.5
 alone 408 and 724: what helped in the jungle cost more in the other woods.
+Recording 72's bot walled itself in on a nether fortress about 58 minutes in and camped there more
+than five minutes, and the camera log has it looking from the bot's eyes under rock in all 7184 rows
+from 1:42 to 1:47 (by the clock): the video there was a dark brick wall at the lens. Those 2 minutes
+30 seconds (1:40:00 to 1:42:30 of the clock) are a bench scene now, `camp72`, in both benches. Now a
+bot shut in for 3 seconds (rock over its head and on all 8 sides of its two cells, at feet and head
+height, and none in them) gets a shell: the rock in the 3 by 3 by 3 round it, its floor left out,
+which the camera takes for air and the viewer draws as glass, so the picture is the bot in a glass
+box from outside. The shell stays while 7 of the 8 sides are rock (a window opened to strike out),
+comes down 1.5 seconds after the walls do, and the camera cuts at each switch. On the camera bench's
+`camp72`, old against new: pictures of nothing but rock 207 and 62, the bot hidden behind rock 65
+and 65 (all before the walls), the bot off the middle 169 and 24, pictures from the eyes 161 and 16,
+pans back 9 and 9, and a mean pan of 8.2 and 3.3 pixels; the picture bench counts 13 turns back in
+both, at the same 13 times, all before the walls. The other 22 scenes have the same numbers to the
+last count. Tried there and dropped: raising the shell on 7 sides (steps dug down gave it, and
+`tunnel62` changed), a glide instead of a cut at the switch (18 turns back against 13: the camera
+slid out through the rock), and counting rock in the bot's own two cells (in `wood62` the bot stands
+in the pillar it built, and the camera went inside the bot in 9 pictures against 2, or 16 with 7
+sides). Not yet seen in a recording.
 The viewer's browser scripts were built when worlds began at y 0, and drew nothing below it: in
 recording 28 everything from the diamond level down, obsidian and portal included, was the bot alone
 in a blue sky, and most of the back-and-forth that made the camera look shaky in that video fell
@@ -2434,6 +2452,17 @@ ran 2, 2 and 3 times, the second run ending 22 blocks off by the platform's west
 
 ```bash
 npm run test:creeper-chase
+```
+
+The viewer-shell check builds a stone platform in the sky at x/z 7400, starts the viewer with the
+steady follow camera and listens to it as a browser would. It walls the bot in with nine cobblestone
+blocks (eight sides and a roof), opens a window in them for 4 s, then takes them all away. It passes
+when the viewer was sent glass for all nine while the bot was walled in and the camera was more than
+2.5 blocks from its head; glass for the eight and air for the window while it was open; and the real
+blocks (air) once the walls were gone. 3 of 3: the camera 7.8 blocks from the bot's head each time.
+
+```bash
+npm run test:viewer-shell
 ```
 
 The spawner check puts a cave spider spawner that never spawns anything on a platform at x/z 6400

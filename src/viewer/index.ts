@@ -381,6 +381,14 @@ export class FollowCamera {
   private yaw = 0;
   private pitch = 0;
   private started = false;
+  /**
+   * Shut in a small shelter (see SHELL_ON): its rock round the bot (cells by key), which the camera
+   * takes for air and the viewer draws as glass, so the camera stands outside and shows the bot in it.
+   */
+  private readonly shell = new Map<string, Vec3>();
+  private shut = false;
+  private shutAsk = 0;
+  private overlay?: { base: unknown; world: any };
 
   constructor(
     private readonly bot: Bot,
@@ -401,7 +409,18 @@ export class FollowCamera {
     const e = this.bot.entity;
     const p = e.position.clone();
     const jump = p.distanceTo(this.lastPos);
-    const cut = !this.started || jump > this.o.cutDistance;
+    let cut = !this.started || jump > this.o.cutDistance;
+    // Shut in (walls the reflexes put up round the bot, a hole it dug itself into), held SHELL_ON s
+    // before the shell goes up and SHELL_OFF s before it comes down; a cut either way (see SHELL_ON).
+    const sides = this.shutIn(p);
+    const shut = this.shut ? sides >= SHELL_KEEP : sides >= 8;
+    if (shut === this.shut) this.shutAsk = this.clock;
+    else if (cut || this.clock - this.shutAsk >= (shut ? SHELL_ON : SHELL_OFF)) {
+      this.shut = shut;
+      this.shutAsk = this.clock;
+      cut = true;
+    }
+    this.raiseShell(p);
     if (cut) {
       this.vel = new Vec3(0, 0, 0);
       this.turnRate = 0;
@@ -425,7 +444,7 @@ export class FollowCamera {
       const head = p.offset(0, 1.2, 0);
       const back = this.target.p.minus(head);
       const len = back.norm();
-      const world = this.bot.world as any;
+      const world = this.world;
       if (len > 1e-3 && typeof world.getBlock === 'function') {
         try {
           const entry = rockLine((q) => world.getBlock(q), head, back.scaled(1 / len), len).entry;
@@ -647,8 +666,65 @@ export class FollowCamera {
    * could no longer be in the rock, every spot round it was a tenth of a block from the shaft's
    * walls, and it went into the bot's eyes (pictures of the inside of its head) for the last blocks.
    */
-  private rockOverhead(p: Vec3): boolean {
+  /** The world as the camera sees it: the bot's, with the shell's cells as air. */
+  private get world(): any {
+    const base = this.bot.world as any;
+    if (!this.shell.size) return base;
+    let o = this.overlay;
+    if (!o || o.base !== base) {
+      const shell = this.shell;
+      // Its own getBlock, which prismarine-world's raycast calls too (this.getBlock).
+      const w = Object.create(base);
+      w.getBlock = (pos: Vec3) => {
+        const q = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z));
+        return shell.has(cellKey(q)) ? { name: 'air', type: 0, stateId: 0, boundingBox: 'empty', transparent: true, shapes: [], position: q } : base.getBlock(pos);
+      };
+      o = this.overlay = { base, world: w };
+    }
+    return o.world;
+  }
+
+  /** With rock over the bot's head (and none in its own two cells), how many of the 8 sides of its two cells are rock (else 0). */
+  private shutIn(feet: Vec3): number {
     const world = this.bot.world as any;
+    if (typeof world.getBlock !== 'function') return 0;
+    try {
+      const f = feet.floored();
+      if (!isRock(world.getBlock(f.offset(0, 2, 0))) || isRock(world.getBlock(f)) || isRock(world.getBlock(f.offset(0, 1, 0)))) return 0;
+      let n = 0;
+      for (const dy of [0, 1]) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) if (isRock(world.getBlock(f.offset(dx, dy, dz)))) n++;
+      return n;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** While shut in, the shell: the rock in the 3 by 3 by 3 cells round the bot's two, its floor left out. */
+  private raiseShell(feet: Vec3): void {
+    this.shell.clear();
+    if (!this.shut) return;
+    const world = this.bot.world as any;
+    const f = feet.floored();
+    for (let dy = 0; dy <= 2; dy++)
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dz = -1; dz <= 1; dz++) {
+          if (dx === 0 && dz === 0 && dy < 2) continue;
+          const q = f.offset(dx, dy, dz);
+          try {
+            if (isRock(world.getBlock(q))) this.shell.set(cellKey(q), q);
+          } catch {
+            /* not loaded */
+          }
+        }
+  }
+
+  /** The cells the viewer is to draw as glass (see shell). */
+  shellCells(): Vec3[] {
+    return [...this.shell.values()];
+  }
+
+  private rockOverhead(p: Vec3): boolean {
+    const world = this.world;
     if (typeof world.getBlock !== 'function') return false;
     try {
       for (let dy = 1; dy <= 24; dy++) if (isRock(world.getBlock(p.offset(0, dy, 0)))) return true;
@@ -678,7 +754,7 @@ export class FollowCamera {
     const v = head.minus(eye);
     const len = v.norm();
     if (len < 1e-3) return false;
-    const world = this.bot.world as any;
+    const world = this.world;
     try {
       const b = typeof world.getBlock === 'function' ? world.getBlock(eye.floored()) : undefined;
       // Under rock, rock round the camera is see-through from inside (a cutaway), not a screen.
@@ -697,7 +773,7 @@ export class FollowCamera {
     const v = eye.minus(head);
     const len = v.norm();
     if (len < 1e-3) return true;
-    const world = this.bot.world as any;
+    const world = this.world;
     try {
       const b = typeof world.getBlock === 'function' ? world.getBlock(eye.floored()) : undefined;
       if (b && b.boundingBox === 'block') return false;
@@ -718,7 +794,7 @@ export class FollowCamera {
     const low = p.y + TRAIL_EYE - TRAIL_DROP;
     const raised = (e: Vec3): Vec3 | undefined => {
       if (e.y >= low) return e;
-      const world = this.bot.world as any;
+      const world = this.world;
       if (typeof world.getBlock !== 'function') return undefined;
       try {
         for (let y = Math.floor(e.y) + 1; y <= Math.floor(low) + 1; y++) {
@@ -784,7 +860,7 @@ export class FollowCamera {
    * over the bot's feet, and over a quarter of those columns or more for most of its walk.
    */
   private leafCover(feet: Vec3): number {
-    const world = this.bot.world as any;
+    const world = this.world;
     if (typeof world.getBlock !== 'function') return 0;
     let n = 0;
     try {
@@ -805,7 +881,7 @@ export class FollowCamera {
 
   /** How far up from `e` towards height y the column is free: to y, or 0.3 short of the first leaf or trunk. */
   private airUp(e: Vec3, y: number): number {
-    const world = this.bot.world as any;
+    const world = this.world;
     if (typeof world.getBlock !== 'function') return e.y;
     try {
       for (let by = Math.floor(e.y) + 1; by <= Math.floor(y); by++) {
@@ -821,7 +897,7 @@ export class FollowCamera {
   /** `head` moved up to HEAD_CLEAR along the camera's heading, staying 0.1 short of a solid block. */
   private eyeAhead(head: Vec3): Vec3 {
     const dir = new Vec3(-Math.sin(this.heading), 0, -Math.cos(this.heading));
-    const world = this.bot.world as any;
+    const world = this.world;
     let f = HEAD_CLEAR;
     if (typeof world.getBlock === 'function') {
       try {
@@ -846,7 +922,7 @@ export class FollowCamera {
    * and of rock: under rock not out of it into the air beyond, under the sky not into it.
    */
   private clearance(from: Vec3, dir: Vec3, len: number, floor = this.o.minDist): number {
-    const world = this.bot.world as any;
+    const world = this.world;
     let free = len;
     try {
       const hit = world.raycast(from, dir, len, hidesBot);
@@ -869,7 +945,7 @@ export class FollowCamera {
    */
   mode(): string {
     const way = this.inside ? 'eyes' : this.trailGoal ? 'trail' : `spot${this.spot}`;
-    const flags = [this.under && 'under', this.canopy && 'canopy', this.burrow && 'burrow', this.clock - this.lastPulled <= PULL_GAP && 'pulled'].filter(Boolean);
+    const flags = [this.under && 'under', this.canopy && 'canopy', this.burrow && 'burrow', this.clock - this.lastPulled <= PULL_GAP && 'pulled', this.shell.size > 0 && 'shell'].filter(Boolean);
     return [way, ...flags].join(' ');
   }
 
@@ -907,7 +983,7 @@ export class FollowCamera {
       const want = new Vec3(Math.sin(a) * dd, hh, Math.cos(a) * dd);
       const len = want.norm();
       const dir = want.scaled(1 / len);
-      const world = this.bot.world as any;
+      const world = this.world;
       let free = len;
       try {
         const hit = world.raycast(target, dir, len, hidesBot);
@@ -1046,6 +1122,63 @@ const HEAD_CLEAR = 0.4;
 const isRock = (b: { boundingBox?: string; transparent?: boolean } | null | undefined) => Boolean(b && b.boundingBox === 'block' && !b.transparent);
 
 /**
+ * The shell (see FollowCamera.shell): up once the bot has been shut in for SHELL_ON seconds (rock over
+ * its head and on all 8 sides of its two cells), down once it has not been for SHELL_OFF (rock over
+ * its head and on SHELL_KEEP of the sides: a window opened in the walls keeps it). Recording 72's bot
+ * camped in its walls by a fortress for 5 minutes and more: every spot round it was in the walls, and
+ * the picture was the inside of a wall from the bot's eyes, close up and dark, the whole time. Leaves
+ * and glass don't count (a bot in a tree's crown is not shut in). Up on 7 sides it would go up on
+ * steps dug down under rock (the step behind the bot open at head height, rock on the other 7). Rock
+ * in the bot's own two cells is no shelter: in the camera bench's wood62 the shaft the bot pillared up
+ * out of a mine is full of its own pillar (the world was saved after), and with the shell up there
+ * the camera was inside the bot in 9 pictures against 2 (16 with the shell up on 7 sides too).
+ * SHELL_ON is long enough that a bot digging its way up through rock over its head, shut in while it
+ * digs each block, is not (a block of deepslate takes 1.2 s with a stone pickaxe, 2.3 s with a
+ * wooden one).
+ * The camera cuts to its new place when the shell goes up or comes down: on the camera bench's
+ * camp72 (that camp) it glided out from the bot's tunnel through the rock to a spot outside the
+ * walls, and the picture slid one way and back 5 times in 8 s.
+ */
+const SHELL_ON = 3;
+const SHELL_OFF = 1.5;
+const SHELL_KEEP = 7;
+const cellKey = (q: Vec3) => `${q.x},${q.y},${q.z}`;
+
+/**
+ * Draws the camera's shell in the viewer as glass: at each paint, glass for the cells new to it and
+ * the real block again for the cells that have left it.
+ */
+export class ShellPainter {
+  private sent = new Map<string, Vec3>();
+  constructor(
+    private readonly emit: (pos: Vec3, stateId: number) => void,
+    private readonly glass: number,
+    private readonly real: (pos: Vec3) => number,
+  ) {}
+
+  /** Paints the shell's cells; how many updates it sent. */
+  paint(cells: Vec3[]): number {
+    const now = new Map(cells.map((c) => [cellKey(c), c] as const));
+    let n = 0;
+    for (const [k, c] of now) if (!this.sent.has(k)) (this.emit(c, this.glass), n++);
+    for (const [k, c] of this.sent) if (!now.has(k)) (this.emit(c, this.real(c)), n++);
+    this.sent = now;
+    return n;
+  }
+
+  /** A cell drawn as glass now. */
+  has(pos: Vec3): boolean {
+    return this.sent.has(cellKey(new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))));
+  }
+
+  /** A chunk column sent again (with its real blocks): its cells are painted again at the next paint. */
+  forget(chunk: { x: number; z: number }): void {
+    const cx = Math.floor(chunk.x / 16), cz = Math.floor(chunk.z / 16);
+    for (const [k, c] of this.sent) if (Math.floor(c.x / 16) === cx && Math.floor(c.z / 16) === cz) this.sent.delete(k);
+  }
+}
+
+/**
  * Where a line from `from` along `dir` (a unit vector) first goes into rock (`entry`, 0.4 short of
  * it) and first comes out of rock on the far side (`exit`, 0.3 short of it); `len` for either if it
  * doesn't within `len`. From inside rock the viewer culls the rock's faces, so a camera in the rock
@@ -1158,12 +1291,18 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
       worldView.updatePosition(bot.entity.position);
     };
     let camTimer: NodeJS.Timeout | undefined;
+    let painter: ShellPainter | undefined;
     if (opts.camera === 'follow') {
       // The client aims its orbit controls on the first position event with y > 0 and drops them on
       // the first camera event; send the former first so it does not touch the dropped controls.
       const p = bot.entity.position;
       socket.emit('position', { pos: { x: p.x, y: Math.max(p.y, 1), z: p.z } });
       const cam = new FollowCamera(bot, opts.steady ? STEADY_CAMERA : {});
+      const glass: number | undefined = (bot as any).registry?.blocksByName?.glass?.defaultState;
+      if (glass !== undefined) {
+        const state = (sid: number) => (translator ? translator.state(sid) : sid);
+        painter = new ShellPainter((pos, sid) => socket.emit('blockUpdate', { pos, stateId: state(sid) }), glass, (pos) => (bot.world as any).getBlock(pos)?.stateId ?? 0);
+      }
       const camLog = opts.cameraLog ? fs.createWriteStream(opts.cameraLog, { flags: 'a' }) : undefined;
       let last = Date.now();
       camTimer = setInterval(() => {
@@ -1171,6 +1310,7 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
         const now = Date.now();
         const { eye, yaw, pitch } = cam.step((now - last) / 1000);
         last = now;
+        painter?.paint(cam.shellCells());
         socket.emit('position', { pos: eye.offset(0, -1.6, 0), yaw, pitch });
         if (camLog) camLog.write(`${JSON.stringify({ t: now, dim: bot.game?.dimension, bot: xyz(bot.entity.position), eye: xyz(eye), yaw: +yaw.toFixed(3), pitch: +pitch.toFixed(3), mode: cam.mode() })}\n`);
       }, 50);
@@ -1181,7 +1321,10 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
       entitySpawn: (e: Entity) => e !== bot.entity && socket.emit('entity', entityPacket(e)),
       entityMoved: (e: Entity) => socket.emit('entity', { id: e.id, pos: e.position, pitch: e.pitch, yaw: e.yaw }),
       entityGone: (e: Entity) => socket.emit('entity', { id: e.id, delete: true }),
-      chunkColumnLoad: (pos: Vec3) => worldView.loadChunk(pos),
+      chunkColumnLoad: (pos: Vec3) => {
+        worldView.loadChunk(pos);
+        painter?.forget(pos);
+      },
       // Through a portal mineflayer drops every chunk of the old dimension: drop them from the view
       // too, or the Overworld stays on screen in the Nether (and chunks at the same coordinates
       // count as loaded already and never come through).
@@ -1193,6 +1336,8 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
         if (c !== sky) socket.emit('sky', (sky = c));
       },
       blockUpdate: (oldBlock: any, newBlock: any) => {
+        // A cell of the camera's shell that is still rock stays glass in the picture.
+        if (painter?.has(oldBlock.position) && isRock(newBlock)) return;
         const sid: number = newBlock?.stateId ?? 0;
         socket.emit('blockUpdate', { pos: oldBlock.position, stateId: translator ? translator.state(sid) : sid });
       },

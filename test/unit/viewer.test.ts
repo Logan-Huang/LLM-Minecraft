@@ -736,3 +736,84 @@ test('the sky is the fog colour of the dimension: dark red in the Nether, dark i
   assert.equal(skyColour('overworld'), 0xadd8e6);
   assert.equal(skyColour(undefined), 0xadd8e6);
 });
+
+test('steady camera: a bot shut in its walls is shown from outside them, the walls as glass (shell), until they come down', async () => {
+  // Recording 72's bot camped 5 minutes in walls by a fortress, and the picture was the inside of a
+  // wall from its eyes the whole time. Netherrack ground at y 63 under a netherrack roof at y 90 (rock
+  // overhead, as in the Nether); cobblestone walls round the bot's two cells and over its head.
+  const world = await realWorld([], 2);
+  const set = (x: number, y: number, z: number, name: string) => world.setBlockStateId(new Vec3(x, y, z), mcData.blocksByName[name].defaultState);
+  for (let x = -24; x <= 24; x++) for (let z = -24; z <= 24; z++) (set(x, 63, z, 'netherrack'), set(x, 90, z, 'netherrack'));
+  const walls: Vec3[] = [new Vec3(0, 66, 0)];
+  for (const y of [64, 65]) for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) walls.push(new Vec3(x, y, z));
+  for (const w of walls) set(w.x, w.y, w.z, 'cobblestone');
+  const entity = { position: new Vec3(0.5, 64, 0.5), yaw: 0, pitch: 0 };
+  const cam = new FollowCamera({ entity, world } as unknown as Bot, STEADY_CAMERA);
+  for (let i = 0; i < 20; i++) cam.step(0.05);
+  for (let i = 0; i < 100; i++) cam.step(0.05);
+  const key = (v: Vec3) => `${v.x},${v.y},${v.z}`;
+  assert.deepEqual(cam.shellCells().map(key).sort(), walls.map(key).sort(), 'the shell is the walls and the roof');
+  assert.ok(cam.mode().includes('shell'), cam.mode());
+  const r = cam.step(0.05);
+  assert.ok(!cam.inside, 'not from its eyes');
+  assert.ok(r.eye.distanceTo(entity.position.offset(0, 1.2, 0)) > 3, `outside the walls: ${r.eye}`);
+  assert.equal(world.getBlock(r.eye.floored()).name, 'air', 'in the air, not in the walls');
+  // A window opened at head height (to strike a mob through): the shell stays up, the window out of it.
+  set(1, 65, 0, 'air');
+  for (let i = 0; i < 80; i++) cam.step(0.05);
+  assert.equal(cam.shellCells().length, walls.length - 1, 'shell kept with a window open');
+  set(1, 65, 0, 'cobblestone');
+  // The walls come down: the shell too, after SHELL_OFF.
+  for (const w of walls) set(w.x, w.y, w.z, 'air');
+  for (let i = 0; i < 40; i++) cam.step(0.05);
+  assert.deepEqual(cam.shellCells(), []);
+  assert.ok(!cam.mode().includes('shell'), cam.mode());
+});
+
+test('steady camera: no shell in a shaft open over the head, in a tunnel, or in leaves', async () => {
+  const world = await realWorld([], 1);
+  const set = (x: number, y: number, z: number, name: string) => world.setBlockStateId(new Vec3(x, y, z), mcData.blocksByName[name].defaultState);
+  const fill = (name: string, open: (x: number, y: number, z: number) => boolean) => {
+    for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) for (let y = 60; y <= 70; y++) set(x, y, z, open(x, y, z) ? 'air' : name);
+  };
+  const run = () => {
+    const entity = { position: new Vec3(0.5, 64, 0.5), yaw: 0, pitch: 0 };
+    const cam = new FollowCamera({ entity, world } as unknown as Bot, STEADY_CAMERA);
+    for (let i = 0; i < 100; i++) cam.step(0.05);
+    return cam.shellCells().length;
+  };
+  // A 1x1 shaft dug up through stone, open over the bot's head.
+  fill('stone', (x, y, z) => x === 0 && z === 0 && y >= 64);
+  assert.equal(run(), 0, 'shaft');
+  // A tunnel two high along x: open behind and ahead.
+  fill('stone', (x, y, z) => z === 0 && (y === 64 || y === 65));
+  assert.equal(run(), 0, 'tunnel');
+  // Steps dug down along x: the bot on the lowest, the step behind it open at head height only.
+  fill('stone', (x, y, z) => z === 0 && ((x === 0 && (y === 64 || y === 65)) || (x === -1 && (y === 65 || y === 66)) || (x === -2 && (y === 66 || y === 67))));
+  assert.equal(run(), 0, 'steps down');
+  // In its own pillar (a world saved after it filled the shaft): not shut in.
+  fill('stone', () => false);
+  assert.equal(run(), 0, 'inside rock');
+  // Inside a crown of leaves.
+  fill('oak_leaves', (x, y, z) => x === 0 && z === 0 && (y === 64 || y === 65));
+  assert.equal(run(), 0, 'leaves');
+  // And the same hole in stone with its roof: shut in.
+  fill('stone', (x, y, z) => x === 0 && z === 0 && (y === 64 || y === 65));
+  assert.ok(run() > 0, 'shut in');
+});
+
+test('the shell painter sends glass for cells new to the shell and the real block for cells that left it, once each', async () => {
+  const { ShellPainter } = await import('../../src/viewer/index.js');
+  const sent: string[] = [];
+  const p = new ShellPainter((pos: Vec3, sid: number) => sent.push(`${pos.x},${pos.y},${pos.z}=${sid}`), 99, (pos: Vec3) => pos.y);
+  const a = new Vec3(1, 64, 0), b = new Vec3(0, 66, 0), c = new Vec3(-1, 65, 0);
+  assert.equal(p.paint([a, b]), 2);
+  assert.equal(p.paint([a, b]), 0);
+  assert.ok(p.has(new Vec3(1.5, 64.2, 0.7)));
+  assert.equal(p.paint([b, c]), 2);
+  assert.deepEqual(sent, ['1,64,0=99', '0,66,0=99', '-1,65,0=99', '1,64,0=64']);
+  // A chunk column sent again: its cells are painted again.
+  p.forget({ x: 0, z: 0 });
+  assert.equal(p.paint([b, c]), 1, 'only b is in chunk 0,0 (c is in chunk -1,0)');
+  assert.equal(p.paint([]), 2);
+});

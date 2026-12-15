@@ -146,7 +146,10 @@ for (const s of [1, 2, 3]) {
 // 19. Recording 69's wood (wood69): 3 minutes of its own bot at nightfall among spruces and oaks, waiting
 // for spiders and fighting zombies (19:00-22:00), its worst minutes for shake (22 in its worst minute;
 // 221 of its 596 with the camera on its trail under the leaves).
-for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62', 'tunnel62', 'climb62', 'wood64', 'jungle66', 'wood69']) {
+// 20. Recording 72's camp (camp72): 2 min 30 s of its own bot by a nether fortress (1:40:00-1:42:30
+// of the clock, 56 to 58 minutes in), walking about its bridges and then walling itself in, out of
+// the blazes' fire, where it camped 5 minutes and more; the picture from its eyes all that time.
+for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62', 'tunnel62', 'climb62', 'wood64', 'jungle66', 'wood69', 'camp72']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());
@@ -247,6 +250,9 @@ for (const sc of scenes.filter((x) => !process.env.SCENES || process.env.SCENES.
     if (process.env.TRACEALL && Math.abs(i * 0.05 - Number(process.env.TRACEALL)) <= 1.5) console.log(`   . ${(i * 0.05).toFixed(2)} ${replay ? '' : cam.mode()} bot ${p.toArray().map((v) => v.toFixed(2)).join(',')} eye ${r.eye.toArray().map((v: number) => v.toFixed(2)).join(',')} yaw ${r.yaw.toFixed(3)} pitch ${r.pitch.toFixed(3)}`);
     if (i % 10) return;
     frames++;
+    // The world as the picture has it: the camera's shell (the walls it shows as glass), if any, as air.
+    const shell = typeof cam.shellCells === 'function' && !replay ? new Set((cam.shellCells() as Vec3[]).map((q) => `${q.x},${q.y},${q.z}`)) : new Set<string>();
+    const w = shell.size ? Object.assign(Object.create(sc.world), { getBlock: (q: Vec3) => (shell.has(`${Math.floor(q.x)},${Math.floor(q.y)},${Math.floor(q.z)}`) ? null : sc.world.getBlock(q)) }) : sc.world;
     const head = p.offset(0, 1.2, 0);
     const toHead = head.minus(r.eye); const d = toHead.norm();
     // The picture is nothing but rock: its middle and four corners (75 degrees high, 16:9) all on a face within 2.5 blocks.
@@ -255,9 +261,9 @@ for (const sc of scenes.filter((x) => !process.env.SCENES || process.env.SCENES.
       const fwd = view(r); const right = new Vec3(Math.cos(r.yaw), 0, -Math.sin(r.yaw)); const up = right.cross(fwd).scaled(-1);
       const dir = fwd.plus(right.scaled(vx)).plus(up.scaled(vy)); return dir.scaled(1 / dir.norm());
     });
-    const botSeen = d > 0.3 && firstFace(sc.world, r.eye, toHead.scaled(1 / d), d - 0.3) >= d - 0.3 && Math.acos(Math.max(-1, Math.min(1, view(r).dot(toHead.scaled(1 / d))))) < 0.6;
-    if (!botSeen && corners.every((c) => firstFace(sc.world, r.eye, c, 2.5) < 2.5)) { filled++; marks.push(`F@${(i * 0.05).toFixed(1)}`); }
-    if (d > 0.3 && firstFace(sc.world, r.eye, toHead.scaled(1 / d), d - 0.3) < d - 0.3) { hidden++; marks.push(`H@${(i * 0.05).toFixed(1)}`); }
+    const botSeen = d > 0.3 && firstFace(w, r.eye, toHead.scaled(1 / d), d - 0.3) >= d - 0.3 && Math.acos(Math.max(-1, Math.min(1, view(r).dot(toHead.scaled(1 / d))))) < 0.6;
+    if (!botSeen && corners.every((c) => firstFace(w, r.eye, c, 2.5) < 2.5)) { filled++; marks.push(`F@${(i * 0.05).toFixed(1)}`); }
+    if (d > 0.3 && firstFace(w, r.eye, toHead.scaled(1 / d), d - 0.3) < d - 0.3) { hidden++; marks.push(`H@${(i * 0.05).toFixed(1)}`); }
     if (d > 0.3 && Math.acos(Math.max(-1, Math.min(1, view(r).dot(toHead.scaled(1 / d))))) > 0.55) { off++; marks.push(`O@${(i * 0.05).toFixed(1)}`); }
     // Looking from (or gliding to) the bot's eyes: no room for the camera round it.
     if (cam.inside) { eyes++; marks.push(`E@${(i * 0.05).toFixed(1)}`); }
@@ -266,9 +272,9 @@ for (const sc of scenes.filter((x) => !process.env.SCENES || process.env.SCENES.
     // Leaves between the camera and the bot (the viewer draws them: the bot behind a screen of
     // leaves), or round the camera itself (a picture of leaves close up).
     if (d > 0.3) {
-      for (let t = 0.3; t < d - 0.3; t += 0.1) if (isLeaves(sc.world.getBlock(r.eye.plus(toHead.scaled(t / d)).floored()))) { leafHid++; marks.push(`L@${(i * 0.05).toFixed(1)}`); break; }
+      for (let t = 0.3; t < d - 0.3; t += 0.1) if (isLeaves(w.getBlock(r.eye.plus(toHead.scaled(t / d)).floored()))) { leafHid++; marks.push(`L@${(i * 0.05).toFixed(1)}`); break; }
     }
-    if (isLeaves(sc.world.getBlock(r.eye.floored()))) { inLeaf++; marks.push(`I@${(i * 0.05).toFixed(1)}`); }
+    if (isLeaves(w.getBlock(r.eye.floored()))) { inLeaf++; marks.push(`I@${(i * 0.05).toFixed(1)}`); }
     // Looking up at the bot from under it, more than 0.5 rad (29 degrees): mostly sky or leaves
     // (recording 60's hillside, from 2.5 blocks under the bot's feet, 65 degrees up).
     if (r.pitch > 0.5) { lookUp++; marks.push(`U@${(i * 0.05).toFixed(1)}`); }
@@ -299,7 +305,7 @@ for (const sc of scenes.filter((x) => !process.env.SCENES || process.env.SCENES.
       if (a > 0.5) { turns++; marks.push(`T@${(i * 0.05).toFixed(1)}:${a.toFixed(2)}`); }
     }
     last = r;
-    seen = gridDirs(r).map((dir) => firstDrawn(sc.world, r.eye, dir));
+    seen = gridDirs(r).map((dir) => firstDrawn(w, r.eye, dir));
   });
   tot = { frames: tot.frames + frames, filled: tot.filled + filled, hidden: tot.hidden + hidden, jumps: tot.jumps + jumps, turns: tot.turns + turns, off: tot.off + off, inBot: tot.inBot + inBot, eyes: tot.eyes + eyes, leafHid: tot.leafHid + leafHid, inLeaf: tot.inLeaf + inLeaf, wobble: tot.wobble + wobble, sway: tot.sway + sway, pans: tot.pans + pans, panSum: tot.panSum + panSum, panN: tot.panN + panN, lookUp: tot.lookUp + lookUp };
   const n3 = (v: number) => String(v).padStart(3);
