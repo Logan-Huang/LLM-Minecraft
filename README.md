@@ -2465,6 +2465,19 @@ blocks (air) once the walls were gone. 3 of 3: the camera 7.8 blocks from the bo
 npm run test:viewer-shell
 ```
 
+The feathers check is for recording 72's bot, which killed 8 chickens for its arrows, came away with
+3 feathers (a chicken drops 0 to 2, one on average) and ran out of arrows 5 minutes into the Nether. It
+builds a fenced grass pen in the sky at x/z 7600, puts the bot in the middle with an iron sword, 8
+flint, 8 sticks and a crafting table, summons 6 chickens round it and calls `makeArrows(32)` for up to
+90 s. It passes when at least one chicken died and no feather is left lying in the pen. 3 of 3 on the
+code of the time (without the crafting table): 17 of 18 chickens killed, 20 feathers taken, none left
+lying. On flat ground the pick-up after each kill leaves none behind; what kept the recording's count
+low is not known.
+
+```bash
+npm run test:feathers
+```
+
 The spawner check puts a cave spider spawner that never spawns anything on a platform at x/z 6400
 and the bot 7 blocks from it: with a stone pickaxe `breakSpawner` must break it within 20 s, and with
 none it must refuse and `leaveSpawner` must take the bot over 30 blocks off and mark the place. 2 of

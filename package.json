@@ -34,6 +34,7 @@
     "test:fetch-drops": "tsx test/integration/fetch-drops.ts",
     "test:creeper-chase": "tsx test/integration/creeper-chase.ts",
     "test:viewer-shell": "tsx test/integration/viewer-shell.ts",
+    "test:feathers": "tsx test/integration/feathers.ts",
     "test:crowd-gone": "tsx test/integration/crowd-gone.ts",
     "test:spawner": "tsx test/integration/spawner.ts",
     "test:build-down": "tsx test/integration/build-down.ts",
