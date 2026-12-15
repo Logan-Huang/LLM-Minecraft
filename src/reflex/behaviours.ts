@@ -594,8 +594,10 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
     // has the bot's hands then.
     const empty = bot.inventory.items().find((i) => i.name === 'bucket');
     if (!c.signal.aborted && empty && bot.heldItem?.name !== 'bucket' && bot.blockAt(cell)?.name.includes('water')) await bot.equip(empty, 'hand').catch(() => {});
-    for (let i = 0; i < 4 && !c.signal.aborted && bot.heldItem?.name === 'bucket' && bot.blockAt(cell)?.name.includes('water') && bot.entity.position.floored().equals(cell); i++) {
-      await bot.look(bot.entity.yaw, -Math.PI / 2, true).catch(() => {});
+    // At the water's own cell (straight down, from in it), so a bot pulled off it scoops it up too.
+    const src = cell.offset(0.5, 0.1, 0.5);
+    for (let i = 0; i < 4 && !c.signal.aborted && bot.heldItem?.name === 'bucket' && bot.blockAt(cell)?.name.includes('water') && bot.entity.position.offset(0, 1.62, 0).distanceTo(src) <= 4; i++) {
+      await bot.lookAt(src, true).catch(() => {});
       bot.activateItem();
       await new Promise((r) => setTimeout(r, 300));
     }
