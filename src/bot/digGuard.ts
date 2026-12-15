@@ -35,12 +35,29 @@ export function dropIfDug(blockAt: (p: Vec3) => BlockLike, feet: Vec3, pos: Vec3
   return 99;
 }
 
+/** A drop the code has looked at first, per bot: the block to dig and until when. */
+const planned = new WeakMap<object, { key: string; until: number }>();
+const keyOf = (p: Vec3) => `${p.x},${p.y},${p.z}`;
+
+/**
+ * Let the guard pass digs of the block at `pos` under the bot's feet for the next `ms`, or, with no
+ * `pos`, no longer: a drop the code has looked at first, as a player looks down before jumping (see
+ * dropOutOfWalls: its own bridge's ground under it, and health to take the fall). Without it the
+ * guard turned down every such drop: the first runs of the way down out of the reflexes' walls on a
+ * bridge failed 3 turns of 3 on "Not digging the netherrack the bot stands on".
+ */
+export function allowDropDig(bot: object, pos?: Vec3, ms = 10_000): void {
+  if (pos) planned.set(bot, { key: keyOf(pos), until: Date.now() + ms });
+  else planned.delete(bot);
+}
+
 /** Make bot.dig refuse to dig the block under the bot's feet where that would be a fall of 4 or more. */
 export function installDigGuard(bot: Bot): void {
   const dig = bot.dig.bind(bot);
   (bot as unknown as { dig: typeof bot.dig }).dig = ((block: { position: Vec3; name: string }, ...rest: unknown[]) => {
     const drop = bot.entity ? dropIfDug((p) => bot.blockAt(p) as BlockLike, bot.entity.position, block.position) : 0;
-    if (drop > 3) {
+    const ok = planned.get(bot);
+    if (drop > 3 && !(ok && ok.until > Date.now() && ok.key === keyOf(block.position))) {
       const what = drop >= 99 ? 'lava or a long drop' : `a drop of ${drop} blocks`;
       return Promise.reject(new Error(`Not digging the ${block.name} the bot stands on: ${what} below it. Dig it from the side.`));
     }

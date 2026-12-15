@@ -5,6 +5,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Entity } from 'prismarine-entity';
 import type { Bot } from 'mineflayer';
 import { claim } from '../bot/claims.js';
+import { allowDropDig } from '../bot/digGuard.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
@@ -1197,7 +1198,9 @@ export async function dropOutOfWalls(ctx: SkillContext): Promise<{ went: number;
   walkingCovered(bot, true);
   let holeAt: Vec3 | undefined;
   try {
+    allowDropDig(bot, from.offset(0, -1, 0));
     await digAt(ctx, from.offset(0, -1, 0));
+    allowDropDig(bot);
     const end = Date.now() + 4000;
     while (Date.now() < end && !(bot.entity.onGround && bot.entity.position.y < from.y - 1)) await sleepCtx(ctx, 100);
     const here = feetCell(bot);
@@ -1217,6 +1220,7 @@ export async function dropOutOfWalls(ctx: SkillContext): Promise<{ went: number;
     adoptHole(bot, here, hole.cells[0]!);
     holeAt = here;
   } finally {
+    allowDropDig(bot);
     walkingCovered(bot, false);
   }
   const went = await slipAway(ctx).catch((err) => {
