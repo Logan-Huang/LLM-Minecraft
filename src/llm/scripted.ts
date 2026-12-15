@@ -909,6 +909,28 @@ const demoRules: Script = (req, callIndex) => {
   ) {
     return viaSkill(req, 'Food for the Nether while animals are about: nothing to hunt there, and health only comes back on a full stomach.', 'food for the Nether', S.huntAndCook, 'huntAndCook(2)');
   }
+  // Arrows for the blazes, up to 64, while chickens are about and there is flint or gravel to hand, as
+  // a player tops up before a fortress: a blaze takes three or four hits, and misses go into the lava.
+  // Recording 72's bot went in with 20 (the bow milestone set aside short of its 32), killed 3 blazes
+  // at its first spawner, the last 2 with 7 shots, and had none left two minutes after the first; it
+  // ended with 6 rods, 2 of them by sword through windows in its walls. Three tries in ten turns at
+  // most, and none after one that failed or made none.
+  const arrowTries = recentActions.trim().split('\n').slice(-10).filter((l) => /\[arrows for the blazes\]/.test(l));
+  if (
+    !lastFailure &&
+    ['diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'enter_nether', 'blaze_rods'].includes(milestone) &&
+    inOverworld(req.prompt) && posY >= 50 && !/\bunder rock\b/.test(req.prompt) &&
+    /\bbow x/.test(`${inventory} ${equipped}`) && held('arrow') < 48 &&
+    /Entities within 32: [^\n]*\bchicken \d+m/.test(req.prompt) &&
+    (held('flint') >= 4 || /Blocks within \d+: [^\n]*\bgravel\b/.test(req.prompt)) &&
+    arrowTries.length < 3 && !arrowTries.some((l) => /FAILED/.test(l) || (/Arrows: \d/.test(l) && !/Arrows: \d+\/\d+ \(made/.test(l)))
+  ) {
+    return reply(
+      `Arrows for the blazes (${held('arrow')} now): chickens are about for feathers, and flint to hand. A blaze takes three or four hits, and misses go into the lava.`,
+      'arrows for the blazes',
+      'return await makeArrows(64);',
+    );
+  }
   // About to go through with less food than the way there and back takes (back from a death, or
   // from a mine with no animals in sight): food first, up on the surface if need be. Recording 62's
   // bot, back from a death, killed a cow, dug for iron through the night, went through its portal from

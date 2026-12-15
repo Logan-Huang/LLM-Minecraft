@@ -838,6 +838,16 @@ until recording 67, whose bot went through from its mine with 42, was down to 12
 reaching a fortress (fires and fights burn food as health comes back), and walked back with no
 blaze rods. Checked by the unit tests only; not yet seen in a run.
 
+Arrows for the blazes: from the diamond pickaxe to blaze rods, in the Overworld above y 50 and under
+the open sky, with a bow, fewer than 48 arrows, a chicken in sight within 32 blocks and 4 flint carried
+or gravel in sight, the scripted provider tops the arrows up to 64 (`makeArrows(64)`), as a player
+does before a fortress. Not after a failure, not with three tries among the last 10 actions, and not
+after a try among them that failed or made none. Recording 72's bot went in with 20 arrows (it had set
+the bow milestone aside short of its 32), killed 3 blazes at its first spawner, the last 2 with 7 shots
+from a window, and had none left two minutes after the first; it ended with 6 rods, 2 of them from
+blazes struck with the sword through windows in its walls. A blaze drops 0 or 1 rod, so 7 rods take
+about 14 kills. Checked by a unit test only; not yet in a live run.
+
 The ender pearls' trip back through the portal (by day, or from deep down by night) gets the same
 food first: the 48-point floor and the stock-up while animals are about now cover it too. Recording
 70's bot, back from the Nether with its 7 rods lost, took up the pearls by day at y 48 with 3 raw

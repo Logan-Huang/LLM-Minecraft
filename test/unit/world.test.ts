@@ -514,6 +514,34 @@ test('the scripted provider stocks food for the Nether while animals are about',
   assert.equal(subgoal({ inv: `${kit}, cooked_chicken x2`, milestone: 'ender_pearls' }), 'food for the Nether');
 });
 
+test('the scripted provider makes arrows for the blazes while chickens are about', () => {
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (o: { inv: string; y?: number; ents?: string; blocks?: string; milestone?: string; dim?: string; failure?: string; recent?: string }) =>
+    `[milestone:${o.milestone ?? 'nether_portal'}]\nPosition: x=10 y=${o.y ?? 70} z=10 (${o.dim ?? 'overworld'}, standing on grass_block)\nEquipped: hand=iron_pickaxe, offhand=shield, armor=iron_chestplate iron_leggings iron_boots\nInventory (8 kinds): ${o.inv}\nBlocks within 16: ${o.blocks ?? 'grass_block, dirt, gravel'}\nEntities within 32: ${o.ents ?? 'chicken 9m, chicken 14m'}\n${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}${o.recent ? `\n# Recent actions (oldest first)\n${o.recent}\n` : ''}\n# Your learned skills\nNone yet.`;
+  const plan = (o: Parameters<typeof p>[0]) => JSON.parse(demoScript(req(p(o)), 8)) as { subgoal: string; code: string };
+  const kit = 'diamond_pickaxe x1, iron_sword x1, water_bucket x1, cooked_beef x12, cobblestone x40, stick x8, bow x1';
+  // Recording 72: 20 arrows went in, gone after 3 blazes in two minutes.
+  const go = plan({ inv: `${kit}, arrow x20` });
+  assert.equal(go.subgoal, 'arrows for the blazes');
+  assert.equal(go.code, 'return await makeArrows(64);');
+  assert.equal(plan({ inv: `${kit}, arrow x20, flint x6`, blocks: 'grass_block, dirt' }).subgoal, 'arrows for the blazes');
+  // Enough arrows, no bow, no chickens, no flint nor gravel, down a mine, in the Nether, after a
+  // failure, at another milestone, three tries lately, or a try that failed or made none: no.
+  assert.notEqual(plan({ inv: `${kit}, arrow x50` }).subgoal, 'arrows for the blazes');
+  assert.notEqual(plan({ inv: `${kit.replace(', bow x1', '')}, arrow x32` }).subgoal, 'arrows for the blazes');
+  assert.notEqual(plan({ inv: `${kit}, arrow x32`, ents: 'sheep 12m' }).subgoal, 'arrows for the blazes');
+  assert.notEqual(plan({ inv: `${kit}, arrow x32`, blocks: 'grass_block, dirt' }).subgoal, 'arrows for the blazes');
+  assert.notEqual(plan({ inv: `${kit}, arrow x32`, y: 20 }).subgoal, 'arrows for the blazes');
+  assert.notEqual(plan({ inv: `${kit}, arrow x32`, milestone: 'blaze_rods', dim: 'the_nether' }).subgoal, 'arrows for the blazes');
+  assert.notEqual(plan({ inv: `${kit}, arrow x32`, failure: 'SkillError: No path' }).subgoal, 'arrows for the blazes');
+  assert.notEqual(plan({ inv: `${kit}, arrow x32`, milestone: 'iron_armor' }).subgoal, 'arrows for the blazes');
+  const made = (n: number) => `Turn ${n} [arrows for the blazes] OK in 40.0s → Arrows: 40/64 (made 8); 6 more crafts to go: call makeArrows(64) again | inventory: +8 arrow`;
+  assert.equal(plan({ inv: `${kit}, arrow x40`, recent: [made(1), made(2)].join('\n') }).subgoal, 'arrows for the blazes');
+  assert.notEqual(plan({ inv: `${kit}, arrow x40`, recent: [made(1), made(2), made(3)].join('\n') }).subgoal, 'arrows for the blazes');
+  const none = 'Turn 4 [arrows for the blazes] OK in 40.0s → Arrows: 32/64; Flint: 0 (no gravel reached); 8 more crafts to go: call makeArrows(64) again | inventory: no change';
+  assert.notEqual(plan({ inv: `${kit}, arrow x32`, recent: none }).subgoal, 'arrows for the blazes');
+});
+
 test('the scripted provider gets food before going through to the Nether short of it', () => {
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
   const p = (o: { inv: string; y?: number; milestone?: string; dim?: string; failure?: string; recent?: string; rock?: boolean; tick?: number }) =>
