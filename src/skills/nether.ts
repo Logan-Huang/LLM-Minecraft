@@ -297,7 +297,7 @@ async function backToRock(ctx: SkillContext): Promise<string | undefined> {
   const now = await restockFiller(ctx);
   // The way back out to the end of the bridge, for the search to go on from there (see findFortress).
   if (reached && walked >= 8 && now - had >= 16) bridgeBack.set(bot, { way: [...way].reverse(), at: Date.now() });
-  return `out of blocks, walked ${walked} blocks back to rock and dug ${now - had} (now ${now})`;
+  return `out of blocks, walked ${walked} blocks back ${reached ? 'to rock' : `toward rock (${way.length - 1} steps away)`} and dug ${now - had} (now ${now})`;
 }
 
 /** The way back out along its own bridge after backToRock, by bot (rock end first). */
@@ -704,6 +704,7 @@ export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: 
   let stuck = 0;
   let detours = 0;
   let towered = false;
+  let wentBack = false;
   const goal = (r: number) => (opts.stand ? standNear(target, r) : new goals.GoalNear(target.x, target.y + 1, target.z, r));
   const level = () => bot.entity.onGround && bot.entity.position.y >= target.y + 0.9 && bot.entity.position.y <= target.y + 2.1;
   const there = (r: number) => bot.entity.position.distanceTo(target) <= r && (!opts.stand || level());
@@ -802,11 +803,54 @@ export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: 
       if (Math.abs(bot.entity.position.y - before) < 1 && Math.abs(bot.entity.position.y - y0) < 1 && (stuck += overAir ? 2 : 1) >= 4) return false;
       continue;
     }
+    // Restocked at the rock after running out at the end of its own bridge (backToRock, this call or
+    // the one before): back out along the bridge to its end first, where that end is nearer the
+    // target, as a player would. Going on from the rock, the bridge-out test's bot bridged a new line
+    // beside the old one with 36 of its 44 new blocks.
+    // With under 12 s left it stops here and keeps the way for the next call: going on in those
+    // seconds, the test's bot bridged 10 blocks out from the rock beside its bridge, and in the next
+    // call no way led from that line to the old one. A walk cut short keeps the rest of the way.
+    const ret = bridgeBack.get(bot);
+    if (ret && fillerCount(ctx) >= 16) {
+      const out = ret.way[ret.way.length - 1]!;
+      const here = bot.entity.position.clone();
+      const fits = Date.now() - ret.at < 10 * 60_000 && ret.way[0]!.distanceTo(here) < 32 && out.distanceTo(target) < here.distanceTo(target) - 4;
+      if (fits && timeLeft(ctx) < 12_000) return false;
+      bridgeBack.delete(bot);
+      if (fits) {
+        const all = await walkWay(ctx, ret.way, 4000);
+        const n = Math.round(bot.entity.position.distanceTo(here));
+        if (n >= 4) ctx.log(`walked ${n} blocks back out along its bridge${all ? '' : `, short of its end at ${fmt(out)}`}`);
+        else log.debug(`approach: no way back out along its bridge from ${fmt(feetCell(bot))} to its end at ${fmt(out)}`);
+        const at = ret.way.findIndex((c) => c.equals(feetCell(bot)));
+        if (!all && n >= 4 && at >= 0 && at < ret.way.length - 4) bridgeBack.set(bot, { way: ret.way.slice(at), at: ret.at });
+        continue;
+      }
+      log.debug(`approach: not back out along its bridge to ${fmt(out)}: ${Math.round((Date.now() - ret.at) / 1000)} s since, ${Math.round(ret.way[0]!.distanceTo(here))} blocks from its rock end, ${Math.round(out.distanceTo(target))} vs ${Math.round(here.distanceTo(target))} to ${fmt(target)}`);
+    }
     if (fillerCount(ctx) < 16) await restockFiller(ctx);
     const dirs = towards(me, target);
     const left = Math.max(Math.abs(target.x - me.x), Math.abs(target.z - me.z));
     const moved = await leg(dirs[stuck % 2]!, Math.min(12, Math.max(2, Math.floor(left) - 3)));
     if (moved < 1 && Math.abs(bot.entity.position.y - me.y) < 1) {
+      // Out of blocks at a gap with no rock in reach (the end of its own bridge over the lava sea): back
+      // on foot to rock and dig blocks there first, once a call (see backToRock), then on from there.
+      // Recording 76's bot bridged toward a spawner with all its 22 bricks and stood at the bridge's
+      // end for five turns, each leg stopped at "a gap ahead" and each walk "no way" after 20 s, while
+      // blazes 20 to 27 blocks off set it on fire, until it burned to death.
+      if (!wentBack && fillerCount(ctx) < 8 && timeLeft(ctx) > 25_000) {
+        wentBack = true;
+        const back = await backToRock(ctx).catch((e: Error) => {
+          checkAbort(ctx);
+          log.debug(`approach: back to rock: ${e.message}`);
+          return undefined;
+        });
+        if (back) {
+          ctx.log(back);
+          stuck = 0;
+          continue;
+        }
+      }
       stuck++;
       if (stuck === 2) {
         // Neither way works through the rock: let the pathfinder find a way over the open ground.

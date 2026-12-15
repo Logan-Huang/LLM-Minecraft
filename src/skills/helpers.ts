@@ -364,18 +364,19 @@ export async function putOutFire(ctx: SkillContext, reach = 4.5): Promise<number
  * How far the bot may drop on purpose: as far as leaves it at 14 health or more (a fall of n blocks
  * costs n - 3), 8 blocks at most; under 5, none worth it.
  */
-export function safeDrop(bot: Bot): number {
-  const d = Math.min(8, Math.floor(bot.health) - 11);
+export function safeDrop(bot: Bot, keep = 11): number {
+  const d = Math.min(8, Math.floor(bot.health) - keep);
   return d >= 5 ? d : 0;
 }
 
 /**
  * Run `fn` with the pathfinder allowed to drop safeDrop() blocks instead of 3, as
  * a player jumps down a few blocks to the forest floor below a ledge rather than look for stairs.
+ * `keep`: the health a drop leaves at the least, plus the 3 a fall takes for nothing.
  */
-export async function withDrops<T>(bot: Bot, fn: () => Promise<T>): Promise<T> {
+export async function withDrops<T>(bot: Bot, fn: () => Promise<T>, keep = 11): Promise<T> {
   const m = bot.pathfinder.movements as unknown as { maxDropDown: number } | undefined;
-  const d = safeDrop(bot);
+  const d = safeDrop(bot, keep);
   if (!m || d <= m.maxDropDown) return fn();
   const old = m.maxDropDown;
   m.maxDropDown = d;

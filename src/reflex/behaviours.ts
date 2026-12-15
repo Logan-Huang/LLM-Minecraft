@@ -21,9 +21,9 @@ import { placeAt } from '../skills/base.js';
 import { buildBlock, buildBlockCount, centre, digAt, digSafety, FILLER_BLOCKS, pillarStep, standable } from '../skills/progression.js';
 import { countItem } from '../bot/inventory.js';
 import type { JunkHole } from '../bot/housekeeping.js';
-import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
+import { blockedByEntity, FALLS, gotoGoal, withDrops } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
-import { launcher, shootMoving } from '../skills/end.js';
+import { launcher, onArrivalPlatform, shootMoving } from '../skills/end.js';
 import { angry } from '../bot/gaze.js';
 import { angryPiglins, canSee, feetCell, findSafeSpots, headInWater, isDying, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, smallCube, swimRoute, threatWeight, touchingLava, tridentThrower, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
@@ -4103,8 +4103,16 @@ export async function leaveBreath(c: ReflexCtx): Promise<string | undefined> {
   const cloud = breathAt(bot, 1);
   if (!cloud) return undefined;
   const start = Math.round(bot.health);
-  const to = outOfCloud(bot, cloud, 3);
-  await gotoGoal(skillCtx(c, 6000), new goals.GoalNearXZ(Math.round(to.x), Math.round(to.z), 1), 6000).catch(() => {});
+  // On the End's arrival platform every way off is a drop of 5 or more, which no walk takes: off its
+  // west side, down onto the island toward the middle, a fall of 2 health against 3-4 a second in
+  // the breath. A late-chain bot on seed 12345, its call shooting at crystals 69 blocks off, took
+  // four hits there in 6 s and died; the reflex could only go round on the platform.
+  if (onArrivalPlatform(bot)) {
+    await withDrops(bot, () => gotoGoal(skillCtx(c, 6000), new goals.GoalNearXZ(88, 0, 3), 6000), 3).catch(() => {});
+  } else {
+    const to = outOfCloud(bot, cloud, 3);
+    await gotoGoal(skillCtx(c, 6000), new goals.GoalNearXZ(Math.round(to.x), Math.round(to.z), 1), 6000).catch(() => {});
+  }
   const out = !breathAt(bot, 0.3);
   return `${out ? 'Stepped out of' : 'Tried to get out of'} the dragon's breath near ${at(cloud.position)} (health ${start} → ${Math.round(bot.health)}/20).`;
 }

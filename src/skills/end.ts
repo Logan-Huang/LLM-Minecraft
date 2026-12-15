@@ -13,8 +13,8 @@ import { countItem } from '../bot/inventory.js';
 import { log } from '../log/logger.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { bestFood, eat, equipBest } from './base.js';
-import { abortable, checkAbort, gotoGoal, sleepCtx, timeLeft } from './helpers.js';
-import { fmt, standable } from './progression.js';
+import { abortable, checkAbort, gotoGoal, sleepCtx, timeLeft, withDrops } from './helpers.js';
+import { fmt, standable, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -22,6 +22,44 @@ const { goals } = pathfinderPkg;
 function inEnd(ctx: SkillContext): void {
   const dim = dimensionOf(ctx.bot);
   if (dim !== 'the_end') throw new SkillError(`Only in the End (you are in the ${dim})`);
+}
+
+/** On the obsidian platform a player arrives on through an End portal (five by five at 100, 48, 0), or on a pillar of its own on it. */
+export function onArrivalPlatform(bot: Bot): boolean {
+  const p = bot.entity.position;
+  if (Math.abs(p.x - 100.5) > 3 || Math.abs(p.z - 0.5) > 3 || p.y < 48.9 || p.y > 56) return false;
+  return bot.blockAt(new Vec3(Math.floor(p.x), 48, Math.floor(p.z)))?.name === 'obsidian';
+}
+
+/**
+ * Off the arrival platform onto the island, as a player does on coming through: toward the middle,
+ * stepping down off its edge where the island is a few blocks below it (drops of up to safeDrop,
+ * not the walks' 3), else bridging west from it at its own height (the island lies west of it).
+ * The walks alone found no way off seed 12345's platform, the island 5 blocks below its west edge:
+ * two late-chain bots shot at crystals 69 blocks off from it, turn after turn, and one was killed
+ * there by the dragon's breath. '' if the bot is not on it.
+ */
+export async function offArrivalPlatform(ctx: SkillContext): Promise<string> {
+  const { bot } = ctx;
+  if (!onArrivalPlatform(bot)) return '';
+  const island = new goals.GoalNearXZ(70, 0, 8);
+  const walk = () =>
+    withDrops(bot, () => gotoGoal(ctx, island, Math.min(20_000, timeLeft(ctx) - 6000))).catch((e: Error) => {
+      checkAbort(ctx);
+      log.debug(`offArrivalPlatform: walk: ${e.message}`);
+    });
+  if (timeLeft(ctx) > 10_000) await walk();
+  let bridged = '';
+  for (let i = 0; i < 3 && onArrivalPlatform(bot) && timeLeft(ctx) > 12_000; i++) {
+    bridged = await tunnel(ctx, 'west', 8).catch((e: Error) => {
+      checkAbort(ctx);
+      return e.message;
+    });
+    log.debug(`offArrivalPlatform: ${bridged}`);
+  }
+  const at = fmt(bot.entity.position.floored());
+  if (onArrivalPlatform(bot)) return `still on the arrival platform at ${at}${bridged ? ` (${bridged})` : ''}`;
+  return `off the arrival platform${bridged ? ', bridging west,' : ''} onto the island at ${at}`;
 }
 
 function entities(ctx: SkillContext, name: string): Entity[] {
@@ -525,6 +563,8 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
   const skipped = new Set<number>();
   const cagedIds = new Set<number>();
   const notes: string[] = [];
+  const off = await offArrivalPlatform(ctx);
+  if (off) notes.push(off);
   // Its fireballs leave clouds about the island: this steps out of them itself (and the walks go
   // round them), so the leave-breath reflex needn't stop the shooting.
   const release = claim(bot, 'breath');
@@ -853,6 +893,10 @@ export function ringSpot(bot: { entity: { position: Vec3 }; entities: Record<str
 export async function fightDragon(ctx: SkillContext): Promise<string> {
   const { bot } = ctx;
   inEnd(ctx);
+  const off = await offArrivalPlatform(ctx);
+  // Just through the portal, the dragon may not be in sight yet: a late-chain bot called this 0.2 s
+  // after it got there and was told "the dragon is gone (dead?)".
+  await waitFor(ctx, () => entities(ctx, 'ender_dragon').length > 0, 5000);
   const found = fountain(ctx);
   const top = found ?? new Vec3(0, 64, 0);
   let hits = 0;
@@ -1173,7 +1217,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   const where = hits ? ` (${headHits} on its head, ${bodyHits} on its body)` : '';
   const stepped = dodges ? `; stepped out of the way of ${dodges} fireball${dodges > 1 ? 's' : ''}` : '';
   if (bodyHits >= 8 && bodyFrom !== undefined && hp !== undefined && Number(hp) >= bodyFrom && !headHits) log.debug(`fightDragon: ${bodyHits} body hits and its health never went down from ${bodyFrom}`);
-  return `Fought the dragon at the fountain ${fmt(top)}: ${hits} swings${where}, ${shots} shots${hp !== undefined ? `; its health ${Math.round(Number(hp))}/200` : ''}${came}${stepped}${backed}${note}`;
+  return `${off ? `${off[0]!.toUpperCase()}${off.slice(1)}; then: ` : ''}Fought the dragon at the fountain ${fmt(top)}: ${hits} swings${where}, ${shots} shots${hp !== undefined ? `; its health ${Math.round(Number(hp))}/200` : ''}${came}${stepped}${backed}${note}`;
 }
 
 export const END_SKILLS: SkillDef[] = [
