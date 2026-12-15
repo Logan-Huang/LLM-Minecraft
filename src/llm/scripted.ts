@@ -819,6 +819,21 @@ const demoRules: Script = (req, callIndex) => {
   ) {
     return viaSkill(req, 'A stone axe: logs come off four times faster, and a crafting table put down comes back up in a moment.', 'stone axe', S.craftStoneAxe, 'craftStoneAxe()');
   }
+  // A bow from the string carried, as a player makes one as soon as there is string for it, whatever
+  // the stage. Recording 75 finished the bow stage with 32 snowballs, then took 17 string from cave
+  // spiders at their spawners and went into the Nether with 26 arrows and no bow: its first bow was
+  // made only after it died there. Not after a failure, and not again for a while once a try failed.
+  const bowFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[bow from string\] FAILED/.test(l));
+  const early = ['wood', 'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'weapon'].includes(milestone);
+  if (
+    !lastFailure && !bowFailed && !early && !/\bbow x/.test(`${inventory} ${equipped}`) &&
+    Number(/\bstring x(\d+)/.exec(inventory)?.[1] ?? 0) >= 3 && sticksCould >= 3 && tableOk
+  ) {
+    return reply('String enough for a bow and none carried: craft it now, for the arrows and the blazes.', 'bow from string', [
+      `if (countItem('stick') < 3) await craftItem('stick', 4);`,
+      `return await craftItem('bow', 1);`,
+    ].join('\n'));
+  }
   // Arrows from the feathers and flint carried, as a player crafts them once there is a bow to shoot
   // them with, whatever the stage. Recording 44 went into the Nether with a bow, 2 arrows, 2 feathers
   // and 8 flint: after a death its bow-stage turns went to a sword and leggings, the stage was set

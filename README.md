@@ -721,6 +721,12 @@ were never made. It used the 2 it had on the first blazes. The crafting check's 
 recording 44's bag (a table, 3 planks, 2 feathers, 8 flint, no sticks) with no table nearby; it made
 the 8 arrows on the test server, sticks on the way. The rule itself is checked by the unit tests.
 
+In the same way, with 3 string or more and no bow, and wood for the sticks and a table, it crafts the
+bow first at any stage past the weapon (not after a failure, nor again for a while once it has
+failed). Recording 75 finished the bow stage with 32 snowballs, then took 17 string from cave spiders
+at their spawners and went into the Nether with 26 arrows and no bow; its first bow was made only
+after it died there. Checked by a unit test; not yet in a live run.
+
 When a skill fails with "Try explore() first" (nothing it needs within reach) at a stage that has no
 rule of its own for that, in the Overworld and at y 45 or higher, the scripted provider explores
 somewhere new (`explore('random', 48)`) before trying again. Recording 45, after a death, spent 12

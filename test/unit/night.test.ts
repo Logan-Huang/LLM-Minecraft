@@ -334,6 +334,22 @@ test('scripted: a bow with feathers and flint carried crafts the arrows first, w
   assert.doesNotMatch(at('blaze_rods', `${kit}, bow x1, feather x2, flint x8`, 'Something went wrong'), /craftItem\('arrow'/);
 });
 
+test('scripted: string for a bow and no bow carried crafts the bow, whatever the stage (recording 75)', () => {
+  const at = (m: string, inv: string, failure?: string, since?: string) =>
+    code(prompt({ tick: 6000, y: 70, armour: 'iron_chestplate,iron_leggings,iron_boots', inventory: inv, failure, since, dim: m === 'blaze_rods' ? 'the_nether' : 'overworld' }).replace('[milestone:iron_pickaxe]', `[milestone:${m}]`));
+  const kit = 'iron_sword x1, diamond_pickaxe x1, cooked_beef x30, crafting_table x1, oak_planks x3';
+  // Recording 75: 17 string, 26 arrows and 41 snowballs at the obsidian stage, no bow.
+  const c = at('obsidian', `${kit}, string x17, arrow x26, snowball x41, stick x4`);
+  assert.match(c, /craftItem\('bow', 1\)/);
+  assert.match(at('blaze_rods', `${kit}, string x3, arrow x8`), /craftItem\('bow', 1\)/);
+  // A bow already, too little string, nothing for sticks or a table, early on, or a failure first: not this.
+  assert.doesNotMatch(at('obsidian', `${kit}, bow x1, string x17, arrow x26`), /craftItem\('bow'/);
+  assert.doesNotMatch(at('obsidian', `${kit}, string x2, arrow x26`), /craftItem\('bow'/);
+  assert.doesNotMatch(at('obsidian', 'iron_sword x1, diamond_pickaxe x1, cooked_beef x30, string x17'), /craftItem\('bow'/);
+  assert.doesNotMatch(at('weapon', `${kit}, string x17`), /craftItem\('bow'/);
+  assert.doesNotMatch(at('obsidian', `${kit}, string x17`, 'Something went wrong'), /craftItem\('bow'/);
+});
+
 test('scripted: told to try explore() at a stage with no rule for it, it explores (recording 45, the food stage)', () => {
   const failure = 'SkillError: No stone within 48 blocks that the bot could reach (64 more deep under water, too far down to dive for). Try explore() first. | no change';
   const food = (p: string) => p.replace('[milestone:iron_pickaxe]', '[milestone:food]');
