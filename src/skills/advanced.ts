@@ -8,9 +8,9 @@ import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { placeAt } from './base.js';
-import { abortable, abortableWithin, checkAbort, findPlacementSpots, goNear, gotoGoal, isPlaceableAt, isSolid, isUnreachable, markUnreachable, resolveItemName, sleepCtx, timeLeft, toVec3 } from './helpers.js';
+import { abortable, abortableWithin, checkAbort, findPlacementSpots, goNear, gotoGoal, isPlaceableAt, isSolid, isUnreachable, markUnreachable, resolveItemName, sleepCtx, stopMotion, timeLeft, toVec3 } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
-import { headUnderWater, readAir } from '../bot/water.js';
+import { headUnderWater, isWaterBlock, readAir } from '../bot/water.js';
 import { log } from '../log/logger.js';
 
 const { goals } = pathfinderPkg;
@@ -309,6 +309,41 @@ export function restingPlace(bot: Bot, p: Vec3): Vec3 {
 }
 
 /**
+ * Swim out to an item floating on water and pick it up: look at it, hold forward, and jump to keep
+ * the head up (and to climb a step on the way). Gives up when it gets no closer for 4 s.
+ */
+async function swimToDrop(ctx: SkillContext, drop: Entity, maxMs: number): Promise<void> {
+  const { bot } = ctx;
+  const until = Date.now() + maxMs;
+  const inWater = () => (bot.entity as unknown as { isInWater?: boolean }).isInWater === true;
+  let best = Infinity;
+  let bestAt = Date.now();
+  stopMotion(ctx);
+  try {
+    while (Date.now() < until && bot.entities[drop.id]) {
+      checkAbort(ctx);
+      const p = bot.entity.position;
+      const d = drop.position;
+      const flat = Math.hypot(d.x - p.x, d.z - p.z);
+      if (flat < best - 0.5) {
+        best = flat;
+        bestAt = Date.now();
+      } else if (Date.now() - bestAt > 4000) {
+        throw new SkillError(`no headway swimming to the eye on the water (${flat.toFixed(1)} blocks off, at ${p.floored()})`);
+      }
+      await bot.lookAt(new Vec3(d.x, p.y + 1.62, d.z), true);
+      bot.setControlState('forward', flat > 0.3);
+      bot.setControlState('sprint', false);
+      const collided = (bot.entity as unknown as { isCollidedHorizontally?: boolean }).isCollidedHorizontally === true;
+      bot.setControlState('jump', inWater() || headUnderWater(bot) || collided);
+      await sleepCtx(ctx, 100);
+    }
+  } finally {
+    stopMotion(ctx);
+  }
+}
+
+/**
  * throwEnderEye(): throw an eye of ender and watch it fly. Returns which way it went, whether it went
  * down (the stronghold is right here), whether it was picked up again, and where the last two throws
  * cross.
@@ -376,17 +411,33 @@ export async function throwEnderEye(ctx: SkillContext): Promise<Record<string, u
   if (drop && timeLeft(ctx) > 8000) {
     try {
       const rest = restingPlace(bot, drop.position);
+      const onWater = () => isWaterBlock(bot.blockAt(restingPlace(bot, drop.position).offset(0, -1, 0)));
       // Within a block of it is close enough to pick it up; its own block may be one the bot cannot
       // stand in (leaves, a slope's edge).
-      await gotoGoal(ctx, new goals.GoalNear(rest.x, rest.y, rest.z, 1), Math.min(20_000, timeLeft(ctx) - 3000));
+      let walkErr: Error | undefined;
+      await gotoGoal(ctx, new goals.GoalNear(rest.x, rest.y, rest.z, 1), Math.min(20_000, timeLeft(ctx) - 3000)).catch((e: Error) => {
+        checkAbort(ctx);
+        walkErr = e;
+      });
       for (let i = 0; i < 6 && bot.entities[drop.id]; i++) await sleepCtx(ctx, 250);
+      // Floating on a lake: out to it at the surface, as a player swims for it. The walk there goes
+      // down to the bottom, or is turned down for it: in a stronghold run an eye that came down on a
+      // lake was left there, "Stopped walking: the route went down under water".
+      if (bot.entities[drop.id] && onWater() && timeLeft(ctx) > 5000) {
+        await swimToDrop(ctx, drop, Math.min(20_000, timeLeft(ctx) - 3000)).catch((e: Error) => {
+          checkAbort(ctx);
+          walkErr = e;
+        });
+        for (let i = 0; i < 6 && bot.entities[drop.id]; i++) await sleepCtx(ctx, 250);
+      }
       // Still lying there (it landed after the walk began, somewhere else, or a block beside it is
       // not near enough): onto where it lies now.
-      if (bot.entities[drop.id] && timeLeft(ctx) > 6000) {
+      else if (bot.entities[drop.id] && timeLeft(ctx) > 6000) {
         const now = restingPlace(bot, drop.position);
         await gotoGoal(ctx, new goals.GoalNear(now.x, now.y, now.z, 0), Math.min(8000, timeLeft(ctx) - 3000)).catch(() => checkAbort(ctx));
         for (let i = 0; i < 6 && bot.entities[drop.id]; i++) await sleepCtx(ctx, 250);
       }
+      if (bot.entities[drop.id] && walkErr) throw walkErr;
       result.pickedUp = !bot.entities[drop.id];
     } catch (err) {
       checkAbort(ctx);

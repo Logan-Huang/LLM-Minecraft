@@ -2,13 +2,18 @@
 // 12345), no LLM: in the stronghold runs 6 of 8 eyes that dropped were not picked up again, the walk
 // to them giving up ("Took to long to decide path to goal!", or out of time after hundreds of plans).
 //
-//   npm run test:eye-pickup -- [--server-cmd server/cmd.txt]
+//   npm run test:eye-pickup -- [--water [--ice]] [--server-cmd server/cmd.txt]
 //
 // At y 150 over x/z 7300: a flat stone floor 41 by 41 with air round it and over it. The bot stands
 // in its middle with 3 eyes and throws them one by one (throwEnderEye, a call of 30 s each), walking
 // back to the middle between throws. An eye flies about 12 blocks and drops (or, one time in five,
 // breaks), so each one that drops comes down on the floor. It passes when every eye that dropped was
-// picked up again and at least two dropped.
+// picked up again and at least two dropped. With `--water` the floor's south-east part, where the
+// eyes come down, is a pool 18 by 18 and 4 deep (its surface level with the floor), so they come down
+// on water and float, as one did on a lake in a stronghold run, and was left there ("Stopped walking:
+// the route went down under water"); the bot is put back in the middle after each throw. That lake
+// was frozen over: the bot walked out on the ice to a hole in it and sank there. With `--ice` too the
+// pool's top is ice but for a hole 5 by 5 where the eyes come down.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,7 +27,11 @@ import { throwEnderEye } from '../../src/skills/advanced.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
 const { goals } = pathfinderPkg;
-const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' } } });
+const { values } = parseArgs({
+  options: { water: { type: 'boolean', default: false }, ice: { type: 'boolean', default: false }, 'server-cmd': { type: 'string', default: 'server/cmd.txt' } },
+});
+const water = values.water === true || values.ice === true;
+const ice = values.ice === true;
 const cmdFile = path.resolve(values['server-cmd']!);
 if (!fs.existsSync(cmdFile)) {
   console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
@@ -38,8 +47,16 @@ async function main() {
   const name = bot.username;
   const x0 = X - 24, x1 = X + 24, z0 = Z - 24, z1 = Z + 24;
   cmd(`forceload add ${x0} ${z0} ${x1} ${z1}`);
-  cmd(`fill ${x0} ${Y - 2} ${z0} ${x1} ${Y + 20} ${z1} air`);
+  cmd(`fill ${x0} ${Y - 5} ${z0} ${x1} ${Y + 20} ${z1} air`);
   cmd(`fill ${X - 20} ${Y} ${Z - 20} ${X + 20} ${Y} ${Z + 20} stone`);
+  if (water) {
+    cmd(`fill ${X + 2} ${Y - 4} ${Z + 2} ${X + 21} ${Y} ${Z + 21} stone`);
+    cmd(`fill ${X + 3} ${Y - 3} ${Z + 3} ${X + 20} ${Y} ${Z + 20} water`);
+    if (ice) {
+      cmd(`fill ${X + 3} ${Y} ${Z + 3} ${X + 20} ${Y} ${Z + 20} ice`);
+      cmd(`fill ${X + 7} ${Y} ${Z + 7} ${X + 11} ${Y} ${Z + 11} water`);
+    }
+  }
   cmd(`kill @e[type=item,x=${X},y=${Y},z=${Z},distance=..40]`);
   cmd(`gamemode survival ${name}`);
   cmd('time set noon');
@@ -73,13 +90,17 @@ async function main() {
       results.push(`throw ${k} threw: ${(err as Error).message}`);
     }
     log.info(`  ${results.at(-1)} | eyes ${eyes()}`);
-    // Back to the middle for the next throw.
+    // Back to the middle for the next throw (out of the pool by hand: no way the pathfinder knows).
+    if (water) {
+      cmd(`tp ${name} ${X + 0.5} ${Y + 1} ${Z + 0.5} 0 0`);
+      await sleep(1500);
+    }
     bot.pathfinder.setGoal(new goals.GoalBlock(X, Y + 1, Z));
     for (let i = 0; i < 40 && Math.hypot(bot.entity.position.x - X - 0.5, bot.entity.position.z - Z - 0.5) > 1.5; i++) await sleep(250);
     bot.pathfinder.setGoal(null);
   }
   const ok = dropped >= 2 && picked === dropped;
-  log.info(`${ok ? 'PASS' : 'FAIL'} eyes picked up after a throw: ${results.join(' / ')} | ${picked} of ${dropped} dropped picked up, ${eyes()} eyes left, after ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  log.info(`${ok ? 'PASS' : 'FAIL'} eyes picked up after a throw${ice ? ' (on water through a hole in ice)' : water ? ' (on water)' : ''}: ${results.join(' / ')} | ${picked} of ${dropped} dropped picked up, ${eyes()} eyes left, after ${((Date.now() - t0) / 1000).toFixed(1)}s`);
   cmd(`clear ${name}`);
   cmd(`kill @e[type=item,x=${X},y=${Y},z=${Z},distance=..40]`);
   cmd(`forceload remove ${x0} ${z0} ${x1} ${z1}`);

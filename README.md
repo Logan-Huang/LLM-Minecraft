@@ -1570,7 +1570,10 @@ it, and not to where it was first seen, a few blocks up in the air where the eye
 spot in the air finds no way there: in the stronghold runs of 15 December, 6 of the 8 eyes that
 dropped were left lying so, the walk giving up ("Took to long to decide path to goal!", or out of
 time after hundreds of plans) (fixed: walk to the resting place; eye-pickup check old 0 of 2, 2 of
-the 6 eyes that dropped picked up, the rest "No path to the goal!"; new 3 of 3, 8 of 8).
+the 6 eyes that dropped picked up, the rest "No path to the goal!"; new 3 of 3, 8 of 8). An eye still
+floating on water after that walk it swims out to at the surface, looking at it and holding forward
+and jump (not yet checked: in a stronghold run an eye that came down on a frozen lake was left there,
+the walk "Stopped walking: the route went down under water", and no check has lost one so).
 `sleepInBed()` finds or places a bed and sleeps in it (the game allows that only at night, with no
 monsters close), and picks a bed it put down up again in the morning to carry on. A bed is two
 blocks long and its head goes the way the player faces, so it looks for a dry spot with room for
@@ -2010,10 +2013,16 @@ An eye of ender that drops lies where it comes to rest; the server first shows i
 the eye hung. The eye-pickup check puts the bot on a stone floor 41 by 41 at y 150 over x/z 7300
 with 3 eyes and has it throw them one by one, 30 s each, walking back to the middle between throws.
 On the code before, 2 of the 6 eyes that dropped were picked up (old 0 of 2: "No path to the goal!"
-to the spot in the air); after, 8 of 8 (new 3 of 3).
+to the spot in the air); after, 8 of 8 (new 3 of 3). `--water` makes the floor's south-east part,
+where the eyes come down, a pool 18 by 18 and 4 deep, and `--ice` ices it over but for a hole 5 by 5
+where they come down, as the frozen lake where a stronghold run's bot lost an eye: both pass on the
+code before the swim out as after (pool: old 3 of 3 eyes, new 3 of 3; ice: old 2 of 2, new 3 of 3),
+the walk getting there each time.
 
 ```bash
 npm run test:eye-pickup
+npm run test:eye-pickup -- --water
+npm run test:eye-pickup -- --ice
 ```
 
 Recording 72's portal back from the Nether was under the sea: at y -53, over 100 blocks under the
