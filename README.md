@@ -1523,7 +1523,12 @@ carried on in the Overworld, took it straight back through. In a live check afte
 command below: set down in the Nether with a bow, 2 arrows and a lit portal 3 blocks off), the bot
 went back through the portal in its first turn, broke gravel for 8 flint, climbed out of a cave,
 made 24 arrows from 9 chickens, and was back in the Nether at its seventh turn, 3.5 minutes in,
-searching for a fortress with 26 arrows. The old code's run and a second new run are not yet in.
+searching for a fortress with 26 arrows. Set down at the other end of the same command's spread
+(`--at=-2200,3000`), a second run went back through in its first turn, broke gravel for 8 flint, made
+24 arrows from 6 chickens, killed a creeper on the way back, and was through the portal again at its
+seventh turn, under 5 minutes in, with 30 arrows. The code before, from the first run's start,
+searched on for a fortress with its 2 arrows for all 12 turns and never went back through (fixed:
+old 0 of 1, new 2 of 2).
 
 ```bash
 npm run test:integration -- --runs 1 --nether --spread 40 --at=1800,2600 --from blaze_rods --until blaze_rods --max-turns 12 --give "bow, arrow 2, iron_sword, shield, golden_helmet, iron_chestplate, iron_leggings, iron_boots, diamond_pickaxe, cooked_beef 32, cobblestone 64, netherrack 64, oak_log 16, crafting_table, stick 8" --then "execute at @s run fill ~-2 ~-1 ~-3 ~5 ~4 ~4 minecraft:netherrack hollow; execute at @s run fill ~3 ~-1 ~-1 ~3 ~3 ~2 minecraft:obsidian; execute at @s run fill ~3 ~ ~ ~3 ~2 ~1 minecraft:nether_portal[axis=z]"
