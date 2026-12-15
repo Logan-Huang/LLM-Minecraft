@@ -1267,7 +1267,8 @@ const demoRules: Script = (req, callIndex) => {
         'open the end portal',
         [
           `const frames = findBlocks('end_portal_frame', 24, 12);`,
-          `const empty = frames.filter((p) => String(bot.blockAt(p)?.getProperties().eye) !== 'true').length;`,
+          `// findBlocks gives plain {x, y, z}: blockAt wants a Vec3.`,
+          `const empty = frames.filter((p) => String(bot.blockAt(new Vec3(p.x, p.y, p.z))?.getProperties().eye) !== 'true').length;`,
           `// Every eye in hand goes in first. Then, frames still empty: more eyes from the pearls and powder`,
           `// carried, or pearls from endermen (out at night here) when there is powder for them. The chain`,
           `// run's bot found its portal 3 eyes short and tried to fill it 20 times with none.`,
