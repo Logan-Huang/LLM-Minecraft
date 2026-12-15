@@ -866,7 +866,9 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   const start = bot.entity.position.clone();
   let dirName = String(direction).toLowerCase();
   const chosen = Boolean(COMPASS[dirName]);
-  if (!chosen) dirName = heading.get(bot) ?? facing(bot);
+  if (!chosen) dirName = mainBearing.get(bot) ?? heading.get(bot) ?? facing(bot);
+  const main = dirName;
+  mainBearing.set(bot, main);
   const turns: string[] = [];
   // Ways that got nowhere from where the bot is now (cleared once a leg gets somewhere).
   const blockedHere = new Set<string>();
@@ -914,7 +916,7 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
     const keepOff = zonesToAvoid(bot).filter((z) => z.always);
     if (keepOff.length && legIntoZone(bot.entity.position, dirName, keepOff)) {
       blockedHere.add(dirName);
-      const next = turnFrom(dirName, turns.length % 2 === 1, blockedHere, walked(), bot.entity.position);
+      const next = turnFrom(dirName, turns.length % 2 === 1, blockedHere, walked(), bot.entity.position, main);
       if (!next || turns.length - offTrail >= 8) break;
       log.debug(`findFortress: not ${dirName}, into ${keepOff.find((z) => legIntoZone(bot.entity.position, dirName, [z]))?.why ?? 'a place to keep away from'}: ${next} instead`);
       dirName = next;
@@ -951,12 +953,22 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
         }
       }
       blockedHere.add(dirName);
-      const next = turnFrom(dirName, (turns.length - offTrail) % 2 === 1, blockedHere, walked(), bot.entity.position);
+      const next = turnFrom(dirName, (turns.length - offTrail) % 2 === 1, blockedHere, walked(), bot.entity.position, main);
       if (!next) break;
       dirName = next;
       turns.push(dirName);
       if (turns.length - offTrail >= 8) break;
-    } else blockedHere.clear();
+    } else {
+      blockedHere.clear();
+      // A leg back against the main bearing (every other way was blocked): only as far as it takes to
+      // get round, then across, not on back over the ground behind.
+      if (dirName === backOf(main)) {
+        const across = sideOffTrail(main, blockedHere, walked(), bot.entity.position) ?? COMPASS_ORDER[(COMPASS_ORDER.indexOf(main) + 1) % 4]!;
+        dirName = across;
+        turns.push(dirName);
+        if (turns.length - offTrail >= 8) break;
+      }
+    }
     seen = fortressInSight(ctx);
   }
   heading.set(bot, dirName);
@@ -1018,12 +1030,30 @@ export function sideOffTrail(dirName: string, blocked: Set<string>, trail: Vec3[
  * right), then the other quarter, then back; of those not blocked here, one that does not lead back
  * over the trail first.
  */
-export function turnFrom(dirName: string, left: boolean, blocked: Set<string>, trail: Vec3[], at: Vec3): string | undefined {
+export function turnFrom(dirName: string, left: boolean, blocked: Set<string>, trail: Vec3[], at: Vec3, main?: string): string | undefined {
   const k = COMPASS_ORDER.indexOf(dirName);
   const zig = COMPASS_ORDER[(k + (left ? 3 : 1)) % 4]!;
-  const ways = [zig, COMPASS_ORDER[(k + 1) % 4]!, COMPASS_ORDER[(k + 3) % 4]!, COMPASS_ORDER[(k + 2) % 4]!].filter((w) => !blocked.has(w));
+  let ways = [zig, COMPASS_ORDER[(k + 1) % 4]!, COMPASS_ORDER[(k + 3) % 4]!, COMPASS_ORDER[(k + 2) % 4]!].filter((w) => !blocked.has(w));
+  // Back against the search's main bearing only when no other way is open here.
+  const back = main ? backOf(main) : undefined;
+  if (back && ways.some((w) => w !== back)) ways = ways.filter((w) => w !== back);
   return ways.find((w) => !overTrail(trail, at, w)) ?? ways[0];
 }
+
+/** The compass direction opposite `dirName`. */
+export function backOf(dirName: string): string | undefined {
+  const k = COMPASS_ORDER.indexOf(dirName);
+  return k < 0 ? undefined : COMPASS_ORDER[(k + 2) % 4];
+}
+
+/**
+ * The way a search keeps to across calls (findFortress), set by the direction it was given, or the
+ * one it first went: each 'ahead' call starts on it again, and turns off it go a quarter either way,
+ * not back. Recording 73's search went 469 blocks east from the portal, was turned "south, north,
+ * west, north, west" round lava in one call, and its next eight calls went on west, 600 blocks back
+ * over the same fortress regions; the fortress it found later was 504 blocks south of the portal.
+ */
+const mainBearing = new WeakMap<object, string>();
 
 /**
  * Is there solid ground under this mob (within 30 blocks), not lava or the void? What it drops lands

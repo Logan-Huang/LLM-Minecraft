@@ -72,6 +72,24 @@ test('findFortress turns off its own search trail instead of going back along it
   assert.equal(turnFrom('west', true, new Set(['west']), [], end), 'south');
 });
 
+test('findFortress turns off its main bearing a quarter at a time, back only when nothing else is open', async () => {
+  const { backOf, turnFrom } = await import('../../src/skills/nether.js');
+  const at = new Vec3(0, 50, 0);
+  assert.equal(backOf('east'), 'west');
+  assert.equal(backOf('north'), 'south');
+  // Recording 73: east blocked, then south: the old order took north, then west, back along the main way.
+  assert.equal(turnFrom('east', false, new Set(['east']), [], at, 'east'), 'south');
+  assert.equal(turnFrom('south', true, new Set(['east', 'south']), [], at, 'east'), 'north');
+  assert.equal(turnFrom('north', false, new Set(['east', 'south', 'north']), [], at), 'west');
+  // Going north round the lava, north blocked: back east, not on west.
+  assert.equal(turnFrom('north', true, new Set(['north']), [], at, 'east'), 'east');
+  assert.equal(turnFrom('north', false, new Set(['north']), [], at, 'east'), 'east');
+  assert.equal(turnFrom('north', false, new Set(['north']), [], at), 'east');
+  assert.equal(turnFrom('north', true, new Set(['north']), [], at), 'west');
+  // Every other way blocked here: back it is.
+  assert.equal(turnFrom('north', true, new Set(['north', 'east', 'south']), [], at, 'east'), 'west');
+});
+
 test('nearCrowdLeft: 40 blocks round a crowd of blazes left, for 5 minutes', () => {
   const now = 1_000_000;
   // Recording 44: 8 blazes left round a spawner, and the next spawner it went to 30 blocks off.
