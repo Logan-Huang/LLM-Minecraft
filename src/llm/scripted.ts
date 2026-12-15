@@ -918,8 +918,11 @@ const demoRules: Script = (req, callIndex) => {
   // Recording 72's bot went in with 20 (the bow milestone set aside short of its 32), killed 3 blazes
   // at its first spawner, the last 2 with 7 shots, and had none left two minutes after the first; it
   // ended with 6 rods, 2 of them by sword through windows in its walls. Three tries in ten turns at
-  // most, and none after one that failed or made none.
+  // most, and none after one that failed or got nowhere: no arrows made, and no flint or feathers
+  // gained toward them. Recording 75's bot, back from a death with 8 arrows, spent its first try
+  // breaking 50 gravel for 7 flint, made none yet, and was sent on to the Nether with the 8.
   const arrowTries = recentActions.trim().split('\n').slice(-10).filter((l) => /\[arrows for the blazes\]/.test(l));
+  const arrowsNowhere = (l: string) => /Arrows: \d/.test(l) && !/Arrows: \d+\/\d+ \(made/.test(l) && !/\| inventory: [^\n]*\+\d+ (?:flint|feather)\b/.test(l);
   if (
     !lastFailure &&
     ['diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'enter_nether', 'blaze_rods'].includes(milestone) &&
@@ -927,7 +930,7 @@ const demoRules: Script = (req, callIndex) => {
     /\bbow x/.test(`${inventory} ${equipped}`) && held('arrow') < 48 &&
     /Entities within 32: [^\n]*\bchicken \d+m/.test(req.prompt) &&
     (held('flint') >= 4 || /Blocks within \d+: [^\n]*\bgravel\b/.test(req.prompt)) &&
-    arrowTries.length < 3 && !arrowTries.some((l) => /FAILED/.test(l) || (/Arrows: \d/.test(l) && !/Arrows: \d+\/\d+ \(made/.test(l)))
+    arrowTries.length < 3 && !arrowTries.some((l) => /FAILED/.test(l) || arrowsNowhere(l))
   ) {
     return reply(
       `Arrows for the blazes (${held('arrow')} now): chickens are about for feathers, and flint to hand. A blaze takes three or four hits, and misses go into the lava.`,

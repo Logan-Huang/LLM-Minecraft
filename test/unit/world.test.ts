@@ -542,6 +542,11 @@ test('the scripted provider makes arrows for the blazes while chickens are about
   assert.notEqual(plan({ inv: `${kit}, arrow x40`, recent: [made(1), made(2), made(3)].join('\n') }).subgoal, 'arrows for the blazes');
   const none = 'Turn 4 [arrows for the blazes] OK in 40.0s → Arrows: 32/64; Flint: 0 (no gravel reached); 8 more crafts to go: call makeArrows(64) again | inventory: no change';
   assert.notEqual(plan({ inv: `${kit}, arrow x32`, recent: none }).subgoal, 'arrows for the blazes');
+  // Recording 75: the first try went on flint (gravel broken), none made yet: on to the feathers.
+  const flint = 'Turn 5 [arrows for the blazes] OK in 50.4s → Arrows: 8/64; flint 8/14 (broke 50 gravel); 14 more crafts to go: call makeArrows(64) again | inventory: +7 flint, -1 stone_shovel, -7 gravel';
+  assert.equal(plan({ inv: `${kit}, arrow x8, flint x8`, recent: flint }).subgoal, 'arrows for the blazes');
+  const feathers = 'Turn 6 [arrows for the blazes] OK in 50.0s → Arrows: 8/64; feathers 3/14 (killed 3 chickens); 14 more crafts to go: call makeArrows(64) again | inventory: +3 feather, +3 chicken';
+  assert.equal(plan({ inv: `${kit}, arrow x8, flint x14`, recent: [flint, feathers].join('\n') }).subgoal, 'arrows for the blazes');
 });
 
 test('the scripted provider gets food before going through to the Nether short of it', () => {
