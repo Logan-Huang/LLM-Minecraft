@@ -1816,7 +1816,10 @@ export class Reflexes {
           // Up on a pillar, out of reach of what is below, or walled in, there is time to eat. A bot
           // walled in by a blaze spawner at 7 health and food 17 (too low to heal) sat there 4½
           // minutes without eating, a blaze by the wall counted as a fight; fed, it healed in 10 s.
-          if ((s.engaged.length && this.shelter?.type !== 'pillar' && !this.inShelter() && !this.lullToEat(s)) || s.food >= 20 || burningUnderfoot()) return undefined;
+          // Not in the dragon's breath (3 health a second): out of it first. A bench bot at 10 health in
+          // the edge of the flame stopped the dragon fight to eat there, before the fight's own step out,
+          // and went from 12.7 to 3.3 in 2 s.
+          if ((s.engaged.length && this.shelter?.type !== 'pillar' && !this.inShelter() && !this.lullToEat(s)) || s.food >= 20 || burningUnderfoot() || breathAt(bot, 0.6)) return undefined;
           // Not while a mob below is hitting it up there (one jumping at a pillar it can just reach, with
           // no room to build higher): hit back from the top first (hit-from-pillar). Recording 45's bot
           // ate twice on a pillar three high under a cave roof while a zombie hit it from 8 to dead.
@@ -1857,7 +1860,7 @@ export class Reflexes {
         urgent: false,
         maxMs: 8000,
         check: (s) => {
-          if ((s.engaged.length && !this.inShelter()) || s.food >= 20 || !hasFood(false) || burningUnderfoot()) return undefined;
+          if ((s.engaged.length && !this.inShelter()) || s.food >= 20 || !hasFood(false) || burningUnderfoot() || breathAt(bot, 0.6)) return undefined;
           if (s.food <= 14) return `hungry (food ${s.food}/20)`;
           if (s.health < 18 && s.food < 18) return `healing up (health ${Math.round(s.health)}/20)`;
           return undefined;
