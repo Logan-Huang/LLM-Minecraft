@@ -11,6 +11,7 @@ import { placeAt } from './base.js';
 import { abortable, abortableWithin, checkAbort, findPlacementSpots, goNear, gotoGoal, isPlaceableAt, isSolid, isUnreachable, markUnreachable, resolveItemName, sleepCtx, timeLeft, toVec3 } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 import { headUnderWater, readAir } from '../bot/water.js';
+import { log } from '../log/logger.js';
 
 const { goals } = pathfinderPkg;
 
@@ -152,6 +153,30 @@ export async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<s
     const me = bot.entity.position;
     for (const s of found) if (s.p.distanceTo(p) <= 8 || s.p.distanceTo(me) <= 6) markUnreachable(bot, s.p);
   };
+  // Walks of 15 s, one after another while each brings the bot 4 blocks or more nearer and the
+  // action has time left: a walk that ran out of time still gaining ground says the water is far,
+  // not out of reach. Recording 73's bot, on a mountainside with the nearest water 30 to 60 blocks
+  // off and down in the rock, ran out of time on each walk on its way there ("on its way, got 16
+  // blocks from the start"), marked that pool out of reach, explored, and set off for the next:
+  // 28 turns and 10 minutes for one bucket of water.
+  let onWay: string | undefined;
+  const walkOn = async (p: Vec3): Promise<void> => {
+    for (let leg = 1; ; leg++) {
+      const before = bot.entity.position.distanceTo(p);
+      try {
+        return await gotoGoal(ctx, new GoalScoop(bot, p), 15_000, { stopIf: lowAir });
+      } catch (err) {
+        checkAbort(ctx);
+        const left = bot.entity.position.distanceTo(p);
+        if (!(err instanceof SkillError) || !/took longer than/.test(err.message) || before - left < 4) throw err;
+        if (scoopAim(blockAt, eye(), p)) return;
+        if (leg >= 4 || timeLeft(ctx) < 20_000) {
+          throw Object.assign(new SkillError(`On the way to the ${kind} at ${fmt(p)}, ${Math.round(left)} blocks off (${Math.round(before - left)} nearer in the last 15 s), when this action's time ran out: call fillBucket('${kind}') again to go on`), { onWay: true });
+        }
+        log.debug(`fillBucket: walk to the ${kind} at ${fmt(p)} ran out of time ${Math.round(before - left)} blocks nearer, ${Math.round(left)} off: walking on`);
+      }
+    }
+  };
   for (const { p } of sources) {
     if (timeLeft(ctx) < 6000 || errors.length >= 4) break;
     // Still under water from the last try: no more walks under water this call.
@@ -166,11 +191,15 @@ export async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<s
       if (walks >= 2) break;
       walks++;
       try {
-        await gotoGoal(ctx, new GoalScoop(bot, p), 15_000, { stopIf: lowAir });
+        await walkOn(p);
       } catch (err) {
         // Under water when the walk stopped (low air, or a reflex cut the action short there).
         if (headUnderWater(bot) && readAir(bot) <= 15) leavePool(p);
         checkAbort(ctx);
+        if ((err as { onWay?: boolean }).onWay) {
+          onWay = (err as Error).message;
+          break;
+        }
         if (/ran low on air/.test((err as Error).message)) {
           // A source in reach from where it stopped (in the flooded way itself) will do, as a player
           // would scoop the water round them before swimming back.
@@ -199,6 +228,7 @@ export async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<s
       errors.push(`${fmt(p)}: ${(err as Error).message}`);
     }
   }
+  if (onWay) throw new SkillError(errors.length ? `${onWay} (before that: ${errors.join('; ')})` : onWay);
   // Out of time before trying any (the bucket was crafted in the same action): say so, so the next
   // turn just tries again rather than reading an empty failure.
   if (!errors.length) {

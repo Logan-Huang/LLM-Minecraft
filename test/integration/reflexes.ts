@@ -172,13 +172,15 @@ async function endermenWater(c: Ctx): Promise<Check> {
     await sleep(250);
   }
   const alive = !died && c.bot.health > 0;
-  cmd(`kill @e[type=enderman,${here}]`);
-  await waitFor(() => died || !c.reflexes.busy, 10_000);
+  // By tag: one may have wandered past any distance from the arena centre.
+  for (const tag of ['ew1', 'ew2']) cmd(`kill @e[type=enderman,tag=${tag}]`);
+  await waitFor(() => died || !c.reflexes.busy, 15_000);
   c.bot.removeListener('death', onDeath);
   const bucket = countItem(c.bot, 'water_bucket') === 1;
   const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+  // Two hits at most (an enderman's hit takes about 2.2 through iron armour on Easy).
   return {
-    ok: angered && alive && bucket,
+    ok: angered && alive && bucket && low >= h0 - 4.5,
     detail: `${notes.join(' / ')} | ${angered ? 'both endermen angry' : 'the endermen were not both angry'} | health ${h0}→${died ? 'dead' : c.bot.health} (lowest ${low.toFixed(1)}) | water bucket ${bucket ? 'carried' : 'not carried'} | at ${c.bot.entity.position.floored()}`,
   };
 }

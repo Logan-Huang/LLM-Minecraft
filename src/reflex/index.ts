@@ -28,6 +28,7 @@ import {
   angryEndermen,
   pourCell,
   waterAgainstEndermen,
+  WATER_HOLD_MS,
   waterForEndermen,
   boxIn,
   boxPlan,
@@ -1286,7 +1287,7 @@ export class Reflexes {
         name: 'enderman-water',
         priority: 77,
         urgent: true,
-        maxMs: 45_000,
+        maxMs: WATER_HOLD_MS + 8000,
         check: (s) => {
           if (!s.onGround || s.inWater || s.inLava || this.shelter || inNook(bot)) return undefined;
           if ((this.cooldown.get('enderman-water') ?? 0) > s.now) return undefined;

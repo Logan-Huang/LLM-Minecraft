@@ -436,6 +436,9 @@ export function waterForEndermen(health: number, near: number, within12: number)
  * is within 16 blocks for 3 s (their anger passes in 20 to 40 s with nothing to keep it up), or 40 s,
  * or the dragon's breath comes (the breath reflex's then); then scoop the water back up.
  */
+/** How long the enderman-water reflex stands in its water at most. */
+export const WATER_HOLD_MS = 120_000;
+
 export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undefined> {
   const { bot } = c;
   const bucket = bot.inventory.items().find((i) => i.name === 'water_bucket');
@@ -450,9 +453,14 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
   if (bot.heldItem?.name !== 'bucket') return `Tried to pour water at its feet against ${n0} angry enderm${n0 === 1 ? 'an' : 'en'}; it did not go down (health ${Math.round(bot.health)}/20).`;
   const started = Date.now();
   let calmSince: number | undefined;
-  let why = 'held 40 s';
+  let lastBite = 0;
+  let why = `held ${WATER_HOLD_MS / 1000} s`;
   try {
-    while (Date.now() - started < 40_000) {
+    // An enderman stays angry at a player it can see (the End has no daylight to make it lose
+    // interest), and cannot path into water: so out only once none is angry, or with one left and
+    // health back, to fight it (the fight reflex). The first check left the water after 40 s with
+    // both still angry and 6 blocks off, and was hit as it scooped the water up.
+    while (Date.now() - started < WATER_HOLD_MS) {
       await sleep(250, c.signal);
       if (breathAt(bot, 0.6)) {
         why = "the dragon's breath came";
@@ -462,10 +470,22 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
         why = 'the water was gone';
         break;
       }
-      if (angryEndermen(bot, 16).length) calmSince = undefined;
+      const near = angryEndermen(bot, 16).length;
+      if (near) calmSince = undefined;
       else if ((calmSince ??= Date.now()) <= Date.now() - 3000) {
         why = 'none angry within 16 blocks';
         break;
+      }
+      if (near === 1 && bot.health >= 19) {
+        why = 'health back with one angry enderman left';
+        break;
+      }
+      // Eat while it waits (health comes back with food at 18 or more), as a player does in the water.
+      if (bot.health < 20 && bot.food < 18 && Date.now() - lastBite > 3000 && bestFood(bot, c.mcData)) {
+        lastBite = Date.now();
+        await eat(c, false).catch((e) => {
+          if (c.signal.aborted) throw e;
+        });
       }
       // Eyes on the ground: an enderman looked in the eye turns on the bot again.
       if (bot.entity.pitch > -1.2) await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
