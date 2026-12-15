@@ -178,11 +178,12 @@ async function endermenWater(c: Ctx, food = false, slope = false, lift = false):
   let liftTop = 0;
   while (Date.now() < until && !died) {
     low = Math.min(low, c.bot.health);
-    // As an enderman's hit lifts it the moment the water is down: a second of levitation once it
-    // stands in its water (a dragon bench bot, lifted 1.2 blocks so, took it for being carried out).
+    // As an enderman's hit lifts it the moment the water is down (a dragon bench bot, lifted 1.2 blocks
+    // so, took it for being carried out): put 3 blocks up over its water once it stands in it, to fall
+    // back in. Not levitation: that does nothing in water.
     const feet = c.bot.entity.position.floored();
     if (lift && !lifted && c.reflexes.busyWith === 'enderman-water' && c.bot.blockAt(feet)?.name === 'water') {
-      cmd(`effect give ${c.name} levitation 1 2 true`);
+      cmd(`execute as ${c.name} at @s run tp @s ~ ~3 ~`);
       lifted = true;
       liftFrom = liftTop = feet.y;
     }

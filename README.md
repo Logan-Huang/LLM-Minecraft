@@ -2649,9 +2649,11 @@ npm run test:reflexes -- --only enderman-water-slope,enderman-water,enderman-wat
 ```
 
 The `enderman-water-lift` reflex scenario is the dragon bench bot lifted a block by an enderman's
-hit just as its water went down: `enderman-water` on level ground, with the bot given a second of
-levitation once it stands in its water. It passes as `enderman-water` does, and only if the reflex
-did not take the lift for being carried out of the water. Not yet checked.
+hit just as its water went down: `enderman-water` on level ground, with the bot put 3 blocks up
+over its water once it stands in it, to fall back in. It passes as `enderman-water` does, and only
+if the reflex did not take the lift for being carried out of the water. A first version gave the
+bot a second of levitation instead, which does nothing in water: lifted 0.0 in all 5 runs, it
+passed on the old code as on the new. Not yet checked.
 
 ```bash
 npm run test:reflexes -- --only enderman-water-lift
