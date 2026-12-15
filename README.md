@@ -2865,11 +2865,15 @@ about: no rock round them to tunnel off into, and too few blocks for a covered w
 no more than 12 blocks under the walls, it digs out the block it stands on, comes down (at 16 health
 or more, and only where the fall leaves 10 or more), digs straight into a covered hole there, and
 tunnels off through the rock from it, which gives back blocks to build with (`dropOutOfWalls`); not
-onto lava, fire, water or magma, nor where mobs on foot are within 8 blocks of the spot. The case
-puts the spawner's room in the air as in `pillar`, the bot on a bridge one wide 8 blocks under its
-level and 13 blocks from it, 10 blocks over a floor of warped nylium on netherrack, with 24 netherrack
-and no bow, and five blazes about; it passes when the bot ends 16 blocks or more from the spawner,
-alive. Not yet run.
+onto lava, fire, water or magma, nor where mobs on foot are within 8 blocks of the spot. A magma cube
+counts by its size, as it hops slowly and a small one dies at a sword hit: a big one within 6 blocks,
+a small one within 3, a tiny one not at all (`groundFoeRange`). The case puts the spawner's room in
+the air as in `pillar`, the bot on a bridge one wide 8 blocks under its level and 13 blocks from it,
+10 blocks over a floor of warped nylium on netherrack, with 24 netherrack and no bow, and five blazes
+about; it passes when the bot ends 16 blocks or more from the spawner, alive. Its first run, with
+any magma cube within 8 blocks of the spot keeping the bot up, stayed in the walls 6 turns of 6 (14
+minutes, 0 rods, no health lost) for a magma cube by the spot 10 blocks down; with the cube counted
+by its size, not yet run.
 
 ```bash
 npm run test:blaze-spawner -- --case bridge --turns 6

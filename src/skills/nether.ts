@@ -11,7 +11,7 @@ import { dimensionOf } from '../goals/curriculum.js';
 import { log } from '../log/logger.js';
 import { craftItem, eat, fightEntity } from './base.js';
 import { launcher } from './end.js';
-import { angryPiglins, canSee, crowdEntities, describeCrowd, feetCell, isOnFire, netherCrowd, seals } from '../reflex/senses.js';
+import { angryPiglins, canSee, crowdEntities, cubeSize, describeCrowd, feetCell, isOnFire, netherCrowd, seals } from '../reflex/senses.js';
 import { adoptHole, CAMP_MS, campWalls, handOverShelter, shelterOf, walkingCovered, walkingToCamp } from '../reflex/index.js';
 import { boxPlan, shelterPlan } from '../reflex/behaviours.js';
 import { clearShot } from '../bot/combat.js';
@@ -1127,12 +1127,24 @@ export async function slipAway(ctx: SkillContext, blocks = 24): Promise<number> 
 const GROUND_FOES = /^(wither_skeleton|piglin_brute|hoglin|zoglin|magma_cube|skeleton|zombie|husk|drowned|vindicator|pillager|ravager|warden)$/;
 
 /**
+ * How near the spot a bot comes down to a mob on foot must be to keep it up in its walls: 8 blocks,
+ * but a magma cube hops slowly and a small one dies at a sword hit. A big one counts within 6, a
+ * small one within 3, a tiny one not at all. The first check of the way down, in the `bridge` case,
+ * stayed up in its walls six turns out of six for a magma cube by the spot 10 blocks down.
+ */
+export function groundFoeRange(e: { name?: string; metadata?: unknown[] }): number {
+  if (e.name !== 'magma_cube') return 8;
+  const size = cubeSize(e);
+  return size >= 4 ? 6 : size >= 2 ? 3 : 0;
+}
+
+/**
  * The way down out of the reflexes' walls on a bridge or pillar of the bot's own, through the block
  * it stands on (see dropOutOfWalls): where it comes down, and how far it falls. Or why there is none:
  * no floor within `maxDrop` blocks straight down, the fall costing so much that less than 10 health
  * would be left, lava, fire, water or magma on the way or at the bottom, no covered hole to dig where
- * it lands (rock three deep, solid all round it; see shelterPlan), or mobs on foot within 8 blocks
- * of the spot.
+ * it lands (rock three deep, solid all round it; see shelterPlan), or mobs on foot near the spot
+ * (see groundFoeRange).
  */
 export function dropPlan(ctx: SkillContext, maxDrop = 12): { landing: Vec3; drop: number } | { why: string } {
   const { bot } = ctx;
@@ -1152,7 +1164,7 @@ export function dropPlan(ctx: SkillContext, maxDrop = 12): { landing: Vec3; drop
     if (bot.health - Math.max(0, drop - 3) < 10) return { why: `a ${drop}-block fall at health ${Math.round(bot.health)}` };
     const hole = shelterPlan(bot, ctx.mcData, landing);
     if (!hole.ok) return { why: `no hole to dig ${drop} blocks down at ${fmt(landing)} (${hole.why})` };
-    const foe = Object.values(bot.entities).find((e) => e !== bot.entity && GROUND_FOES.test(e.name ?? '') && e.position.distanceTo(landing) < 8);
+    const foe = Object.values(bot.entities).find((e) => e !== bot.entity && GROUND_FOES.test(e.name ?? '') && e.position.distanceTo(landing) < groundFoeRange(e));
     if (foe || angryPiglins(bot).some((e) => e.position.distanceTo(landing) < 12)) return { why: `${foe?.name ?? 'angry zombified piglins'} by the spot ${drop} blocks down` };
     return { landing, drop };
   }
