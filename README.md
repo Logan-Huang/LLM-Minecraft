@@ -2734,7 +2734,12 @@ three 20-turn runs on the test server saw 28 blazes die near the bot, which kept
 one half the time), and its log could not tell where the rest went. Checked once on the test server
 with a scratch script: three rods summoned by the bot, at its feet, on the floor 5 blocks off and over
 a lava cell 8 blocks off, logged as picked up, out of sight once the bot was moved 160 blocks away,
-and burnt in lava.
+and burnt in lava. A second bench of three runs of up to 20 turns, with that log: the first and third
+runs had their 7 rods after 14 and 13 turns, with no deaths. Of the 22 rods that dropped near the bot
+in them it picked up 16 and none burnt; 3 lay where it had boxed covered ways out from crowds of
+blazes (once with wither skeletons) and were never fetched, and 3 still lay about when the third run ended.
+The second run got no rods: its walks to the fortress's spawners were cut short by reflexes and the
+spawners passed over (see above).
 
 The creeper-chase check walls in a stone platform 81 across in the sky at x/z 7300, puts the bot in
 its middle in daytime with nothing in its hands and only the reflexes running, and summons a creeper
