@@ -141,9 +141,12 @@ interface Ctx {
 
 /**
  * Two angry endermen beside a bot at 16 health in iron with a sword and a water bucket, for 45 s;
- * with `food`, cooked beef too, so it eats while it waits in the water.
+ * with `food`, cooked beef too, so it eats while it waits in the water; with `slope`, the ground
+ * steps down a block two blocks from the bot.
  */
-async function endermenWater(c: Ctx, food = false): Promise<Check> {
+async function endermenWater(c: Ctx, food = false, slope = false): Promise<Check> {
+  // The floor gone from two blocks out on one side: the ground a block lower there.
+  if (slope) cmd(`fill ${CX - 10} ${P} ${CZ + 2} ${CX + 10} ${P} ${CZ + 12} air`);
   for (const item of ['iron_sword', 'water_bucket', ...(food ? ['cooked_beef 4'] : [])]) cmd(`give ${c.name} ${item}`);
   for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
     cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
@@ -161,7 +164,7 @@ async function endermenWater(c: Ctx, food = false): Promise<Check> {
   };
   c.bot.on('death', onDeath);
   cmd(`summon enderman ${CX + 0.5 + 1.6} ${P + 1} ${CZ + 0.5} {Tags:["ew1"]}`);
-  cmd(`summon enderman ${CX + 0.5} ${P + 1} ${CZ + 0.5 + 1.6} {Tags:["ew2"]}`);
+  cmd(slope ? `summon enderman ${CX + 0.5 - 1.6} ${P + 1} ${CZ + 0.5} {Tags:["ew2"]}` : `summon enderman ${CX + 0.5} ${P + 1} ${CZ + 0.5 + 1.6} {Tags:["ew2"]}`);
   await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'enderman').length >= 2, 5000);
   // One target a command: with two in the selector the damage command does nothing. By tag, as
   // the two stand as far from any point a selector sorts by.
@@ -3299,6 +3302,14 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // bucket out of its hand (a bench bot then left the water there, and had none for the next
     // endermen). The bucket carried at the end, and at least one bite.
     return endermenWater(c, true);
+  },
+
+  async 'enderman-water-slope'(c) {
+    // As enderman-water, with the ground a block lower two blocks off. Water finds a way down
+    // within 4 blocks and runs only that way: poured there, it ran down the step, the cells round
+    // the bot stayed dry, and its pull carried a dragon bench bot down out of it (two endermen took
+    // it from 15 health to dead in 30 s). Water on level ground, stepped to first if need be.
+    return endermenWater(c, false, true);
   },
 
   async 'junk-in-tunnel'(c) {

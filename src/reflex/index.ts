@@ -26,7 +26,7 @@ import { isWaterBlock } from '../bot/water.js';
 import { watchHurts } from './hurtLog.js';
 import {
   angryEndermen,
-  pourCell,
+  pourSpot,
   waterAgainstEndermen,
   WATER_HOLD_MS,
   waterForEndermen,
@@ -1300,7 +1300,7 @@ export class Reflexes {
           if (!waterForEndermen(s.health, d, near.length)) return undefined;
           // The pearl hunt fights them on purpose while health holds.
           if (s.acting && claimed(bot, 'mob:enderman') && s.health > 10) return undefined;
-          if (!pourCell(bot)) return undefined;
+          if (!pourSpot(bot)) return undefined;
           return `${near.length} angry enderm${near.length === 1 ? 'an' : 'en'}, the nearest ${d.toFixed(1)} blocks off, at health ${Math.round(s.health)}/20: water at its feet`;
         },
         run: async (c) => {

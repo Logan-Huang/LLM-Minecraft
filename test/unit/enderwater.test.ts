@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
-import { angryEndermen, pourCell, waterForEndermen } from '../../src/reflex/behaviours.js';
+import { angryEndermen, pourCell, pourSpot, waterForEndermen, waterSpreadsRound } from '../../src/reflex/behaviours.js';
 
 const KEYS = ['shared_flags', 'air_supply', 'custom_name', 'custom_name_visible', 'silent', 'no_gravity', 'pose', 'ticks_frozen', 'health', 'mob_flags', 'carry_state', 'creepy', 'stared_at'];
 const CREEPY = KEYS.indexOf('creepy');
@@ -44,4 +44,34 @@ test('pourCell: air over end stone; not in the Nether, not over water or into a 
   assert.equal(pourCell(fakeBot({ blocks: (p) => (p.y < 64 ? { name: 'end_stone', boundingBox: 'block' } : { name: 'oak_slab', boundingBox: 'block' }) })), undefined);
   // Short grass washes away: water goes in its cell.
   assert.deepEqual(pourCell(fakeBot({ dimension: 'overworld', blocks: (p) => (p.y < 64 ? { name: 'grass_block', boundingBox: 'block' } : { name: 'short_grass', boundingBox: 'empty' }) })), new Vec3(0, 64, 0));
+});
+
+// Level end stone at feet 64, with a step down one block for z >= `drop` (a slope, as on the island).
+const AIR = { name: 'air', boundingBox: 'empty' };
+const STONE = { name: 'end_stone', boundingBox: 'block' };
+const stepAt = (drop: number) => (p: Vec3) => (p.y < (p.z >= drop ? 63 : 64) ? STONE : AIR);
+
+test('waterSpreadsRound: level open ground; not with a way down within 4 blocks, nor beside a one-high step', () => {
+  const at = new Vec3(0, 64, 0);
+  assert.equal(waterSpreadsRound(fakeBot({}), at), true);
+  // The step 2 blocks off: the water runs only that way (a bench bot was carried down it).
+  assert.equal(waterSpreadsRound(fakeBot({ blocks: stepAt(2) }), at), false);
+  assert.equal(waterSpreadsRound(fakeBot({ blocks: stepAt(4) }), at), false);
+  // 5 blocks off: out of the water's reach.
+  assert.equal(waterSpreadsRound(fakeBot({ blocks: stepAt(5) }), at), true);
+  // A one-high step up beside it: an enderman on it reaches the bot. Two high: no.
+  const wall = (h: number) => (p: Vec3) => (p.y < 64 || (p.x === 1 && p.y < 64 + h) ? STONE : AIR);
+  assert.equal(waterSpreadsRound(fakeBot({ blocks: wall(1) }), at), false);
+  assert.equal(waterSpreadsRound(fakeBot({ blocks: wall(2) }), at), true);
+});
+
+test('pourSpot: its own cell on level ground; else the nearest level cell within 4, away from the step', () => {
+  assert.deepEqual(pourSpot(fakeBot({})), new Vec3(0, 64, 0));
+  const spot = pourSpot(fakeBot({ blocks: stepAt(2) }));
+  assert.ok(spot, 'a spot');
+  assert.ok(waterSpreadsRound(fakeBot({ blocks: stepAt(2) }), spot!));
+  assert.ok(spot!.distanceTo(new Vec3(0, 64, 0)) <= 4);
+  // Nothing level within 4 (a step every 2 blocks): none.
+  const steps = (p: Vec3) => (p.y < 64 - Math.floor(p.z / 2) ? STONE : AIR);
+  assert.equal(pourSpot(fakeBot({ blocks: steps })), undefined);
 });

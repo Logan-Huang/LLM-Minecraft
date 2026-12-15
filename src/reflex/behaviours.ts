@@ -10,7 +10,7 @@ import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { placeSnapped, placeUnderFeet } from '../bot/aim.js';
-import { breathAt, breathOver, outOfCloud } from '../bot/breath.js';
+import { breathAt, breathOver, clearLine, outOfCloud } from '../bot/breath.js';
 import { bestFood, bestWeapon, mildBadFood } from '../bot/gear.js';
 import { lowerShield } from '../bot/halt.js';
 import { eatHeld } from '../bot/eating.js';
@@ -413,11 +413,87 @@ export function angryEndermen(bot: Bot, range: number): Entity[] {
 export function pourCell(bot: Bot): Vec3 | undefined {
   if (/nether/.test(String(bot.game?.dimension ?? ''))) return undefined;
   const feet = bot.entity.position.floored();
-  const here = bot.blockAt(feet);
+  return pourableAt(bot, feet) ? feet : undefined;
+}
+
+/** Water runs into the cell: air, or a plant (or the like) it washes away. */
+function waterEnters(b: Block | null): boolean {
+  if (!b) return false;
+  return b.name === 'air' || b.name === 'cave_air' || (b.boundingBox === 'empty' && !/water|lava|fire|portal|ladder|vine|scaffolding|web/.test(b.name));
+}
+
+/** A water bucket poured at `feet` stays there: water runs in, over a full block that is not ice. */
+function pourableAt(bot: Bot, feet: Vec3): boolean {
   const below = bot.blockAt(feet.offset(0, -1, 0));
-  if (!here || !below || below.boundingBox !== 'block' || /water|lava|ice|powder_snow/.test(below.name)) return undefined;
-  if (here.name !== 'air' && here.name !== 'cave_air' && !(here.boundingBox === 'empty' && !/water|lava|fire|portal|ladder|vine|scaffolding|web/.test(here.name))) return undefined;
-  return feet;
+  if (!below || below.boundingBox !== 'block' || /water|lava|ice|powder_snow/.test(below.name)) return false;
+  return waterEnters(bot.blockAt(feet));
+}
+
+const FOUR_WAYS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+] as const;
+
+/**
+ * Whether water poured at `feet` runs out all four ways round it. Water looks up to 4 blocks along
+ * its own level for a way down and, if it finds one, runs only toward it: poured on a slope, it ran
+ * down it, the cells beside the bot stayed dry for endermen to stand in, and its current carried the
+ * bot down out of it (a dragon bench bot, killed by two endermen from 15 health in 30 s). So each
+ * cell beside it open ground the water stands on (or a wall two high: an enderman on a one-high
+ * step still reaches the bot), and no way down within 4 blocks along the level.
+ */
+export function waterSpreadsRound(bot: Bot, feet: Vec3): boolean {
+  const solid = (p: Vec3) => bot.blockAt(p)?.boundingBox === 'block';
+  for (const [dx, dz] of FOUR_WAYS) {
+    const n = feet.offset(dx, 0, dz);
+    if (solid(n)) {
+      if (!solid(n.offset(0, 1, 0))) return false;
+    } else if (!waterEnters(bot.blockAt(n))) return false;
+  }
+  const seen = new Set<string>([feet.toString()]);
+  let ring = [feet];
+  for (let d = 1; d <= 4 && ring.length; d++) {
+    const next: Vec3[] = [];
+    for (const p of ring)
+      for (const [dx, dz] of FOUR_WAYS) {
+        const q = p.offset(dx, 0, dz);
+        const k = q.toString();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        if (!waterEnters(bot.blockAt(q))) continue;
+        // A way down (or a cell not loaded, as good as one): the water runs toward it.
+        if (bot.blockAt(q.offset(0, -1, 0))?.boundingBox !== 'block') return false;
+        next.push(q);
+      }
+    ring = next;
+  }
+  return true;
+}
+
+/**
+ * Where to pour against endermen: the bot's own cell if the water runs out all round it there, else
+ * the nearest such cell within 4 blocks (on its level, or a step up or down) with room to stand and
+ * no breath on it or on the way.
+ */
+export function pourSpot(bot: Bot): Vec3 | undefined {
+  const here = pourCell(bot);
+  if (!here) return undefined;
+  if (waterSpreadsRound(bot, here)) return here;
+  const near: Vec3[] = [];
+  for (let dx = -4; dx <= 4; dx++)
+    for (let dz = -4; dz <= 4; dz++)
+      for (const dy of [0, -1, 1]) if ((dx || dz) && dx * dx + dz * dz <= 16) near.push(here.offset(dx, dy, dz));
+  near.sort((a, b) => a.distanceTo(here) - b.distanceTo(here));
+  const me = bot.entity.position;
+  for (const p of near) {
+    if (!pourableAt(bot, p) || bot.blockAt(p.offset(0, 1, 0))?.boundingBox === 'block') continue;
+    const mid = p.offset(0.5, 0, 0.5);
+    if (breathOver(bot, mid, 1) || !clearLine(bot, me, mid, 1)) continue;
+    if (waterSpreadsRound(bot, p)) return p;
+  }
+  return undefined;
 }
 
 /**
@@ -442,15 +518,24 @@ export const WATER_HOLD_MS = 120_000;
 export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undefined> {
   const { bot } = c;
   const bucket = bot.inventory.items().find((i) => i.name === 'water_bucket');
-  const cell = pourCell(bot);
-  if (!bucket || !cell) return undefined;
+  const spot = pourSpot(bot);
+  if (!bucket || !spot) return undefined;
   const hp0 = Math.round(bot.health);
   const n0 = angryEndermen(bot, 12).length;
+  const them = `${n0} angry enderm${n0 === 1 ? 'an' : 'en'}`;
+  if (!spot.equals(bot.entity.position.floored())) {
+    // Over to level open ground first, where the water runs out all round.
+    await gotoGoal(skillCtx(c, 3000), new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch((err) => {
+      if (c.signal.aborted) throw err;
+    });
+    if (!spot.equals(bot.entity.position.floored()) || !bot.entity.onGround) return `Went for level ground ${at(spot)} to pour water on against ${them}; did not get there (${hp(bot)}).`;
+  }
+  const cell = spot;
   await guard(bot.equip(bucket, 'hand'), c.signal);
   await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
   bot.activateItem();
   for (let i = 0; i < 10 && bot.heldItem?.name !== 'bucket'; i++) await sleep(100, c.signal);
-  if (bot.heldItem?.name !== 'bucket') return `Tried to pour water at its feet against ${n0} angry enderm${n0 === 1 ? 'an' : 'en'}; it did not go down (health ${Math.round(bot.health)}/20).`;
+  if (bot.heldItem?.name !== 'bucket') return `Tried to pour water at its feet against ${them}; it did not go down (health ${Math.round(bot.health)}/20).`;
   const started = Date.now();
   let calmSince: number | undefined;
   let lastBite = 0;
@@ -469,6 +554,18 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
       if (!bot.blockAt(cell)?.name.includes('water')) {
         why = 'the water was gone';
         break;
+      }
+      // In its own cell, against any pull of the water: carried out of it, the endermen reach it.
+      const me = bot.entity.position;
+      const off = Math.hypot(cell.x + 0.5 - me.x, cell.z + 0.5 - me.z);
+      if (off > 1.5 || Math.abs(me.y - cell.y) > 1) {
+        why = 'carried out of the water';
+        break;
+      }
+      if (off > 0.25) {
+        await guard(bot.look(Math.atan2(me.x - (cell.x + 0.5), me.z - (cell.z + 0.5)), -Math.PI / 2, true), c.signal);
+        bot.setControlState('forward', true);
+        await sleep(Math.min(250, off * 400), c.signal).finally(() => bot.setControlState('forward', false));
       }
       const near = angryEndermen(bot, 16).length;
       if (near) calmSince = undefined;
@@ -497,7 +594,7 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
     // has the bot's hands then.
     const empty = bot.inventory.items().find((i) => i.name === 'bucket');
     if (!c.signal.aborted && empty && bot.heldItem?.name !== 'bucket' && bot.blockAt(cell)?.name.includes('water')) await bot.equip(empty, 'hand').catch(() => {});
-    for (let i = 0; i < 4 && !c.signal.aborted && bot.heldItem?.name === 'bucket' && bot.blockAt(cell)?.name.includes('water'); i++) {
+    for (let i = 0; i < 4 && !c.signal.aborted && bot.heldItem?.name === 'bucket' && bot.blockAt(cell)?.name.includes('water') && bot.entity.position.floored().equals(cell); i++) {
       await bot.look(bot.entity.yaw, -Math.PI / 2, true).catch(() => {});
       bot.activateItem();
       await new Promise((r) => setTimeout(r, 300));
@@ -505,7 +602,7 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
   }
   const secs = Math.round((Date.now() - started) / 1000);
   const back = countItem(bot, 'water_bucket') > 0 ? 'picked the water back up' : 'the water is left there';
-  return `Poured water at its feet against ${n0} angry enderm${n0 === 1 ? 'an' : 'en'} at health ${hp0}/20 and stood in it ${secs} s (${why}); ${back} (health ${Math.round(bot.health)}/20).`;
+  return `Poured water at its feet against ${them} at health ${hp0}/20 and stood in it ${secs} s (${why}); ${back} (health ${Math.round(bot.health)}/20).`;
 }
 
 /** If burning: pour a water bucket at our feet, or run into water nearby. Returns true if it helped. */
