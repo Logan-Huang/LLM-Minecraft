@@ -1450,7 +1450,13 @@ Recording 63's bot lost its diamond pickaxe in lava at the obsidian stage and ma
 iron sword and armour again; then, from 68:21 until it was stopped 8 minutes later, every turn failed
 at once: 436 obsidian turns ("Obsidian can only be mined with a diamond pickaxe") and, after every
 third, a tunnel turn that went nowhere. It now goes for the diamond pickaxe again first (a unit test;
-not yet seen in a run).
+not yet seen in a run). Until the blaze rods, a bow with 8 or more arrows (or 8 snowballs) must
+still hold too, as a player does not go back to a spawner with only a sword: recording 73's bot lost
+its 32 snowballs in lava, came back with a bow it made but no arrows, and sat walled in by a spawner
+for an hour with 7 to 13 blazes about, killing none. A milestone set aside and never done (the bow
+with no chickens or spiders about) does not count as lost, and one being made again that can be set
+aside is given up after its turns without progress, as the first time, until the next death (unit
+tests; not yet in a live run).
 
 It also learns where not to go back to. Running from three or more mobs at once, or dying to mobs
 twice within 30 blocks, marks the place as dangerous for 15 minutes (`src/bot/danger.ts`). Until the
@@ -2878,8 +2884,10 @@ the air as in `pillar`, the bot on a bridge one wide 8 blocks under its level an
 10 blocks over a floor of warped nylium on netherrack, with 24 netherrack and no bow, and five blazes
 about; it passes when the bot ends 16 blocks or more from the spawner, alive. Its first run, with
 any magma cube within 8 blocks of the spot keeping the bot up, stayed in the walls 6 turns of 6 (14
-minutes, 0 rods, no health lost) for a magma cube by the spot 10 blocks down; with the cube counted
-by its size, not yet run.
+minutes, 0 rods, no health lost) for a magma cube by the spot 10 blocks down. With the cube counted
+by its size, the next got as far as the dig, and the bot's own guard against digging out the block it
+stands on over a drop (on `bot.dig`) turned it down, 3 turns of 3 (fixed: the drop the code has checked is
+let through, that block only, for 10 s; a unit test); with that, not yet run.
 
 ```bash
 npm run test:blaze-spawner -- --case bridge --turns 6
