@@ -370,6 +370,27 @@ test('scripted: badly hurt at night, hide and heal before going back for dropped
   assert.notEqual(code(p({ hp: 7, since: '- Hid in a covered hole near (1, 64, 3) to heal (0.7 min; it could not dig in there); health 7 → 8/20.' })), hide);
 });
 
+test('scripted: badly hurt in the Nether with nothing to eat, back for food before the items (recording 75, 155:18)', () => {
+  const dropped =
+    '# Items you dropped when you died\n- At (-576, 55, 67), 83 blocks away: about 4 min before they despawn (they age only while you are within about 128 blocks of them). recoverItems() walks back for them.';
+  const portal = '# Places you know (recall(name) gives {x, y, z, dimension})\n- nether portal (the_nether): (-33, 36, 88) in the Nether, 470 blocks away';
+  const p = (o: { hp: number; food?: number; inventory?: string; dim?: string; portal?: boolean; since?: string }) =>
+    prompt({ tick: 6000, inventory: o.inventory ?? 'stone_sword x1, stone_pickaxe x1, netherrack x90', dim: o.dim ?? 'the_nether', since: o.since })
+      .replace('[milestone:iron_pickaxe]', '[milestone:blaze_rods]')
+      .replace('Health: 20/20  Food: 20/20', `Health: ${o.hp}/20  Food: ${o.food ?? 16}/20`)
+      .replace('# Observation', `${dropped}\n\n${o.portal === false ? '' : `${portal}\n\n`}# Observation`);
+  const sub = (q: string) => JSON.parse(demoScript(req(q), 0)).subgoal as string;
+  assert.equal(sub(p({ hp: 5 })), 'back for food');
+  assert.equal(sub(p({ hp: 5, since: '- recoverItems() walks back for the items.' })), 'back for food');
+  // Healthy enough, something to eat, or full enough to heal: back for the items as before.
+  assert.equal(sub(p({ hp: 12 })), 'recover items');
+  assert.equal(sub(p({ hp: 5, inventory: 'stone_sword x1, cooked_beef x2' })), 'recover items');
+  assert.equal(sub(p({ hp: 5, inventory: 'stone_sword x1, rotten_flesh x2' })), 'recover items');
+  assert.equal(sub(p({ hp: 5, food: 18 })), 'recover items');
+  // No portal known this side: nowhere to go back to.
+  assert.equal(sub(p({ hp: 5, portal: false })), 'recover items');
+});
+
 test('hideAndHeal: asks the loop to rest until healed; refuses when healthy, with no food, or nowhere to dig', async () => {
   const hurt = flatBot(15000);
   (hurt.bot as unknown as { health: number; food: number }).health = 6;

@@ -1561,7 +1561,12 @@ skeleton shot it in a cave at y 30. Now it makes a pickaxe first, as a player wo
 into the Nether for them also waits for a sword or axe, and food to heal on or 16 health: recording
 55 came back to life with nothing, was poisoned down to 3 health by a witch, walked to its portal and
 went through at 3 health with no sword or food, and was sent straight back for food. The items'
-clock stands still while the bot is away, so getting ready first costs nothing.
+clock stands still while the bot is away, so getting ready first costs nothing. For the same reason,
+in the Nether at 10 health or less with nothing to eat and food under 18 (so no healing), and a portal
+known on that side, it goes back for food before the items, unless going back to the portal failed
+twice in the last 6 actions: recording 75's bot, at 5 health, food 16 and nothing to eat, walked on
+toward the spot where a blaze had killed it, and a blaze killed it again 8 blocks from it (155:18).
+Checked by a unit test; not yet in a live run.
 
 Mob spawners come first. Before each turn in the Overworld, a spawner within 20 blocks (a dungeon's
 zombie or skeleton cage, a mineshaft's cave spider one, a stronghold's silverfish one) takes the

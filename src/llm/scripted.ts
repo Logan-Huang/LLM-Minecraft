@@ -388,7 +388,21 @@ const demoRules: Script = (req, callIndex) => {
       );
     }
   }
-  if (/recoverItems\(\) walks back/.test(since) || /recoverItems\(\) again/.test(lastAction)) {
+  // Badly hurt in the Nether with nothing to eat and too hungry to heal: back through the portal for
+  // food first (the back-for-food rule below), not on to the items, which do not age while the bot is
+  // away from them. Health does not come back there on food under 18, and there is nothing to hunt.
+  // Recording 75's bot, at 5 health, food 16 and nothing to eat, walked on toward the spot where a
+  // blaze had killed it, and a blaze killed it again 8 blocks from it (155:18). Not when the way back
+  // to the portal failed twice: then the items, as before.
+  const hurtNoHealNether = (() => {
+    const hp = Number(/Health: ([\d.]+)\/20/.exec(req.prompt)?.[1] ?? 20);
+    const foodNow = Number(/Food: (\d+)\/20/.exec(req.prompt)?.[1] ?? 20);
+    const bag = /Inventory \([^)]*\): ([^\n]*)/.exec(req.prompt)?.[1] ?? '';
+    const portalKnown = /^- nether portal \(the_nether\):/m.test(req.prompt);
+    const backFailed = recentActions.trim().split('\n').slice(-6).filter((l) => /\[back for food\] FAILED/.test(l)).length >= 2;
+    return dimensionOf(req.prompt) === 'the_nether' && hp <= 10 && foodNow < 18 && foodPointsCarried(bag) === 0 && !/\brotten_flesh x/.test(bag) && portalKnown && !backFailed;
+  })();
+  if (!hurtNoHealNether && (/recoverItems\(\) walks back/.test(since) || /recoverItems\(\) again/.test(lastAction))) {
     return reply('I died with items on me: go back for them before they despawn.', 'recover items', `return await recoverItems();`);
   }
   // Still lying there in this world, with time left: back for them while they last, whatever cut the
@@ -397,7 +411,7 @@ const demoRules: Script = (req, callIndex) => {
   // then got logs and waited out the night while they despawned.
   const dropsHere = /# Items you dropped when you died\n- At [^\n]*blocks away: about \d+ min/.test(req.prompt);
   const recoverFails = recentActions.trim().split('\n').slice(-2).filter((l) => /\[recover items\] FAILED/.test(l)).length;
-  if (dropsHere && recoverFails < 2 && !/too late|too far|left them|stay there|nothing to fetch|no recent death/i.test(lastFailure)) {
+  if (dropsHere && recoverFails < 2 && !hurtNoHealNether && !/too late|too far|left them|stay there|nothing to fetch|no recent death/i.test(lastFailure)) {
     return reply('My things still lie where I died, with time left before they despawn: back for them first.', 'recover items', `return await recoverItems();`);
   }
 
