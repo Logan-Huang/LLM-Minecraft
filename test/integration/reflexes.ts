@@ -29,6 +29,7 @@ import { log } from '../../src/log/logger.js';
 import { fireAround, hotFloor } from '../../src/reflex/behaviours.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
 import { headUnderWater, readAir } from '../../src/bot/water.js';
+import { breathAt } from '../../src/bot/breath.js';
 import { angry, safeInNook, travelTo } from '../../src/skills/endgame.js';
 import { explore } from '../../src/skills/base.js';
 import { gotoGoal } from '../../src/skills/helpers.js';
@@ -232,6 +233,54 @@ async function endermanAway(c: Ctx): Promise<Check> {
   return {
     ok: seen && fighting && off && !died && went < 2 && killed,
     detail: `${notes.join(' / ')} | ${fighting ? 'fight on' : 'no fight'}; ${off ? 'enderman sent off' : 'enderman not seen off'}; the bot went ${went.toFixed(1)} blocks while it was away | health ${died ? 'dead' : c.bot.health} | ${killed ? 'enderman killed' : 'enderman still alive'}`,
+  };
+}
+
+/**
+ * A bot at 8 health in a cloud like the dragon's breath (an area effect cloud 3 blocks round, here
+ * of weakness, not harm), an angry enderman 12 blocks off: out of the cloud first, and no digging
+ * in while still in it (the nook reflex outranks the breath reflex). Passes when the bot is out of
+ * the cloud within 5 s and never dug in while in it.
+ */
+async function endermanInBreath(c: Ctx): Promise<Check> {
+  for (const item of ['iron_sword', 'iron_shovel', 'netherrack 16']) cmd(`give ${c.name} ${item}`);
+  cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+  cmd(`effect give ${c.name} hunger 10 255 true`);
+  await waitFor(() => c.bot.food <= 17, 10_000);
+  cmd(`effect clear ${c.name} hunger`);
+  cmd(`damage ${c.name} 12 minecraft:generic`);
+  await waitFor(() => c.bot.health <= 8 && countItem(c.bot, 'iron_shovel') === 1, 3000);
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  const ender = () => Object.values(c.bot.entities).find((e) => e.name === 'enderman' && e.position);
+  cmd(`summon enderman ${CX + 0.5 + 12} ${P + 1} ${CZ + 0.5} {Tags:["eb1"]}`);
+  const seen = await waitFor(() => Boolean(ender()), 5000);
+  cmd(`damage @e[type=enderman,tag=eb1,limit=1] 1 minecraft:player_attack by ${c.name}`);
+  const angered = await waitFor(() => Boolean(ender() && angry(c.bot, ender()!)), 5000);
+  const at = c.bot.entity.position.floored();
+  cmd(`summon area_effect_cloud ${at.x + 0.5} ${at.y} ${at.z + 0.5} {Radius:3.0f,Duration:600,WaitTime:0,Tags:["eb2"],potion_contents:{custom_effects:[{id:"minecraft:weakness",duration:20}]}}`);
+  const clouded = await waitFor(() => Boolean(breathAt(c.bot, 0.6)), 3000);
+  const t0 = Date.now();
+  let out: number | undefined;
+  let dugIn = false;
+  while (Date.now() - t0 < 8000 && !died) {
+    const inIt = Boolean(breathAt(c.bot, 0.6));
+    if (inIt && c.reflexes.busyWith === 'enderman-nook') dugIn = true;
+    if (!inIt) out ??= Date.now() - t0;
+    if (out !== undefined && Date.now() - t0 > out + 1000) break;
+    await sleep(100);
+  }
+  cmd(`kill @e[type=area_effect_cloud,tag=eb2]`);
+  cmd(`kill @e[type=enderman,tag=eb1]`);
+  await waitFor(() => died || !c.reflexes.busy, 30_000);
+  c.bot.removeListener('death', onDeath);
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+  return {
+    ok: seen && angered && clouded && !died && out !== undefined && out <= 5000 && !dugIn,
+    detail: `${notes.join(' / ')} | ${angered ? 'enderman angry' : 'enderman not angry'}; ${clouded ? 'in the cloud' : 'the cloud not seen'}; ${out !== undefined ? `out of it after ${(out / 1000).toFixed(1)} s` : 'still in it after 8 s'}${dugIn ? '; dug in while in it' : ''} | health ${died ? 'dead' : c.bot.health}`,
   };
 }
 
@@ -3346,6 +3395,13 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // bucket out of its hand (a bench bot then left the water there, and had none for the next
     // endermen). The bucket carried at the end, and at least one bite.
     return endermenWater(c, true);
+  },
+
+  async 'enderman-in-breath'(c) {
+    // In the dragon's breath at 8 health with an angry enderman coming: out of the breath first.
+    // A dragon bench bot at 6 health walking out of a fireball's cloud was stopped there by the nook
+    // reflex to dig in, and the cloud took it to 0.6 health in 2 s.
+    return endermanInBreath(c);
   },
 
   async 'enderman-away'(c) {

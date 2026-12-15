@@ -1320,6 +1320,10 @@ export class Reflexes {
         maxMs: 30_000,
         check: (s) => {
           if (this.shelter || !s.onGround || s.inWater || s.inLava || s.health > 14) return undefined;
+          // Out of the dragon's breath first (the breath reflex, which this would otherwise stop): a
+          // dragon bench bot at 6 health, walking out of a fireball's cloud, was stopped to dig in
+          // there, and the cloud took it to 0.6 in 2 s.
+          if (breathAt(bot, 0.6)) return undefined;
           // While it is still on its way: digging in takes 2 or 3 s, and one at the bot's side takes
           // 11 health in three (that is the hide reflex's: up out of its reach at once).
           const others = s.engaged.filter((t) => t.name !== 'enderman');
@@ -1375,6 +1379,8 @@ export class Reflexes {
           // A blaze in sight shoots from 20 blocks off: one that close counts, engaged or not.
           const flyers = s.threats.filter((t) => FIREBALLERS.has(t.name) && (t.engage || (t.visible && t.dist < 22)));
           if (this.campWalking(s)) return undefined;
+          // Not in the dragon's breath, as with the enderman nook: out of it first.
+          if (!this.shelter && breathAt(bot, 0.6)) return undefined;
           // But one or two with one at arm's length: walling in shuts it in with the bot (a blaze 0.4
           // blocks off was inside the box, and the bot burned from 11 health to dead in 6 s). A player
           // kills it: four hits of a sword. The fight goes on.
