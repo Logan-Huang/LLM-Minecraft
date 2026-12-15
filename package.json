@@ -16,6 +16,7 @@
     "test:full-bag": "tsx test/integration/full-bag.ts",
     "test:portal-door": "tsx test/integration/portal-door.ts",
     "test:recentre-edge": "tsx test/integration/recentre-edge.ts",
+    "test:shaft-lip": "tsx test/integration/shaft-lip.ts",
     "test:sea-explore": "tsx test/integration/sea-explore.ts",
     "test:lake-swim": "tsx test/integration/lake-swim.ts",
     "test:sea-portal": "tsx test/integration/sea-portal.ts",

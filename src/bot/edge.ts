@@ -90,6 +90,27 @@ export function footSupported(blockAt: (p: Vec3) => BlockLike, pos: { x: number;
 }
 
 /**
+ * Whether a bot dropping straight down from `pos` (its feet 0.6 across) comes to rest within `maxDrop`
+ * blocks: a block under any part of its feet, or water, before that depth, and no lava under any part
+ * of them before it.
+ */
+export function landsWithin(blockAt: (p: Vec3) => BlockLike, pos: { x: number; y: number; z: number }, maxDrop: number): boolean {
+  const y0 = Math.floor(pos.y - 0.01);
+  for (let dy = 0; dy <= maxDrop; dy++) {
+    let floor = false;
+    for (let x = Math.floor(pos.x - 0.3); x <= Math.floor(pos.x + 0.3 - 1e-9); x++) {
+      for (let z = Math.floor(pos.z - 0.3); z <= Math.floor(pos.z + 0.3 - 1e-9); z++) {
+        const b = blockAt(new Vec3(x, y0 - dy, z));
+        if (!b || b.name === 'lava') return false;
+        if (b.boundingBox === 'block' || b.name === 'water') floor = true;
+      }
+    }
+    if (floor) return true;
+  }
+  return false;
+}
+
+/**
  * Put the bot back where it stood (`before`, on the ground) when something moved it across, with no
  * tick of physics between, off its footing and over a deep drop or lava: the pathfinder's full stop
  * does that, as it stops (every stop of an action or a reflex, see haltBot) and at the points of its
@@ -99,19 +120,32 @@ export function footSupported(blockAt: (p: Vec3) => BlockLike, pos: { x: number;
  * doorway open two blocks down to lava; it hung crouched at the edge until its turn ran out, the stop
  * put it in the middle of the hole, and it burned to death two blocks from the portal. A player who
  * lets go of the keys at an edge stays where they are. Returns whether it put the bot back.
+ *
+ * In the air too: the stop zeroes the bot's speed and puts it over the middle of whatever block it is
+ * over, so a bot coming down a step one block high, its feet just past the step's far edge, was put
+ * over the open cell beyond and dropped straight down it. Recording 78's bot, sprinting after a drop
+ * into the hole where it had just dug coal, beside its own shaft 25 blocks deep, was moved 0.35 over
+ * the shaft at once, in the air, fell to the bottom and died. Put back where it was, it comes down on
+ * the edge of the step's floor. A bot over a drop from where it was (going down it anyway) is let be.
  */
 export function holdEdge(bot: Bot, before: Footing | undefined): boolean {
   try {
-    const e = bot.entity as unknown as { position?: Vec3; onGround?: boolean } | undefined;
+    const e = bot.entity as unknown as { position?: Vec3; onGround?: boolean; isInWater?: boolean } | undefined;
     const p = e?.position;
-    if (!before?.onGround || !p) return false;
+    if (!before || !p) return false;
     if (Math.abs(p.y - before.y) > 1e-6) return false;
     const moved = Math.hypot(p.x - before.x, p.z - before.z);
     if (moved < 0.01 || moved > 0.75) return false;
     const blockAt = (q: Vec3) => bot.blockAt(q) as BlockLike;
-    if (footSupported(blockAt, p)) return false;
     const m = bot.pathfinder?.movements as unknown as { maxDropDown?: number } | undefined;
-    if (!deepDropAt(blockAt, p, standLevel(p.y), Math.max(3, m?.maxDropDown ?? 3))) return false;
+    const maxDrop = Math.max(3, m?.maxDropDown ?? 3);
+    if (before.onGround) {
+      if (footSupported(blockAt, p)) return false;
+      if (!deepDropAt(blockAt, p, standLevel(p.y), maxDrop)) return false;
+    } else {
+      if (e?.isInWater) return false;
+      if (landsWithin(blockAt, p, maxDrop) || !landsWithin(blockAt, before, maxDrop)) return false;
+    }
     p.x = before.x;
     p.z = before.z;
     return true;
@@ -140,7 +174,7 @@ export function guardRecentre(bot: Bot): void {
   (bot as unknown as { clearControlStates: () => void }).clearControlStates = () => {
     const before = footing(bot);
     clear();
-    if (!before?.onGround) return;
+    if (!before) return;
     queueMicrotask(() => {
       if (holdEdge(bot, before)) log.debug(`edge: a full stop would have put the bot over the drop; kept at ${fmtPos(bot.entity.position)}`);
     });

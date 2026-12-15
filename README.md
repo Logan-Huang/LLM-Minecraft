@@ -1382,6 +1382,16 @@ not say). The full stop lets go of the keys first (`bot.clearControlStates`), so
 taken there, at every full stop, and looked at again as soon as the code that let go has run
 (`guardRecentre`, in the edge guard). In the recentre-edge check
 (see Testing) the code before put the bot in the lava 2 runs of 2; now it stayed on its block, 3 of 3.
+A bot in the air was still let be. Recording 78's bot, sprinting west after the coal it had just dug
+beside its own shaft 25 blocks deep, came down into the coal's cell, open a block further down, and
+a twentieth of a second after the record of its position has it in the air with its middle just
+short of the shaft's cell, it has it in the very middle of that cell, where the full stop puts a bot
+(which stop it was, its log does not say); it fell to the bottom and died. A stop in the air that
+would put the bot over a drop deeper than the pathfinder takes, or over lava, from where it would
+have come down on a floor, now leaves it where it was too (`holdEdge`, `landsWithin`; fixed: the
+shaft-lip check, see Testing; old 0 of 2, both down the shaft, new 3 of 3, on the step;
+recentre-edge, portal-hole's halt and step-shaft passed with it, and portal-hole's door 2 of 3, as
+the code before did 1 of 2 on the same busy machine).
 And a walk whose last plan the pathfinder
 had cut short for a tick (a "partial" plan) left that search going after the goal was reached: each
 tick it handed back the goal's point, the bot was "there" within 0.35 of it, and the pathfinder
@@ -2094,6 +2104,19 @@ later. On the code before it was in the lava at 6 health, 2 runs of 2; now it st
 
 ```bash
 npm run test:recentre-edge
+```
+
+The shaft-lip check builds recording 78's spot in a block of stone at x/z 8600: a tunnel with its
+floor's top at y 100, a step one block down at x 8601, and a shaft one block wide at x 8602 open 25
+blocks down past it. The bot is put in the air 1.5 blocks over the step, its middle 0.05 past the
+step's far edge (over the shaft) and its feet still over the step; as it comes down, a walk is set
+going and at once stopped and dropped, the full stop. It passes if the bot comes to rest on the
+step. Fall damage is off, so a fall shows in its height. On the code before, the stop put it in the
+middle of the shaft's cell and it went to the bottom, 2 runs of 2; now it came down on the step,
+3 of 3 (and 3 of 3 again in a second run).
+
+```bash
+npm run test:shaft-lip
 ```
 
 The sea-explore check puts a bot in the sea off the spawn on real terrain (seed 12345, at 29, 61, 22,

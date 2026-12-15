@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import { createRequire } from 'node:module';
-import { airborneOverDrop, coastsOverDrop, deepDropAt, edgeAhead, guardJumps, guardRecentre, standLevel } from '../../src/bot/edge.js';
+import { airborneOverDrop, coastsOverDrop, deepDropAt, edgeAhead, guardJumps, guardRecentre, landsWithin, standLevel } from '../../src/bot/edge.js';
 
 /** A world from a function of the block position to a name ('air' and the like are empty). */
 function world(name: (p: Vec3) => string) {
@@ -174,7 +174,7 @@ test('coastsOverDrop: in the air over a step with a shaft past it, going on down
 // its middle just past it over z 349, open down to the lava at y 31.
 const delta73 = world((p) => (p.y <= 31 ? 'lava' : p.y === 49 && p.z >= 350 ? 'basalt' : 'air'));
 
-test('guardRecentre: a full stop that puts the bot in the middle of an open cell over lava is undone; one onto a floor, or in the air, is not', async () => {
+test('guardRecentre: a full stop that puts the bot in the middle of an open cell over lava is undone, on the ground or in the air; one onto a floor, or in the air over the drop already, is not', async () => {
   const fake = (pos: Vec3, onGround: boolean) => {
     let cleared = 0;
     const bot = {
@@ -201,9 +201,35 @@ test('guardRecentre: a full stop that puts the bot in the middle of an open cell
   floor.fullStop();
   await Promise.resolve();
   assert.equal(floor.bot.entity.position.z, 350.5);
-  // In the air: not this guard's to undo.
+  // In the air over the edge of its floor, put over the open cell: undone too (recording 78's shaft).
   const air = fake(new Vec3(-216.5, 50.4, 349.95), false);
   air.fullStop();
   await Promise.resolve();
-  assert.equal(air.bot.entity.position.z, 349.5);
+  assert.equal(air.bot.entity.position.z, 349.95, 'back over the edge of the floor');
+  // In the air over the drop already: going down it anyway, let be.
+  const falling = fake(new Vec3(-216.5, 50.4, 349.65), false);
+  falling.fullStop();
+  await Promise.resolve();
+  assert.equal(falling.bot.entity.position.z, 349.5);
+  // In the air over the floor, put over the floor: let be.
+  const hop = fake(new Vec3(-216.5, 50.4, 350.95), false);
+  hop.fullStop();
+  await Promise.resolve();
+  assert.equal(hop.bot.entity.position.z, 350.5);
+});
+
+test('landsWithin: off a one-block step with a shaft past it, feet over the step land; feet over the shaft alone do not', () => {
+  // Floor at y 23 from x -249 east (the bot stands at y 24); the step's floor at y 22 at x -250; the
+  // shaft at x -251 open down to y -2, rock at y -2.
+  const shaft = world((p) => {
+    if (p.x >= -249) return p.y <= 23 ? 'stone' : 'air';
+    if (p.x === -250) return p.y <= 22 ? 'stone' : 'air';
+    if (p.x === -251) return p.y <= -2 ? 'stone' : 'air';
+    return p.y <= 23 ? 'stone' : 'air';
+  });
+  assert.equal(landsWithin(shaft, { x: -250.1, y: 23.3, z: 285.5 }, 3), true, 'feet over the step floor in part');
+  assert.equal(landsWithin(shaft, { x: -250.5, y: 23.3, z: 285.5 }, 3), false, 'over the shaft');
+  assert.equal(landsWithin(shaft, { x: -249.5, y: 23.3, z: 285.5 }, 3), true);
+  assert.equal(landsWithin(sea, { x: 65.5, y: 92, z: 0.5 }, 3), false, 'over the lava sea');
+  assert.equal(landsWithin(world((p) => (p.y <= 20 ? 'water' : 'air')), { x: 0.5, y: 23, z: 0.5 }, 3), true, 'water breaks it');
 });
