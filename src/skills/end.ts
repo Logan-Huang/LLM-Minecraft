@@ -563,6 +563,19 @@ export function partInReach(eye: Vec3, parts: { head?: Box; body: Box }, reach =
 }
 
 /**
+ * Coming down onto the perch (`top` the top bedrock of the fountain's pillar, `d` the dragon): plan
+ * for where it will sit, right under that, while it is still well out, or the bot is under there
+ * already, or anywhere down in the pit round the pillar (over to the pillar along the pit floor, not
+ * up over the rim with it near). Planned for the lower of the two seats it takes, level with the top
+ * bedrock, where the pit is not below its head and neck: only right beside the pillar is.
+ */
+export function landingPlan(me: Vec3, d: Vec3, top: Vec3): boolean {
+  const seat = new Vec3(top.x + 0.5, top.y, top.z + 0.5);
+  const inPit = me.y <= top.y - 2.5 && Math.hypot(me.x - seat.x, me.z - seat.z) < 4.5;
+  return Math.hypot(d.x - top.x, d.z - top.z) >= 20 || clearOfHead(me, seat, 0.05) || inPit;
+}
+
+/**
  * Where to stand to hit the dragon on its perch, as a player does, in reach and out of harm: where
  * its head and neck can't touch (below them all, the empty exit portal under the perch, whichever
  * way it turns; or clear of them as it faces now), out of any cloud of breath and of the flame it
@@ -695,8 +708,12 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
     return () => (!startedIn && breathAt(bot, 1) ? "the dragon's breath is in the way" : undefined);
   };
   // Where it sits on the fountain: its middle a block over the top bedrock (where it is, if no
-  // fountain was found).
+  // fountain was found). Some perches it sits level with the top bedrock instead: coming down, it is
+  // planned for there, the lower, where the pit round the pillar is no longer below its head and neck
+  // (a bench bot waiting 4 blocks out in the pit for a dragon coming down was hit by its head as it
+  // sat down level with the bedrock, and twice more getting out of the way).
   const perchY = found ? found.y + 1 : Infinity;
+  const lowPerchY = found ? found.y : Infinity;
   let lastHp = bot.health;
   let whyLogged = 0;
   let phaseSince = Date.now();
@@ -760,12 +777,11 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
         lastPhase = phase;
       }
       const perched = phase !== undefined ? SITTING.has(phase) : low;
-      // Coming down onto the perch: the pit under it is safe already, its head and neck coming down
-      // over it, never into it. Into the pit while it is still well out, or stay there; not over the
-      // rim with it near (its head, ahead of it as it came in, hit a bench bot walking in 4 blocks
-      // from the fountain): keep clear then, and go in once it sits.
-      const underPerch = found !== undefined && clearOfHead(me, new Vec3(top.x + 0.5, perchY, top.z + 0.5), 0.05);
-      const landing = phase === LANDING && (Math.hypot(d.x - top.x, d.z - top.z) >= 20 || underPerch);
+      // Coming down onto the perch: right under where it will sit (beside the pillar) is safe, its head
+      // and neck coming down round it. In there while it is still well out, or from anywhere in the
+      // pit; not over the rim with it near (its head, ahead of it as it came in, hit a bench bot
+      // walking in 4 blocks from the fountain): keep clear then, and go in once it sits.
+      const landing = phase === LANDING && (found ? landingPlan(me, d, top) : Math.hypot(d.x - top.x, d.z - top.z) >= 20);
       // Taking off from the perch: its head goes up and away, and its wings sweep a box from 2 below
       // its middle up, over the pit floor (feet a block below the ground round it) but not over the
       // ground round the pit. Stay in the pit till it is off (bench bots climbing out as it rose were
@@ -805,7 +821,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
         const yawDir = headDir(dragon.yaw);
         const fwd = flame ? flame.dir : headSide !== 0 ? { x: yawDir.x * headSide, z: yawDir.z * headSide } : undefined;
         // Coming down: where it will sit, over the fountain; sitting: where it is, no higher than that.
-        const dd = landing && found ? new Vec3(top.x + 0.5, perchY, top.z + 0.5) : new Vec3(d.x, Math.min(d.y, perchY), d.z);
+        const dd = landing && found ? new Vec3(top.x + 0.5, lowPerchY, top.z + 0.5) : new Vec3(d.x, Math.min(d.y, perchY), d.z);
         // The way it faces is fixed while it breathes (the flame shows it), 10 s; otherwise it turns
         // to face a player near it, and only right under its middle is out of its head's way. Under
         // it again before the 10 s are up.

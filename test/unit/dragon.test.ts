@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { aimPoint, clearOfHead, dragonCost, dragonParts, gap, headDir, touched } from '../../src/bot/dragon.js';
-import { partInReach, perchSpot, REACH } from '../../src/skills/end.js';
+import { landingPlan, partInReach, perchSpot, REACH } from '../../src/skills/end.js';
 import { STRIKE_REACH } from '../../src/reflex/behaviours.js';
 
 // The exit portal as the game builds it, origin (0, 64, 0): a bedrock floor at 63 within 2.5 of the
@@ -116,4 +116,27 @@ test('walks are charged for spots the head or neck would touch, not for the pit 
   assert.equal(cost(0, 65, 5), 60);
   assert.equal(cost(1, 64, 0), 0);
   assert.equal(cost(10, 65, 10), 0);
+});
+
+test('coming down, the bot plans for the low seat: from the pit over to the pillar, not 4 out where its head reached', () => {
+  const top = new Vec3(0, 67, 0);
+  // A bench bot waited at (3, 64, 3), under it for a seat a block over the top bedrock; it sat level
+  // with the bedrock, and its head hit the bot there 4.3 to 4.9 from its middle.
+  const pit = new Vec3(3.5, 64, 3.5);
+  assert.equal(clearOfHead(pit, new Vec3(0.5, 68, 0.5), 0.05), true);
+  assert.equal(clearOfHead(pit, new Vec3(0.5, 67, 0.5), 0.05), false);
+  // Still in the pit as it comes in close: keep to the plan (over to the pillar), not up over the rim.
+  const near = new Vec3(8, 75, 3);
+  assert.equal(landingPlan(pit, near, top), true);
+  const s = perchSpot(botAt(pit), new Vec3(0.5, 67, 0.5), undefined, 6)!;
+  assert.equal(s.under, true);
+  assert.equal(s.at.y, 64);
+  assert.ok(Math.hypot(s.at.x + 0.5 - 0.5, s.at.z + 0.5 - 0.5) <= 1.5, `${s.at}`);
+  assert.equal(clearOfHead(s.at.offset(0.5, 0, 0.5), new Vec3(0.5, 67, 0.5), 0.05), true);
+  // On the ground over the rim with it close: keep clear; with it well out: go in.
+  const rim = new Vec3(4.5, 65, 0.5);
+  assert.equal(landingPlan(rim, near, top), false);
+  assert.equal(landingPlan(rim, new Vec3(30, 90, 0), top), true);
+  // Right beside the pillar on the pit floor: under the low seat too.
+  assert.equal(landingPlan(new Vec3(1.5, 64, 0.5), near, top), true);
 });
