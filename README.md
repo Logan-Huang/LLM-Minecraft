@@ -988,6 +988,17 @@ bucket) the old code said calm after 0.75 s with the bot still 12.7 blocks up, t
 on the floor. In the Nether it pours no water: it boils away there. A fall the bot died of is not reported as one it
 lived through: a test bot that poured the bucket and died on landing was told it "poured the bucket and lost 0
 health" (the report now waits for the landing and says nothing after a death; `test/unit/fall.test.ts`).
+While the bucket is coming out, no other reflex starts, one that is running is stopped, and the
+bucket goes back into the hand if anything took it. Recording 78's bot, its bag full, fell 25 blocks
+down its own mine shaft: the fall stopped its code, which let the drop-junk reflex start, and in a
+shaft that digs a hole for the junk with the pickaxe in hand; the bot hit the floor with no water
+poured and died (fixed: scenario `fall-full-bag`, a full bag and a fall down a shaft one block wide
+and 30 deep; old 0 of 2, both died, new 3 of 3, the water poured and no health lost;
+`fall-with-bucket`, `calm-after-landing`, `fall-without-bucket` and `junk-no-hole` passed with it).
+
+```bash
+npm run test:reflexes -- --only fall-full-bag,fall-with-bucket,calm-after-landing
+```
 
 The reflexes and the LLM's code share a lock (`src/agent/control.ts`). The urgent reflexes (all but
 fight from cover, leave water, snack, dig in / dig out, put on armour and drop junk) stop the running action; the rest wait until no code is running (the LLM is thinking,

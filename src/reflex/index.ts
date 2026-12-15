@@ -361,6 +361,9 @@ export class Reflexes {
     });
     this.fall = new FallGuard(bot, {
       interrupt: (r) => host.interruptAction(`Interrupted by reflex: ${r}`),
+      // A reflex running as the bot falls (a fight that knocked it off, a junk throw at the edge)
+      // would take the hand or the look from the bucket: stopped (see clutching).
+      clutch: (r) => this.current?.abort.abort(r),
       note: (t) => host.note(`Reflex: ${t}`),
       log: (t) => log.reflex(t),
     });
@@ -586,6 +589,9 @@ export class Reflexes {
       const out = sh.type === 'pillar' ? p.y < sh.cover.y + 0.5 || bot.blockAt(sh.cover)?.boundingBox !== 'block' : p.y >= sh.cover.y;
       if (out || p.distanceTo(sh.cover) > 6) this.shelter = undefined;
     }
+    // Falling with the water bucket coming out: nothing else starts until it is poured or the bot is
+    // down (see FallGuard.clutching).
+    if (this.fall.clutching) return;
     const s = this.sense();
     this.crouchOnPillar(s);
     const best = this.pick(s);
@@ -629,7 +635,7 @@ export class Reflexes {
       let instant = 0;
       const runs = new Map<string, number>();
       for (let i = 0; job && i < 30; i++) {
-        if (!this.bot.entity || this.bot.health <= 0 || !this.timer) break;
+        if (!this.bot.entity || this.bot.health <= 0 || !this.timer || this.fall.clutching) break;
         // A reflex that can wait (not a fight, a fall, lava or air running out) and keeps coming back
         // in one chain isn't getting anywhere: let the agent's action have a go. A bot in a pool it
         // could not climb out of was lifted to the surface 30 times in a row, 6 minutes, while the

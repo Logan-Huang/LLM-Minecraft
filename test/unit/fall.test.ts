@@ -72,3 +72,34 @@ test('fall guard: tells of a fall it lived through', async () => {
   assert.equal(f.said.length, 1);
   assert.match(f.said[0]!, /Fell 29 blocks and took 11 damage/);
 });
+
+test('fall guard: the bucket goes back into the hand when something else took it mid-fall', () => {
+  // Recording 78: the auto-drop reflex started as the bot fell down its own shaft with a full bag.
+  const f = faller('minecraft:overworld');
+  const equipped: string[] = [];
+  const clutched: string[] = [];
+  (f.bot as unknown as { equip: (item: { name: string }) => Promise<void> }).equip = async (item) => {
+    equipped.push(item.name);
+    f.bot.heldItem = { name: item.name };
+  };
+  (f.guard as unknown as { hooks: { clutch: (r: string) => void } }).hooks.clutch = (r) => clutched.push(r);
+  f.tick(80);
+  f.tick(78);
+  assert.equal(f.guard.clutching, true);
+  assert.equal(clutched.length, 1);
+  assert.deepEqual(equipped, ['water_bucket']);
+  return new Promise<void>((done) => {
+    setImmediate(() => {
+      f.bot.heldItem = { name: 'stone_pickaxe' }; // a reflex's junk hole
+      f.tick(70);
+      assert.deepEqual(equipped, ['water_bucket', 'water_bucket']);
+      setImmediate(() => {
+        f.tick(60);
+        f.tick(53);
+        f.tick(52); // pours: the floor is in reach from where the server has it
+        assert.equal(f.guard.clutching, false);
+        done();
+      });
+    });
+  });
+});

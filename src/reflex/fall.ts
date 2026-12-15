@@ -10,6 +10,8 @@ import { isWater } from './senses.js';
 export interface FallHooks {
   /** Stop the LLM's action (it was probably the cause, and is now moot). */
   interrupt(reason: string): void;
+  /** The bucket is coming out: stop any reflex that is running, as it would take the hand or the look. */
+  clutch?(reason: string): void;
   note(text: string): void;
   log(text: string): void;
 }
@@ -34,6 +36,8 @@ export class FallGuard {
   private enabled = true;
   /** Deaths so far: a fall told of after the bot died is no fall broken. */
   private deaths = 0;
+  /** An equip of the bucket under way. */
+  private equipping = false;
 
   constructor(
     private readonly bot: Bot,
@@ -60,6 +64,16 @@ export class FallGuard {
   /** Falling now (off the ground, out of water, going down), whether or not the bucket comes out. */
   get airborne(): boolean {
     return this.falling !== undefined;
+  }
+
+  /**
+   * Falling with the water bucket out (or coming out) and not yet poured: no reflex may start now,
+   * as any of them would take the hand or the look. Recording 78's bot, with a full bag, fell 25
+   * blocks down its own mine shaft; the code stopped for the fall let the auto-drop reflex start, and
+   * the bot hit the floor with no water poured and died.
+   */
+  get clutching(): boolean {
+    return Boolean(this.falling?.prepared && !this.falling.poured);
   }
 
   private tick(): void {
@@ -105,10 +119,25 @@ export class FallGuard {
     this.falling.groundTop = ground.top;
     if (!this.falling.prepared) {
       this.falling.prepared = true;
-      this.hooks.interrupt(`falling about ${Math.round(total)} blocks`);
-      if (bot.heldItem?.name !== 'water_bucket' && bucket) void bot.equip(bucket, 'hand').catch(() => {});
+      const why = `falling about ${Math.round(total)} blocks`;
+      this.hooks.interrupt(why);
+      this.hooks.clutch?.(why);
+      this.equipBucket();
       void bot.look(e.yaw, -Math.PI / 2, true);
-    }
+    } else this.equipBucket();
+  }
+
+  /** The bucket into the hand, again if something else took the hand since (one equip at a time). */
+  private equipBucket(): void {
+    const bot = this.bot;
+    if (this.equipping || bot.heldItem?.name === 'water_bucket') return;
+    const bucket = bot.inventory.items().find((i) => i.name === 'water_bucket');
+    if (!bucket) return;
+    this.equipping = true;
+    void bot
+      .equip(bucket, 'hand')
+      .catch(() => {})
+      .finally(() => (this.equipping = false));
   }
 
   private landed(f: { startHealth: number; peak: number; poured?: Vec3 }): void {

@@ -2619,6 +2619,39 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'fall-full-bag'(c) {
+    // Recording 78: a bot with a full bag fell 25 blocks down its own mine shaft, a water bucket in
+    // its bag. The fall guard stopped its code and took the bucket out; with the code stopped, the
+    // auto-drop reflex started at once for the full bag, and the bot hit the floor and died. Here:
+    // the code running (so nothing starts before the fall), a full bag, and a shaft one block wide
+    // and 30 deep to fall down (in the open, junk goes over the edge; in a shaft, into a dug hole).
+    const x = CX + 8;
+    const z = CZ + 8;
+    cmd(`fill ${x - 1} ${P + 1} ${z - 1} ${x + 1} ${P + 31} ${z + 1} stone`);
+    cmd(`fill ${x} ${P + 1} ${z} ${x} ${P + 31} ${z} air`);
+    try {
+      const action = await c.host.startAction();
+      cmd(`give ${c.name} water_bucket`);
+      cmd(`give ${c.name} stone_pickaxe`);
+      for (let i = 0; i < 34; i++) cmd(`give ${c.name} cobblestone 64`);
+      const full = await waitFor(() => countItem(c.bot, 'cobblestone') >= 34 * 64 && countItem(c.bot, 'water_bucket') === 1, 5000);
+      await tp(c, x + 0.5, P + 31, z + 0.5);
+      const reason = await Promise.race([action.interrupted, sleep(10_000).then(() => '')]);
+      action.stop();
+      const wet = () => Boolean((c.bot.entity as unknown as { isInWater?: boolean }).isInWater);
+      await waitFor(() => (c.bot.entity.onGround || wet()) && c.bot.entity.position.y < P + 3, 10_000);
+      await sleep(2000);
+      const note = c.host.notes.find((n) => n.includes('Fell'));
+      const ran = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error ?? ''}`.slice(0, 120)).join(' / ');
+      return {
+        ok: full && c.host.deaths.length === 0 && c.bot.health >= 18 && Boolean(note?.includes('poured')),
+        detail: `bag full ${full} | interrupt "${reason}" | ${note ?? 'no note'} | health ${c.bot.health} | deaths ${c.host.deaths.length} | reflexes run: ${ran || 'none'}`,
+      };
+    } finally {
+      cmd(`fill ${x - 1} ${P + 1} ${z - 1} ${x + 1} ${P + 31} ${z + 1} air`);
+    }
+  },
+
   async 'calm-after-landing'(c) {
     // Recording 42: the fall reflex cut a dig short 24 blocks up and the next turn began at once, its
     // code digging and walking in mid-air. waitForCalm (what the agent does before each turn) must not
