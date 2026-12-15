@@ -114,6 +114,11 @@ export function pickaxeMakings(bot: Bot): string | undefined {
 export async function keepPickaxe(ctx: SkillContext, below = 48): Promise<string | undefined> {
   const { bot } = ctx;
   if (pickaxeUsesLeft(bot) >= below) return undefined;
+  // Not in walls (the reflexes' or a camp) while a few uses are left: in a box one wide the table
+  // goes in a nook dug in a wall and is taken up again after the craft, leaving a hole. Recording
+  // 72's bot, walled in 8 blocks from a spawner with 14 uses left, made one so, had its walls given
+  // up for the hole, walked to camp by the spawner and lost 11 health in the open on the way.
+  if (shelterOf(bot) && pickaxeUsesLeft(bot) >= 8) return undefined;
   const make = pickaxeMakings(bot);
   if (!make || timeLeft(ctx) < 15_000) return undefined;
   try {
@@ -1879,6 +1884,8 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   }
 
   async function campAt(sp: Vec3, stand: Vec3, fromWalls: boolean): Promise<string | undefined> {
+    const h0 = bot.health;
+    let stuck = false;
     if (!feetCell(bot).equals(stand)) {
       ctx.log(`to ${fmt(stand)}, beside the spawner at ${fmt(sp)}, to wall in there${fromWalls ? ", out of the reflexes' walls" : ''}`);
       if (fromWalls) {
@@ -1890,15 +1897,34 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         const side = Math.abs(dx) >= Math.abs(dz) ? new Vec3(Math.sign(dx), 0, 0) : new Vec3(0, 0, Math.sign(dz));
         for (const p of [f.plus(side), f.plus(side).offset(0, 1, 0)]) await digAt(ctx, p).catch(() => {});
       }
-      const h0 = bot.health;
-      await walkUntil(ctx, () => bot.health < Math.min(12, h0 - 4), (c) => gotoGoal(c, new goals.GoalBlock(stand.x, stand.y, stand.z), Math.min(15_000, timeLeft(ctx) - 8000))).catch((e: Error) => {
+      // Nor standing in the blazes' fire while the pathfinder thinks: recording 72's bot, out of its
+      // walls 8 blocks from a spawner and 3 over it, stood 10 s in one place (the pathfinder's time
+      // to think) going from 20 health to 12 alight, was sent on to the spawner and back to the walk,
+      // and was walled in by the reflexes at 9. Hurt or alight and not 1.5 blocks on after 2.5 s: stop.
+      const from = bot.entity.position.clone();
+      const t0 = Date.now();
+      const standing = () => {
+        stuck ||= Date.now() - t0 > 2500 && bot.entity.position.distanceTo(from) < 1.5 && (bot.health < h0 - 1 || isOnFire(bot));
+        return stuck;
+      };
+      await walkUntil(ctx, () => bot.health < Math.min(12, h0 - 4) || standing(), (c) => gotoGoal(c, new goals.GoalBlock(stand.x, stand.y, stand.z), Math.min(15_000, timeLeft(ctx) - 8000))).catch((e: Error) => {
         checkAbort(ctx);
         log.debug(`campAt: walk to ${fmt(stand)}: ${e.message}`);
       });
     }
     const feet = feetCell(bot);
     if (feet.distanceTo(sp) > 4.5 || !boxPlan(bot, ctx.mcData, feet).ok) {
-      ctx.log(`could not get to ${fmt(stand)} beside the spawner (at ${fmt(feet)})`);
+      ctx.log(`could not get to ${fmt(stand)} beside the spawner (at ${fmt(feet)}${stuck ? ', not moving under fire' : ''})`);
+      // Hurt on the way or stuck there, and near enough the spawner for blazes to come up to walls:
+      // walls up where it stands, as a player who cannot get through does, not on again into the fire.
+      const hurt = stuck || bot.health < h0 - 2;
+      if (hurt && feet.distanceTo(sp) <= 12 && boxPlan(bot, ctx.mcData, feet).ok) {
+        const r = await campWalls(bot, ctx.signal);
+        if (r.ok) {
+          return `; could not get to ${fmt(stand)} beside the spawner at ${fmt(sp)} (${stuck ? 'stood under fire' : 'hurt on the way'}, health ${Math.round(bot.health)}/20): walled in where it stood at ${fmt(feet)}, ${Math.round(feet.distanceTo(sp))} blocks from it, as a camp${hasBow() ? '' : ' with no bow'}: the reflexes hit each blaze that comes within reach of the walls through a window; call again to go on`;
+        }
+        ctx.log(`could not wall in where it stood: ${r.note}`);
+      }
       return undefined;
     }
     const r = await campWalls(bot, ctx.signal);

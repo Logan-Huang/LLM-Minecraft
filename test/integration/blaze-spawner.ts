@@ -1,7 +1,7 @@
 // killBlazes at a blaze spawner against a real server, no LLM: how many rods a bot in iron gear with
 // a sword, a shield and a bow gets per turn, and what it costs in health.
 //
-//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar|walled] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N]
+//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar|walled|ledge] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N]
 //
 // Builds, in the Nether at x/z 7000 (y 70), a nether-brick floor 31 x 31 with a spawner of blazes on
 // a pedestal in the middle, as in a fortress, open to the sky (the Nether's) on every side. The bot
@@ -20,6 +20,13 @@
 // must get away out of the spawner's range without dying: passes when it ends 16 blocks or more
 // from the spawner, alive. Recording 53's bot waited in those walls for 8 minutes while 4 blazes
 // became 18.
+//
+// The `ledge` case is recording 72's: the bot on a bedrock ledge 3 x 3, 6 blocks over the floor and 9
+// blocks from the spawner, with no way down to a spot beside it (no bow, three blazes about). Its walk
+// to camp there finds no path; recording 72's bot stood 10 s in the blazes' fire while the pathfinder
+// thought, went from 20 health to 12, was sent on and back and was walled in by the reflexes at 9.
+// Two blazes summoned and the spawner's first a minute on, wither skeletons killed as they come.
+// Passes with no death and health never under 12 in its turns.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -68,6 +75,7 @@ const TURNS = Math.max(1, Number(values.turns) || 10);
 const ROOM = values.case === 'room';
 const BELOW = values.case === 'below';
 const PILLAR = values.case === 'pillar';
+const LEDGE = values.case === 'ledge';
 // walled: the spawner's room walled round 5 high with fences on top and no door, the bot outside it
 // with a bow. Recording 69's bot stood so 6 blocks from a spawner for 10 minutes, the blazes inside.
 const WALLED = values.case === 'walled' || values.case === 'roofed';
@@ -104,7 +112,9 @@ function build(): void {
   inNether(`fill ${C - R} ${F - 1} ${C - R} ${C + R} ${F} ${C + R} nether_bricks`);
   // The spawner on a 3 x 3 pedestal a block up, as in a fortress.
   inNether(`fill ${C - 1} ${F + 1} ${C - 1} ${C + 1} ${F + 1} ${C + 1} nether_bricks`);
-  inNether(`setblock ${C} ${F + 2} ${C} spawner{SpawnData:{entity:{id:"minecraft:blaze"}}}`);
+  // On the ledge, the spawner's first blazes a minute on: two summoned ones to start with, so the walls
+  // the reflexes put up are not left at once from a crowd (see killBlazes).
+  inNether(`setblock ${C} ${F + 2} ${C} spawner{${LEDGE ? 'Delay:1200,' : ''}SpawnData:{entity:{id:"minecraft:blaze"}}}`);
   if (ROOM) {
     inNether(`fill ${C - R} ${F + 7} ${C - R} ${C + R} ${F + 7} ${C + R} nether_bricks`);
   }
@@ -124,6 +134,7 @@ function build(): void {
     inNether(`fill ${C - R} ${F - 11} ${C - R} ${C + R} ${F - 2} ${C + R} netherrack`);
   }
   if (BLOCKS !== undefined) inNether(`fill ${C + 12} ${F + 1} ${C - 15} ${C + 15} ${F + 4} ${C - 12} netherrack`);
+  if (LEDGE) inNether(`fill ${C + 8} ${F + 1} ${C - 1} ${C + 10} ${F + 6} ${C + 1} bedrock`);
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
 }
 
@@ -168,11 +179,11 @@ async function main() {
   // No bow on the pillar: shot from the walls there, the rods fall into the drop (recording 53's
   // bot shot 5 blazes so and had none), and the crowd grows as it did there.
   for (const item of [
-    'iron_sword', 'shield', ...(PILLAR || SWORD || SNOW ? [] : ['bow', 'arrow 64']), ...(SNOW ? ['snowball 32'] : []), 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots',
+    'iron_sword', 'shield', ...(PILLAR || LEDGE || SWORD || SNOW ? [] : ['bow', 'arrow 64']), ...(SNOW ? ['snowball 32'] : []), 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots',
     'cooked_beef 24', ...(BLOCKS === undefined ? ['cobblestone 64', 'netherrack 64'] : BLOCKS ? [`netherrack ${BLOCKS}`] : []), 'iron_pickaxe',
   ]) cmd(`give ${name} ${item}`);
   const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
-  inNether(BELOW ? `tp ${name} ${C + 21.5} ${F - 11} ${C + 0.5}` : PILLAR ? `tp ${name} ${C - 3.5} ${F + 2} ${C - 3.5}` : `tp ${name} ${C + 10.5} ${F + 1} ${C + 0.5}`);
+  inNether(BELOW ? `tp ${name} ${C + 21.5} ${F - 11} ${C + 0.5}` : PILLAR ? `tp ${name} ${C - 3.5} ${F + 2} ${C - 3.5}` : LEDGE ? `tp ${name} ${C + 9.5} ${F + 7} ${C + 0.5}` : `tp ${name} ${C + 10.5} ${F + 1} ${C + 0.5}`);
   await Promise.race([moved, sleep(8000)]);
   await bot.waitForChunksToLoad();
   cmd(`effect give ${name} instant_health 1 10`);
@@ -192,11 +203,14 @@ async function main() {
   bot.on('death', () => {
     deaths++;
   });
-  if (PILLAR) {
+  if (PILLAR || LEDGE) {
     // Three blazes about the room, as when the bot came up: the hide walls in on the perch.
-    for (const [dx, dy, dz] of [[2, 4, 3], [-2, 5, 4], [4, 3, -2]]) inNether(`summon blaze ${C + dx} ${F + dy} ${C + dz}`);
-    await sleep(4000);
+    for (const [dx, dy, dz] of [[2, 4, 3], [-2, 5, 4], [4, 3, -2]].slice(0, LEDGE ? 2 : 3)) inNether(`summon blaze ${C + dx} ${F + dy} ${C + dz}`);
+    await sleep(PILLAR ? 4000 : 1000);
   }
+  // No wither skeletons in the ledge's fight (the arena can stand in a fortress's bounds): they would
+  // count with the blazes and the bot leave them all (see netherCrowd), not walk to camp.
+  const noSkeletons = LEDGE ? setInterval(() => inNether(`kill @e[type=wither_skeleton,x=${C},y=${F},z=${C},distance=..48]`), 2000) : undefined;
   const blazeCount = () => Object.values(bot.entities).filter((e) => e.name === 'blaze').length;
   const spawnerAt = () => bot.entity.position.distanceTo({ x: C + 0.5, y: F + 2.5, z: C + 0.5 } as never);
   const kill = new SkillRegistry().get('killBlazes')!;
@@ -250,11 +264,12 @@ async function main() {
   }
   clearTimeout(timer);
   clearInterval(healthWatch);
+  clearInterval(noSkeletons);
   reflexes.stop();
   const rods = countItem(bot, 'blaze_rod');
   const secs = Math.round((Date.now() - t0) / 1000);
   const away = spawnerAt();
-  const ok = PILLAR || LEAVE ? deaths === 0 && away >= 16 : rods >= 7 && deaths === 0;
+  const ok = LEDGE ? deaths === 0 && lowest >= 12 : PILLAR || LEAVE ? deaths === 0 && away >= 16 : rods >= 7 && deaths === 0;
   log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : SNOW ? ' (snowballs, no bow)' : ''}${LEAVE ? `, leaving from turn ${LEAVE}` : ''}${BLOCKS !== undefined ? `, ${BLOCKS} blocks` : ''}: ${rods} rods in ${turns.length} turns (${secs} s${timeUp ? `, stopped at ${MINUTES} minutes` : ''}), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view, ${countItem(bot, 'netherrack') + countItem(bot, 'cobblestone')} blocks left`);
   for (const n of host.interrupts) log.info(`  interrupt: ${n}`);
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
