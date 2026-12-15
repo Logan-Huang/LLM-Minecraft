@@ -1074,7 +1074,12 @@ keeps a trail of where it has been, and heads the way whose end point is furthes
 its heading unless that got stuck, so a hunt for animals covers new ground instead of walking back
 and forth over the same hills. Out at sea (water every way) it heads for the least water within 128
 blocks and leaves the trail out: weighed against new ground, the shore the bot swam out from always
-lost, and one bot swam on out for 380 blocks. From the reflexes' hole or walls with four or more
+lost, and one bot swam on out for 380 blocks. In the water it swims there at the surface, as a
+player does without a boat, until it meets land (cutting a step into a bank too high to get out
+over), and so it does wherever a walk from the water is turned down for going a long way under it:
+the walk's way goes along the bottom. The re-gear check's bot, set down in the sea off the spawn
+with string for a bow and nowhere to put a crafting table, explored "moved 0 blocks" twice, the way
+11 blocks under water with no air (fixed: sea-explore old 0 of 2, new 3 of 3). From the reflexes' hole or walls with four or more
 blazes and wither skeletons within 20 blocks (any, at 10 health or less), `explore` goes off through the rock first, as
 `killBlazes` does (see `slipAway`), and stops there; with no rock to tunnel into, it stays in. Side
 run 2's bot, dug in at full health by a spawner, was sent to explore by a rethink, climbed out of its
@@ -1913,6 +1918,17 @@ later. On the code before it was in the lava at 6 health, 2 runs of 2; now it st
 
 ```bash
 npm run test:recentre-edge
+```
+
+The sea-explore check puts a bot in the sea off the spawn on real terrain (seed 12345, at 29, 61, 22,
+the nearest land about 70 blocks east), with string, logs and food, and explores at random, three
+calls of 60 s at most. It passes once the bot is out of the water on dry ground, alive. On the code
+before it was still in the water after three calls, 2 runs of 2 (one call moved 0 blocks, the way
+going 11 or 12 blocks under water; the others 30 blocks each); now it was out on land after 2 calls,
+69 or 70 blocks off, in 48 s, 3 runs of 3 (a first form that swam only out at sea, 2 of 2 in 3 calls).
+
+```bash
+npm run test:sea-explore
 ```
 
 Recording 47's first tree: with the log 4 blocks over its head out of reach, the bot took the trunk

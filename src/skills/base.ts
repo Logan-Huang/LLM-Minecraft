@@ -262,6 +262,8 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
   // Climbing out of rock a call or two ago, and still under it: on up first.
   if (!pre && climbingOn(bot) && timeLeft(ctx) > 15_000) pre = `On up out of the rock: ${await upOutOfRock(ctx, bot.entity.position.y + 48)}. `;
   let seaNote = '';
+  let atSea = false;
+  let reach = dist;
   if (dir === 'random' || !DIRECTIONS[dir]) {
     const dim = dimOf(bot);
     // Not towards a place where mobs swarmed or killed the bot, until it is geared (a warden's, ever).
@@ -269,8 +271,8 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
     const me = bot.entity.position;
     // Out at sea, water every way for `dist` blocks: look as far as the world is loaded for land, as
     // a player scans the horizon (a bot that respawned in the ocean picked a new way every 32 blocks).
-    const atSea = Object.values(DIRECTIONS).every(([ddx, ddz]) => surfaceWater(bot, me, ddx, ddz, dist) >= 0.9);
-    const reach = atSea ? 128 : dist;
+    atSea = Object.values(DIRECTIONS).every(([ddx, ddz]) => surfaceWater(bot, me, ddx, ddz, dist) >= 0.9);
+    reach = atSea ? 128 : dist;
     // At sea, land is the point, wherever the bot has been: weighed against "away from the trail",
     // the shore it swam out from always lost, and run 15's bot swam on out for 8 legs, 380 blocks.
     // So at sea: no trail, no dice, just the least water (the old heading where it is all the same).
@@ -285,34 +287,54 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
   const tz = Math.round(start.z + dz * dist);
   let note = '';
   const barred0 = slowDigsBarred(bot);
-  try {
-    // Within 2 blocks of the spot, not on it: the exact column can be one the last step can't take
-    // (beside a trunk, under a branch): 5 of 8 explores in the mine-out test, a block short of it,
-    // stood at the foot of an acacia until the walk was stopped as stuck or out of time.
-    await gotoGoal(ctx, new goals.GoalNearXZ(tx, tz, 2));
-  } catch (err) {
-    checkAbort(ctx);
-    note = ` (stopped early: ${(err as Error).message})`;
-    // The pathfinder ran out of time to plan the whole way (a flooded cave, a maze of tunnels): go on
-    // in short legs, each cheap to plan, as long as they get somewhere.
-    if (/to decide path/.test((err as Error).message)) {
-      let legs = 0;
-      for (let leg = 0; leg < Math.ceil(dist / 8); leg++) {
-        const p = bot.entity.position;
-        const left = Math.hypot(tx - p.x, tz - p.z);
-        if (left < 4 || timeLeft(ctx) < 8000) break;
-        const step = Math.min(8, left);
-        const before = p.clone();
-        try {
-          await gotoGoal(ctx, new goals.GoalNearXZ(p.x + ((tx - p.x) / left) * step, p.z + ((tz - p.z) / left) * step, 2), 15_000);
-        } catch {
-          checkAbort(ctx);
+  // In the water out at sea: over toward the least water at the surface, as a player swims without
+  // a boat, breathing all the way, until land is met (a step cut into a bank too high to get out
+  // over). The walk's way goes down along the bottom, and the walk turns down a long swim under
+  // water: the re-gear check's bot, set down in the sea off the spawn, explored "moved 0 blocks" (11
+  // blocks under water with no air) and could not get out to make a crafting table.
+  const wet = () => (bot.entity as unknown as { isInWater?: boolean }).isInWater === true;
+  const swim = async (to: Vec3, ms: number) => {
+    const { swimAshore } = await import('./progression.js');
+    return swimAshore(ctx, to, ms).catch((e: Error) => (checkAbort(ctx), `stopped: ${e.message}`));
+  };
+  if (atSea && wet() && timeLeft(ctx) > 12_000) {
+    const far = new Vec3(Math.round(start.x + dx * reach), Math.floor(start.y), Math.round(start.z + dz * reach));
+    note = ` (swimming at the surface: ${await swim(far, Math.min(90_000, timeLeft(ctx) - 5000))})`;
+  } else {
+    try {
+      // Within 2 blocks of the spot, not on it: the exact column can be one the last step can't take
+      // (beside a trunk, under a branch): 5 of 8 explores in the mine-out test, a block short of it,
+      // stood at the foot of an acacia until the walk was stopped as stuck or out of time.
+      await gotoGoal(ctx, new goals.GoalNearXZ(tx, tz, 2));
+    } catch (err) {
+      checkAbort(ctx);
+      note = ` (stopped early: ${(err as Error).message})`;
+      // The pathfinder ran out of time to plan the whole way (a flooded cave, a maze of tunnels): go on
+      // in short legs, each cheap to plan, as long as they get somewhere.
+      if (/to decide path/.test((err as Error).message)) {
+        let legs = 0;
+        for (let leg = 0; leg < Math.ceil(dist / 8); leg++) {
+          const p = bot.entity.position;
+          const left = Math.hypot(tx - p.x, tz - p.z);
+          if (left < 4 || timeLeft(ctx) < 8000) break;
+          const step = Math.min(8, left);
+          const before = p.clone();
+          try {
+            await gotoGoal(ctx, new goals.GoalNearXZ(p.x + ((tx - p.x) / left) * step, p.z + ((tz - p.z) / left) * step, 2), 15_000);
+          } catch {
+            checkAbort(ctx);
+          }
+          if (bot.entity.position.distanceTo(before) < 2) break;
+          legs++;
         }
-        if (bot.entity.position.distanceTo(before) < 2) break;
-        legs++;
+        if (legs) note = ` (planned the way in ${legs} short leg${legs === 1 ? '' : 's'}: the whole way was too much to work out at once)`;
       }
-      if (legs) note = ` (planned the way in ${legs} short leg${legs === 1 ? '' : 's'}: the whole way was too much to work out at once)`;
     }
+  }
+  // In the water with the walk's way going under it (in sight of land, so not "at sea"): over at
+  // the surface instead.
+  if (/under water/.test(note) && wet() && bot.entity.position.distanceTo(start) < 2 && timeLeft(ctx) > 12_000) {
+    note = ` (the walk's way went under water; swimming at the surface instead: ${await swim(new Vec3(tx, Math.floor(start.y), tz), Math.min(60_000, timeLeft(ctx) - 5000))})`;
   }
   // No way at all from under rock: up and out first; the next call walks on from up there.
   if (!pre && /no path|no way there|stuck/i.test(note) && bot.entity.position.distanceTo(start) < 2 && underRock(bot) && timeLeft(ctx) > 15_000) {
