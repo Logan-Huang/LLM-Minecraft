@@ -1240,6 +1240,12 @@ function wrapAngle(a: number): number {
   return Math.atan2(Math.sin(a), Math.cos(a));
 }
 
+/** The game version whose textures and block data the viewer draws a world of `botVersion` with. */
+export function viewerVersionFor(botVersion: string): string {
+  const { supportedVersions, getVersion } = pvRequire('./viewer/lib/version');
+  return getVersion(botVersion) !== null ? botVersion : supportedVersions[supportedVersions.length - 1];
+}
+
 export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<ViewerHandle> {
   const express = pvRequire('express');
   const { Server } = pvRequire('socket.io');
@@ -1247,11 +1253,10 @@ export async function startViewer(bot: Bot, opts: ViewerOptions): Promise<Viewer
   // Server-side pieces only: ./viewer (index) also loads the three.js renderer, which needs the
   // native canvas package.
   const { WorldView } = pvRequire('./viewer/lib/worldView');
-  const { supportedVersions, getVersion } = pvRequire('./viewer/lib/version');
 
   const viewDistance = opts.viewDistance ?? 6;
-  const native = getVersion(bot.version) !== null;
-  const viewerVersion: string = native ? bot.version : supportedVersions[supportedVersions.length - 1];
+  const viewerVersion = viewerVersionFor(bot.version);
+  const native = viewerVersion === bot.version;
   const translator = native ? null : createTranslator(bot.version, viewerVersion);
   if (translator) {
     log.info(`Viewer: Minecraft ${bot.version} is newer than prismarine-viewer supports; rendering with ${viewerVersion} block data`);

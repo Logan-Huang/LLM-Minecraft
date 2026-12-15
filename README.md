@@ -1660,8 +1660,9 @@ skill library (checks, saving only after a call works, loading the files back, s
 list, learned skills calling each other in the sandbox), world memory (portals, the stronghold,
 the dragon's death, remember/recall), the viewer's chase camera (in a real prismarine world),
 under-water detection (waterlogged blocks, impossible air readings), the watches that restart a
-stalled mineflayer-pvp and clear a pathfinder dig that will never end, and the scripted provider's
-recovery rules.
+stalled mineflayer-pvp and clear a pathfinder dig that will never end, the scripted provider's
+recovery rules, and the recordings' inventory (armour points, each item's picture from the viewer's
+textures, the slots, wear, air and experience read from the bot).
 
 An end-to-end run without Claude: the `scripted` provider answers every turn with fixed code for the
 current milestone, which exercises the loop, the sandbox, the skills, the skill library and the
@@ -2915,6 +2916,13 @@ npm run test:stale-collect
 `npm run timelapse` records one run as a video: the viewer with the chase camera in headless
 Chromium, two pictures per second of real time, played at 60 frames a second (×30), with an overlay
 showing the milestones, the current plan, the last action, health and food, and title and end cards.
+The inventory is drawn too, as the player sees it, with the game's own pictures (the textures
+prismarine-viewer ships): the hotbar with the slot in hand, the hearts, food, armour points, air
+bubbles under water and the experience bar over it, and beside it the inventory window, with the
+player in the armour it wears, the armour and offhand slots, the bag and the hotbar. Tools, food
+and other flat items are their item pictures; blocks are cubes seen from above at an angle, as in a
+slot; worn tools have a wear bar and stacks a count. An item the game draws as a model with no
+plain picture (a chest, a skull) is a short label. `--no-inventory` leaves it all out.
 Ctrl-C (or SIGTERM) ends the run after the current step and still makes the video; a second one quits
 at once, without the video.
 It needs Playwright with Chromium (`npm i -D playwright && npx playwright install chromium`; a global

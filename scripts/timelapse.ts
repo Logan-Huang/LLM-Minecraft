@@ -1,13 +1,16 @@
 // Records a timelapse video of one agent run. The browser viewer runs with the chase camera
 // (--follow), headless Chromium takes a picture of it every --interval seconds, an overlay shows
 // the milestones, the current plan, the last action, health and real time, and ffmpeg joins the
-// pictures (plus a title and an end card) into an mp4.
+// pictures (plus a title and an end card) into an mp4. The bot's inventory shows as a player sees
+// it (scripts/timelapse-hud.js): the hotbar with hearts, food, armour, air and experience, and the
+// inventory window with the player in its armour; --no-inventory leaves it out.
 //
 //   npm run timelapse -- [--until water_bucket] [--provider scripted|claude-agent-sdk]
 //                        [--spread 1500 [--center "x z"] | --tp="x y z"] [--day] [--max-turns 80]
 //                        [--interval 0.5] [--fps 60] [--size 1280x720] [--out data/timelapse.mp4]
 //                        [--name Timelapse] [--skills-dir dir] [--keep-frames]
 //                        [--from milestone --give "item n, item n"]   (one stage, for testing)
+//                        [--no-inventory]
 //
 // Every run is a new player (empty inventory) with its own data folder. The default provider is the
 // scripted stand-in (no Claude usage); --provider claude-agent-sdk records the real agent and plays
@@ -32,6 +35,8 @@ import { runAgent } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { curriculumUntil, dimensionOf } from '../src/goals/curriculum.js';
 import { log } from '../src/log/logger.js';
+import { hudState, Textures } from '../src/viewer/hud.js';
+import { viewerVersionFor } from '../src/viewer/index.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -55,7 +60,9 @@ const { values } = parseArgs({
     'keep-frames': { type: 'boolean', default: false },
     from: { type: 'string' },
     give: { type: 'string' },
+    inventory: { type: 'boolean', default: true },
   },
+  allowNegative: true,
 });
 
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -195,6 +202,8 @@ const CSS = `
 #tl-bottom .fail { background: #ff8a8a; }
 #tl-bottom .reflex { background: #f3c07b; }
 #tl-toast { left: 50%; top: 42%; transform: translate(-50%, -50%); font-size: 30px; font-weight: 800; padding: 14px 26px; background: rgba(30, 90, 50, 0.85); display: none; }
+#tl-hud { position: fixed; left: 50%; bottom: 82px; transform: translateX(-50%); width: 480px; height: 100px; pointer-events: none; }
+#tl-inv { position: fixed; right: 14px; top: 160px; width: 264px; height: 249px; pointer-events: none; }
 #tl-mark { position: absolute; right: 16px; bottom: 82px; font-size: 12px; color: rgba(255,255,255,0.75); text-shadow: 0 1px 2px #000; }
 `;
 
@@ -214,6 +223,7 @@ const OVERLAY_JS = `(() => {
     toast.style.display = s.toast ? 'block' : 'none';
     toast.textContent = s.toast;
     document.getElementById('tl-mark').textContent = s.mark;
+    if (s.hud && window.__hud) window.__hud(s.hud);
   };
 })();`;
 
@@ -233,6 +243,23 @@ const ON_DEMAND_JS = `(() => {
 })();`;
 
 const planner = scripted ? 'Planner: scripted stand-in (no LLM calls)' : 'Planner: Claude via the Agent SDK';
+
+// The page side of the inventory, and the texture version it loads its pictures from.
+const HUD_JS = path.join(path.dirname(new URL(import.meta.url).pathname), 'timelapse-hud.js');
+let hudVersion = '1.21.4';
+
+// The textures the viewer draws the world with, for the inventory's pictures (found once the bot
+// knows the server's version).
+let textures: Textures | undefined;
+let texturesFor: string | undefined;
+function texturesOf(bot: Bot): Textures | undefined {
+  if (!bot.version || texturesFor === bot.version) return textures;
+  texturesFor = bot.version;
+  hudVersion = viewerVersionFor(bot.version);
+  textures = Textures.find(hudVersion);
+  if (!textures) log.warn(`Timelapse: no textures for ${bot.version}; the inventory shows labels`);
+  return textures;
+}
 
 function overlayState(agent: Agent, bot: Bot, startedAt: number) {
   const st = agent.progress;
@@ -264,7 +291,8 @@ function overlayState(agent: Agent, bot: Bot, startedAt: number) {
   const c = live.caption;
   const act = c ? `<span class="tag ${c.kind}">${c.kind === 'ok' ? 'DONE' : c.kind.toUpperCase()}</span>${esc(clip(c.text, 150))}` : '&nbsp;';
   const toast = Date.now() < live.toastUntil ? `✓ ${live.toast}` : '';
-  return { left, right, plan, act, toast, mark: planner };
+  const hud = values.inventory ? hudState(bot, texturesOf(bot)) : undefined;
+  return { left, right, plan, act, toast, mark: planner, hud };
 }
 
 function cardHtml(body: string): string {
@@ -339,6 +367,10 @@ class Recorder {
     await this.page.goto(url);
     await this.page.addStyleTag({ content: CSS });
     await this.page.addScriptTag({ content: OVERLAY_JS });
+    if (values.inventory) {
+      await this.page.evaluate(`window.__hudVersion = ${JSON.stringify(hudVersion)}`);
+      await this.page.addScriptTag({ content: fs.readFileSync(HUD_JS, 'utf8') });
+    }
     await sleep(warmupMs);
   }
 
@@ -458,10 +490,11 @@ async function main(): Promise<void> {
               : `<h2>Timelapse of one run: new player, empty inventory → ${esc(until.title.toLowerCase())}</h2>`) +
             `<p>Minecraft ${esc(botRef!.version)} survival · Mineflayer bot · each turn: look, plan, write code, run it, check</p>` +
             `<p>${esc(planner)}</p>` +
-            `<p class="small">Played ×${speed}: one picture every ${intervalMs / 1000} s of real time. Overlay: milestones, the current plan, the last action.</p>`,
+            `<p class="small">Played ×${speed}: one picture every ${intervalMs / 1000} s of real time. Overlay: milestones, the current plan, the last action${values.inventory ? ', and the inventory as the player sees it' : ''}.</p>`,
         ),
         3.5,
       );
+      texturesOf(botRef!);
       log.info('Timelapse: opening the viewer in headless Chromium...');
       await rec.attach(`http://localhost:${config.viewerPort}`, 20_000);
       startedAt = Date.now();
