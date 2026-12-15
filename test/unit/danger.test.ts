@@ -169,6 +169,30 @@ test('a warden anywhere in sensing range is a threat to run from, seen or not', 
   assert.equal(t[0]!.engage, true);
 });
 
+test('a piglin is a threat to a bot with no gold on, and left alone by one wearing gold', () => {
+  const me = new Vec3(0, 40, 0);
+  const piglin = { id: 9, name: 'piglin', position: new Vec3(5, 40, 0), height: 1.95, metadata: [] };
+  const zpig = { id: 10, name: 'zombified_piglin', position: new Vec3(0, 40, 5), height: 1.95, metadata: [] };
+  const slots: Array<{ name: string } | null> = Array(46).fill(null);
+  const bot = {
+    entity: { position: me, height: 1.8 },
+    entities: { 9: piglin, 10: zpig },
+    inventory: { items: () => [], slots },
+    world: { raycast: () => null },
+    blockAt: () => ({ name: 'netherrack', boundingBox: 'block' }),
+    time: { isDay: true },
+  } as never;
+  const mcData = { entitiesByName: { piglin: { type: 'hostile' }, zombified_piglin: { type: 'hostile' } } } as never;
+  const bare = senseThreats(bot, mcData, new Map(), Date.now());
+  assert.deepEqual(bare.map((t) => t.name), ['piglin']);
+  assert.equal(bare[0]!.kind, 'melee');
+  assert.equal(bare[0]!.engage, true);
+  slots[5] = { name: 'golden_helmet' };
+  assert.deepEqual(senseThreats(bot, mcData, new Map(), Date.now()), []);
+  // One that hit the bot is a threat all the same.
+  assert.deepEqual(senseThreats(bot, mcData, new Map([[9, Date.now()]]), Date.now()).map((t) => t.name), ['piglin']);
+});
+
 test("sculk in range stops a dig and marks the deep dark to keep off", async () => {
   const { sculkNear } = await import('../../src/skills/progression.js');
   const bot = fakeBot(['iron_sword'], { 6: 'iron_chestplate', 7: 'iron_leggings' }) as unknown as Record<string, unknown>;

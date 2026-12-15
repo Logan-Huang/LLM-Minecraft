@@ -162,7 +162,17 @@ export function canSee(bot: Bot, e: Entity): boolean {
   }
 }
 
+/** A piece of gold armour on: piglins leave a player wearing one alone (until it hits one). */
+export function wearsGold(bot: Bot): boolean {
+  const slots = bot.inventory?.slots;
+  return [5, 6, 7, 8].some((i) => /^golden_/.test(slots?.[i]?.name ?? ''));
+}
+
 function isNeutralNow(bot: Bot, name: string, e: Entity): boolean {
+  // Piglins go for a player with no gold on, from the moment they see one. Recording 71's bot, back
+  // in the Nether after losing its golden helmet to a blaze, stood by its portal at 5 health with a
+  // piglin about, left alone by the reflexes as a neutral mob, and was killed by it with one blow.
+  if (name === 'piglin') return wearsGold(bot);
   if (NEUTRAL.has(name)) return true;
   if (name === 'spider') {
     // Spiders don't attack in bright light. Without light data, go by the time of day.

@@ -3700,6 +3700,114 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'magma-tip'(c) {
+    // On a magma block at the end of a spit of stone, the goal 20 blocks on across open air, nothing
+    // to bridge with: every search for a way ends where it began, on the magma. Recording 71's bot
+    // stood so at the tip of a spit in the Nether's lava sea, walk after walk, and was burned off it
+    // by the hot-floor reflex three turns running (health 17 to 5). Three walks in a row, as a skill
+    // tries again: crouched while the way is searched, it should lose no health there and the
+    // reflex should not need to move it.
+    const y = P + 20;
+    const x = CX - 30;
+    const z = CZ;
+    cmd(`fill ${x - 40} ${y} ${z - 20} ${x - 1} ${y} ${z + 20} stone`);
+    cmd(`setblock ${x} ${y} ${z} magma_block`);
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 17, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    await tp(c, x + 0.5, y + 1, z + 0.5);
+    await waitFor(() => c.bot.entity.onGround, 3000);
+    await sleep(500);
+    const h0 = c.bot.health;
+    let low = h0;
+    const onHealth = () => {
+      low = Math.min(low, c.bot.health);
+    };
+    c.bot.on('health', onHealth);
+    let crouchedSeen = false;
+    const peek = setInterval(() => (crouchedSeen ||= c.bot.getControlState('sneak')), 100);
+    const action = await c.host.startAction();
+    const ac = new AbortController();
+    void action.interrupted.then(() => ac.abort());
+    const notes: string[] = [];
+    const t0 = Date.now();
+    try {
+      const ctx: SkillContext = { bot: c.bot, mcData: c.mcData, signal: ac.signal, deadline: Date.now() + 40_000, log: (m) => log.info(`  ${m}`) };
+      for (let i = 0; i < 3 && !ac.signal.aborted; i++) {
+        await gotoGoal(ctx, new goals.GoalNear(x + 20, y + 1, z, 1), 10_000).then(
+          () => void notes.push('reached'),
+          (e: Error) => void notes.push(e.message.slice(0, 90)),
+        );
+      }
+    } finally {
+      action.stop();
+      clearInterval(peek);
+      c.bot.removeListener('health', onHealth);
+    }
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    const reason = c.host.interrupts.at(-1) ?? '';
+    const onMagma = c.bot.blockAt(c.bot.entity.position.offset(0, -0.2, 0).floored())?.name === 'magma_block';
+    const hist = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 80)}`);
+    const alive = c.host.deaths.length === 0 && c.bot.health > 0;
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 40} ${y} ${z - 20} ${x} ${y} ${z + 20} air`);
+    return {
+      ok: alive && !reason && low >= h0 - 1 && !c.reflexes.history.some((h) => h.name === 'hot-floor'),
+      detail: `${hist.join(' / ') || 'no reflex'} | walks: ${notes.join(' ; ')} in ${secs} s | crouched ${crouchedSeen}, on magma at the end ${onMagma} | health ${h0.toFixed(1)}, lowest ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)} | interrupt "${reason}"`,
+    };
+  },
+
+  async 'piglin-low'(c) {
+    // At 6 health with a stone sword and no gold on (no healing: food 17), a piglin with a golden
+    // sword 7 blocks off. Piglins go for a player with no gold on from the moment they see one.
+    // Recording 71's bot, at 5 health by its Nether portal with its golden helmet lost, took no notice
+    // of one (a neutral mob to the reflexes until it hits) and was killed by its first blow. A reflex
+    // should take it on (fight, run or hide) before it lands a hit, and the bot live.
+    const x = CX - 14;
+    const z = CZ + 14;
+    cmd(`fill ${x - 10} ${P} ${z - 10} ${x + 10} ${P} ${z + 10} stone`);
+    cmd(`give ${c.name} stone_sword`);
+    cmd(`give ${c.name} cobblestone 32`);
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 17, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    await tp(c, x + 0.5, P + 1, z + 0.5);
+    cmd(`damage ${c.name} 14 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 6.5 && countItem(c.bot, 'stone_sword') === 1, 3000);
+    const piglin = () => Object.values(c.bot.entities).find((e) => e.name === 'piglin' && !(e as { dying?: number }).dying);
+    let firstHurt = 0;
+    const h0 = c.bot.health;
+    let last = c.bot.health;
+    const onHealth = () => {
+      if (c.bot.health < last - 0.5 && !firstHurt) firstHurt = Date.now();
+      last = c.bot.health;
+    };
+    c.bot.on('health', onHealth);
+    const t0 = Date.now();
+    cmd(`summon piglin ${x + 7.5} ${P + 1} ${z + 0.5} {IsImmuneToZombification:1b,equipment:{mainhand:{id:"minecraft:golden_sword",count:1}}}`);
+    const seen = await waitFor(() => Boolean(piglin()), 5000);
+    const FIRST = /^(fight|flee|hide|dig-in|wall-in)/;
+    let tookAt = 0;
+    const took = await waitFor(() => {
+      if (!tookAt && (c.reflexes.history.some((h) => FIRST.test(h.name)) || FIRST.test(c.reflexes.busyWith ?? ''))) tookAt = Date.now();
+      return Boolean(tookAt) || c.host.deaths.length > 0;
+    }, 15_000);
+    await waitFor(() => !piglin() || c.host.deaths.length > 0, 30_000);
+    await waitFor(() => !c.reflexes.busy || c.host.deaths.length > 0, 8000);
+    c.bot.removeListener('health', onHealth);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const alive = c.host.deaths.length === 0 && c.bot.health > 0;
+    const before = Boolean(tookAt) && (!firstHurt || tookAt <= firstHurt);
+    const left = Boolean(piglin());
+    cmd(`kill @e[type=piglin,x=${x},y=${P},z=${z},distance=..48]`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 10} ${P} ${z - 10} ${x + 10} ${P} ${z + 10} air`);
+    return {
+      ok: seen && took && before && alive,
+      detail: `${notes.join(' / ') || 'no reflex'} | reflex at ${tookAt ? `${((tookAt - t0) / 1000).toFixed(1)} s` : 'never'}, first hurt ${firstHurt ? `${((firstHurt - t0) / 1000).toFixed(1)} s` : 'never'} | health ${h0.toFixed(1)}→${alive ? c.bot.health.toFixed(1) : 'dead'} | piglin ${left ? 'still there' : 'gone'}`,
+    };
+  },
+
   async 'pillar-raise'(c) {
     // On its 3-block hide pillar at 12 health, bare-handed, with a wither skeleton penned on a step
     // a block up beside it: its head comes over the pillar's top, and it hits the bot there. The bot

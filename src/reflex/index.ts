@@ -1367,8 +1367,12 @@ export class Reflexes {
           // it all the way (an angry zombified piglin runs as fast). Up out of their reach, or under
           // cover, before running. In the piglin-chase check, 3 angry zombified piglins at a bot at 8
           // health, the runs that ran first ended "still cornered" at 3 health, and 2 of 3 died there.
+          // One piglin is enough: it runs as fast as the bot. In the piglin-low check (a bot at 6 health,
+          // a piglin with a golden sword 7 blocks off) a bot that ran first went 47 blocks in 12 s with
+          // it 5 blocks behind, and was killed building up at the end; one that ran 5 blocks, then
+          // built up when it came back, was hit to 1 health while building, 3 runs of 3.
           const packMobs = hordeMobs.filter((t) => t.kind === 'melee' && t.dist <= 10);
-          const pack = !horde && s.health - s.withering <= HEALTH_FLEE && packMobs.length >= 2;
+          const pack = !horde && s.health - s.withering <= HEALTH_FLEE && (packMobs.length >= 2 || packMobs.some((t) => t.name === 'piglin'));
           if (horde || pack) this.hordeAt = s.now;
           const enderOnly = s.engaged.length > 0 && s.engaged.every((t) => t.name === 'enderman');
           if (enderOnly && inNook(bot)) return undefined; // out of their reach already
@@ -1685,8 +1689,11 @@ export class Reflexes {
           // Not on it just now: off it for good only after a moment. Each burn (every half second)
           // lifts the bot off the block for a tick or two; a timer that started over then never
           // reached its limit, and a bot burned to death on magma in the reflex tests 2 runs in 9.
+          // Crouched on it (see crouchForHeat), it does not burn: the count starts over at once, or the
+          // time on it before the crouch fired the reflex at the first tick the crouch was let go.
           if (!hot) {
-            if (this.hotSince !== undefined && s.now - this.hotLastAt > 1500) this.hotSince = undefined;
+            if (under && s.onGround && bot.getControlState('sneak')) this.hotSince = undefined;
+            else if (this.hotSince !== undefined && s.now - this.hotLastAt > 1500) this.hotSince = undefined;
             return undefined;
           }
           this.hotLastAt = s.now;

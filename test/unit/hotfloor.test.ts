@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { EventEmitter } from 'node:events';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { coolSpot, hotFloor } from '../../src/reflex/behaviours.js';
@@ -60,4 +61,64 @@ test('coolSpot: the nearest cell off the magma, not one beside lava', () => {
   const all: Record<string, Cell> = {};
   for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) all[`${x},4,${z}`] = block('magma_block');
   assert.equal(coolSpot(botAt(at, all)), undefined);
+});
+
+test('crouchForHeat: crouches on magma, holds the crouch while still, stands up to move or off it (recording 71)', async () => {
+  const { crouchForHeat, crouchedForHeat, standUp } = await import('../../src/bot/heat.js');
+  const make = (cells: Record<string, Cell>) => {
+    const bot = Object.assign(new EventEmitter(), botAt(new Vec3(0.5, 5, 0.5), cells) as object) as unknown as Bot & EventEmitter;
+    const keys: Record<string, boolean> = {};
+    Object.assign(bot, {
+      getControlState: (k: string) => Boolean(keys[k]),
+      setControlState: (k: string, v: boolean) => (keys[k] = v),
+      clearControlStates: () => Object.keys(keys).forEach((k) => (keys[k] = false)),
+    });
+    return { bot, keys };
+  };
+  // Not on a hot floor: nothing.
+  const cool = make(floor());
+  assert.equal(crouchForHeat(cool.bot), false);
+  assert.equal(cool.keys.sneak, undefined);
+  // On magma: crouched, and held through ticks standing still.
+  const hot = make(floor({ '0,4,0': block('magma_block') }));
+  assert.equal(crouchForHeat(hot.bot), true);
+  assert.equal(hot.keys.sneak, true);
+  hot.bot.emit('physicsTick');
+  assert.equal(hot.keys.sneak, true);
+  // Lifted a little off the block for a tick (a burn that landed first): still crouched.
+  (hot.bot.entity as { position: Vec3 }).position = new Vec3(0.5, 5.3, 0.5);
+  hot.bot.emit('physicsTick');
+  assert.equal(hot.keys.sneak, true);
+  (hot.bot.entity as { position: Vec3 }).position = new Vec3(0.5, 5, 0.5);
+  // The pathfinder lets go of every key when it starts over: all but the crouch.
+  hot.keys.jump = true;
+  hot.bot.clearControlStates();
+  assert.equal(hot.keys.sneak, true);
+  assert.equal(hot.keys.jump, false);
+  // Let go of by other code: pressed again at the next tick.
+  hot.keys.sneak = false;
+  hot.bot.emit('physicsTick');
+  assert.equal(hot.keys.sneak, true);
+  assert.equal(crouchForHeat(hot.bot), false, 'already crouching');
+  // A key to move: up again, and the watch is gone.
+  hot.keys.forward = true;
+  hot.bot.emit('physicsTick');
+  assert.equal(hot.keys.sneak, false);
+  assert.equal(crouchedForHeat(hot.bot), false);
+  assert.equal(hot.bot.listenerCount('physicsTick'), 0);
+  hot.keys.sneak = true;
+  hot.bot.clearControlStates();
+  assert.equal(hot.keys.sneak, false, 'letting go of every key is as before');
+  // Crouching for another reason (a pillar's edge): left alone.
+  const other = make(floor({ '0,4,0': block('magma_block') }));
+  other.keys.sneak = true;
+  assert.equal(crouchForHeat(other.bot), false);
+  standUp(other.bot);
+  assert.equal(other.keys.sneak, true);
+  // Off the hot block: up again.
+  const off = make(floor({ '0,4,0': block('magma_block') }));
+  crouchForHeat(off.bot);
+  (off.bot.entity as { position: Vec3 }).position = new Vec3(2.5, 5, 0.5);
+  off.bot.emit('physicsTick');
+  assert.equal(off.keys.sneak, false);
 });

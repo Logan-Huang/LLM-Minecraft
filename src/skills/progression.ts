@@ -826,15 +826,21 @@ export async function pillarStep(ctx: SkillContext, feet: Vec3, opts: { open?: b
   const head = feet.offset(0, 2, 0);
   const below = bot.blockAt(feet.offset(0, -1, 0));
   const block = buildBlock(bot, true);
-  if (!block || !bot.entity.onGround || !standable(below)) return 'no';
-  if (!passable(bot.blockAt(feet)) || !passable(bot.blockAt(feet.offset(0, 1, 0)))) return 'no';
-  if (FALLS.test(nameAt(bot, head)) || FALLS.test(nameAt(bot, head.offset(0, 1, 0)))) return 'no';
+  const no = (why: string) => (log.debug(`pillarStep: not up from ${fmt(feet)}: ${why}`), 'no' as const);
+  if (!block) return no('no blocks');
+  if (!bot.entity.onGround) return no('not on the ground');
+  // Magma is no place to stop (standable), but it is a floor to build up from, the way off it: recording
+  // 71's bot, on a spit of land in the lava sea, stood on magma where every leg's tunnel was stopped by
+  // lava ahead, and its pillar up to y 41 went 0 blocks there ("nothing to stand on").
+  if (!standable(below) && below?.name !== 'magma_block') return no(`nothing to stand on (${below?.name})`);
+  if (!passable(bot.blockAt(feet)) || !passable(bot.blockAt(feet.offset(0, 1, 0)))) return no('in a block');
+  if (FALLS.test(nameAt(bot, head)) || FALLS.test(nameAt(bot, head.offset(0, 1, 0)))) return no('sand or gravel over its head');
   const walled = (p: Vec3) => SIDES.every((d) => bot.blockAt(p.plus(d))?.boundingBox === 'block');
   // The top of a shaft open to the sky: the last step up leaves the bot flush with the ground round
   // it (walls at its new feet), with nothing to fall off. Without it the climb started a staircase
   // into the wall a block lower (the mine-out test).
-  if (!opts.open && !walled(head) && !(walled(feet.offset(0, 1, 0)) && skyOver(bot, head))) return 'no';
-  if (!passable(bot.blockAt(head)) && !digSafety(bot, head).ok) return 'no';
+  if (!opts.open && !walled(head) && !(walled(feet.offset(0, 1, 0)) && skyOver(bot, head))) return no('the top of the shaft');
+  if (!passable(bot.blockAt(head)) && !digSafety(bot, head).ok) return no(`${nameAt(bot, head)} over its head not safe to dig: ${digSafety(bot, head).why ?? ''}`);
   try {
     if (!passable(bot.blockAt(head))) await digAt(ctx, head);
   } catch (err) {

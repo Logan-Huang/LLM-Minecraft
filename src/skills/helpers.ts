@@ -9,6 +9,7 @@ import { log } from '../log/logger.js';
 import { headUnderWater, isWaterBlock, readAir } from '../bot/water.js';
 import { countItem, familyOf, normalizeName } from '../bot/inventory.js';
 import { feetCell } from '../reflex/senses.js';
+import { crouchForHeat } from '../bot/heat.js';
 import type { Bot } from 'mineflayer';
 import { SkillError, type SkillContext } from './types.js';
 
@@ -577,7 +578,17 @@ export async function gotoGoal(
   // Down in a lake with a way across it at the surface: swim that instead (see swimAcross), before
   // the air runs low enough for the surface reflex to call the whole action off.
   let crossing: boolean | undefined;
+  // Standing still on magma (or a campfire) while the pathfinder searches: crouched, as a player waits
+  // there, it does not burn (see crouchForHeat). Up again the moment it walks off (a key pressed).
+  const heat = () => {
+    const v = bot.entity.velocity;
+    const pf = bot.pathfinder as Partial<typeof bot.pathfinder>;
+    const still = Boolean(v) && bot.entity.onGround && !pf.isMining?.() && !pf.isBuilding?.() && Math.hypot(v.x, v.z) < 0.03;
+    if (still && crouchForHeat(bot)) log.debug(`gotoGoal: crouched on a hot floor at ${bot.entity.position.floored()} while the way is searched`);
+  };
+  heat();
   const watch = setInterval(() => {
+    heat();
     const air = readAir(bot);
     if (!opts.forAir && air >= 0 && air <= 8 && headUnderWater(bot)) {
       drowning = true;

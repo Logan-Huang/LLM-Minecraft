@@ -237,8 +237,9 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
         await gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1.5), 15_000);
         done++;
         missed = 0;
-      } catch {
+      } catch (err) {
         checkAbort(ctx);
+        log.debug(`recoverItems: trail waypoint ${w.floored()} not reached from ${bot.entity.position.floored()}: ${(err as Error).message.slice(0, 120)}`);
         if (await rearm()) continue;
         if (++missed >= 3) break;
       }
@@ -256,6 +257,8 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   // Why the last leg's walk failed, for the note: recording 48's bot was told only "Could not find a
   // way to the death spot (68 blocks away)", three times, each within a second of setting out.
   let why = '';
+  const nether = dim === 'the_nether';
+  const { travelTo } = await import('./endgame.js');
   for (let leg = 0; bot.entity.position.distanceTo(centre) > 4; leg++) {
     const me = bot.entity.position;
     const now = me.distanceTo(centre);
@@ -277,6 +280,14 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
     prev = now;
     try {
       if (flat <= 5 && above >= 6 && hasPickaxe(bot)) await digDown(ctx, Math.floor(centre.y));
+      // In the Nether, further off than a short walk: travelTo, which walks where there is a way and
+      // goes through the rock, or up over the lava sea, where there is none. Recording 71's bot, back
+      // through its portal for gear dropped by a blaze spawner 74 blocks off and 37 up, was led each
+      // walk by the pathfinder 30 blocks to the end of a spit of land in the lava sea, stood there
+      // on magma while the next search ran out of time, and was burned off it by the hot-floor reflex:
+      // three turns, health 17 to 5, and a piglin killed it there. On that terrain, copied in, the old
+      // walks got no closer in two calls; travelTo went 66 blocks across and 29 up in one.
+      else if (nether && flat > 12) log.debug(`recoverItems: leg ${leg}: ${await travelTo(ctx, centre.x, centre.y, centre.z)}`);
       else if (flat > 24 && Math.abs(above) >= 10) await gotoGoal(ctx, new goals.GoalNearXZ(centre.x, centre.z, 3));
       else await gotoGoal(ctx, new goals.GoalNear(centre.x, centre.y, centre.z, 2));
     } catch (err) {
