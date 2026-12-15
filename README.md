@@ -2778,6 +2778,19 @@ in 6 s (3 runs).
 npm run test:tunnel-vines
 ```
 
+Sculk vein, the thin growth on the deep dark's rock, is like glow lichen: a block put into its cell
+takes its place. The bot's list of cells a block can go into left it out, so recording 75's bot,
+looking for lava in the deep dark at y 7, had a `digDown` stair step and a tunnel step refused 9
+times in 18 turns, from 43:29 to 44:11, "occupied by sculk_vein", the turns between them finding no
+lava in reach, until a tunnel the other way got it on. The sculk-place check lays sculk vein on a
+stone floor at x/z 7900, y 150, in the three cells beside the bot, and has it put a cobblestone into
+each (`placeAt`): the code before threw "occupied by sculk_vein" for all three (0 of 2); after, all
+three went in (3 of 3).
+
+```bash
+npm run test:sculk-place
+```
+
 The feathers check is for recording 72's bot, which killed 8 chickens for its arrows, came away with
 3 feathers (a chicken drops 0 to 2, one on average) and ran out of arrows 5 minutes into the Nether. It
 builds a fenced grass pen in the sky at x/z 7600, puts the bot in the middle with an iron sword, 8
