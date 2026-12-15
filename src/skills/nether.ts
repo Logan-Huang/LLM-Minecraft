@@ -27,6 +27,8 @@ const { goals } = pathfinderPkg;
 
 /** Blocks only a nether fortress is built of (bastions are blackstone, ruined portals stone and obsidian). */
 const FORTRESS_BLOCKS = ['nether_bricks', 'nether_brick_fence', 'nether_brick_stairs', 'cracked_nether_bricks', 'chiseled_nether_bricks'];
+/** Farther than this from the nearest fortress floor, killBlazes is not at the fortress yet: over to it first. */
+const OFF_FORTRESS = 16;
 
 function inNether(ctx: SkillContext): void {
   const dim = dimensionOf(ctx.bot);
@@ -1821,6 +1823,8 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   let kills = 0;
   let note = '';
   const explored = new Set<string>();
+  // Walks over to the fortress from off it, in this call, by floor (see OFF_FORTRESS).
+  const offFortressTries = new Map<string, number>();
   let levelMisses = 0;
   const misses = missesOf(bot);
   /** Rods already run over for (one that could not be reached is not tried again). */
@@ -2524,6 +2528,32 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // the 600 nearest bricks were all walls and footings to a bot under the fortress, and it gave
         // up 7 blocks below the floors, then went back and forth with findFortress for 14 turns.
         const isFloor = (b: { position: Vec3 }) => floor(b.position);
+        // Not at the fortress yet: out on its own bridge over the lava sea, the fortress in sight further
+        // on (findFortress stopped short of it, and the plan came here with its bricks in sight). Over
+        // to its nearest floor first, on a bridge of its own as findFortress goes (see approach): the walk
+        // on through the fortress does not bridge over a drop, and found no way. Recording 75's bot, on
+        // a perch at the end of its bridge 21 blocks over the lava sea and 40 blocks from the fortress,
+        // walked for its far floors 90 blocks off: for 38 s its walk went up and down a stair of its own
+        // on the perch, a way to the cavern's roof, and it came down off the stair's top past the
+        // one-wide step below, fell 28 blocks into the lava and burned to death.
+        const nearestFloor = bot.findBlocks({ matching: blockIds(ctx, ['nether_bricks']), maxDistance: 96, count: 1, useExtraInfo: isFloor })[0];
+        if (nearestFloor && nearestFloor.distanceTo(me) > OFF_FORTRESS) {
+          // A walk a blaze broke off is taken up again after the fight, up to three times a floor; never
+          // the walk on through the fortress from out here.
+          const key = nearestFloor.toString();
+          const tries = offFortressTries.get(key) ?? 0;
+          if (tries < 3) {
+            offFortressTries.set(key, tries + 1);
+            ctx.log(`not at the fortress yet: over to its nearest floor at ${fmt(nearestFloor)}, ${Math.round(nearestFloor.distanceTo(me))} blocks off`);
+            let reached = false;
+            await walkUntil(ctx, () => blazeToStopFor(), async (c) => {
+              reached = await approach(c, nearestFloor, { stand: true });
+            }).catch(() => {});
+            if (reached || blazeToStopFor()) continue;
+          }
+          note = `; not at the fortress yet and could not get over to its nearest floor at ${fmt(nearestFloor)} (${Math.round(nearestFloor.distanceTo(bot.entity.position))} blocks off): findFortress() to go on toward it`;
+          break;
+        }
         // Onward: the farthest floor at its level that it hasn't been within 12 blocks of.
         const walked = walkedOf(bot);
         walked.push({ p: me.clone(), at: Date.now() });

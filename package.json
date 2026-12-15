@@ -27,6 +27,7 @@
     "test:eye-pickup": "tsx test/integration/eye-pickup.ts",
     "test:lake-line": "tsx test/integration/lake-line.ts",
     "test:sculk-place": "tsx test/integration/sculk-place.ts",
+    "test:perch-walk": "tsx test/integration/perch-walk.ts",
     "test:obsidian-cast": "tsx test/integration/obsidian-cast.ts",
     "test:recover": "tsx test/integration/recover.ts",
     "test:endermen": "tsx test/integration/endermen.ts",
