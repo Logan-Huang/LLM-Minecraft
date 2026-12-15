@@ -6,7 +6,7 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import { ARROW, lookSent, placeUnderFeet, SNOWBALL, solveArcs, type Arc, type Projectile } from '../bot/aim.js';
-import { breathAt, breathOver, clearLine, outOfCloud } from '../bot/breath.js';
+import { breathAt, breathOver, clearLine, cloudRadius, outOfCloud } from '../bot/breath.js';
 import { aimPoint, CHARGING, clearOfHead, dragonParts, dragonPhase, gap, headDir, HOLDING, LANDING, SITTING, STRAFING, TAKEOFF, touched, type Box } from '../bot/dragon.js';
 import { claim } from '../bot/claims.js';
 import { countItem } from '../bot/inventory.js';
@@ -749,9 +749,14 @@ export function sidestep(me: Vec3, dragon: Vec3, dist: number): Vec3 {
 
 /**
  * Where to step to out of a dragon fireball's way: `dir` the way it flies (from where it was fired
- * to the bot), `dist` blocks to the side of its line, either side, on ground to stand on (a block
- * below, two clear above, within 2 up or down) with no breath on the way or there. The side further
- * from any cloud first. Undefined if neither side will do.
+ * to the bot), about `dist` blocks from where the bot stands now (where it is aimed), on ground to
+ * stand on (a block below, two clear above, within 2 up or down) with no breath there or on the way.
+ * Straight off its line to either side first, the side further from any cloud; failing those, slant
+ * ways (60 and 120 degrees off its line), then a block further or nearer, then 4 blocks any way. A
+ * cloud the bot already stands in (or at the edge of) does not bar a way out of it, only a way
+ * further in: in a bench run, with an earlier fireball's cloud 2 blocks off, every line to the side
+ * began in it, and the bot stood where the next was aimed ("nowhere to step to") and lost 8 health.
+ * Undefined if none will do.
  */
 export function dodgeSpot(
   bot: { entity: { position: Vec3 }; entities: Record<string, Entity>; blockAt: (p: Vec3) => { boundingBox: string } | null },
@@ -760,6 +765,7 @@ export function dodgeSpot(
 ): Vec3 | undefined {
   const me = bot.entity.position;
   const n = Math.hypot(dir.x, dir.z) || 1;
+  const [ux, uz] = [dir.x / n, dir.z / n];
   const solid = (p: Vec3) => bot.blockAt(p)?.boundingBox === 'block';
   const ground = (x: number, z: number): Vec3 | undefined => {
     for (const dy of [0, 1, -1, 2, -2]) {
@@ -769,14 +775,42 @@ export function dodgeSpot(
     return undefined;
   };
   const clouds = Object.values(bot.entities).filter((e) => e.name === 'area_effect_cloud');
-  const options: { at: Vec3; clear: number }[] = [];
-  for (const side of [1, -1]) {
-    const at = ground(me.x + (-dir.z / n) * dist * side, me.z + (dir.x / n) * dist * side);
-    if (!at || breathOver(bot as never, at, 1.5) || !clearLine(bot as never, me, at)) continue;
-    options.push({ at, clear: Math.min(99, ...clouds.map((c) => Math.hypot(c.position.x - at.x, c.position.z - at.z))) });
+  const covers = (c: Entity, p: Vec3, margin: number) => Math.hypot(c.position.x - p.x, c.position.z - p.z) <= cloudRadius(c) + margin && c.position.y >= p.y - 1.5 && c.position.y <= p.y + 2;
+  // The clouds over the bot now: a way out of them is fine, a way further in is not.
+  const mine = clouds.filter((c) => covers(c, me, 1));
+  const others = clouds.filter((c) => !mine.includes(c));
+  const lineClear = (to: Vec3) => {
+    const steps = Math.ceil(Math.hypot(to.x - me.x, to.z - me.z));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const p = new Vec3(me.x + (to.x - me.x) * t, me.y, me.z + (to.z - me.z) * t);
+      if (others.some((c) => covers(c, p, 1))) return false;
+    }
+    return mine.every((c) => Math.hypot(c.position.x - to.x, c.position.z - to.z) > Math.hypot(c.position.x - me.x, c.position.z - me.z));
+  };
+  // Turned `deg` degrees from its way, to the left (side 1) or the right (side -1).
+  const tries: Array<Array<[number, number]>> = [
+    [[90, dist]],
+    [[60, dist], [120, dist]],
+    [[90, dist + 1], [90, dist - 1]],
+    [[60, dist + 1], [120, dist + 1], [60, dist - 1], [120, dist - 1]],
+    [[30, 4], [90, 4], [150, 4], [180, 4]],
+  ];
+  for (const group of tries) {
+    const options: { at: Vec3; clear: number }[] = [];
+    for (const [deg, d] of group) {
+      for (const side of deg === 180 ? [1] : [1, -1]) {
+        const a = (deg * Math.PI * side) / 180;
+        const [vx, vz] = [ux * Math.cos(a) - uz * Math.sin(a), ux * Math.sin(a) + uz * Math.cos(a)];
+        const at = ground(me.x + vx * d, me.z + vz * d);
+        if (!at || breathOver(bot as never, at, 1.5) || !lineClear(at)) continue;
+        options.push({ at, clear: Math.min(99, ...clouds.map((c) => Math.hypot(c.position.x - at.x, c.position.z - at.z) - cloudRadius(c))) });
+      }
+    }
+    options.sort((a, b) => b.clear - a.clear);
+    if (options.length) return options[0]!.at;
   }
-  options.sort((a, b) => b.clear - a.clear);
-  return options[0]?.at;
+  return undefined;
 }
 
 /** The dragon's health as the server last sent it (entity data 9), out of 200. */

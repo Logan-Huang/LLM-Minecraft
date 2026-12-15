@@ -161,6 +161,27 @@ test('a fireball fired at the bot: a step 6 blocks off its line, on ground, the 
   assert.ok(pit && Math.abs(pit.x - 1.5) >= 5.5, `${pit}`);
 });
 
+test('the fireball sidestep: a way out of a cloud the bot is at the edge of, never further into it', () => {
+  // A bench run: an earlier fireball's cloud 2 blocks west of the bot, the next fired from up to the
+  // east. Every line straight to the side began in the cloud: "nowhere to step to", 8 health lost.
+  const me = new Vec3(9.5, 65, 11.5);
+  const cloud = { id: 9, name: 'area_effect_cloud', position: new Vec3(7.5, 65, 11.5), metadata: { 8: 3 } };
+  const dir = { x: me.x - 16, z: me.z - 14 };
+  const s = dodgeSpot(botAt(me, { 9: cloud }), dir, 6)!;
+  assert.ok(s, 'a spot');
+  const fromCloud = (p: Vec3) => Math.hypot(p.x - cloud.position.x, p.z - cloud.position.z);
+  assert.ok(fromCloud(s) > 3 + 1.5, `out of the cloud: ${s} ${fromCloud(s)}`);
+  assert.ok(Math.hypot(s.x - me.x, s.z - me.z) >= 4, `away from where it is aimed: ${s}`);
+  // Right in the middle of a cloud with only its far side open: no way through the middle.
+  const mid = new Vec3(7.5, 65, 11.5);
+  const t = dodgeSpot(botAt(mid, { 9: cloud }), { x: 0, z: 1 }, 6);
+  if (t) assert.ok(fromCloud(t) > 3 + 1.5, `${t}`);
+  // Open ground, no clouds: still straight off the line.
+  const off = (p: Vec3) => Math.abs((p.x - me.x) * dir.z - (p.z - me.z) * dir.x) / Math.hypot(dir.x, dir.z);
+  const o = dodgeSpot(botAt(me), dir, 6)!;
+  assert.ok(off(o) >= 5.5, `${o} ${off(o)}`);
+});
+
 test('the fireball watch: one fired is given once; a strafe ending unseen counts, not after one seen', async () => {
   const bot = Object.assign(new EventEmitter(), { entity: { position: new Vec3(13.5, 65, 0.5) }, entities: {} as Record<string, unknown> }) as unknown as Bot;
   const watch = new FireballWatch(bot);

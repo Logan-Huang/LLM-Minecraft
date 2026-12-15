@@ -1335,6 +1335,10 @@ export class Reflexes {
         // hit up there, ran off the pillar at 2 and died.
         name: 'enderman-nook',
         priority: 76,
+        // In the breath, the breath reflex first even once this has begun: the check below leaves it
+        // be in a cloud, but a cloud that comes (or is first seen) a moment after, as the bot digs,
+        // took a reflex scenario's bot dug in there while the cloud burned it (1 run of 3).
+        priorityNow: () => (breathAt(bot, 0.6) ? 60 : 76),
         urgent: true,
         maxMs: 30_000,
         check: (s) => {
@@ -1390,6 +1394,8 @@ export class Reflexes {
       {
         name: 'hide',
         priority: 75,
+        // As the enderman nook: walls going up in a cloud of the dragon's breath yield to the breath reflex.
+        priorityNow: () => (!this.shelter && breathAt(bot, 0.6) ? 60 : 75),
         urgent: true,
         maxMs: 30_000,
         check: (s) => {
