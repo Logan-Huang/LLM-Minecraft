@@ -984,6 +984,21 @@ that way and spent 48 s "healing" there, 11 health to 11. In the Nether with not
 back there, and recording 51's bot stood in its walls for five minutes at 11 health and 17 food before it
 planned. These two rules come from recording 51's
 log; neither has been seen in a run yet (the one stage test made for them, job596, ended in a fall unrelated to them).
+In walls on a one-wide perch (see hide) at health 16 or more, a turn waits 20 s after walling in, not
+two minutes, unless a window fight from them is still going on (then until it ends, two minutes at
+most). Such walls stay up while a ghast is within 64 blocks or a blaze within 32, seen or not, for up
+to 3 minutes, and what comes after the wait is the agent's code going on from them either way.
+Recording 75's bot, at full health on its own stair up to a fortress with a blaze hidden 25 blocks off
+and a ghast 45 off, waited 100 s and then 92 s in such walls after its window fight had found nothing
+in view; each time its next turn went on at once (fixed: scenario `perch-calm`, the blaze shut in on
+its pad 28 blocks off once the walls are up, old the next turn 120 s after the walls in 2 of 2, new 30
+s in 3 of 3, the walls still up; not yet in a live run). `perch-calm-fight` leaves the blaze in view:
+the window fight shot it dead and the walls came down before the next turn, 25 and 30 s after they
+went up, in 2 of 2 (new code only).
+
+```bash
+npm run test:reflexes -- --only perch-calm,perch-calm-fight
+```
 
 Neutral mobs (endermen, zombified piglins, spiders in daylight, wolves...) are left alone unless
 they attack, and a mob a fight couldn't reach is ignored for 20 seconds unless it starts hitting.

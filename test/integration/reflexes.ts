@@ -2752,6 +2752,21 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'perch-calm'(c) {
+    // The tower of tower-blaze-far, the blaze shut in on its pad once the walls are up (out of view,
+    // 28 blocks off): the window fight finds nothing in view and ends, the walls stay up while it is
+    // within 32 blocks, and waitForCalm (the agent's wait before each turn) should let the next turn
+    // plan 20 s in, not 2 minutes. Recording 75's bot, at full health on its own stair up to a
+    // fortress, a blaze hidden 25 blocks off and a ghast 45 off, waited 100 s and then 92 s in its
+    // walls after its window fight had found nothing in view.
+    return perchCalm(c, true);
+  },
+
+  async 'perch-calm-fight'(c) {
+    // As perch-calm, the blaze left in view: the wait lets the window fight finish before the next turn.
+    return perchCalm(c, false);
+  },
+
   async 'tower-ghast'(c) {
     // The tower of tower-blaze with a ghast 32 blocks off in sight and no blaze: the hide's rules for
     // walls counted fireballers within 24 blocks only, so on a perch with a ghast further off the hide
@@ -4833,6 +4848,70 @@ main().catch((err) => {
   console.error(err);
   process.exit(1);
 });
+
+/** The tower and pad of tower-blaze-far; `hide` shuts the blaze in once the walls are up. How long waitForCalm holds the next turn back. */
+async function perchCalm(c: Ctx, hide: boolean): Promise<Check> {
+  const x = 7600;
+  const y = 100;
+  const z = 7600;
+  const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+  nether(`forceload add ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
+  nether(`fill ${x - 24} ${y - 27} ${z - 24} ${x + 24} ${y - 27} ${z + 24} lava`);
+  for (let y0 = y - 26; y0 <= y + 12; y0 += 10) nether(`fill ${x - 24} ${y0} ${z - 24} ${x + 24} ${Math.min(y + 12, y0 + 9)} ${z + 24} air`);
+  nether(`fill ${x} ${y - 26} ${z} ${x} ${y - 1} ${z} netherrack`);
+  nether(`fill ${x + 19} ${y + 1} ${z + 18} ${x + 21} ${y + 1} ${z + 20} netherrack`);
+  nether(`fill ${x + 21} ${y + 2} ${z + 18} ${x + 21} ${y + 3} ${z + 20} netherrack`);
+  nether(`fill ${x + 19} ${y + 2} ${z + 20} ${x + 21} ${y + 3} ${z + 20} netherrack`);
+  nether(`fill ${x + 19} ${y + 4} ${z + 18} ${x + 21} ${y + 4} ${z + 20} netherrack`);
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
+  for (const item of ['iron_sword', 'iron_pickaxe', 'shield', 'bow', 'arrow 32', 'cobblestone 64', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await sleep(500);
+  const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
+  await Promise.race([moved, sleep(5000)]);
+  await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+  await c.bot.waitForChunksToLoad();
+  await sleep(1500);
+  let low = c.bot.entity.position.y;
+  const track = setInterval(() => (low = Math.min(low, c.bot.entity.position.y)), 100);
+  nether(`summon blaze ${x + 20.5} ${y + 2} ${z + 19.5} {PersistenceRequired:1b}`);
+  await sleep(300);
+  nether(`attribute @e[type=blaze,x=${x + 20},y=${y + 2},z=${z + 19},distance=..3,limit=1] minecraft:movement_speed base set 0`);
+  nether(`attribute @e[type=blaze,x=${x + 20},y=${y + 2},z=${z + 19},distance=..3,limit=1] minecraft:flying_speed base set 0`);
+  const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 15_000);
+  const t0 = Date.now();
+  // Its two open sides shut: out of view from anywhere, still 28 blocks off.
+  if (hide) {
+    nether(`fill ${x + 19} ${y + 2} ${z + 18} ${x + 19} ${y + 3} ${z + 19} netherrack`);
+    nether(`fill ${x + 20} ${y + 2} ${z + 18} ${x + 20} ${y + 3} ${z + 18} netherrack`);
+  }
+  // The agent's wait before its next turn, from when the walls went up, as after the interrupted action.
+  const calm = await c.reflexes.waitForCalm(30_000);
+  const waited = Math.round((Date.now() - t0) / 1000);
+  const busy = c.reflexes.busyWith;
+  const sh = c.reflexes.sheltered;
+  const up = sh?.type === 'box' && [sh.cover, ...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => sh.origin.offset(dx!, 1, dz!))].every((p) => p && c.bot.blockAt(p)?.boundingBox === 'block');
+  const blaze = Object.values(c.bot.entities).some((e) => e.name === 'blaze');
+  clearInterval(track);
+  const died = c.host.deaths.length > 0;
+  const perch = c.reflexes.history.some((h) => h.name === 'hide' && /perch/.test(h.reason));
+  const fights = c.reflexes.history.filter((h) => h.name === 'cover-fight');
+  const fightDone = fights.length > 0 && fights.every((h) => h.note !== undefined || h.error !== undefined);
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 110)}`);
+  const h1 = c.bot.health;
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
+  nether(`forceload remove ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
+  // Hidden: the next turn within 45 s of the walls, the walls still up, the window fight over. In view:
+  // not in the middle of the window fight (it shoots the blaze dead, or gives up on it).
+  const ok = walled && perch && !died && low > y - 4 && busy !== 'cover-fight' && fightDone && (hide ? waited <= 45 && up && blaze : true);
+  return {
+    ok,
+    detail: `${notes.slice(-5).join(' / ')} | walled ${walled} (for the perch ${perch}); the next turn ${waited} s after the walls (${calm ? 'calm' : 'planning anyway'}), ${busy ? `${busy} running` : 'no reflex running'}; walls ${up ? 'up' : 'down'}; blaze ${blaze ? 'still there' : 'gone'}; window fights ${fights.length}; lowest ${(low - y).toFixed(1)} from the top; ${died ? 'died' : `health ${h1.toFixed(1)}`}`,
+  };
+}
 
 /** The tower of tower-blaze, a ghast without AI at `at` from its top: walls for the perch that stay up (see tower-ghast). */
 async function towerGhast(c: Ctx, at: [number, number, number], goneAfter?: number): Promise<Check> {

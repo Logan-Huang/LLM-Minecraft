@@ -1058,7 +1058,16 @@ export class Reflexes {
       // Walled or dug in from a crowd of blazes and healed to 16: 20 s, then the agent's code can
       // tunnel off through the rock (slipAway) before the reflexes open the shelter on them.
       const offAway = (this.shelter?.type === 'box' || this.shelter?.type === 'hole') && this.bot.health >= 16 && this.blazeCrowd();
-      hideEnd = hiding ? this.shelter!.since + (starving ? 30_000 : offAway && !this.shelter!.camp ? 20_000 : this.bot.health < 14 ? 300_000 : 120_000) : 0;
+      // Walls on a one-wide perch (see hidePerch) at 16 health or more: 20 s too, once no window
+      // fight from them is going on. They are held while a ghast is within 64 blocks or a blaze
+      // within 32, seen or not (see dig-out), and what comes next is the agent's code going on from
+      // them either way. Recording 75's bot, at full health on its own stair up to a fortress, a
+      // blaze hidden 25 blocks off and a ghast 45 off, waited 100 s and then 92 s in them after its
+      // window fight had found nothing in view; each time its next turn went on at once.
+      const perchOn = Boolean(this.shelter?.perch) && this.bot.health >= 16;
+      hideEnd = hiding ? this.shelter!.since + (starving ? 30_000 : (offAway && !this.shelter!.camp) || perchOn ? 20_000 : this.bot.health < 14 ? 300_000 : 120_000) : 0;
+      // A window fight running from them: let it finish (the two minutes at most).
+      if (hiding && perchOn && !starving && this.chain) hideEnd = Math.max(hideEnd, Math.min(this.shelter!.since + 120_000, Date.now() + 1000));
       // Camp walls by a spawner (see campWalls): held while blazes come, the reflexes striking them.
       if (hiding && !starving && this.campHolds(Date.now())) hideEnd = Math.max(hideEnd, Date.now() + 1000);
       const s = this.sense();
