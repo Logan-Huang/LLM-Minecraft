@@ -761,9 +761,12 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       }
       const perched = phase !== undefined ? SITTING.has(phase) : low;
       // Coming down onto the perch: the pit under it is safe already, its head and neck coming down
-      // over it, never into it.
-      const landing = phase === LANDING && Math.hypot(d.x - top.x, d.z - top.z) < 8;
-      if ((low && !perched && !landing) || phase === CHARGING) {
+      // over it, never into it. Into the pit while it is still well out, or stay there; not over the
+      // rim with it near (its head, ahead of it as it came in, hit a bench bot walking in 4 blocks
+      // from the fountain): keep clear then, and go in once it sits.
+      const underPerch = found !== undefined && clearOfHead(me, new Vec3(top.x + 0.5, perchY, top.z + 0.5), 0.05);
+      const landing = phase === LANDING && (Math.hypot(d.x - top.x, d.z - top.z) >= 20 || underPerch);
+      if ((low && !perched && !landing) || phase === CHARGING || (phase === LANDING && !landing && Math.hypot(me.x - d.x, me.z - d.z) < 12)) {
         const near = Math.hypot(me.x - d.x, me.z - d.z);
         if (near < 12) {
           // Out from the fountain (taking off), or sideways off its line (charging).
