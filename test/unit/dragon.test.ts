@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { aimPoint, clearOfHead, dragonCost, dragonParts, gap, headDir, touched } from '../../src/bot/dragon.js';
-import { landingPlan, partInReach, perchSpot, REACH } from '../../src/skills/end.js';
+import { dodgeSpot, landingPlan, partInReach, perchSpot, REACH } from '../../src/skills/end.js';
 import { STRIKE_REACH } from '../../src/reflex/behaviours.js';
 
 // The exit portal as the game builds it, origin (0, 64, 0): a bedrock floor at 63 within 2.5 of the
@@ -139,4 +139,23 @@ test('coming down, the bot plans for the low seat: from the pit over to the pill
   assert.equal(landingPlan(rim, new Vec3(30, 90, 0), top), true);
   // Right beside the pillar on the pit floor: under the low seat too.
   assert.equal(landingPlan(new Vec3(1.5, 64, 0.5), near, top), true);
+});
+
+test('a fireball fired at the bot: a step 6 blocks off its line, on ground, the side away from breath', () => {
+  const me = new Vec3(13.5, 65, 0.5);
+  // Fired from high over the fountain, west of the bot: off its line north or south.
+  const dir = { x: me.x - -10, z: me.z - 0.5 };
+  const off = (p: Vec3) => Math.abs((p.x - me.x) * dir.z - (p.z - me.z) * dir.x) / Math.hypot(dir.x, dir.z);
+  const s = dodgeSpot(botAt(me), dir, 6)!;
+  assert.ok(s, 'a spot');
+  assert.equal(s.y, 65);
+  assert.ok(off(s) >= 5.5, `${s} ${off(s)}`);
+  // A cloud on the south side (an earlier fireball's): the north side.
+  const cloud = { id: 9, name: 'area_effect_cloud', position: new Vec3(13.5, 65, 6.5), metadata: { 8: 3 } };
+  const n = dodgeSpot(botAt(me, { 9: cloud }), dir, 6)!;
+  assert.ok(n.z < me.z - 5, `${n}`);
+  // Down in the pit by the pillar, fired at from the south: out over the rim onto the ground or
+  // along the pit floor, never into the pillar.
+  const pit = dodgeSpot(botAt(new Vec3(1.5, 64, 0.5)), { x: 0, z: -1 }, 6)!;
+  assert.ok(pit && Math.abs(pit.x - 1.5) >= 5.5, `${pit}`);
 });

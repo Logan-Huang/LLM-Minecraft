@@ -25,6 +25,9 @@ export const SITTING = new Set([5, 6, 7]);
 export const CHARGING = 8;
 export const LANDING = 3;
 export const TAKEOFF = 4;
+/** Circling the island; strafing: flying at the player to fire a fireball, back to circling once fired. */
+export const HOLDING = 0;
+export const STRAFING = 1;
 
 /** The phase the server sends in the dragon's entity data (16), or undefined when it hasn't. */
 export function dragonPhase(dragon: Entity): number | undefined {

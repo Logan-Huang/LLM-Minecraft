@@ -7,7 +7,7 @@ import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import { ARROW, lookSent, placeUnderFeet, SNOWBALL, solveArcs, type Arc, type Projectile } from '../bot/aim.js';
 import { breathAt, breathOver, clearLine, outOfCloud } from '../bot/breath.js';
-import { aimPoint, CHARGING, clearOfHead, dragonParts, dragonPhase, gap, headDir, LANDING, SITTING, TAKEOFF, touched, type Box } from '../bot/dragon.js';
+import { aimPoint, CHARGING, clearOfHead, dragonParts, dragonPhase, gap, headDir, HOLDING, LANDING, SITTING, STRAFING, TAKEOFF, touched, type Box } from '../bot/dragon.js';
 import { claim } from '../bot/claims.js';
 import { countItem } from '../bot/inventory.js';
 import { log } from '../log/logger.js';
@@ -635,6 +635,38 @@ export function sidestep(me: Vec3, dragon: Vec3, dist: number): Vec3 {
   return new Vec3(me.x + (-dz / n) * dist, me.y, me.z + (dx / n) * dist);
 }
 
+/**
+ * Where to step to out of a dragon fireball's way: `dir` the way it flies (from where it was fired
+ * to the bot), `dist` blocks to the side of its line, either side, on ground to stand on (a block
+ * below, two clear above, within 2 up or down) with no breath on the way or there. The side further
+ * from any cloud first. Undefined if neither side will do.
+ */
+export function dodgeSpot(
+  bot: { entity: { position: Vec3 }; entities: Record<string, Entity>; blockAt: (p: Vec3) => { boundingBox: string } | null },
+  dir: { x: number; z: number },
+  dist: number,
+): Vec3 | undefined {
+  const me = bot.entity.position;
+  const n = Math.hypot(dir.x, dir.z) || 1;
+  const solid = (p: Vec3) => bot.blockAt(p)?.boundingBox === 'block';
+  const ground = (x: number, z: number): Vec3 | undefined => {
+    for (const dy of [0, 1, -1, 2, -2]) {
+      const p = new Vec3(Math.floor(x), Math.floor(me.y) + dy, Math.floor(z));
+      if (solid(p.offset(0, -1, 0)) && !solid(p) && !solid(p.offset(0, 1, 0))) return p.offset(0.5, 0, 0.5);
+    }
+    return undefined;
+  };
+  const clouds = Object.values(bot.entities).filter((e) => e.name === 'area_effect_cloud');
+  const options: { at: Vec3; clear: number }[] = [];
+  for (const side of [1, -1]) {
+    const at = ground(me.x + (-dir.z / n) * dist * side, me.z + (dir.x / n) * dist * side);
+    if (!at || breathOver(bot as never, at, 1.5) || !clearLine(bot as never, me, at)) continue;
+    options.push({ at, clear: Math.min(99, ...clouds.map((c) => Math.hypot(c.position.x - at.x, c.position.z - at.z))) });
+  }
+  options.sort((a, b) => b.clear - a.clear);
+  return options[0]?.at;
+}
+
 /** The dragon's health as the server last sent it (entity data 9), out of 200. */
 function dragonHealth(dragon: Entity): number | undefined {
   const md = (dragon as unknown as { metadata?: unknown[] }).metadata;
@@ -697,6 +729,23 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   let retreats = 0;
   let lastPhase: number | undefined;
   const seenClouds = new Map<number, number | undefined>();
+  // Its fireballs: at the end of each strafe it fires one at the bot's middle as it is then, which
+  // lands about 2 s later and leaves a cloud 3 blocks round (4 health at once through iron armour;
+  // 6 of 10 strafes that ended in sight hit bench bots standing to shoot). Seen as it is fired: the
+  // draw put down and a step off its line, as a player sidesteps one.
+  let incoming: { at: number; dir: { x: number; z: number }; from: Vec3 } | undefined;
+  let drawing: AbortController | undefined;
+  let dodges = 0;
+  let lastFired = 0;
+  const fired = (e: Entity) => {
+    if (e.name !== 'dragon_fireball') return;
+    const me = bot.entity.position;
+    if (e.position.distanceTo(me) > 96) return;
+    lastFired = Date.now();
+    incoming = { at: Date.now(), dir: { x: me.x - e.position.x, z: me.z - e.position.z }, from: e.position.clone() };
+    drawing?.abort('a fireball on its way');
+  };
+  bot.on('entitySpawn', fired);
   let flameLogged: number | undefined;
   // This loop steps out of the breath itself; the reflex only steps in if it doesn't.
   const release = claim(bot, 'breath');
@@ -766,12 +815,31 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
         continue;
       }
       const d = dragon.position;
+      if (incoming && Date.now() - incoming.at < 2500) {
+        const inc = incoming;
+        incoming = undefined;
+        const spot = dodgeSpot(bot, inc.dir, 6);
+        log.debug(`fightDragon: fireball fired from ${fmt(inc.from.floored())} at ${fmt(me.floored())}: ${spot ? `sidestep to ${fmt(spot.floored())}` : 'nowhere to step to'}`);
+        if (spot) {
+          dodges++;
+          await gotoGoal(ctx, new goals.GoalNearXZ(Math.floor(spot.x), Math.floor(spot.z), 1), 2500, { stopIf: intoBreath() }).catch(() => {});
+          await equipBest(ctx, 'weapon').catch(() => {});
+        }
+        continue;
+      }
+      incoming = undefined;
       closest = Math.min(closest, d.distanceTo(me));
       const low = Math.hypot(d.x - top.x, d.z - top.z) < 8 && d.y < top.y + 6;
       // The game tells clients its phase: its head only hurts while it isn't sitting (landing,
       // taking off, charging). Low over the fountain but not sitting: keep well clear of it.
       const phase = dragonPhase(dragon);
       if (phase !== lastPhase) {
+        // A strafe ends with the shot (it goes back to circling the moment it fires): if the fireball
+        // itself wasn't seen, step off the line from where it was.
+        if (lastPhase === STRAFING && phase === HOLDING && Date.now() - lastFired > 2000 && d.distanceTo(me) < 64) {
+          lastFired = Date.now();
+          incoming = { at: Date.now(), dir: { x: me.x - d.x, z: me.z - d.z }, from: d.clone() };
+        }
         phaseSince = Date.now();
         log.debug(`fightDragon: dragon phase ${lastPhase ?? '-'} -> ${phase ?? '?'} at ${fmt(d.floored())}, bot ${Math.round(Math.hypot(me.x - d.x, me.z - d.z))} blocks off`);
         lastPhase = phase;
@@ -949,7 +1017,11 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       // Flying: shoot it, leading it, while it is in range (a full-strength arrow carries a long way);
       // otherwise wait a little way off the fountain.
       if (launcher(ctx)?.item === 'bow' && d.distanceTo(me) < 64 && Date.now() - lastSwing > 1200) {
-        if (await shootMoving(ctx, dragon, new Vec3(0, 2, 0)).catch(() => false)) shots++;
+        // A fireball fired while the bow is drawn puts the draw down (the step out of its way first).
+        drawing = new AbortController();
+        const shotCtx = { ...ctx, signal: AbortSignal.any([ctx.signal, drawing.signal]) };
+        if (await shootMoving(shotCtx, dragon, new Vec3(0, 2, 0)).catch(() => false)) shots++;
+        drawing = undefined;
         lastSwing = Date.now();
         try {
           await equipBest(ctx, 'weapon');
@@ -968,6 +1040,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       await sleepCtx(ctx, 250);
     }
   } finally {
+    bot.off('entitySpawn', fired);
     release();
   }
   const left = entities(ctx, 'ender_dragon')[0];
@@ -975,8 +1048,9 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   const came = Number.isFinite(closest) ? `; it came within ${Math.round(closest)} blocks` : '';
   const backed = retreats ? `; backed off to heal ${retreats} time${retreats > 1 ? 's' : ''}` : '';
   const where = hits ? ` (${headHits} on its head, ${bodyHits} on its body)` : '';
+  const stepped = dodges ? `; stepped out of the way of ${dodges} fireball${dodges > 1 ? 's' : ''}` : '';
   if (bodyHits >= 8 && bodyFrom !== undefined && hp !== undefined && Number(hp) >= bodyFrom && !headHits) log.debug(`fightDragon: ${bodyHits} body hits and its health never went down from ${bodyFrom}`);
-  return `Fought the dragon at the fountain ${fmt(top)}: ${hits} swings${where}, ${shots} shots${hp !== undefined ? `; its health ${Math.round(Number(hp))}/200` : ''}${came}${backed}${note}`;
+  return `Fought the dragon at the fountain ${fmt(top)}: ${hits} swings${where}, ${shots} shots${hp !== undefined ? `; its health ${Math.round(Number(hp))}/200` : ''}${came}${stepped}${backed}${note}`;
 }
 
 export const END_SKILLS: SkillDef[] = [
