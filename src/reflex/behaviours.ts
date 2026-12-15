@@ -437,24 +437,32 @@ const FOUR_WAYS = [
 ] as const;
 
 /**
- * Whether water poured at `feet` runs out all four ways round it. Water looks up to 4 blocks along
- * its own level for a way down and, if it finds one, runs only toward it: poured on a slope, it ran
- * down it, the cells beside the bot stayed dry for endermen to stand in, and its current carried the
- * bot down out of it (a dragon bench bot, killed by two endermen from 15 health in 30 s). So each
- * cell beside it open ground the water stands on (or a wall two high: an enderman on a one-high
- * step still reaches the bot), and no way down within 4 blocks along the level.
+ * Whether water poured at `feet` runs out all four ways round it. Water looks along its own level
+ * for a way down, from each cell beside it up to 4 blocks on (so up to 5 from where it is poured),
+ * and if it finds one, runs only toward it: poured on a slope, it ran down it, the cells beside the
+ * bot stayed dry for endermen to stand in, and the current in its own cell, all one way, carried the
+ * bot down out of it (a dragon bench bot, killed by two endermen from 15 health in 30 s; a check bot
+ * that poured 5 blocks from a step, carried off at 0.8 blocks a second). So each cell beside it open
+ * ground the water stands on (or a wall two high: an enderman on a one-high step still reaches the
+ * bot), and no way down within 5 blocks along the level. An enderman reaches about 1.43 blocks
+ * from its middle to the bot's along each way (its box grown by 0.83 each side): standing on the
+ * edge of a one-high step two cells off, over the water but above it, it reached a check bot in the
+ * middle of its cell three times in 48 s. So no one-high step in the ring two cells out either.
  */
 export function waterSpreadsRound(bot: Bot, feet: Vec3): boolean {
   const solid = (p: Vec3) => bot.blockAt(p)?.boundingBox === 'block';
-  for (const [dx, dz] of FOUR_WAYS) {
-    const n = feet.offset(dx, 0, dz);
-    if (solid(n)) {
-      if (!solid(n.offset(0, 1, 0))) return false;
-    } else if (!waterEnters(bot.blockAt(n))) return false;
-  }
+  for (let dx = -2; dx <= 2; dx++)
+    for (let dz = -2; dz <= 2; dz++) {
+      if (!dx && !dz) continue;
+      const n = feet.offset(dx, 0, dz);
+      if (solid(n)) {
+        // A wall two high or more: an enderman on top is above the bot's reach.
+        if (!solid(n.offset(0, 1, 0))) return false;
+      } else if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && !waterEnters(bot.blockAt(n))) return false;
+    }
   const seen = new Set<string>([feet.toString()]);
   let ring = [feet];
-  for (let d = 1; d <= 4 && ring.length; d++) {
+  for (let d = 1; d <= 5 && ring.length; d++) {
     const next: Vec3[] = [];
     for (const p of ring)
       for (const [dx, dz] of FOUR_WAYS) {
@@ -474,7 +482,7 @@ export function waterSpreadsRound(bot: Bot, feet: Vec3): boolean {
 
 /**
  * Where to pour against endermen: the bot's own cell if the water runs out all round it there, else
- * the nearest such cell within 4 blocks (on its level, or a step up or down) with room to stand and
+ * the nearest such cell within 5 blocks (on its level, or a step up or down) with room to stand and
  * no breath on it or on the way.
  */
 export function pourSpot(bot: Bot): Vec3 | undefined {
@@ -482,9 +490,9 @@ export function pourSpot(bot: Bot): Vec3 | undefined {
   if (!here) return undefined;
   if (waterSpreadsRound(bot, here)) return here;
   const near: Vec3[] = [];
-  for (let dx = -4; dx <= 4; dx++)
-    for (let dz = -4; dz <= 4; dz++)
-      for (const dy of [0, -1, 1]) if ((dx || dz) && dx * dx + dz * dz <= 16) near.push(here.offset(dx, dy, dz));
+  for (let dx = -5; dx <= 5; dx++)
+    for (let dz = -5; dz <= 5; dz++)
+      for (const dy of [0, -1, 1]) if ((dx || dz) && dx * dx + dz * dz <= 25) near.push(here.offset(dx, dy, dz));
   near.sort((a, b) => a.distanceTo(here) - b.distanceTo(here));
   const me = bot.entity.position;
   for (const p of near) {
@@ -523,6 +531,8 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
   const hp0 = Math.round(bot.health);
   const n0 = angryEndermen(bot, 12).length;
   const them = `${n0} angry enderm${n0 === 1 ? 'an' : 'en'}`;
+  const where = () => `${bot.entity.position.toString()}, endermen ${angryEndermen(bot, 16).map((e) => `${e.position.toString()} ${e.position.distanceTo(bot.entity.position).toFixed(1)} off`).join(', ') || 'none'}`;
+  log.debug(`enderman-water: pour spot ${spot}, bot at ${where()}`);
   if (!spot.equals(bot.entity.position.floored())) {
     // Over to level open ground first, where the water runs out all round. (The context's time
     // past the walk's own 3 s: gotoGoal keeps 3 s of an action back, and walks none with less.)
@@ -533,6 +543,7 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
     });
     for (let i = 0; i < 6 && !bot.entity.onGround; i++) await sleep(50, c.signal);
     if (!spot.equals(bot.entity.position.floored()) || !bot.entity.onGround) return `Went for level ground ${at(spot)} to pour water on against ${them}; did not get there${walkWhy} (${hp(bot)}).`;
+    log.debug(`enderman-water: at the pour spot, bot at ${where()}`);
   }
   const cell = spot;
   await guard(bot.equip(bucket, 'hand'), c.signal);
@@ -559,18 +570,21 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
         why = 'the water was gone';
         break;
       }
-      // In its own cell, against any pull of the water: carried out of it, the endermen reach it.
+      // In its own cell, against any pull of the water (a hit's knock-back into the water beside it,
+      // which runs outward): carried out of it, the endermen reach it. Walking back while off it.
       const me = bot.entity.position;
       const off = Math.hypot(cell.x + 0.5 - me.x, cell.z + 0.5 - me.z);
       if (off > 1.5 || Math.abs(me.y - cell.y) > 1) {
+        const wet = FOUR_WAYS.map(([dx, dz]) => `${dx},${dz} ${bot.blockAt(cell.offset(dx, 0, dz))?.name}`).join('; ');
+        log.debug(`enderman-water: carried out, ${off.toFixed(2)} off the cell ${cell} at ${where()}; beside the cell: ${wet}`);
         why = 'carried out of the water';
         break;
       }
-      if (off > 0.25) {
+      if (off > 0.2) {
+        log.debug(`enderman-water: ${off.toFixed(2)} off the cell, back in; bot at ${where()}`);
         await guard(bot.look(Math.atan2(me.x - (cell.x + 0.5), me.z - (cell.z + 0.5)), -Math.PI / 2, true), c.signal);
         bot.setControlState('forward', true);
-        await sleep(Math.min(250, off * 400), c.signal).finally(() => bot.setControlState('forward', false));
-      }
+      } else bot.setControlState('forward', false);
       const near = angryEndermen(bot, 16).length;
       if (near) calmSince = undefined;
       else if ((calmSince ??= Date.now()) <= Date.now() - 3000) {
@@ -582,7 +596,7 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
         break;
       }
       // Eat while it waits (health comes back with food at 18 or more), as a player does in the water.
-      if (bot.health < 20 && bot.food < 18 && Date.now() - lastBite > 3000 && bestFood(bot, c.mcData)) {
+      if (off <= 0.2 && bot.health < 20 && bot.food < 18 && Date.now() - lastBite > 3000 && bestFood(bot, c.mcData)) {
         lastBite = Date.now();
         await eat(c, false).catch((e) => {
           if (c.signal.aborted) throw e;
@@ -592,6 +606,7 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
       if (bot.entity.pitch > -1.2) await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
     }
   } finally {
+    bot.setControlState('forward', false);
     // Scoop it back up (from the bot's own cell: straight down from its eyes), the empty bucket in
     // hand again if it ate meanwhile (a bench bot left its water there after a bite, and had none
     // for the next endermen). Not when stopped for something more urgent (lava, air): that reflex

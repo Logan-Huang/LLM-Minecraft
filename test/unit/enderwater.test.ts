@@ -51,27 +51,36 @@ const AIR = { name: 'air', boundingBox: 'empty' };
 const STONE = { name: 'end_stone', boundingBox: 'block' };
 const stepAt = (drop: number) => (p: Vec3) => (p.y < (p.z >= drop ? 63 : 64) ? STONE : AIR);
 
-test('waterSpreadsRound: level open ground; not with a way down within 4 blocks, nor beside a one-high step', () => {
+test('waterSpreadsRound: level open ground; not with a way down within 5 blocks, nor beside a one-high step', () => {
   const at = new Vec3(0, 64, 0);
   assert.equal(waterSpreadsRound(fakeBot({}), at), true);
   // The step 2 blocks off: the water runs only that way (a bench bot was carried down it).
   assert.equal(waterSpreadsRound(fakeBot({ blocks: stepAt(2) }), at), false);
   assert.equal(waterSpreadsRound(fakeBot({ blocks: stepAt(4) }), at), false);
-  // 5 blocks off: out of the water's reach.
-  assert.equal(waterSpreadsRound(fakeBot({ blocks: stepAt(5) }), at), true);
+  // 5 off: the cell beside it on that side looks 4 on and finds it (a check bot was carried off so).
+  assert.equal(waterSpreadsRound(fakeBot({ blocks: stepAt(5) }), at), false);
+  // 6 blocks off: out of the water's reach.
+  assert.equal(waterSpreadsRound(fakeBot({ blocks: stepAt(6) }), at), true);
   // A one-high step up beside it: an enderman on it reaches the bot. Two high: no.
   const wall = (h: number) => (p: Vec3) => (p.y < 64 || (p.x === 1 && p.y < 64 + h) ? STONE : AIR);
   assert.equal(waterSpreadsRound(fakeBot({ blocks: wall(1) }), at), false);
   assert.equal(waterSpreadsRound(fakeBot({ blocks: wall(2) }), at), true);
+  // A one-high step two cells off (or at a corner): an enderman on its edge reaches over the water.
+  const stepUp = (x: number, z: number) => (p: Vec3) => (p.y < 64 || (p.x >= x && p.z >= z && p.y < 65) ? STONE : AIR);
+  assert.equal(waterSpreadsRound(fakeBot({ blocks: stepUp(2, -99) }), at), false);
+  assert.equal(waterSpreadsRound(fakeBot({ blocks: stepUp(1, 1) }), at), false);
+  assert.equal(waterSpreadsRound(fakeBot({ blocks: stepUp(2, 2) }), at), false);
+  // Three cells off: out of its reach.
+  assert.equal(waterSpreadsRound(fakeBot({ blocks: stepUp(3, -99) }), at), true);
 });
 
-test('pourSpot: its own cell on level ground; else the nearest level cell within 4, away from the step', () => {
+test('pourSpot: its own cell on level ground; else the nearest level cell within 5, away from the step', () => {
   assert.deepEqual(pourSpot(fakeBot({})), new Vec3(0, 64, 0));
   const spot = pourSpot(fakeBot({ blocks: stepAt(2) }));
   assert.ok(spot, 'a spot');
   assert.ok(waterSpreadsRound(fakeBot({ blocks: stepAt(2) }), spot!));
-  assert.ok(spot!.distanceTo(new Vec3(0, 64, 0)) <= 4);
-  // Nothing level within 4 (a step every 2 blocks): none.
+  assert.ok(spot!.distanceTo(new Vec3(0, 64, 0)) <= 5);
+  // Nothing level within 5 (a step every 2 blocks): none.
   const steps = (p: Vec3) => (p.y < 64 - Math.floor(p.z / 2) ? STONE : AIR);
   assert.equal(pourSpot(fakeBot({ blocks: steps })), undefined);
 });
