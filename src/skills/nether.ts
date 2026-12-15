@@ -686,10 +686,10 @@ export async function outFromUnderLava(ctx: SkillContext, target: Vec3): Promise
  * is part of. A plain GoalNear is met from below: in the bridge-up test the walk dug up through a
  * bridge's support and into its floor, and stopped there, 2 blocks under the goal and inside the bridge.
  */
-function standNear(target: Vec3, range: number) {
+function standNear(target: Vec3, range: number, level = false) {
   const g = new goals.GoalNear(target.x, target.y + 1, target.z, range);
   const end = g.isEnd.bind(g);
-  g.isEnd = (node) => node.y >= target.y + 1 && end(node);
+  g.isEnd = (node) => node.y >= target.y + 1 && (!level || node.y <= target.y + 1) && end(node);
   return g;
 }
 
@@ -716,13 +716,21 @@ export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: 
   // column beside it): across on a bridge of its own, one leg along each way, as the walk does not
   // bridge over a drop. In the approach-down test the bot built down 7 blocks to the level of a floor
   // 4 blocks off and the walk then found "no way there", with 18 blocks or 64 to build with.
+  // Up to 3 blocks over it too, then down onto it (the walk digs through the bridge's end, a drop of 2
+  // at most): a bench bot at the end of its own bridge, 4 blocks short of a fortress corridor's wall
+  // and 3 over it, a deep drop between, gave up there, and then walked for the fortress's far floors
+  // from that spot for 4 minutes, every walk "no way" without a step.
   const across = async () => {
-    if (!opts.stand || !level() || onIt()) return;
+    if (!opts.stand || onIt() || !bot.entity.onGround) return;
+    const over = bot.entity.position.y - (target.y + 1);
+    if (over < -0.1 || over > 3.1) return;
     for (const dir of towards(bot.entity.position, target)) {
       const p = bot.entity.position;
       const left = Math.abs(dir === 'east' || dir === 'west' ? target.x + 0.5 - p.x : target.z + 0.5 - p.z);
       if (left >= 1) await leg(dir, Math.round(left)).catch(() => 0);
     }
+    // Down to its level: standNear's goal would hold where the bot stands already, 2 over it.
+    if (over > 0.5 && !level() && timeLeft(ctx) > 8000) await gotoGoal(ctx, standNear(target, 2, true), Math.min(12_000, timeLeft(ctx) - 4000)).catch(() => {});
     if (onIt()) ctx.log(`bridged over to the floor at ${fmt(target)}`);
   };
   while (timeLeft(ctx) > 8000) {
@@ -1862,6 +1870,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   const explored = new Set<string>();
   // Walks over to the fortress from off it, in this call, by floor (see OFF_FORTRESS).
   const offFortressTries = new Map<string, number>();
+  /**
+   * Where a walk on through the fortress got no nearer (the pathfinder found no way at all from
+   * there, or only a column of its own up into the air): next, over to its nearest floor as from out
+   * of it, unless the bot is on one.
+   */
+  let stuckAt: Vec3 | undefined;
   let levelMisses = 0;
   const misses = missesOf(bot);
   /** Rods already run over for (one that could not be reached is not tried again). */
@@ -2574,7 +2588,10 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // on the perch, a way to the cavern's roof, and it came down off the stair's top past the
         // one-wide step below, fell 28 blocks into the lava and burned to death.
         const nearestFloor = bot.findBlocks({ matching: blockIds(ctx, ['nether_bricks']), maxDistance: 96, count: 1, useExtraInfo: isFloor })[0];
-        if (nearestFloor && nearestFloor.distanceTo(me) > OFF_FORTRESS) {
+        // Or near its floors but on none, where the last walk on through it got no nearer (see stuckAt).
+        const offFloors = stuckAt !== undefined && me.distanceTo(stuckAt) < 1.5 && !fortressIds.includes(bot.blockAt(feetCell(bot).offset(0, -1, 0))?.type ?? -1);
+        stuckAt = undefined;
+        if (nearestFloor && (nearestFloor.distanceTo(me) > OFF_FORTRESS || offFloors)) {
           // A walk a blaze broke off is taken up again after the fight, up to three times a floor; never
           // the walk on through the fortress from out here.
           const key = nearestFloor.toString();
@@ -2659,7 +2676,11 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         const to = far[0]!;
         walked.push({ p: to.clone(), at: Date.now() });
         ctx.log(`no spawner in sight: on through the fortress to ${fmt(to)}`);
+        const left = () => Math.hypot(to.x + 0.5 - bot.entity.position.x, to.z + 0.5 - bot.entity.position.z);
+        const before = left();
         await walkUntil(ctx, () => blazeToStopFor(), (c) => gotoGoal(c, new goals.GoalNear(to.x, to.y + 1, to.z, 3), Math.min(30_000, timeLeft(ctx) - 8000))).catch(() => {});
+        // In the bridge-end test a walk with no way on put 2 blocks of column under the bot in 30 s.
+        if (!blazeToStopFor() && before - left() < 2) stuckAt = bot.entity.position.clone();
         continue;
       }
       // Close, and on its level: within 7 blocks but 5 or 6 under it, the bot could see few of the

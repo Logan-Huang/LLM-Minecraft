@@ -386,6 +386,23 @@ test('scripted: badly hurt at night, hide and heal before going back for dropped
   assert.notEqual(code(p({ hp: 7, since: '- Hid in a covered hole near (1, 64, 3) to heal (0.7 min; it could not dig in there); health 7 → 8/20.' })), hide);
 });
 
+test('scripted: badly hurt at night with nothing to eat, wait for morning in a hole before going up for food (recording 76)', () => {
+  const p = (o: { hp: number; food?: number; tick?: number; inventory?: string; failure?: string }) =>
+    prompt({ tick: o.tick ?? 19973, y: 23, rock: true, inventory: o.inventory ?? 'cobblestone x55, raw_copper x14', failure: o.failure })
+      .replace('[milestone:iron_pickaxe]', '[milestone:food]')
+      .replace('Health: 20/20  Food: 20/20', `Health: ${o.hp}/20  Food: ${o.food ?? 13}/20`);
+  const sub = (q: string) => JSON.parse(demoScript(req(q), 0)).subgoal as string;
+  assert.equal(code(p({ hp: 1.2 })), 'return await waitOutNight();');
+  assert.equal(code(p({ hp: 8 })), 'return await waitOutNight();');
+  // Something to eat: hide and heal instead, as before.
+  assert.equal(code(p({ hp: 1.2, inventory: 'cobblestone x55, cooked_beef x2' })), 'return await hideAndHeal(14);');
+  // By day, or healthy enough: up for food as before.
+  assert.equal(sub(p({ hp: 1.2, tick: 2000 })), 'up for food');
+  assert.equal(sub(p({ hp: 12 })), 'up for food');
+  // The last try found nowhere to dig in: not again at once.
+  assert.notEqual(code(p({ hp: 1.2, failure: 'SkillError: No spot to dig in within 5 blocks of (1, 2, 3): liquid next to the hole.' })), 'return await waitOutNight();');
+});
+
 test('scripted: badly hurt in the Nether with nothing to eat, back for food before the items (recording 75, 155:18)', () => {
   const dropped =
     '# Items you dropped when you died\n- At (-576, 55, 67), 83 blocks away: about 4 min before they despawn (they age only while you are within about 128 blocks of them). recoverItems() walks back for them.';

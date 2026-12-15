@@ -387,6 +387,22 @@ const demoRules: Script = (req, callIndex) => {
         `return await hideAndHeal(14);`,
       );
     }
+    // No way to heal (food under 18, nothing to eat): the night waited out in a hole all the same,
+    // before going up for food or anywhere among the monsters, as a player at one heart stays put
+    // till morning. Recording 76's bot came back from the Nether at 1 health with food 13 and nothing
+    // to eat, at night, climbed from its portal at y 23 to the surface for food, and a spider killed it
+    // there in 33 s, its diamond pickaxe, bow, arrows and iron gear dropped 356 blocks from its spawn.
+    const waitFailed =
+      /No spot to dig in|waitOutNight|no need to wait/i.test(lastFailure) ||
+      /Waited out the night[^\n]*(could not dig in|came out of the shelter)/.test(since) ||
+      recentActions.trim().split('\n').slice(-4).filter((l) => /Stopping for the night/.test(l)).length >= 2;
+    if (hp <= 8 && tickNow >= 13000 && tickNow <= 22800 && inOverworld(req.prompt) && !canHeal && !waitFailed) {
+      return reply(
+        `Health ${Math.round(hp)}/20 at night with nothing to eat, too hungry to heal: dig in and wait for morning before going anywhere among the monsters.`,
+        'wait out the night',
+        `return await waitOutNight();`,
+      );
+    }
   }
   // Badly hurt in the Nether with nothing to eat and too hungry to heal: back through the portal for
   // food first (the back-for-food rule below), not on to the items, which do not age while the bot is
@@ -1338,6 +1354,14 @@ const demoRules: Script = (req, callIndex) => {
         'Fill the End portal frames with eyes of ender; short of eyes, make more, or get the pearls for them.',
         'open the end portal',
         [
+          `// Away from the portal room found (gone off to look elsewhere, back from a death): back to it.`,
+          `// The late-chain bench's bot, moved on 31 blocks from over its portal room, found no frame`,
+          `// within 64 and explored for its last 116 turns, ending 649 blocks off.`,
+          `if (!findBlocks('end_portal_frame', 64, 1).length) {`,
+          `  const room = recall('stronghold portal room');`,
+          `  if (room && typeof room === 'object') return await travelTo(room.x, room.y + 1, room.z);`,
+          `  return await findStronghold();`,
+          `}`,
           `const frames = findBlocks('end_portal_frame', 24, 12);`,
           `// findBlocks gives plain {x, y, z}: blockAt wants a Vec3.`,
           `const empty = frames.filter((p) => String(bot.blockAt(new Vec3(p.x, p.y, p.z))?.getProperties().eye) !== 'true').length;`,

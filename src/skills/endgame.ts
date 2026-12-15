@@ -1339,7 +1339,17 @@ export async function fillEndPortal(ctx: SkillContext): Promise<string> {
   const frameId = mcData.blocksByName.end_portal_frame!.id;
   // In the portal room but not beside the portal yet (in a corridor, or below it): get there first.
   const nearest = bot.findBlocks({ matching: frameId, maxDistance: 64, count: 12 }).sort((a, b) => a.distanceTo(bot.entity.position) - b.distanceTo(bot.entity.position))[0];
-  if (!nearest) throw new SkillError('No End portal frame within 64 blocks: findStronghold() first');
+  if (!nearest) throw new SkillError(`No End portal frame within 64 blocks: travelTo the "stronghold portal room" if one is saved, else findStronghold()`);
+  // From the water over it (a portal room under a lake), or far under it or over it: there by travelTo,
+  // which goes ashore and digs down from the shore, then across under the water's floor. The
+  // late-chain bench's bot found its stronghold from a lake 48 blocks over the portal room: each walk
+  // down swam for the bottom until the air reflex took it back up, four turns, and then it went off
+  // to look elsewhere and never came back.
+  const afloat = (bot.entity as unknown as { isInWater?: boolean }).isInWater === true;
+  if (nearest.distanceTo(bot.entity.position) > 5 && (afloat || Math.abs(nearest.y + 1 - bot.entity.position.y) >= 8)) {
+    const r = await travelTo(ctx, nearest.x, nearest.y + 1, nearest.z);
+    if (bot.entity.position.distanceTo(nearest) > 8) return `On the way to the End portal at ${fmt(nearest)}: ${r.replace(/: call travelTo again$/, '')}; call fillEndPortal() again`;
+  }
   if (nearest.distanceTo(bot.entity.position) > 5) {
     try {
       await gotoGoal(ctx, new goals.GoalNear(nearest.x, nearest.y + 1, nearest.z, 2), Math.max(5000, Math.min(20_000, timeLeft(ctx) - 15_000)));
@@ -1348,12 +1358,24 @@ export async function fillEndPortal(ctx: SkillContext): Promise<string> {
       await approach(ctx, nearest);
     }
   }
-  const frames = bot.findBlocks({ matching: frameId, maxDistance: 24, count: 12 });
-  if (!frames.length) throw new SkillError(`Could not get to the End portal at ${fmt(nearest)} yet; call fillEndPortal() again`);
+  // Every frame of the ring round the nearest one, block by block: mineflayer's findBlocks looks
+  // through whole 16-block sections only out to 2 sections' L1 distance, and with the bot a block
+  // over the ring it missed the 2 frames in the section diagonally below (portal-lake test:
+  // "0 of 10 frames are still empty" with 2 still empty, one more turn).
+  const frames: Vec3[] = [];
+  for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) for (let dy = -1; dy <= 1; dy++) {
+    const p = nearest.offset(dx, dy, dz);
+    if (bot.blockAt(p)?.type === frameId) frames.push(p);
+  }
+  if (!frames.length || nearest.distanceTo(bot.entity.position) > 24) throw new SkillError(`Could not get to the End portal at ${fmt(nearest)} yet; call fillEndPortal() again`);
+  frames.sort((a, b) => a.distanceTo(bot.entity.position) - b.distanceTo(bot.entity.position));
+  const startDim = dimensionOf(bot);
+  const eyesAtStart = countItem(bot, 'ender_eye');
   const hasEye = (p: Vec3) => String(bot.blockAt(p)?.getProperties().eye) === 'true';
   let placed = 0;
   for (const p of frames) {
     checkAbort(ctx);
+    if (dimensionOf(bot) !== startDim) break;
     if (hasEye(p)) continue;
     if (countItem(bot, 'ender_eye') < 1) break;
     if (timeLeft(ctx) < 6000) break;
@@ -1365,9 +1387,27 @@ export async function fillEndPortal(ctx: SkillContext): Promise<string> {
     }
   }
   await sleepCtx(ctx, 500);
+  // Stood inside the ring: the last eye opened the portal under the bot, and it fell through. Once
+  // there, the frames read as empty air (the portal-lake bot was told "12 of 12 frames are still
+  // empty and there are no eyes left" from the End's arrival platform).
+  const portalId = mcData.blocksByName.end_portal!.id;
+  const portalAt = (): Vec3 | undefined => {
+    if (dimensionOf(bot) !== startDim) return undefined;
+    for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) for (let dy = -1; dy <= 1; dy++) {
+      const p = nearest.offset(dx, dy, dz);
+      if (bot.blockAt(p)?.type === portalId) return p;
+    }
+    return undefined;
+  };
+  const inPortal = () => {
+    const p = portalAt();
+    return p !== undefined && Math.abs(p.x + 0.5 - bot.entity.position.x) < 2 && Math.abs(p.z + 0.5 - bot.entity.position.z) < 2 && bot.entity.position.y - p.y < 2;
+  };
+  for (let i = 0; i < 6 && inPortal(); i++) await sleepCtx(ctx, 500);
+  if (dimensionOf(bot) !== startDim && dimensionOf(bot) === 'the_end') return `Placed ${Math.max(placed, eyesAtStart - countItem(bot, 'ender_eye'))} eyes: the End portal opened under the bot and it fell through. In the End now, at ${fmt(bot.entity.position.floored())}`;
   const empty = frames.filter((p) => !hasEye(p)).length;
-  const open = bot.findBlock({ matching: mcData.blocksByName.end_portal!.id, maxDistance: 24 });
-  if (open) return `Placed ${placed} eyes: the End portal is open at ${fmt(open.position)}. enterPortal() jumps in.`;
+  const open = portalAt();
+  if (open) return `Placed ${placed} eyes: the End portal is open at ${fmt(open)}. enterPortal() jumps in.`;
   return `Placed ${placed} eyes; ${empty} of ${frames.length} frames are still empty${countItem(bot, 'ender_eye') ? '' : ' and there are no eyes left'}`;
 }
 
