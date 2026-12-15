@@ -2759,12 +2759,19 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // plan 20 s in, not 2 minutes. Recording 75's bot, at full health on its own stair up to a
     // fortress, a blaze hidden 25 blocks off and a ghast 45 off, waited 100 s and then 92 s in its
     // walls after its window fight had found nothing in view.
-    return perchCalm(c, true);
+    return perchCalm(c, 'hide');
   },
 
   async 'perch-calm-fight'(c) {
     // As perch-calm, the blaze left in view: the wait lets the window fight finish before the next turn.
-    return perchCalm(c, false);
+    return perchCalm(c, 'view');
+  },
+
+  async 'perch-edge'(c) {
+    // As perch-calm, the blaze moved to 33 blocks off as the walls go up, just past the 32
+    // that holds them: they should stay up 20 s, not come down at once. A bench bot walled in for a
+    // blaze 32 blocks off had them down 2 s later and walled in again 4 s after that at 31.
+    return perchCalm(c, 'edge');
   },
 
   async 'tower-ghast'(c) {
@@ -4849,8 +4856,9 @@ main().catch((err) => {
   process.exit(1);
 });
 
-/** The tower and pad of tower-blaze-far; `hide` shuts the blaze in once the walls are up. How long waitForCalm holds the next turn back. */
-async function perchCalm(c: Ctx, hide: boolean): Promise<Check> {
+/** The tower and pad of tower-blaze-far; 'hide' shuts the blaze in once the walls are up, 'edge' moves it to 33 blocks off. How long waitForCalm holds the next turn back. */
+async function perchCalm(c: Ctx, mode: 'hide' | 'view' | 'edge'): Promise<Check> {
+  const hide = mode === 'hide';
   const x = 7600;
   const y = 100;
   const z = 7600;
@@ -4881,6 +4889,11 @@ async function perchCalm(c: Ctx, hide: boolean): Promise<Check> {
   await sleep(300);
   nether(`attribute @e[type=blaze,x=${x + 20},y=${y + 2},z=${z + 19},distance=..3,limit=1] minecraft:movement_speed base set 0`);
   nether(`attribute @e[type=blaze,x=${x + 20},y=${y + 2},z=${z + 19},distance=..3,limit=1] minecraft:flying_speed base set 0`);
+  // Edge: just past the 32 blocks that hold perch walls up the moment the hide starts (it drifts), so
+  // it is 33 off when the walls are up.
+  if (mode === 'edge' && (await waitFor(() => c.reflexes.busyWith === 'hide', 15_000))) {
+    nether(`tp @e[type=blaze,x=${x + 20},y=${y + 2},z=${z + 19},distance=..3,limit=1] ${x + 24.5} ${y + 2} ${z + 23.5}`);
+  }
   const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 15_000);
   const t0 = Date.now();
   // Its two open sides shut: out of view from anywhere, still 28 blocks off.
@@ -4888,9 +4901,18 @@ async function perchCalm(c: Ctx, hide: boolean): Promise<Check> {
     nether(`fill ${x + 19} ${y + 2} ${z + 18} ${x + 19} ${y + 3} ${z + 19} netherrack`);
     nether(`fill ${x + 20} ${y + 2} ${z + 18} ${x + 20} ${y + 3} ${z + 18} netherrack`);
   }
+  // How long the walls stand (dig-out takes them down).
+  let downAt = 0;
+  const watch = setInterval(() => {
+    const s0 = c.reflexes.sheltered;
+    if (!downAt && (!s0 || c.bot.blockAt(s0.cover)?.boundingBox !== 'block')) downAt = Date.now();
+  }, 200);
   // The agent's wait before its next turn, from when the walls went up, as after the interrupted action.
   const calm = await c.reflexes.waitForCalm(30_000);
   const waited = Math.round((Date.now() - t0) / 1000);
+  if (mode === 'edge') await waitFor(() => downAt > 0, 15_000);
+  clearInterval(watch);
+  const stood = Math.round(((downAt || Date.now()) - t0) / 1000);
   const busy = c.reflexes.busyWith;
   const sh = c.reflexes.sheltered;
   const up = sh?.type === 'box' && [sh.cover, ...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => sh.origin.offset(dx!, 1, dz!))].every((p) => p && c.bot.blockAt(p)?.boundingBox === 'block');
@@ -4906,10 +4928,14 @@ async function perchCalm(c: Ctx, hide: boolean): Promise<Check> {
   nether(`forceload remove ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
   // Hidden: the next turn within 45 s of the walls, the walls still up, the window fight over. In view:
   // not in the middle of the window fight (it shoots the blaze dead, or gives up on it).
-  const ok = walled && perch && !died && low > y - 4 && busy !== 'cover-fight' && fightDone && (hide ? waited <= 45 && up && blaze : true);
+  // Edge: the walls up 15 s or more (not down at once), the next turn within 45 s.
+  const ok =
+    mode === 'edge'
+      ? walled && perch && !died && low > y - 4 && stood >= 15 && waited <= 45
+      : walled && perch && !died && low > y - 4 && busy !== 'cover-fight' && fightDone && (hide ? waited <= 45 && up && blaze : true);
   return {
     ok,
-    detail: `${notes.slice(-5).join(' / ')} | walled ${walled} (for the perch ${perch}); the next turn ${waited} s after the walls (${calm ? 'calm' : 'planning anyway'}), ${busy ? `${busy} running` : 'no reflex running'}; walls ${up ? 'up' : 'down'}; blaze ${blaze ? 'still there' : 'gone'}; window fights ${fights.length}; lowest ${(low - y).toFixed(1)} from the top; ${died ? 'died' : `health ${h1.toFixed(1)}`}`,
+    detail: `${notes.slice(-5).join(' / ')} | walled ${walled} (for the perch ${perch}); walls stood ${downAt ? `${stood} s` : `${stood} s and more`}; the next turn ${waited} s after the walls (${calm ? 'calm' : 'planning anyway'}), ${busy ? `${busy} running` : 'no reflex running'}; walls ${up ? 'up' : 'down'}; blaze ${blaze ? 'still there' : 'gone'}; window fights ${fights.length}; lowest ${(low - y).toFixed(1)} from the top; ${died ? 'died' : `health ${h1.toFixed(1)}`}`,
   };
 }
 

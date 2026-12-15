@@ -1554,7 +1554,13 @@ export class Reflexes {
           const plan = this.hidePlan(undefined, this.hideBurning, this.hidePerch);
           if (!plan) return undefined;
           const r = plan.type === 'hole' ? await digIn(c, 'emergency') : plan.type === 'box' ? await boxIn(c, 'emergency') : await pillarUp(c, plan.plan, 'emergency');
-          if (r.shelter && plan.type === 'box' && this.hidePerch) r.shelter.perch = true;
+          // The blaze or ghast it walled in for counts as near from then (see dig-out), though it drifts
+          // just past range: a bench bot walled in for a blaze 32 blocks off had them down again 2 s later
+          // with it at 33, and walled in again 4 s after that at 31, its next turn cut short at once.
+          if (r.shelter && plan.type === 'box' && this.hidePerch) {
+            r.shelter.perch = true;
+            this.perchShooterAt = Date.now();
+          }
           if (r.shelter && /^could not run and still shot at/.test(reason ?? '')) r.shelter.archers = true;
           this.shelter = r.shelter;
           if (!r.shelter) this.cooldown.set('hide', Date.now() + 30_000);
