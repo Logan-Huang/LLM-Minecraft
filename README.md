@@ -1709,8 +1709,10 @@ console reading from `server/cmd.txt`:
   the obsidian platform the game makes at 100, 48, 0 (five by five, three blocks of air over it)
   instead of on the island, facing west towards it.
 - `--dragon` (with `--end`): close the exit portal, take the dragon egg away, summon a new dragon
-  (circling, as in a real fight) and put an end crystal back on every pillar that lost its own, to
-  test the fight in a world whose dragon is dead.
+  (circling, as in a real fight), put an end crystal back on every pillar that lost its own, and
+  clear the cobblestone and water earlier test bots left within 20 blocks of the fountain (one
+  stood on its own blocks in the pit under the perch), to test the fight in a world whose dragon
+  is dead.
 - `--from <milestone>` with `--give "item n, item n, ..."`: start at a later milestone with the
   items for it, to test one stage at a time (for example `--nether --from blaze_rods --give
   "iron_sword, shield, cooked_beef 32"`).

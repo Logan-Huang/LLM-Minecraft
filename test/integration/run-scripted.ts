@@ -213,6 +213,10 @@ for (let i = 0; i < runs; i++) {
             'execute in minecraft:the_end run kill @e[type=minecraft:item,x=0,y=64,z=0,distance=..160]',
             'execute in minecraft:the_end run fill -4 30 -4 4 100 4 minecraft:air replace minecraft:end_portal',
             'execute in minecraft:the_end run fill -4 30 -4 4 100 4 minecraft:air replace minecraft:dragon_egg',
+            // What earlier test bots built or poured round the fountain (cobblestone in the pit under
+            // the perch, water from the enderman reflex): a first fight finds none of it.
+            'execute in minecraft:the_end run fill -20 60 -20 20 75 20 minecraft:air replace minecraft:cobblestone',
+            'execute in minecraft:the_end run fill -20 60 -20 20 75 20 minecraft:air replace minecraft:water',
             // A summoned dragon starts hovering in place for good; phase 0 is the circling of a real fight.
             'execute in minecraft:the_end run summon minecraft:ender_dragon 0 110 0 {DragonPhase:0}',
           ]) fs.appendFileSync(cmdFile, `${c}\n`);
