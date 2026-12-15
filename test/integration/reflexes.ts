@@ -161,7 +161,9 @@ async function endermenWater(c: Ctx): Promise<Check> {
   cmd(`summon enderman ${CX + 0.5 + 1.6} ${P + 1} ${CZ + 0.5}`);
   cmd(`summon enderman ${CX + 0.5} ${P + 1} ${CZ + 0.5 + 1.6}`);
   await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'enderman').length >= 2, 5000);
-  cmd(`damage @e[type=enderman,${here}] 1 minecraft:player_attack by ${c.name}`);
+  // One target a command: with two in the selector the damage command does nothing.
+  for (const sort of ['nearest', 'furthest']) cmd(`damage @e[type=enderman,${here},sort=${sort},limit=1] 1 minecraft:player_attack by ${c.name}`);
+  const angered = await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'enderman' && angry(c.bot, e)).length >= 2, 5000);
   let low = h0;
   const until = Date.now() + 45_000;
   while (Date.now() < until && !died) {
@@ -175,8 +177,8 @@ async function endermenWater(c: Ctx): Promise<Check> {
   const bucket = countItem(c.bot, 'water_bucket') === 1;
   const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
   return {
-    ok: alive && bucket,
-    detail: `${notes.join(' / ')} | health ${h0}→${died ? 'dead' : c.bot.health} (lowest ${low.toFixed(1)}) | water bucket ${bucket ? 'carried' : 'not carried'} | at ${c.bot.entity.position.floored()}`,
+    ok: angered && alive && bucket,
+    detail: `${notes.join(' / ')} | ${angered ? 'both endermen angry' : 'the endermen were not both angry'} | health ${h0}→${died ? 'dead' : c.bot.health} (lowest ${low.toFixed(1)}) | water bucket ${bucket ? 'carried' : 'not carried'} | at ${c.bot.entity.position.floored()}`,
   };
 }
 
