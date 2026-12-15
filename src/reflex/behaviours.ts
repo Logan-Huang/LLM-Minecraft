@@ -208,9 +208,13 @@ async function swimAlong(c: ReflexCtx, route: Vec3[], until: () => boolean, ms: 
         bestAt = Date.now();
         continue;
       }
-      // Level, then across: rise while below the cell (or while the next one is higher still).
+      // Level, then across: rise while below the cell (or while the next one is higher still), dive
+      // (sneak, as a player holds shift) while over it and above it, rather than sink at half a
+      // block a second.
       const next = path[i + 1];
-      bot.setControlState('jump', pos.y < wp.y + 0.1 || (next !== undefined && next.y > wp.y && across < 0.6));
+      const rise = pos.y < wp.y + 0.1 || (next !== undefined && next.y > wp.y && across < 0.6);
+      bot.setControlState('jump', rise);
+      bot.setControlState('sneak', !rise && pos.y > wp.y + 0.4 && across < 0.6);
       if (across > 0.15) await bot.lookAt(new Vec3(cx, pos.y + 1.62, cz), true);
       bot.setControlState('forward', across > 0.2);
       bot.setControlState('sprint', false);

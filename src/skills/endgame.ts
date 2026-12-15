@@ -13,10 +13,10 @@ import { countItem } from '../bot/inventory.js';
 import { bestWeapon } from '../bot/gear.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { throwEnderEye, triangulate, useItemOn, compass } from './advanced.js';
-import { fightEntity, placeAt, segmentNear } from './base.js';
-import { coverItem, ENDER_HOLDABLE } from '../reflex/behaviours.js';
+import { fightEntity, placeAt, segmentNear, undergroundIn, underRock } from './base.js';
+import { coverItem, ENDER_HOLDABLE, leaveWater } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
-import { netherCrowd } from '../reflex/senses.js';
+import { findSafeSpots, netherCrowd } from '../reflex/senses.js';
 import { trailThisVisit, trailToward } from '../bot/trail.js';
 import { restUp } from './survival.js';
 import { approach, fetchDrops, fillerCount, keepPickaxe, lavaOverhead, netherLeg, outFromUnderLava, pickaxeMakings, pickaxeUsesLeft, restockFiller, towerUp } from './nether.js';
@@ -1166,14 +1166,57 @@ function turned(dx: number, dz: number, deg: number): { dx: number; dz: number }
  * each call's leg was a walk turned down as "12 blocks under water" and a tunnel stopped at water, 0
  * to 2 blocks, call after call, the leave-water reflex putting it back on the near bank after each.
  * Once per `state` (one call of findStronghold): a far shore not reached is no way on from here.
+ *
+ * Under rock in the Overworld (a cave the walk went down into), with `surface` set: up to the open
+ * sky first, as a player follows the eyes over the ground, not through the caves under it. And water
+ * met under rock is a flooded cave, no lake to swim across: out of the water as the reflexes get out
+ * (leaveWater), then up out of the rock, and on over the top. A late-chain bot, 186 blocks from where its throws crossed, walked down through caves to
+ * y 7 to 19 along the line; at y 18 the walk took it into a flooded cave, and the swim for the far
+ * shore took it up under the rock roof, away from the air. It drowned with its 10 eyes and its gear.
  */
-export async function lineLeg(ctx: SkillContext, dx: number, dz: number, blocks: number, state: { crossed?: boolean } = {}, notes?: string[]): Promise<number> {
+export async function lineLeg(ctx: SkillContext, dx: number, dz: number, blocks: number, state: { crossed?: boolean } = {}, notes?: string[], surface = false): Promise<number> {
   const { bot } = ctx;
   const from = bot.entity.position.clone();
-  const seen: { wet?: boolean } = {};
-  const moved = await travel(ctx, dx, dz, blocks, undefined, seen);
   const overworld = /overworld/.test(String(bot.game?.dimension ?? ''));
-  if (moved >= 4 || !seen.wet || !overworld || state.crossed || timeLeft(ctx) < 20_000) return moved;
+  const inWater = () => (bot.entity as unknown as { isInWater?: boolean }).isInWater === true;
+  const along = () => {
+    const m = bot.entity.position.minus(from);
+    return m.x * dx + m.z * dz;
+  };
+  const upOut = async (why: string): Promise<void> => {
+    const y0 = bot.entity.position.y;
+    const r = await climbUp(ctx, 300).catch((err: Error) => (checkAbort(ctx), `could not climb (${err.message})`));
+    log.debug(`lineLeg: ${why} at ${fmt(bot.entity.position.floored())}: ${r}`);
+    if (bot.entity.position.y - y0 >= 1) notes?.push(`up out of the rock ${why === 'under rock' ? 'first' : 'from a flooded cave'}: ${r}`);
+  };
+  if (surface && overworld && undergroundIn(bot) && underRock(bot) && !inWater() && timeLeft(ctx) > 25_000) await upOut('under rock');
+  const seen: { wet?: boolean } = {};
+  const leg0 = along();
+  const legFrom = inWater() ? undefined : bot.entity.position.clone();
+  const moved = leg0 + (timeLeft(ctx) > 12_000 ? await travel(ctx, dx, dz, blocks, undefined, seen) : 0);
+  if (moved >= 4 || !(seen.wet || inWater()) || !overworld || timeLeft(ctx) < 20_000) return moved;
+  if (underRock(bot)) {
+    // In the water: out of it as the reflexes get out, as a player swims for air (the way round the
+    // rock to the nearest air, then up onto a bank), not by a walk: a walk finds no way up out of
+    // deep water. The check's bot, put in the water 4 down in the flooded cave, was told twice in 2 s
+    // that there was no way to the tunnel floor 3 over its head, and stayed in the water.
+    if (inWater()) {
+      const r = await leaveWater({ bot, mcData: ctx.mcData, signal: ctx.signal, fleeMovements: undefined }, 'Out of a flooded cave on the line').catch((err: Error) => (checkAbort(ctx), err.message));
+      log.debug(`lineLeg: ${r.slice(0, 200)}`);
+    }
+    // In the water still: back onto the dry ground the leg set off from (a step or two back), else
+    // the nearest; the climb starts from there.
+    const dry = legFrom && bot.entity.position.distanceTo(legFrom) < 8 ? legFrom : findSafeSpots(bot, 8, { dry: true, up: 4 }, 1)[0]?.offset(0.5, 0, 0.5);
+    if (inWater() && dry) {
+      await gotoGoal(ctx, new goals.GoalNear(dry.x, dry.y, dry.z, 1), Math.min(10_000, timeLeft(ctx) - 15_000), { forAir: true }).catch((err: Error) => {
+        checkAbort(ctx);
+        log.debug(`lineLeg: out of the flooded cave to ${fmt(dry.floored())}: ${err.message.slice(0, 90)}`);
+      });
+    }
+    if (!inWater() && timeLeft(ctx) > 20_000) await upOut('water under rock');
+    return along();
+  }
+  if (state.crossed) return moved;
   state.crossed = true;
   const r = await ashore(ctx, from.offset(dx * 200, 0, dz * 200));
   log.debug(`lineLeg: water on the way ${compass(dx, dz)}: ${r.note}`);
@@ -1203,7 +1246,9 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
         (e as Entity & { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name === 'ender_eye',
     );
   const crossing: { crossed?: boolean } = {};
-  const leg = (dx: number, dz: number, blocks: number) => lineLeg(ctx, dx, dz, blocks, crossing, log);
+  // Over the ground, not through the caves (see lineLeg), but for the walk to where an eye went down:
+  // the stronghold is right under there, and the climb would only be dug down again.
+  const leg = (dx: number, dz: number, blocks: number, surface = true) => lineLeg(ctx, dx, dz, blocks, crossing, log, surface);
   while (timeLeft(ctx) > 12_000) {
     checkAbort(ctx);
     const f = frameInSight();
@@ -1238,7 +1283,7 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
     if (trail?.near) {
       const d = Math.hypot(trail.near.x - me.x, trail.near.z - me.z);
       if (d > 16) {
-        const moved = await leg((trail.near.x - me.x) / d, (trail.near.z - me.z) / d, Math.min(d, 64));
+        const moved = await leg((trail.near.x - me.x) / d, (trail.near.z - me.z) / d, Math.min(d, 64), false);
         log.push(`walked ${Math.round(moved)} blocks towards (${trail.near.x}, ${trail.near.z})`);
         if (moved < 4) break;
         continue;

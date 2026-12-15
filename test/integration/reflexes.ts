@@ -28,7 +28,7 @@ import type { DeathRecord } from '../../src/goals/progress.js';
 import { log } from '../../src/log/logger.js';
 import { fireAround, hotFloor } from '../../src/reflex/behaviours.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
-import { headUnderWater, readAir } from '../../src/bot/water.js';
+import { headUnderWater, isWaterBlock, readAir } from '../../src/bot/water.js';
 import { breathAt } from '../../src/bot/breath.js';
 import { angry, safeInNook, travelTo } from '../../src/skills/endgame.js';
 import { explore } from '../../src/skills/base.js';
@@ -2268,6 +2268,50 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     const alive = c.host.deaths.length === 0 && c.bot.health > 0 && Math.abs(p.x - (x0 + 8)) < 12 && Math.abs(p.y - y0) < 8;
     cmd(`fill ${x0} ${y0} ${z0 - 2} ${x0 + 16} ${y0 + 5} ${z0 + 2} air`);
     return { ok: alive && /air/.test(reason), detail: `interrupt="${reason}" | ${h?.note ?? h?.error ?? 'nothing'} | health ${c.bot.health} | at ${p.floored()}` };
+  },
+
+  async 'flooded-dive'(c) {
+    // A sealed room 11 deep, full of water, the bot at its top under the rock: the only air is in a
+    // second room 9 blocks down and 5 across, through a passage at the bottom, over water a block
+    // deep. A late-chain bot swam out of a flooded cave by a way that went 3 to 6 blocks down before
+    // it went across to the air; sinking at half a block a second, it drowned the second time. It has
+    // to dive (sneak in water, as a player holds shift) and get there with no health lost to the water.
+    const x0 = CX - 26;
+    const y0 = P + 22;
+    const z0 = CZ - 28;
+    cmd(`fill ${x0 - 1} ${y0 - 1} ${z0 - 2} ${x0 + 10} ${y0 + 12} ${z0 + 2} stone`);
+    cmd(`fill ${x0} ${y0} ${z0 - 1} ${x0 + 3} ${y0 + 10} ${z0 + 1} water`);
+    cmd(`fill ${x0 + 4} ${y0} ${z0} ${x0 + 5} ${y0 + 1} ${z0} water`);
+    cmd(`fill ${x0 + 6} ${y0} ${z0 - 1} ${x0 + 8} ${y0 + 1} ${z0 + 1} water`);
+    cmd(`fill ${x0 + 6} ${y0 + 2} ${z0 - 1} ${x0 + 8} ${y0 + 4} ${z0 + 1} air`);
+    await sleep(700);
+    const lost: number[] = [];
+    let hp = c.bot.health;
+    const onHealth = () => {
+      if (c.bot.health < hp && readAir(c.bot) === 0) lost.push(hp - c.bot.health);
+      hp = c.bot.health;
+    };
+    c.bot.on('health', onHealth);
+    const before = c.reflexes.history.length;
+    const action = await c.host.startAction();
+    await tp(c, x0 + 1.5, y0 + 9, z0 + 0.5);
+    const t0 = Date.now();
+    const reason = await Promise.race([action.interrupted, sleep(40_000).then(() => '')]);
+    action.stop();
+    const headOut = () => !isWaterBlock(c.bot.blockAt(c.bot.entity.position.offset(0, 1.62, 0)));
+    const out = await waitFor(headOut, 40_000);
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    await waitFor(() => !c.reflexes.busy, 30_000);
+    await sleep(1500); // a death is only recorded a moment after it happens
+    c.bot.removeListener('health', onHealth);
+    const p = c.bot.entity.position.clone();
+    const drowned = lost.reduce((a, b) => a + b, 0);
+    const notes = c.reflexes.history.slice(before).filter((h) => h.name === 'surface' || h.name === 'leave-water').map((h) => `${h.name}: ${h.note ?? h.error}`);
+    cmd(`fill ${x0 - 1} ${y0 - 1} ${z0 - 2} ${x0 + 10} ${y0 + 12} ${z0 + 2} air`);
+    return {
+      ok: out && c.host.deaths.length === 0 && drowned === 0,
+      detail: `interrupt="${reason}" | head out of the water ${out ? `${secs} s after the tp` : 'never'}, ${drowned} health lost to the water, health ${c.bot.health}, at ${p.floored()} | ${notes.join(' / ').slice(0, 400) || 'nothing'}`,
+    };
   },
 
   async 'lake-overhang'(c) {

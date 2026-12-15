@@ -21,7 +21,7 @@ import { burnStepCost, isSwim } from './burns.js';
 import { pileStepCost } from './housekeeping.js';
 import { installToolEconomy } from './toolEconomy.js';
 import { scaffoldIds } from './scaffold.js';
-import { headUnderWater, isWaterBlock, sunkWater, trackAir } from './water.js';
+import { guardDive, headUnderWater, isWaterBlock, sunkWater, trackAir } from './water.js';
 import { slowDigCost } from './slowDigs.js';
 import { trackSightings } from './sightings.js';
 import { trackTrail } from './trail.js';
@@ -430,6 +430,7 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   // After the pathfinder's own tick handler, so the crouch applies to the step it has just set up.
   guardEdges(bot);
   guardJumps();
+  guardDive(bot);
 
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => fail(new Error('Timed out after 60s waiting to spawn')), 60_000);

@@ -80,6 +80,24 @@ export function trackAir(bot: Bot): void {
 
 const breaths = new WeakMap<Bot, { pos: Vec3; at: number }>();
 
+/** What the game adds to a player's speed down each tick while sneak is held in water (goDownInWater). */
+export const DIVE_PULL = 0.04;
+
+/**
+ * Sneak held in water pulls the bot down, as the game's own client does for a player who holds
+ * shift to dive (0.04 a tick more downward speed: about 3.7 blocks a second against 0.5 sinking
+ * idle). The physics mineflayer runs leaves this out, so a swim down a flooded passage only sank:
+ * a late-chain bot, swimming out of a flooded cave by a way that went 3 to 6 blocks down before it
+ * went across to the air, took 8 to 11 s on the way down and drowned the second time.
+ */
+export function guardDive(bot: Bot): void {
+  bot.on('physicsTick', () => {
+    const e = bot.entity as unknown as { velocity?: Vec3; isInWater?: boolean; onGround?: boolean } | undefined;
+    if (!e?.velocity || !e.isInWater || e.onGround || bot.health <= 0) return;
+    if (bot.getControlState('sneak')) e.velocity.y -= DIVE_PULL;
+  });
+}
+
 /** Where and when the bot last had its head out of water (kept by trackAir). */
 export function lastBreath(bot: Bot): { pos: Vec3; at: number } | undefined {
   return breaths.get(bot);
