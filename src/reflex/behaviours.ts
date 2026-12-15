@@ -524,11 +524,15 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
   const n0 = angryEndermen(bot, 12).length;
   const them = `${n0} angry enderm${n0 === 1 ? 'an' : 'en'}`;
   if (!spot.equals(bot.entity.position.floored())) {
-    // Over to level open ground first, where the water runs out all round.
-    await gotoGoal(skillCtx(c, 3000), new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch((err) => {
+    // Over to level open ground first, where the water runs out all round. (The context's time
+    // past the walk's own 3 s: gotoGoal keeps 3 s of an action back, and walks none with less.)
+    let walkWhy = '';
+    await gotoGoal(skillCtx(c, 6500), new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch((err) => {
       if (c.signal.aborted) throw err;
+      walkWhy = `: ${(err as Error).message}`;
     });
-    if (!spot.equals(bot.entity.position.floored()) || !bot.entity.onGround) return `Went for level ground ${at(spot)} to pour water on against ${them}; did not get there (${hp(bot)}).`;
+    for (let i = 0; i < 6 && !bot.entity.onGround; i++) await sleep(50, c.signal);
+    if (!spot.equals(bot.entity.position.floored()) || !bot.entity.onGround) return `Went for level ground ${at(spot)} to pour water on against ${them}; did not get there${walkWhy} (${hp(bot)}).`;
   }
   const cell = spot;
   await guard(bot.equip(bucket, 'hand'), c.signal);
