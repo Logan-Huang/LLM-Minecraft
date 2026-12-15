@@ -1337,6 +1337,41 @@ export function lavaBridgeOk(bot: Bot): boolean {
   return !Object.values(bot.entities).some((e) => (e.name === 'ghast' && e.position.distanceTo(me) < 64) || (e.name === 'blaze' && e.position.distanceTo(me) < 32));
 }
 
+/**
+ * On the edge of a block with the floor of its own cell open (a walk stopped it there, its middle out
+ * over the gap): a block put into that floor, against the block it stands on, or else a step onto the
+ * middle of that block, as a player shuffles back onto their block before bridging on. The tunnel
+ * bridges from the floor of the bot's own cell, and with that open its next floor block had nothing
+ * to go against. On recording 76's terrain, copied to a test server, a walk across the far shore of
+ * the lava sea left the bot so at (-364, 45, 46), and every call after stopped at once: "Nothing
+ * solid next to (-363, 44, 46) to place against", 0 blocks, to the end of the run; another run was
+ * left so on a perch at the near shore.
+ */
+async function ownFloor(ctx: SkillContext): Promise<void> {
+  const { bot } = ctx;
+  if (!bot.entity.onGround) return;
+  const feet = feetCell(bot);
+  const under = feet.offset(0, -1, 0);
+  if (standable(bot.blockAt(under))) return;
+  const p = bot.entity.position;
+  let on: Vec3 | undefined;
+  for (let x = Math.floor(p.x - 0.3); x <= Math.floor(p.x + 0.3 - 1e-9) && !on; x++) {
+    for (let z = Math.floor(p.z - 0.3); z <= Math.floor(p.z + 0.3 - 1e-9) && !on; z++) {
+      if ((x !== under.x || z !== under.z) && standable(bot.blockAt(new Vec3(x, under.y, z)))) on = new Vec3(x, under.y, z);
+    }
+  }
+  if (!on) return;
+  const f = buildBlock(bot);
+  const b = bot.blockAt(under);
+  if (f && Math.abs(on.x - under.x) + Math.abs(on.z - under.z) === 1 && (passable(b) || b?.name === 'lava')) {
+    const r = await placeAt(ctx, f.name, under).catch((e: Error) => (checkAbort(ctx), e.message));
+    log.debug(`tunnel: on the edge of ${fmt(on)}, its own floor ${fmt(under)} open: ${standable(bot.blockAt(under)) ? 'a block put into it' : r}`);
+    if (standable(bot.blockAt(under))) return;
+  }
+  await gotoGoal(ctx, new goals.GoalBlock(on.x, on.y + 1, on.z), 4000, { noBuild: true }).catch(() => checkAbort(ctx));
+  log.debug(`tunnel: on the edge of ${fmt(on)}, its own floor ${fmt(under)} open: stepped onto it, at ${fmt(bot.entity.position)}`);
+}
+
 export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16, stopNear?: string[], opts: { maxDrop?: number; keep?: number; overLava?: boolean } = {}): Promise<string> {
   const { bot } = ctx;
   let dirName = String(direction).toLowerCase();
@@ -1344,6 +1379,7 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
   const d = COMPASS[dirName]!;
   const want = Math.max(1, Math.min(64, Math.floor(Number(length) || 16)));
   const ids = stopNear?.length ? blockIds(ctx, stopNear) : [];
+  await ownFloor(ctx);
   let dug = 0;
   let note = '';
   for (; dug < want; dug++) {

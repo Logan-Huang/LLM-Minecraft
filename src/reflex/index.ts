@@ -176,6 +176,29 @@ export const CAMP_MS = 8 * 60_000;
 const COVER_WALKER = WINDOW_WALKER + 2;
 
 /**
+ * Snowballs enough for a window fight from walls on a perch one block wide with no arrows (see
+ * coverAmmo): a blaze takes seven at 3 a hit, and some miss.
+ */
+export const PERCH_SNOWBALLS = 8;
+
+/**
+ * Something to shoot from a window in walls: a bow or crossbow with arrows, or, in walls on a perch
+ * one block wide, PERCH_SNOWBALLS or more snowballs (fightFromCover throws them when there are no
+ * arrows). From such walls a blaze hovering 15 to 32 blocks off never comes within sword reach.
+ * Recording 77's bot, with no arrows left and 39 snowballs, was walled in on its own bridge over a
+ * 32-block drop 10 times in 6 minutes for blazes 18 to 32 blocks off by a fortress's spawner, opened
+ * no window, went on a block or two each time, and ran down to 9 blocks. By camp walls beside a
+ * spawner it is the sword through a window (cover-strike), as with none: snowballs are too few for
+ * a spawner's crowd (see killBlazes).
+ */
+function coverAmmo(bot: Bot, perch: boolean): 'arrows' | 'snowballs' | undefined {
+  const items = bot.inventory.items();
+  if (items.some((i) => i.name === 'bow' || i.name === 'crossbow') && items.some((i) => i.name === 'arrow')) return 'arrows';
+  if (perch && items.filter((i) => i.name === 'snowball').reduce((n, i) => n + i.count, 0) >= PERCH_SNOWBALLS) return 'snowballs';
+  return undefined;
+}
+
+/**
  * The agent's code has the reflexes wall the bot in where it stands, beside a blaze spawner, with no
  * bow: from in there the cover-strike reflex hits each blaze that comes within reach of the walls
  * through a window opened at it, and the walls stay up while blazes are about (a camp), for up to
@@ -2148,8 +2171,8 @@ export class Reflexes {
         check: (s) => {
           const sh = this.shelter;
           if (!sh || s.paused || sh.kind !== 'emergency' || sh.type !== 'box' || !this.inShelter()) return undefined;
-          // Through a window: something to shoot with.
-          if (!bot.inventory.items().some((i) => i.name === 'bow' || i.name === 'crossbow') || !bot.inventory.items().some((i) => i.name === 'arrow')) return undefined;
+          // Through a window: something to shoot with (see coverAmmo).
+          if (!coverAmmo(bot, Boolean(sh.perch))) return undefined;
           if (s.health < 16 || s.onFire || s.inLava || s.now - sh.since < 3000) return undefined;
           const threats = this.threatsNow();
           // Blazes and ghasts (see coverTargets) only: anything on the ground walks up to the window and
@@ -2197,8 +2220,9 @@ export class Reflexes {
         check: (s) => {
           const sh = this.shelter;
           if (!sh || s.paused || sh.kind !== 'emergency' || sh.type !== 'box' || !this.inShelter()) return undefined;
-          // With a bow and arrows, cover-fight shoots them, and hits the ones in reach too.
-          if (bot.inventory.items().some((i) => i.name === 'bow' || i.name === 'crossbow') && bot.inventory.items().some((i) => i.name === 'arrow')) return undefined;
+          // With a bow and arrows (or snowballs in perch walls: see coverAmmo), cover-fight shoots
+          // them, and hits the ones in reach too.
+          if (coverAmmo(bot, Boolean(sh.perch))) return undefined;
           if (!bestWeapon(bot) || s.health < 12 || (s.onFire && s.health < 14) || s.inLava || s.now - sh.since < 2000) return undefined;
           // No window with no block to shut it again: a camp bot out of blocks opened three at blazes
           // in reach and shut none of them, and burned to death in its walls (see strikeFromCover).

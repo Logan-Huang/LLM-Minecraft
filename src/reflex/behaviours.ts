@@ -3725,14 +3725,17 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
         const shoot = inView.sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
         if (shoot && Date.now() - lastShot > 1200) {
           const l = launcher(skillCtx(c, 5000));
-          if (l && l.item !== 'egg') {
-            lastShot = Date.now();
-            const hit = await shootMoving(skillCtx(c, 5000), shoot, new Vec3(0, (shoot.height ?? 1.8) / 2, 0)).catch((err) => {
-              if (c.signal.aborted) throw err;
-              return false;
-            });
-            if (hit) shots++;
+          // Out of arrows and snowballs (the last thrown): nothing more to do from the window.
+          if (!l || l.item === 'egg') {
+            end = 'nothing left to shoot or throw';
+            break;
           }
+          lastShot = Date.now();
+          const hit = await shootMoving(skillCtx(c, 5000), shoot, new Vec3(0, (shoot.height ?? 1.8) / 2, 0)).catch((err) => {
+            if (c.signal.aborted) throw err;
+            return false;
+          });
+          if (hit) shots++;
         }
       }
       await sleep(100, c.signal);

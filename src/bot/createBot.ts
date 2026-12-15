@@ -94,6 +94,9 @@ export function parkourOverDrop(blockAt: (p: Vec3) => { name: string; boundingBo
  */
 export const OPEN_TOWER_COST = 6;
 
+/** What a step under the Nether's lava sea costs over its own (see the step costs in configureMovements). */
+export const UNDER_SEA_STEP = 4;
+
 /** A tower step from `node` with nothing solid beside it at its level or the next (see OPEN_TOWER_COST). */
 export function openTowerStep(physical: (dx: number, dy: number, dz: number) => boolean): boolean {
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
@@ -234,6 +237,37 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   const magma = mcData.blocksByName.magma_block?.id;
   if (magma !== undefined) {
     m.exclusionAreasStep.push((block) => (block?.position && bot.blockAt(block.position.offset(0, -1, 0))?.type === magma ? 6 : 0));
+  }
+  // In the Nether, under the lava sea (lava over the cell at the sea's height or below: its top is at
+  // y 31) costs each step, wherever there is a way that keeps out from under it. A walk that only
+  // wants across goes down to the sea's level and on under it, through rock where a dug block lets
+  // the lava in and gravel falls. Recording 76's bot, on its way back from a fortress to its portal
+  // for food, went down under the sea to the bedrock, where gravel fell on its head 14 times and took
+  // it from 17 health to 1; recording 77's, on the same way back with no pickaxe left, was 23 blocks
+  // under its portal's level at (-348, 22, 43) with lava over it every way, and its calls in the
+  // last half minute before it was stopped went 0 blocks. A cost, not a ban: out from under it, the way out is under it (outFromUnderLava).
+  if (lava !== undefined) {
+    const tops = new Map<string, number>();
+    let topsAt = Date.now();
+    const lavaTop = (x: number, z: number): number => {
+      if (Date.now() - topsAt > 3000) {
+        tops.clear();
+        topsAt = Date.now();
+      }
+      const k = `${x},${z}`;
+      let v = tops.get(k);
+      if (v === undefined) {
+        v = -Infinity;
+        for (let y = 32; y >= 1 && v === -Infinity; y--) if (bot.blockAt(new Vec3(x, y, z))?.type === lava) v = y;
+        tops.set(k, v);
+      }
+      return v;
+    };
+    m.exclusionAreasStep.push((block) => {
+      const p = block?.position;
+      if (!p || p.y > 30 || !/nether/.test(String(bot.game?.dimension ?? ''))) return 0;
+      return lavaTop(p.x, p.z) >= p.y + 2 ? UNDER_SEA_STEP : 0;
+    });
   }
   // In the Nether and the End keep off the edges of cliffs where there is another way (a fall there
   // lands in lava or the void, and a knock-back is all it takes): a small cost, not a ban.

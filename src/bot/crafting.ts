@@ -26,6 +26,7 @@ const LEFT = 0;
 const RIGHT = 1;
 const MODE_CLICK = 0;
 const MODE_SHIFT = 1;
+const MODE_THROW = 4; // the drop key over a slot; with button 1, the whole stack
 
 interface RawClient {
   write(name: string, params: unknown): void;
@@ -182,6 +183,33 @@ export async function clearGrid(bot: Bot, window: Window): Promise<void> {
   }
 }
 
+/**
+ * A full bag with the ingredients in the grid: a junk stack thrown out from the window, as a player
+ * at a table presses the drop key over one, and the result taken straight after, in the slot freed.
+ * The thrown stack can't be picked up for 2 s, and with the bag full again it stays where it lies.
+ * Dropped before the table opened, it is back in the bag before the last ingredient is in the grid:
+ * recording 77's bot, in a pocket it had mined out of the gold ore by the bedrock (no hole to dig for
+ * junk, no room to throw it clear), had 9 redstone to give up and 6 gold ingots, and its golden
+ * helmet "produced nothing: no free slot" 5 turns running; dropped at its feet first, the helmet was
+ * made in 1 of 3 tries on a test server.
+ */
+async function roomForResult(bot: Bot, window: Window, result: { type: number; count: number; stackSize: number }, room: Array<{ name: string; count: number }>): Promise<void> {
+  if (!room.length) return;
+  const inv = window.slots.slice(window.inventoryStart, window.inventoryEnd);
+  if (inv.some((it) => !it || (it.type === result.type && it.count + result.count <= it.stackSize))) return;
+  let best: { slot: number; name: string; count: number } | undefined;
+  inv.forEach((it, i) => {
+    const may = it && room.find((r) => r.name === it.name);
+    if (it && may && it.count <= may.count && (!best || it.count < best.count)) best = { slot: window.inventoryStart + i, name: it.name, count: it.count };
+  });
+  if (!best) return;
+  const { slot, name, count } = best;
+  await confirmedClick(bot, window, slot, RIGHT, MODE_THROW);
+  const r = room.find((x) => x.name === name)!;
+  r.count -= count;
+  log.debug(`craft: threw ${count} ${name} out of the ${window.id === 0 ? 'inventory' : 'table'} window to make room for ${bot.registry.items[result.type]?.name ?? result.type}`);
+}
+
 async function openTable(bot: Bot, table: Block): Promise<Window> {
   const open = async (): Promise<Window | undefined> => {
     const opened = once(bot as unknown as NodeJS.EventEmitter, 'windowOpen', { signal: AbortSignal.timeout(CLICK_TIMEOUT_MS) }) as Promise<[Window]>;
@@ -213,6 +241,11 @@ export async function craftRecipe(
   signal?: AbortSignal,
   /** Planks of any kind where the recipe names one (see anyPlanks). */
   mixPlanks = false,
+  /**
+   * Junk that may be thrown out of the window (name, and how many of it may go) when the result has
+   * no slot to go to: see roomForResult.
+   */
+  room: Array<{ name: string; count: number }> = [],
 ): Promise<number> {
   if (recipe.requiresTable && !table) throw new Error('This recipe needs a crafting table');
   const window = table ? await openTable(bot, table) : bot.inventory;
@@ -256,6 +289,7 @@ export async function craftRecipe(
       if (!resultItem || resultItem.type !== resultId) {
         throw new Error(`The server shows no ${bot.registry.items[resultId]?.name ?? resultId} for this layout`);
       }
+      await roomForResult(bot, window, resultItem, room);
       await confirmedClick(bot, window, 0, LEFT, MODE_SHIFT); // craft as many as the grid allows
       remaining -= batch;
     }

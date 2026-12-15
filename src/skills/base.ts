@@ -9,7 +9,7 @@ import type { Item } from 'prismarine-item';
 import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { countItem, normalizeName } from '../bot/inventory.js';
-import { freeSlots } from '../bot/housekeeping.js';
+import { freeSlots, junk } from '../bot/housekeeping.js';
 import { log } from '../log/logger.js';
 import { craftRecipe, enoughWithAnyPlanks, type CraftRecipe } from '../bot/crafting.js';
 import { ARMOR_SLOTS, ARMOR_TIERS, bestFood as bestFoodFor, bestOf, TIERS } from '../bot/gear.js';
@@ -1168,13 +1168,16 @@ export async function craftItem(ctx: SkillContext, name: string, count = 1): Pro
     throw new SkillError(`Ingredients for ${itemName} changed on the way to the crafting table: ${describeMissing(ctx, all, want) || 'unknown'}`);
   }
   // A full bag: the shift-click that takes the result moves nothing, and the craft makes none
-  // (recording 41: oak planks from a stack of logs, no slot free, "produced nothing").
+  // (recording 41: oak planks from a stack of logs, no slot free, "produced nothing"). With nowhere
+  // to drop it, a junk stack goes out of the table's window, just before the result is taken (see
+  // roomForResult).
   if (freeSlots(bot) === 0) {
     const { makeRoom } = await import('./progression.js');
     await makeRoom(ctx);
   }
   checkAbort(ctx);
-  const made = await abortable(ctx, craftRecipe(bot, recipe as unknown as CraftRecipe, times, table, ctx.signal, Boolean(mixed)));
+  const room = freeSlots(bot) === 0 ? junk(bot, true).map((j) => ({ name: j.name, count: j.count })) : [];
+  const made = await abortable(ctx, craftRecipe(bot, recipe as unknown as CraftRecipe, times, table, ctx.signal, Boolean(mixed), room));
   if (made <= 0) {
     throw new SkillError(
       freeSlots(bot) === 0

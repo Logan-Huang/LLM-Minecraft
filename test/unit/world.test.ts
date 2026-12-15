@@ -754,4 +754,19 @@ test('the scripted provider takes a few logs from a tree close by before going d
   assert.notEqual(plan({ inv: r69, milestone: 'diamond_pickaxe', armor: 'iron_chestplate', recent: "Turn 20 [wood for the Nether] FAILED in 30.0s → SkillError: Could not mine any log" }).subgoal, 'wood for the Nether');
   // Not bound there yet: 12 is enough for a mine.
   assert.notEqual(plan({ inv: r69, milestone: 'iron_armor', armor: 'iron_chestplate' }).subgoal, 'wood to take down');
+  // Next to none (under 8 planks' worth), bound there: to a tree further off too. Recording 77's bot,
+  // up a mountain with a stick and no tree in its 16 blocks, went down to its portal and through.
+  const r77 = 'diamond_pickaxe x1, iron_sword x1, bow x1, arrow x40, stick x2, crafting_table x1, cooked_mutton x4, cooked_chicken x2, cooked_beef x2, cobbled_deepslate x20';
+  const far = 'oak_log (-3300259, 101, 6100470) 36m';
+  const iron = 'iron_chestplate iron_leggings iron_boots';
+  // As the last thing before the portal: the food, the arrows and the rest first.
+  const r = plan({ inv: r77, milestone: 'enter_nether', armor: iron, tree: far });
+  assert.equal(r.subgoal, 'wood for the Nether');
+  assert.equal(r.code, "return await mineBlock('log', 6);");
+  assert.notEqual(plan({ inv: r77, milestone: 'gold_helmet', armor: iron, tree: far }).subgoal, 'wood for the Nether');
+  assert.equal(plan({ inv: r77, milestone: 'enter_nether', armor: iron, tree: 'stone (-3300250, 99, 6100437) 6m' }).subgoal, 'wood for the Nether');
+  // Two logs' worth with none close, a failed trip, or not bound there: no.
+  assert.notEqual(plan({ inv: `${r77}, oak_log x2`, milestone: 'enter_nether', armor: iron, tree: far }).subgoal, 'wood for the Nether');
+  assert.notEqual(plan({ inv: r77, milestone: 'enter_nether', armor: iron, tree: far, recent: "Turn 20 [wood for the Nether] FAILED in 30.0s → SkillError: Could not mine any log" }).subgoal, 'wood for the Nether');
+  assert.notEqual(plan({ inv: r77, milestone: 'iron_armor', armor: iron, tree: far }).subgoal, 'wood to take down');
 });

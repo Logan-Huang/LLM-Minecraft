@@ -519,18 +519,29 @@ const demoRules: Script = (req, callIndex) => {
   // diamonds left it dug on with a stone axe, some 10 blocks a turn, 50 blocks over its portal.
   const netherBound = ['bow_arrows', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'enter_nether', 'blaze_rods'].includes(milestone);
   const woodWanted = netherBound ? NETHER_WOOD : 12;
-  if (
-    inOverworld(req.prompt) && surfaceY && treeClose && woodCarried < woodWanted && !woodTripFailed && !lastFailure &&
+  // With next to none (under 8 planks' worth: a table and two pickaxes' sticks), bound for the Nether:
+  // to a tree further off too, as mineBlock looks out to the skyline. Recording 77's bot made a bow
+  // from its last log up on a mountain at y 94, no tree in its 16 blocks, dug down to its portal and
+  // went through with a stick; its diamond pickaxe wore out under the lava sea, and with no table
+  // and no planks it dug on by hand, about 8 blocks a call.
+  // That one is the last thing before the portal (see enter_nether below), after the food, the
+  // arrows and the rest, which a tree further off would otherwise hold up.
+  const woodRule =
+    inOverworld(req.prompt) && surfaceY && woodCarried < woodWanted && !woodTripFailed && !lastFailure &&
     // At night with no armour only where the next rule takes it down the mine anyway; else it digs in.
     !(night && !['torches', 'bed', 'iron_pickaxe', 'iron_armor', 'diamond_pickaxe'].includes(milestone)) &&
     (['torches', 'bed', 'iron_pickaxe', 'iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian'].includes(milestone) || netherBound) &&
-    /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) && (netherBound || !/(?:diamond|netherite)_pickaxe x/.test(inventory))
-  ) {
-    const logs = Math.max(2, Math.ceil((woodWanted - woodCarried) / 4));
+    /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) && (netherBound || !/(?:diamond|netherite)_pickaxe x/.test(inventory));
+  const logsWanted = Math.max(2, Math.ceil((woodWanted - woodCarried) / 4));
+  if (woodRule && treeClose) {
     return netherBound
-      ? reply(`Only ${woodCarried} planks' worth of wood on me, and a tree close by: logs to take to the Nether, where nothing grows for sticks and netherrack wears pickaxes out.`, 'wood for the Nether', `return await mineBlock('log', ${logs});`)
-      : reply(`Only ${woodCarried} planks' worth of wood on me, and a tree close by: a few logs to take down the mine, for sticks when a pickaxe wears out down there.`, 'wood to take down', `return await mineBlock('log', ${logs});`);
+      ? reply(`Only ${woodCarried} planks' worth of wood on me, and a tree close by: logs to take to the Nether, where nothing grows for sticks and netherrack wears pickaxes out.`, 'wood for the Nether', `return await mineBlock('log', ${logsWanted});`)
+      : reply(`Only ${woodCarried} planks' worth of wood on me, and a tree close by: a few logs to take down the mine, for sticks when a pickaxe wears out down there.`, 'wood to take down', `return await mineBlock('log', ${logsWanted});`);
   }
+  const woodFar =
+    woodRule && netherBound && woodCarried < 8 && !treeClose
+      ? reply(`Only ${woodCarried} planks' worth of wood on me and no tree close: logs from one further off before going through, as nothing grows in the Nether for sticks and netherrack wears pickaxes out.`, 'wood for the Nether', `return await mineBlock('log', ${logsWanted});`)
+      : undefined;
   // The work is underground anyway (iron, diamonds), with a pickaxe and wood for sticks: spend the
   // night down a mine, as a player does on the first nights, rather than 8 minutes in a hole on the
   // surface (run 17). A shaft dug straight down is as safe as the hole, and it is dark below by day too.
@@ -1423,6 +1434,7 @@ const demoRules: Script = (req, callIndex) => {
         ].join('\n'),
       );
     case 'enter_nether':
+      if (woodFar) return woodFar;
       return reply(
         'Step into the portal.',
         'enter the nether',

@@ -157,7 +157,7 @@ function shelterWall(bot: Bot, p: Vec3): boolean {
  * it has now. Side run 1's bot, out of blocks on a basalt island in a lava lake under a fortress
  * bridge, with 5,310 basalt and 962 blackstone within 16 blocks, looked for netherrack only.
  */
-export async function restockFiller(ctx: SkillContext, want = 48): Promise<number> {
+export async function restockFiller(ctx: SkillContext, want = 48, ms = 25_000): Promise<number> {
   const { bot } = ctx;
   const ids = RESTOCK_ROCK.map((n) => ctx.mcData.blocksByName[n]?.id).filter((i): i is number => i !== undefined);
   if (!ids.length || !bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'))) return fillerCount(ctx);
@@ -168,7 +168,7 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
   const dry = noRock.get(bot);
   if (dry && Date.now() - dry.at < 120_000 && dry.pos.distanceTo(here) < 16) return fillerCount(ctx);
   const start = fillerCount(ctx);
-  const until = Date.now() + 25_000;
+  const until = Date.now() + ms;
   const tried: Vec3[] = [];
   let floorDug = false;
   for (let round = 0; round < 6 && fillerCount(ctx) < want && timeLeft(ctx) > 12_000 && Date.now() < until; round++) {
@@ -221,7 +221,11 @@ export async function restockFiller(ctx: SkillContext, want = 48): Promise<numbe
       if (timeLeft(ctx) < 10_000) break;
       await digAt(ctx, p).catch(() => {});
     }
-    await pickUpNearby(ctx, 5, RESTOCK_ROCK).catch(() => {});
+    // No blocks put down to get to a drop (up onto a ledge, say): the blocks are what it came for. On
+    // recording 76's terrain, copied to a test server, a bot at the lava sea's shore at y 41 went up 5
+    // on blocks of its own after rock it had dug over its head, 4 blocks down on the round, and was
+    // left there on a perch over the sea with nothing to bridge on from.
+    await pickUpNearby(ctx, 5, RESTOCK_ROCK, { noBuild: true }).catch(() => {});
   }
   if (fillerCount(ctx) <= start) noRock.set(bot, { pos: here.clone(), at: Date.now() });
   else noRock.delete(bot);
@@ -277,15 +281,18 @@ export function rockOnFoot(bot: Bot, maxCells = 3000, minRock = 6): Vec3[] | und
       }
     }
   }
+  const far = queue.reduce((a, b) => (b.distanceTo(start) > a.distanceTo(start) ? b : a), start);
+  log.debug(`rockOnFoot: no rock on foot from ${fmt(start)}: ${Math.min(queue.length, maxCells)} cells, the furthest ${fmt(far)}`);
   return undefined;
 }
 
 /**
  * Out of blocks with no rock in reach: walk to the nearest rock on foot (rockOnFoot) and dig blocks
- * there, as a player out of blocks at the end of a bridge walks back along it to the shore. Returns
- * what it did for the call's report, or undefined if there was nowhere to go.
+ * there, as a player out of blocks at the end of a bridge walks back along it to the shore, up to
+ * `want` blocks in up to `ms` ms there. Returns what it did for the call's report, or undefined if
+ * there was nowhere to go.
  */
-async function backToRock(ctx: SkillContext): Promise<string | undefined> {
+export async function backToRock(ctx: SkillContext, want = 48, ms = 25_000): Promise<string | undefined> {
   const { bot } = ctx;
   const way = rockOnFoot(bot);
   if (!way || way.length < 2) return undefined;
@@ -294,7 +301,7 @@ async function backToRock(ctx: SkillContext): Promise<string | undefined> {
   const walked = Math.round(bot.entity.position.distanceTo(from));
   noRock.delete(bot);
   const had = fillerCount(ctx);
-  const now = await restockFiller(ctx);
+  const now = await restockFiller(ctx, want, ms);
   // The way back out to the end of the bridge, for the search to go on from there (see findFortress).
   if (reached && walked >= 8 && now - had >= 16) bridgeBack.set(bot, { way: [...way].reverse(), at: Date.now() });
   return `out of blocks, walked ${walked} blocks back ${reached ? 'to rock' : `toward rock (${way.length - 1} steps away)`} and dug ${now - had} (now ${now})`;

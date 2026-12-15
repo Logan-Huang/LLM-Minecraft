@@ -2962,76 +2962,15 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   },
 
   async 'tower-blaze-far'(c) {
-    // The tower of tower-ghast-bow, with a blaze 28 blocks off that shoots but does not come closer
-    // (its speed set to 0, on a pad of its own, walled on its two far sides and roofed: an arrow's
-    // knock-back carried a first one from 28 to 42 blocks off, and with no speed it never came back,
-    // where a live one flies back in). Recording 74's bot, on its own bridge one wide 32
-    // blocks over the drop, a lone blaze hovering 26 to 32 blocks off, was walled in for the perch
-    // each time it went on, and its window fight shot only at blazes within 24: 8 times in 16
-    // minutes, a block or two each. From a window in the walls it should shoot the blaze down.
-    const x = 7600;
-    const y = 100;
-    const z = 7600;
-    const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
-    nether(`forceload add ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
-    nether(`fill ${x - 24} ${y - 27} ${z - 24} ${x + 24} ${y - 27} ${z + 24} lava`);
-    for (let y0 = y - 26; y0 <= y + 12; y0 += 10) nether(`fill ${x - 24} ${y0} ${z - 24} ${x + 24} ${Math.min(y + 12, y0 + 9)} ${z + 24} air`);
-    nether(`fill ${x} ${y - 26} ${z} ${x} ${y - 1} ${z} netherrack`);
-    nether(`fill ${x + 19} ${y + 1} ${z + 18} ${x + 21} ${y + 1} ${z + 20} netherrack`);
-    nether(`fill ${x + 21} ${y + 2} ${z + 18} ${x + 21} ${y + 3} ${z + 20} netherrack`);
-    nether(`fill ${x + 19} ${y + 2} ${z + 20} ${x + 21} ${y + 3} ${z + 20} netherrack`);
-    nether(`fill ${x + 19} ${y + 4} ${z + 18} ${x + 21} ${y + 4} ${z + 20} netherrack`);
-    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
-    for (const item of ['iron_sword', 'iron_pickaxe', 'shield', 'bow', 'arrow 32', 'cobblestone 64', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
-    for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
-      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
-    }
-    await sleep(500);
-    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
-    nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
-    await Promise.race([moved, sleep(5000)]);
-    await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
-    await c.bot.waitForChunksToLoad();
-    await sleep(1500);
-    let low = c.bot.entity.position.y;
-    let far = Infinity;
-    let near = 0;
-    const track = setInterval(() => {
-      low = Math.min(low, c.bot.entity.position.y);
-      const b = Object.values(c.bot.entities).find((e) => e.name === 'blaze');
-      if (b) {
-        const d = b.position.distanceTo(c.bot.entity.position);
-        far = Math.min(far, d);
-        near = Math.max(near, d);
-      }
-    }, 100);
-    let blazeDied = false;
-    const onDead = (e: { name?: string }) => {
-      if (e.name === 'blaze') blazeDied = true;
-    };
-    c.bot.on('entityDead', onDead as never);
-    nether(`summon blaze ${x + 20.5} ${y + 2} ${z + 19.5} {PersistenceRequired:1b}`);
-    await sleep(300);
-    nether(`attribute @e[type=blaze,x=${x + 20},y=${y + 2},z=${z + 19},distance=..3,limit=1] minecraft:movement_speed base set 0`);
-    nether(`attribute @e[type=blaze,x=${x + 20},y=${y + 2},z=${z + 19},distance=..3,limit=1] minecraft:flying_speed base set 0`);
-    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 15_000);
-    const t0 = Date.now();
-    await waitFor(() => blazeDied, 90_000);
-    const took = Math.round((Date.now() - t0) / 1000);
-    await sleep(3000);
-    clearInterval(track);
-    c.bot.removeListener('entityDead', onDead as never);
-    const died = c.host.deaths.length > 0;
-    const perch = c.reflexes.history.some((h) => h.name === 'hide' && /perch/.test(h.reason));
-    const fought = c.reflexes.history.filter((h) => h.name === 'cover-fight').length;
-    const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 110)}`);
-    const h1 = c.bot.health;
-    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
-    nether(`forceload remove ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
-    return {
-      ok: walled && perch && blazeDied && !died && low > y - 4,
-      detail: `${notes.slice(-6).join(' / ')} | walled ${walled} (for the perch ${perch}); window fights ${fought}; blaze ${far === Infinity ? 'never seen' : `${far.toFixed(1)} to ${near.toFixed(1)} blocks off`}, ${blazeDied ? `killed ${took} s after the walls` : 'not killed in 90 s'}; lowest ${(low - y).toFixed(1)} from the top; ${died ? 'died' : `health ${h1.toFixed(1)}`}`,
-    };
+    return towerBlazeFar(c, 'arrows');
+  },
+
+  async 'tower-blaze-snow'(c) {
+    // The same with a bow, no arrows and 32 snowballs, as recording 77's bot had by its fortress: walled
+    // in 10 times in 6 minutes on its own bridge over a 32-block drop for blazes 18 to 32 blocks off,
+    // it opened no window, as the window fight wanted arrows. It should throw the snowballs (3 a hit,
+    // seven to a blaze) from a window and kill the blaze.
+    return towerBlazeFar(c, 'snowballs');
   },
 
   async 'ghast-strike'(c) {
@@ -4899,6 +4838,80 @@ main().catch((err) => {
   console.error(err);
   process.exit(1);
 });
+
+/** tower-blaze-far and tower-blaze-snow: a blaze 28 blocks off a tower one block wide, shot from perch walls with arrows or thrown at with snowballs. */
+async function towerBlazeFar(c: Ctx, ammo: 'arrows' | 'snowballs'): Promise<Check> {
+  // The tower of tower-ghast-bow, with a blaze 28 blocks off that shoots but does not come closer
+  // (its speed set to 0, on a pad of its own, walled on its two far sides and roofed: an arrow's
+  // knock-back carried a first one from 28 to 42 blocks off, and with no speed it never came back,
+  // where a live one flies back in). Recording 74's bot, on its own bridge one wide 32
+  // blocks over the drop, a lone blaze hovering 26 to 32 blocks off, was walled in for the perch
+  // each time it went on, and its window fight shot only at blazes within 24: 8 times in 16
+  // minutes, a block or two each. From a window in the walls it should shoot the blaze down.
+  const x = 7600;
+  const y = 100;
+  const z = 7600;
+  const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+  nether(`forceload add ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
+  nether(`fill ${x - 24} ${y - 27} ${z - 24} ${x + 24} ${y - 27} ${z + 24} lava`);
+  for (let y0 = y - 26; y0 <= y + 12; y0 += 10) nether(`fill ${x - 24} ${y0} ${z - 24} ${x + 24} ${Math.min(y + 12, y0 + 9)} ${z + 24} air`);
+  nether(`fill ${x} ${y - 26} ${z} ${x} ${y - 1} ${z} netherrack`);
+  nether(`fill ${x + 19} ${y + 1} ${z + 18} ${x + 21} ${y + 1} ${z + 20} netherrack`);
+  nether(`fill ${x + 21} ${y + 2} ${z + 18} ${x + 21} ${y + 3} ${z + 20} netherrack`);
+  nether(`fill ${x + 19} ${y + 2} ${z + 20} ${x + 21} ${y + 3} ${z + 20} netherrack`);
+  nether(`fill ${x + 19} ${y + 4} ${z + 18} ${x + 21} ${y + 4} ${z + 20} netherrack`);
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
+  for (const item of ['iron_sword', 'iron_pickaxe', 'shield', ...(ammo === 'arrows' ? ['bow', 'arrow 32'] : ['bow', 'snowball 16', 'snowball 16']), 'cobblestone 64', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await sleep(500);
+  const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
+  await Promise.race([moved, sleep(5000)]);
+  await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+  await c.bot.waitForChunksToLoad();
+  await sleep(1500);
+  let low = c.bot.entity.position.y;
+  let far = Infinity;
+  let near = 0;
+  const track = setInterval(() => {
+    low = Math.min(low, c.bot.entity.position.y);
+    const b = Object.values(c.bot.entities).find((e) => e.name === 'blaze');
+    if (b) {
+      const d = b.position.distanceTo(c.bot.entity.position);
+      far = Math.min(far, d);
+      near = Math.max(near, d);
+    }
+  }, 100);
+  let blazeDied = false;
+  const onDead = (e: { name?: string }) => {
+    if (e.name === 'blaze') blazeDied = true;
+  };
+  c.bot.on('entityDead', onDead as never);
+  nether(`summon blaze ${x + 20.5} ${y + 2} ${z + 19.5} {PersistenceRequired:1b}`);
+  await sleep(300);
+  nether(`attribute @e[type=blaze,x=${x + 20},y=${y + 2},z=${z + 19},distance=..3,limit=1] minecraft:movement_speed base set 0`);
+  nether(`attribute @e[type=blaze,x=${x + 20},y=${y + 2},z=${z + 19},distance=..3,limit=1] minecraft:flying_speed base set 0`);
+  const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 15_000);
+  const t0 = Date.now();
+  await waitFor(() => blazeDied, 90_000);
+  const took = Math.round((Date.now() - t0) / 1000);
+  await sleep(3000);
+  clearInterval(track);
+  c.bot.removeListener('entityDead', onDead as never);
+  const died = c.host.deaths.length > 0;
+  const perch = c.reflexes.history.some((h) => h.name === 'hide' && /perch/.test(h.reason));
+  const fought = c.reflexes.history.filter((h) => h.name === 'cover-fight').length;
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 110)}`);
+  const h1 = c.bot.health;
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
+  nether(`forceload remove ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
+  return {
+    ok: walled && perch && blazeDied && !died && low > y - 4,
+    detail: `${notes.slice(-6).join(' / ')} | walled ${walled} (for the perch ${perch}); window fights ${fought}; blaze ${far === Infinity ? 'never seen' : `${far.toFixed(1)} to ${near.toFixed(1)} blocks off`}, ${blazeDied ? `killed ${took} s after the walls` : 'not killed in 90 s'}; lowest ${(low - y).toFixed(1)} from the top; ${died ? 'died' : `health ${h1.toFixed(1)}`}${ammo === 'snowballs' ? `; ${c.bot.inventory.items().filter((i) => i.name === 'snowball').reduce((n, i) => n + i.count, 0)} of 32 snowballs left` : ''}`,
+  };
+}
 
 /** The tower and pad of tower-blaze-far; 'hide' shuts the blaze in once the walls are up, 'edge' moves it to 33 blocks off. How long waitForCalm holds the next turn back. */
 async function perchCalm(c: Ctx, mode: 'hide' | 'view' | 'edge'): Promise<Check> {

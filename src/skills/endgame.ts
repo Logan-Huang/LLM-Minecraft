@@ -19,7 +19,7 @@ import { zonesToAvoid } from '../bot/danger.js';
 import { findSafeSpots, netherCrowd } from '../reflex/senses.js';
 import { trailThisVisit, trailToward } from '../bot/trail.js';
 import { restUp } from './survival.js';
-import { approach, fetchDrops, fillerCount, keepPickaxe, lavaOverhead, netherLeg, outFromUnderLava, pickaxeMakings, pickaxeUsesLeft, restockFiller, towerUp } from './nether.js';
+import { approach, backToRock, fetchDrops, fillerCount, keepPickaxe, lavaOverhead, netherLeg, outFromUnderLava, pickaxeMakings, pickaxeUsesLeft, restockFiller, towerUp } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
 import { centre, climbUp, digAt, digDown, digSafety, digTowards, dryShore, fmt, pickUpNearby, standable, swimAshore, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
@@ -44,12 +44,171 @@ function exposedLow(bot: Bot): boolean {
 }
 
 /**
+ * Lava in the way down by the Nether's lava sea (its top is at y 31): straight up on a pillar of its
+ * own to y 41 and on from there (netherLeg), where a bridge over the lava is a bridge and not a walled
+ * corridor through it. The tunnel bridges no gap with lava in the 8 blocks under its floor, so from
+ * feet at y 40 or more it bridges the sea. Recording 64's bot, on its way back to its portal for food,
+ * walked down out of a fortress onto the lava sea, tunnelled along it at y 32 with blocks put into the
+ * lava on both sides, and when a lava cell in the floor ahead stopped it every call to travelTo stopped
+ * there, 0 blocks. A step up toward the lava finds nothing to put a block against over open lava; a
+ * pillar needs only the floor it stands on.
+ */
+async function overTheSea(ctx: SkillContext, dir: 'east' | 'west' | 'south' | 'north'): Promise<void> {
+  const { bot } = ctx;
+  if (fillerCount(ctx) < 24) await restockFiller(ctx, 32).catch(() => checkAbort(ctx));
+  const up = await towerUp(ctx, 41, Math.min(15_000, timeLeft(ctx) - 12_000)).catch(() => (checkAbort(ctx), 0));
+  // No way straight up from here (lava beside the column at the sea's top, so its rock is not safe to
+  // dig): up from the nearest column clear of lava instead, the one nearest the way on the better, as
+  // out from under the sea (see outFromUnderLava). Recording 76's bot was stopped so in its tunnel at
+  // y 29 beside the sea, basalt over its head with lava beside that at y 31; on its terrain, copied to
+  // a test server, the pillar from there went 0 blocks, and the next walk went on down under the sea.
+  let side = '';
+  if (bot.entity.position.y < 40 && timeLeft(ctx) > 25_000) {
+    const v = { east: [1, 0], west: [-1, 0], south: [0, 1], north: [0, -1] }[dir];
+    const p = bot.entity.position.floored();
+    side = `; ${await outFromUnderLava(ctx, new Vec3(p.x + v[0] * 24, 41, p.z + v[1] * 24)).catch((e: Error) => (checkAbort(ctx), e.message))}`;
+  }
+  // Up, with the sea ahead: no further from here, so that the next leg gets the blocks for the way
+  // across from the shore before it sets off over the sea (see travel).
+  const w = { east: [1, 0], west: [-1, 0], south: [0, 1], north: [0, -1] }[dir];
+  const ahead = bot.entity.position.y >= 40 && seaAhead(bot, w[0], w[1]);
+  const along = bot.entity.position.y >= 40 && !ahead ? await netherLeg(ctx, dir, 12, 43).catch(() => (checkAbort(ctx), 0)) : 0;
+  log.debug(`travel: lava by the lava sea: up ${up}${side}; at y ${Math.floor(bot.entity.position.y)}, ${ahead ? `the sea ahead ${dir}: over it on the next leg` : `on ${dir} ${Math.round(along)} blocks along`}`);
+}
+
+/**
+ * Where a leg's tunnel stopped at the lava sea with too little of the call left to go up over it, by
+ * bot. Recording 76's bot, on its way back to its portal for food from a fortress at y 44, was stopped
+ * by the lava at y 29 with 10 s of the call left; the walks of the calls after went on under the sea,
+ * down through the rock to the bedrock at y 3 to 7, where gravel fell on its head 14 times and, with
+ * nothing to eat, took it from 17 health to 1. It died of that a few minutes later.
+ */
+const seaStops = new WeakMap<object, { at: Vec3; t: number }>();
+/** For checks: as if a leg's tunnel had just stopped at the lava sea here with too little time left. */
+export function noteSeaStop(bot: object, at: Vec3): void {
+  seaStops.set(bot, { at: at.clone(), t: Date.now() });
+}
+
+/**
+ * Open lava of the Nether's sea under a column: the first block under the air from `top` down, at the
+ * sea's height or below. undefined where the column is not loaded.
+ */
+function seaColumn(bot: Bot, x: number, z: number, top: number): boolean | undefined {
+  for (let y = top; y >= Math.max(10, top - 40); y--) {
+    const b = bot.blockAt(new Vec3(x, y, z));
+    if (!b) return undefined;
+    if (b.name === 'air' || b.name === 'cave_air') continue;
+    return b.name === 'lava' && y <= 32;
+  }
+  return false;
+}
+
+/**
+ * The Nether's lava sea ahead along a unit direction: open lava (the first block under the air, at the
+ * sea's height or below) under 2 or more of the columns 2 to 24 blocks on.
+ */
+export function seaAhead(bot: Bot, dx: number, dz: number): boolean {
+  const me = bot.entity.position;
+  let n = 0;
+  for (let d = 2; d <= 24 && n < 2; d += 2) if (seaColumn(bot, Math.floor(me.x + dx * d), Math.floor(me.z + dz * d), Math.floor(me.y) - 1)) n++;
+  return n >= 2;
+}
+
+/**
+ * How far the lava sea goes on ahead along a unit direction, as a player sees the far shore before
+ * setting off across: the furthest column with the sea under it, up to `max` blocks on, stopping at 8
+ * columns in a row off the sea past it; `edge` when the ground the bot has loaded ends first (the far
+ * shore out of sight). `under`: the sea under the bot's own floor (out on a bridge over it).
+ */
+export function seaSpan(bot: Bot, dx: number, dz: number, max = 160): { last: number; edge: boolean; under: boolean } {
+  const me = bot.entity.position;
+  const top = Math.floor(me.y) - 1;
+  let last = 0;
+  let edge = false;
+  for (let d = 1; d <= max; d++) {
+    const sea = seaColumn(bot, Math.floor(me.x + dx * d), Math.floor(me.z + dz * d), top);
+    if (sea === undefined) {
+      edge = true;
+      break;
+    }
+    if (sea) last = d;
+    else if (last > 0 && d - last >= 8) break;
+    if (d === max) edge = true;
+  }
+  return { last, edge, under: seaColumn(bot, Math.floor(me.x), Math.floor(me.z), top - 1) === true };
+}
+
+/**
  * Walk up to `blocks` along a unit direction, tunnelling where there is no walking route. `seen.wet`
  * is set when water stopped it: the walk turned down for a long swim under water, or the tunnel
- * stopped at water.
+ * stopped at water; `seen.restocked` when it went back along its bridge over the lava sea for blocks.
  */
-async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number, wantY?: number, seen: { wet?: boolean } = {}): Promise<number> {
+/**
+ * A walk leg's goal in the Nether: as GoalXZ, but each block below the lava sea's top (y 31) counts 2
+ * more in the search's guess of the way left, so the search looks first at ways at the sea's level
+ * or above, and a walk that runs out of time stops at the highest of its best ends, not down in the
+ * rock under the sea. (The step cost under the sea, in createBot, counts only where lava is over the
+ * cell; a walk past the far shore went down through the rock where there was none.) On recording 76's
+ * terrain, copied to a test server, a bot that had crossed the sea on its bridge walked from y 39 at
+ * the far shore down to y 28 in one walk, and the walks after took it to y 13 beside a lava pocket.
+ */
+class GoalXZOverSea extends goals.GoalXZ {
+  override heuristic(node: Parameters<InstanceType<typeof goals.GoalXZ>['heuristic']>[0]): number {
+    return super.heuristic(node) + Math.max(0, 31 - node.y) * 2;
+  }
+}
+
+async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number, wantY?: number, seen: { wet?: boolean; restocked?: boolean } = {}): Promise<number> {
   const { bot } = ctx;
+  // Stopped at the lava sea's edge last time with too little of the call left to go up over it: up and
+  // over first now, from where it stopped.
+  // With too little of this call left for that, no walk from here either: it would go on down under
+  // the sea.
+  const sea = seaStops.get(bot);
+  if (sea) {
+    const here = bot.entity.position;
+    const fresh = Date.now() - sea.t < 300_000 && here.distanceTo(sea.at) < 6 && here.y < 41 && !/overworld/.test(String(bot.game?.dimension ?? '')) && !lavaOverhead(bot, 41);
+    if (!fresh) seaStops.delete(bot);
+    else if (timeLeft(ctx) <= 25_000) return 0;
+    else {
+      seaStops.delete(bot);
+      await overTheSea(ctx, Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north');
+    }
+  }
+  // The lava sea ahead in the Nether: over it on a bridge at y 41 or more, not by a walk. The walk,
+  // given only the way across, takes a route down to the sea's level and on under it, through the
+  // rock: on recording 76's terrain, copied to a test server, the bot was put up to y 41 over the sea
+  // twice and the walk after took it down under the sea both times.
+  if (/nether/.test(String(bot.game?.dimension ?? '')) && seaAhead(bot, dx, dz)) {
+    const dir = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north';
+    const at = bot.entity.position.clone();
+    if (at.y >= 40) {
+      // Blocks for the whole way across first, from the rock at the near shore, as a player gets a
+      // stack or two of netherrack before setting off over a sea they can see the far side of; out on
+      // its own bridge with too few to go on, back along it to the rock for more. On recording 76's
+      // terrain, copied to a test server, the sea was 131 blocks across on the bot's line, and the
+      // bridge, with 128 blocks given, stopped 17 blocks short of the far shore, 3 calls on end.
+      const span = seaSpan(bot, dx, dz);
+      const need = Math.min(192, span.last + (span.edge ? 24 : 8));
+      const had = fillerCount(ctx);
+      let got = '';
+      if (had < need && !span.under) {
+        // A stack over what the way across takes: the few blocks a step or a pillar takes from it on
+        // the way out are no reason to stop at the shore and dig again.
+        const now = await restockFiller(ctx, need + 16, Math.max(10_000, Math.min(45_000, timeLeft(ctx) - 15_000))).catch(() => (checkAbort(ctx), fillerCount(ctx)));
+        got = `; ${now - had} blocks dug at the shore for ${need + 16} (now ${now})`;
+      } else if (had < 8 && span.under && timeLeft(ctx) > 25_000) {
+        const r = await backToRock(ctx, need, Math.max(10_000, Math.min(45_000, timeLeft(ctx) - 15_000))).catch((e: Error) => (checkAbort(ctx), e.message));
+        got = `; ${r ?? 'out of blocks, no rock on foot'}`;
+        if (r && /dug [1-9]/.test(r)) seen.restocked = true;
+      }
+      const along = fillerCount(ctx) >= 4 || !span.under ? await netherLeg(ctx, dir, Math.min(blocks, 24), 43).catch(() => (checkAbort(ctx), 0)) : 0;
+      log.debug(`travel: the lava sea ahead ${dir} at y ${Math.floor(at.y)}, ${span.last}${span.edge ? '+' : ''} blocks across${span.under ? ' (on a bridge over it)' : ''}${got}: along a bridge ${Math.round(along)} blocks`);
+    } else if (timeLeft(ctx) > 25_000) await overTheSea(ctx, dir);
+    else seaStops.set(bot, { at, t: Date.now() });
+    const moved = bot.entity.position.minus(at);
+    return moved.x * dx + moved.z * dz;
+  }
   const from = bot.entity.position.clone();
   const t = from.offset(dx * blocks, 0, dz * blocks);
   try {
@@ -59,7 +218,8 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number,
     // health with nothing to eat, set off back to its portal from a hole by a blaze spawner, with 3
     // blazes about, and a blaze killed it 6 s later.
     if (exposedLow(bot)) throw new SkillError(`health ${Math.round(bot.health)} with ${netherCrowd(bot, 48)} of the Nether's mobs about: through the rock instead`);
-    await gotoGoal(ctx, new goals.GoalXZ(Math.round(t.x), Math.round(t.z)), Math.min(35_000, timeLeft(ctx) - 8000));
+    const goal = /nether/.test(String(bot.game?.dimension ?? '')) ? new GoalXZOverSea(Math.round(t.x), Math.round(t.z)) : new goals.GoalXZ(Math.round(t.x), Math.round(t.z));
+    await gotoGoal(ctx, goal, Math.min(35_000, timeLeft(ctx) - 8000));
   } catch (err) {
     checkAbort(ctx);
     log.debug(`travel ${dx},${dz} from ${fmt(from)}: walk failed at ${fmt(bot.entity.position)}: ${(err as Error).message}`);
@@ -83,19 +243,12 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number,
           log.debug(`travel: restocked blocks, tunnel ${dir} 12: ${r}`);
         }
       }
-      // Lava in the way down by the Nether's lava sea (its top is at y 31): straight up on a pillar of
-      // its own to y 41 and on from there (netherLeg), where a bridge over the lava is a bridge and
-      // not a walled corridor through it. The tunnel bridges no gap with lava in the 8 blocks under
-      // its floor, so from feet at y 40 or more it bridges the sea. Recording 64's bot, on its way back
-      // to its portal for food, walked down out of a fortress onto the lava sea, tunnelled along it at
-      // y 32 with blocks put into the lava on both sides, and when a lava cell in the floor ahead
-      // stopped it every call to travelTo stopped there, 0 blocks. A step up toward the lava finds
-      // nothing to put a block against over open lava; a pillar needs only the floor it stands on.
-      if (!overworld && /stopped: lava/.test(r) && bot.entity.position.y < 41 && timeLeft(ctx) > 20_000) {
-        if (fillerCount(ctx) < 24) await restockFiller(ctx, 32).catch(() => checkAbort(ctx));
-        const up = await towerUp(ctx, 41, Math.min(15_000, timeLeft(ctx) - 12_000)).catch(() => (checkAbort(ctx), 0));
-        const along = bot.entity.position.y >= 40 ? await netherLeg(ctx, dir, 12, 43).catch(() => (checkAbort(ctx), 0)) : 0;
-        log.debug(`travel: lava by the lava sea: up ${up} to y ${Math.floor(bot.entity.position.y)} and on ${dir}, ${Math.round(along)} blocks along`);
+      // Lava in the way down by the Nether's lava sea: up over it (see overTheSea).
+      if (!overworld && /stopped: lava/.test(r) && bot.entity.position.y < 41) {
+        if (timeLeft(ctx) > 20_000) await overTheSea(ctx, dir);
+        // Too little of the call left for the climb: the next leg starts with it, from here, before a
+        // walk takes the bot down under the sea instead (see seaStops).
+        else seaStops.set(bot, { at: bot.entity.position.clone(), t: Date.now() });
       }
       // A deep drop ahead in the Overworld (a ravine, a cave, a mineshaft's chasm), where the tunnel
       // builds no bridge: with the place 8 or more below, down here first, straight or by stairs, the
@@ -1558,7 +1711,7 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   let wentUp = false;
   let wentOut = false;
   let pickFailed = false;
-  const leg: { wet?: boolean } = {};
+  const leg: { wet?: boolean; restocked?: boolean } = {};
   let ashored = 0;
   // Back along its own trail, once a call (see backAlongTrail): when the legs on the straight line get
   // nowhere, and from the start of a call while a walk back along it toward the same place is under
@@ -1668,9 +1821,11 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
     const uses = pickaxeUsesLeft(bot);
     const span = uses > 0 && uses < 128 ? Math.max(8, Math.floor(uses / 2) - 12) : 64;
     leg.wet = false;
+    leg.restocked = false;
     const moved = await travel(ctx, (tx - me.x) / d, (tz - me.z) / d, Math.min(span, d - 16), ty, leg);
-    // A leg turned back by water is no stall while a way over it is still to be tried.
-    stalls = moved < 4 && !(leg.wet && overworld && ashored < 2) ? stalls + 1 : 0;
+    // A leg turned back by water is no stall while a way over it is still to be tried, nor one that
+    // went back along its bridge over the lava sea for blocks.
+    stalls = moved < 4 && !(leg.wet && overworld && ashored < 2) && !leg.restocked ? stalls + 1 : 0;
     if (stalls >= 2 && !overworld && !tracedTried && timeLeft(ctx) > 20_000) {
       tracedTried = true;
       const from = bot.entity.position.clone();

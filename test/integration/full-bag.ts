@@ -2,7 +2,7 @@
 // kept (cobblestone a block over two stacks), gravel behind stone. mineBlock makes room first; one
 // slot freed is filled by the stone dug on the way, and the gravel has nowhere to go.
 //
-//   npm run test:full-bag -- [--server-cmd server/cmd.txt] [--case gravel|hunt|shaft]
+//   npm run test:full-bag -- [--server-cmd server/cmd.txt] [--case gravel|hunt|shaft|pocket]
 //
 // A box of stone in the sky at x/z 5400, y 200: the bot in a cell two high, andesite two blocks deep
 // in front of it, then two gravel. mineBlock('gravel', 2) has to dig through to them.
@@ -153,9 +153,72 @@ async function shaft() {
   setTimeout(() => process.exit(ok ? 0 : 1), 300);
 }
 
+// Recording 77's bag at its gold (turn 78): no slot free, 6 gold ingots, and only 9 redstone over
+// what is kept. It had mined the gold out of the deepslate by the bedrock: no junk hole to dig (it
+// needs two blocks down), no room to throw. Its golden helmet "produced nothing: no free slot in the
+// bag for it, and nothing to drop as junk", 5 turns running. The 'pocket' case: the bot in a cell
+// two high in a box of bedrock, a crafting table in its wall, iron armour and the shield worn (the
+// helmet slot empty), that bag, and the plan's craft.
+const R77: Array<[string, number]> = [
+  ['cobbled_deepslate', 79], ['snowball', 44], ['cobblestone', 36], ['redstone', 9], ['arrow', 8], ['torch', 7], ['gold_ingot', 6], ['rotten_flesh', 5],
+  ['flint', 5], ['cooked_mutton', 4], ['raw_gold', 4], ['leather', 3], ['gravel', 3], ['cooked_chicken', 2], ['coal', 2], ['oak_sapling', 2],
+  ['cooked_beef', 2], ['stick', 2], ['furnace', 2], ['water_bucket', 1], ['string', 1], ['beef', 1], ['bucket', 1], ['stone_pickaxe', 1],
+  ['flint_and_steel', 1], ['raw_iron', 1], ['iron_pickaxe', 1], ['diamond', 1], ['iron_sword', 1], ['white_bed', 1], ['bow', 1], ['stone_axe', 1],
+  ['diamond_pickaxe', 1],
+];
+
+async function pocket() {
+  const config = loadConfig([], { ...process.env, MC_USERNAME: `Pocket${Math.random().toString(16).slice(2, 7)}` });
+  const { bot, mcData } = await createAgentBot(config);
+  const name = bot.username;
+  const PX = X + 160;
+  cmd(`forceload add ${PX - 10} ${Z - 10} ${PX + 10} ${Z + 10}`);
+  cmd(`fill ${PX - 3} ${Y - 3} ${Z - 3} ${PX + 3} ${Y + 5} ${Z + 3} bedrock`);
+  cmd(`fill ${PX} ${Y + 1} ${Z} ${PX} ${Y + 2} ${Z} air`);
+  cmd(`setblock ${PX + 1} ${Y + 1} ${Z} crafting_table`);
+  cmd(`kill @e[type=item,x=${PX},y=${Y},z=${Z},distance=..20]`);
+  cmd(`gamemode survival ${name}`);
+  await sleep(1500);
+  const until = async (done: () => boolean, ms: number) => {
+    for (const end = Date.now() + ms; !done() && Date.now() < end; ) await sleep(250);
+  };
+  cmd(`tp ${name} ${PX + 0.5} ${Y + 1} ${Z + 0.5} 0 0`);
+  await until(() => bot.entity.position.distanceTo(new Vec3(PX + 0.5, Y + 1, Z + 0.5)) < 1 && bot.blockAt(new Vec3(PX + 1, Y + 1, Z))?.name === 'crafting_table', 40_000);
+  await sleep(1000);
+  cmd(`clear ${name}`);
+  await sleep(500);
+  cmd(`item replace entity ${name} armor.chest with iron_chestplate`);
+  cmd(`item replace entity ${name} armor.legs with iron_leggings`);
+  cmd(`item replace entity ${name} armor.feet with iron_boots`);
+  cmd(`item replace entity ${name} weapon.offhand with shield`);
+  for (const [item, n] of R77) cmd(`give ${name} ${item} ${n}`);
+  await until(() => countItem(bot, 'diamond_pickaxe') > 0 && bot.inventory.slots[45]?.name === 'shield', 40_000);
+  await sleep(1000);
+  const free0 = freeSlots(bot);
+  const { craftItem } = await import('../../src/skills/base.js');
+  const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 60_000, log: (m) => log.info(`  ${m}`) };
+  let result: string;
+  try {
+    result = String(await craftItem(ctx, 'golden_helmet', 1));
+  } catch (err) {
+    result = `threw: ${(err as Error).message}`;
+  }
+  await sleep(3000);
+  const helmets = countItem(bot, 'golden_helmet');
+  const ok = free0 === 0 && helmets >= 1;
+  log.info(`${ok ? 'PASS' : 'FAIL'} full bag, pocket: ${result} | free slots at the start ${free0}, golden helmets ${helmets}, gold ingots ${countItem(bot, 'gold_ingot')}, redstone ${countItem(bot, 'redstone')}, cobbled deepslate ${countItem(bot, 'cobbled_deepslate')}, now free ${freeSlots(bot)}`);
+  cmd(`clear ${name}`);
+  cmd(`kill @e[type=item,x=${PX},y=${Y},z=${Z},distance=..20]`);
+  cmd(`fill ${PX - 3} ${Y - 3} ${Z - 3} ${PX + 3} ${Y + 5} ${Z + 3} air`);
+  cmd(`forceload remove ${PX - 10} ${Z - 10} ${PX + 10} ${Z + 10}`);
+  bot.quit();
+  setTimeout(() => process.exit(ok ? 0 : 1), 300);
+}
+
 async function main() {
   if (values.case === 'hunt') return hunt();
   if (values.case === 'shaft') return shaft();
+  if (values.case === 'pocket') return pocket();
   const config = loadConfig([], { ...process.env, MC_USERNAME: `Bag${Math.random().toString(16).slice(2, 7)}` });
   const { bot, mcData } = await createAgentBot(config);
   const name = bot.username;
