@@ -294,6 +294,21 @@ export function compass(dx: number, dz: number): string {
 }
 
 /**
+ * Where an item seen at `p`, perhaps still falling, comes to rest: the cell over the first block
+ * under it with a top (or water, which it floats on), within 24 blocks down.
+ */
+export function restingPlace(bot: Bot, p: Vec3): Vec3 {
+  const c = p.floored();
+  for (let dy = 0; dy < 24; dy++) {
+    const b = bot.blockAt(c.offset(0, -dy, 0));
+    if (!b) break;
+    if (/water/.test(b.name)) return c.offset(0, -dy + 1, 0);
+    if (b.boundingBox === 'block') return c.offset(0, -dy + 1, 0);
+  }
+  return c;
+}
+
+/**
  * throwEnderEye(): throw an eye of ender and watch it fly. Returns which way it went, whether it went
  * down (the stronghold is right here), whether it was picked up again, and where the last two throws
  * cross.
@@ -348,7 +363,11 @@ export async function throwEnderEye(ctx: SkillContext): Promise<Record<string, u
   result.wentDown = wentDown;
   if (wentDown) result.note = 'The eye went down here: the stronghold is close, probably below. Dig down nearby.';
 
-  // Pick the eye up again if it dropped.
+  // Pick the eye up again if it dropped. It drops from where it hung in the air, a few blocks up, and
+  // the server sends a dropped item's place about once a second: the walk goes to where it comes to
+  // rest, the first block with a top under it, not to where it was first seen. A walk to that spot in
+  // the air finds no way there: in the stronghold runs 6 of the 8 eyes that dropped were left lying,
+  // the walk giving up ("Took to long to decide path to goal!", or out of time after hundreds of plans).
   await sleepCtx(ctx, 400);
   const drop = Object.values(bot.entities).find(
     (e) => e.name === 'item' && e.position.distanceTo(last) < 5 && (e as Entity & { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name === 'ender_eye',
@@ -356,10 +375,18 @@ export async function throwEnderEye(ctx: SkillContext): Promise<Record<string, u
   result.eyeDropped = Boolean(drop);
   if (drop && timeLeft(ctx) > 8000) {
     try {
+      const rest = restingPlace(bot, drop.position);
       // Within a block of it is close enough to pick it up; its own block may be one the bot cannot
       // stand in (leaves, a slope's edge).
-      await gotoGoal(ctx, new goals.GoalNear(drop.position.x, drop.position.y, drop.position.z, 1), Math.min(20_000, timeLeft(ctx) - 3000));
+      await gotoGoal(ctx, new goals.GoalNear(rest.x, rest.y, rest.z, 1), Math.min(20_000, timeLeft(ctx) - 3000));
       for (let i = 0; i < 6 && bot.entities[drop.id]; i++) await sleepCtx(ctx, 250);
+      // Still lying there (it landed after the walk began, somewhere else, or a block beside it is
+      // not near enough): onto where it lies now.
+      if (bot.entities[drop.id] && timeLeft(ctx) > 6000) {
+        const now = restingPlace(bot, drop.position);
+        await gotoGoal(ctx, new goals.GoalNear(now.x, now.y, now.z, 0), Math.min(8000, timeLeft(ctx) - 3000)).catch(() => checkAbort(ctx));
+        for (let i = 0; i < 6 && bot.entities[drop.id]; i++) await sleepCtx(ctx, 250);
+      }
       result.pickedUp = !bot.entities[drop.id];
     } catch (err) {
       checkAbort(ctx);

@@ -23,6 +23,8 @@
     "test:tunnel-vines": "tsx test/integration/tunnel-vines.ts",
     "test:bucket-pool": "tsx test/integration/bucket-pool.ts",
     "test:bucket-far": "tsx test/integration/bucket-far.ts",
+    "test:stronghold-lake": "tsx test/integration/stronghold-lake.ts",
+    "test:eye-pickup": "tsx test/integration/eye-pickup.ts",
     "test:obsidian-cast": "tsx test/integration/obsidian-cast.ts",
     "test:recover": "tsx test/integration/recover.ts",
     "test:endermen": "tsx test/integration/endermen.ts",

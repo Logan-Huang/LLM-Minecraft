@@ -1,0 +1,93 @@
+// Eyes of ender picked up again after a throw, against a real server (the stage-test world, seed
+// 12345), no LLM: in the stronghold runs 6 of 8 eyes that dropped were not picked up again, the walk
+// to them giving up ("Took to long to decide path to goal!", or out of time after hundreds of plans).
+//
+//   npm run test:eye-pickup -- [--server-cmd server/cmd.txt]
+//
+// At y 150 over x/z 7300: a flat stone floor 41 by 41 with air round it and over it. The bot stands
+// in its middle with 3 eyes and throws them one by one (throwEnderEye, a call of 30 s each), walking
+// back to the middle between throws. An eye flies about 12 blocks and drops (or, one time in five,
+// breaks), so each one that drops comes down on the floor. It passes when every eye that dropped was
+// picked up again and at least two dropped.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { once } from 'node:events';
+import pathfinderPkg from 'mineflayer-pathfinder';
+import { createAgentBot } from '../../src/bot/createBot.js';
+import { loadConfig } from '../../src/config.js';
+import { log } from '../../src/log/logger.js';
+import { throwEnderEye } from '../../src/skills/advanced.js';
+import type { SkillContext } from '../../src/skills/types.js';
+
+const { goals } = pathfinderPkg;
+const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' } } });
+const cmdFile = path.resolve(values['server-cmd']!);
+if (!fs.existsSync(cmdFile)) {
+  console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
+  process.exit(2);
+}
+const cmd = (c: string) => fs.appendFileSync(cmdFile, `${c}\n`);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const X = 7300, Y = 150, Z = 7300;
+
+async function main() {
+  const config = loadConfig([], { ...process.env, MC_USERNAME: `Eye${Math.random().toString(16).slice(2, 7)}` });
+  const { bot, mcData } = await createAgentBot(config);
+  const name = bot.username;
+  const x0 = X - 24, x1 = X + 24, z0 = Z - 24, z1 = Z + 24;
+  cmd(`forceload add ${x0} ${z0} ${x1} ${z1}`);
+  cmd(`fill ${x0} ${Y - 2} ${z0} ${x1} ${Y + 20} ${z1} air`);
+  cmd(`fill ${X - 20} ${Y} ${Z - 20} ${X + 20} ${Y} ${Z + 20} stone`);
+  cmd(`kill @e[type=item,x=${X},y=${Y},z=${Z},distance=..40]`);
+  cmd(`gamemode survival ${name}`);
+  cmd('time set noon');
+  cmd('weather clear');
+  await sleep(1500);
+  const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  cmd(`tp ${name} ${X + 0.5} ${Y + 1} ${Z + 0.5} 0 0`);
+  await Promise.race([moved, sleep(5000)]);
+  await sleep(2000);
+  cmd(`clear ${name}`);
+  await sleep(300);
+  cmd(`give ${name} ender_eye 3`);
+  cmd(`give ${name} cooked_beef 8`);
+  await sleep(1500);
+  const eyes = () => bot.inventory.items().filter((i) => i.name === 'ender_eye').reduce((n, i) => n + i.count, 0);
+  const results: string[] = [];
+  let dropped = 0;
+  let picked = 0;
+  const t0 = Date.now();
+  for (let k = 1; k <= 3 && eyes() > 0; k++) {
+    const before = eyes();
+    const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 30_000, log: (m) => log.info(`  ${m}`) };
+    try {
+      const r = await throwEnderEye(ctx);
+      await sleep(500);
+      const back = eyes() === before;
+      if (r.eyeDropped) dropped++;
+      if (r.eyeDropped && back) picked++;
+      results.push(`throw ${k}: ${String(r.direction)} ${String(r.flewBlocks)} blocks, ${r.eyeDropped ? (back ? 'dropped, picked up' : `dropped, not picked up (${String(r.pickedUp)})`) : 'broke'}`);
+    } catch (err) {
+      results.push(`throw ${k} threw: ${(err as Error).message}`);
+    }
+    log.info(`  ${results.at(-1)} | eyes ${eyes()}`);
+    // Back to the middle for the next throw.
+    bot.pathfinder.setGoal(new goals.GoalBlock(X, Y + 1, Z));
+    for (let i = 0; i < 40 && Math.hypot(bot.entity.position.x - X - 0.5, bot.entity.position.z - Z - 0.5) > 1.5; i++) await sleep(250);
+    bot.pathfinder.setGoal(null);
+  }
+  const ok = dropped >= 2 && picked === dropped;
+  log.info(`${ok ? 'PASS' : 'FAIL'} eyes picked up after a throw: ${results.join(' / ')} | ${picked} of ${dropped} dropped picked up, ${eyes()} eyes left, after ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  cmd(`clear ${name}`);
+  cmd(`kill @e[type=item,x=${X},y=${Y},z=${Z},distance=..40]`);
+  cmd(`forceload remove ${x0} ${z0} ${x1} ${z1}`);
+  bot.quit();
+  setTimeout(() => process.exit(ok ? 0 : 1), 300);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

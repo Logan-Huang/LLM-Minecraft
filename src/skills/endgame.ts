@@ -1159,6 +1159,29 @@ function turned(dx: number, dz: number, deg: number): { dx: number; dz: number }
 }
 
 /**
+ * One leg of findStronghold along a line, up to `blocks` (see travel), and the blocks gained along
+ * it. A lake or the sea in the way: over it to the far shore, as travelTo crosses (see ashore), and
+ * the gain counted from there. In a stronghold run the bot met a lake on the second throw's line:
+ * each call's leg was a walk turned down as "12 blocks under water" and a tunnel stopped at water, 0
+ * to 2 blocks, call after call, the leave-water reflex putting it back on the near bank after each.
+ * Once per `state` (one call of findStronghold): a far shore not reached is no way on from here.
+ */
+export async function lineLeg(ctx: SkillContext, dx: number, dz: number, blocks: number, state: { crossed?: boolean } = {}, notes?: string[]): Promise<number> {
+  const { bot } = ctx;
+  const from = bot.entity.position.clone();
+  const seen: { wet?: boolean } = {};
+  const moved = await travel(ctx, dx, dz, blocks, undefined, seen);
+  const overworld = /overworld/.test(String(bot.game?.dimension ?? ''));
+  if (moved >= 4 || !seen.wet || !overworld || state.crossed || timeLeft(ctx) < 20_000) return moved;
+  state.crossed = true;
+  const r = await ashore(ctx, from.offset(dx * 200, 0, dz * 200));
+  log.debug(`lineLeg: water on the way ${compass(dx, dz)}: ${r.note}`);
+  notes?.push(`water on the way: ${r.note}`);
+  const m = bot.entity.position.minus(from);
+  return m.x * dx + m.z * dz;
+}
+
+/**
  * findStronghold(): find the End portal with as few eyes of ender as a player would use. Throw one,
  * walk off its line at an angle for 200 blocks and throw a second: where the two lines cross is where
  * the stronghold is. Walk there without throwing, throw a third there to correct the guess, and so on
@@ -1178,6 +1201,8 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
         e.position.distanceTo(bot.entity.position) < 24 &&
         (e as Entity & { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name === 'ender_eye',
     );
+  const crossing: { crossed?: boolean } = {};
+  const leg = (dx: number, dz: number, blocks: number) => lineLeg(ctx, dx, dz, blocks, crossing, log);
   while (timeLeft(ctx) > 12_000) {
     checkAbort(ctx);
     const f = frameInSight();
@@ -1212,7 +1237,7 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
     if (trail?.near) {
       const d = Math.hypot(trail.near.x - me.x, trail.near.z - me.z);
       if (d > 16) {
-        const moved = await travel(ctx, (trail.near.x - me.x) / d, (trail.near.z - me.z) / d, Math.min(d, 64));
+        const moved = await leg((trail.near.x - me.x) / d, (trail.near.z - me.z) / d, Math.min(d, 64));
         log.push(`walked ${Math.round(moved)} blocks towards (${trail.near.x}, ${trail.near.z})`);
         if (moved < 4) break;
         continue;
@@ -1231,7 +1256,7 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
       // On the way to where the last two throws cross: no throw until there.
       const d = Math.hypot(trail.estimate.x - me.x, trail.estimate.z - me.z);
       if (d > 40) {
-        const moved = await travel(ctx, (trail.estimate.x - me.x) / d, (trail.estimate.z - me.z) / d, Math.min(d, 64));
+        const moved = await leg((trail.estimate.x - me.x) / d, (trail.estimate.z - me.z) / d, Math.min(d, 64));
         log.push(`walked ${Math.round(moved)} blocks towards (${trail.estimate.x}, ${trail.estimate.z}), where the throws cross`);
         if (moved < 4) break;
         continue;
@@ -1244,7 +1269,7 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
       const off = Math.hypot(me.x - trail.first.from.x, me.z - trail.first.from.z);
       if (off < SIDESTEP) {
         const side = turned(trail.first.dx, trail.first.dz, trail.sideDeg ?? 60);
-        const moved = await travel(ctx, side.dx, side.dz, Math.min(64, SIDESTEP - off + 4));
+        const moved = await leg(side.dx, side.dz, Math.min(64, SIDESTEP - off + 4));
         log.push(`walked ${Math.round(moved)} blocks ${compass(side.dx, side.dz)}, off the eye's line`);
         if (moved >= 4) continue;
         // The way to that side is shut: the other side, or a throw from here if far enough out already.
@@ -1299,7 +1324,7 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
       }
     }
     trail = trails.get(bot)!;
-    const moved = await travel(ctx, trail.dx, trail.dz, 64);
+    const moved = await leg(trail.dx, trail.dz, 64);
     log.push(`walked ${Math.round(moved)} blocks ${compass(trail.dx, trail.dz)}`);
     if (moved < 4) break;
   }
