@@ -187,6 +187,19 @@ for (let i = 0; i < runs; i++) {
             if (item) await bot.equip(item, dest).catch(() => {});
           }
         }
+        if (values.end && !tp) {
+          // Arrows an earlier test bot shot are saved in flight when the server stops, and fly on once
+          // their chunk loads again: one blew up a crystal 2 s after a bench bot got there and killed
+          // it at full health in iron armour. So the middle of the island loaded first, and them gone.
+          const area = '-96 -96 96 96';
+          fs.appendFileSync(cmdFile, `execute in minecraft:the_end run forceload add ${area}\n`);
+          await new Promise((r) => setTimeout(r, 3000));
+          for (const t of ['arrow', 'spectral_arrow', 'snowball', 'egg', 'trident', 'fireball', 'small_fireball', 'dragon_fireball']) {
+            fs.appendFileSync(cmdFile, `execute in minecraft:the_end run kill @e[type=minecraft:${t}]\n`);
+          }
+          fs.appendFileSync(cmdFile, `execute in minecraft:the_end run forceload remove ${area}\n`);
+          await new Promise((r) => setTimeout(r, 500));
+        }
         if (tp) await teleport(bot, `tp ${bot.username} ${tp}`);
         else if (values.end && values['end-platform']) {
           // Where a player coming through an End portal arrives: the obsidian platform the game
@@ -197,8 +210,9 @@ for (let i = 0; i < runs; i++) {
           await new Promise((r) => setTimeout(r, 1000));
           await teleport(bot, `execute in minecraft:the_end run tp ${bot.username} 100.5 49 0.5 90 0`);
         } else if (values.end) {
-          // Onto the End's main island, within --spread blocks of --at (default the middle).
-          await teleport(bot, `execute in minecraft:the_end run spreadplayers ${cx} ${cz} 0 ${spread ?? 40} under 100 false ${bot.username}`);
+          // Onto the End's main island, within --spread blocks of --at (default the middle): on the
+          // ground below 75, not on a pillar's top beside its crystal.
+          await teleport(bot, `execute in minecraft:the_end run spreadplayers ${cx} ${cz} 0 ${spread ?? 40} under 75 false ${bot.username}`);
         } else if (values.nether) {
           // Into the Nether, on solid ground under the roof, within --spread blocks of --at (default 0 0).
           await teleport(bot, `execute in minecraft:the_nether run spreadplayers ${cx} ${cz} 0 ${spread ?? 200} under 110 false ${bot.username}`);

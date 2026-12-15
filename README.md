@@ -1705,7 +1705,12 @@ console reading from `server/cmd.txt`:
 - `--day` / `--night`: set the time to morning (as in a new world) or to midnight before each run.
 - `--at=x,z`: centre the `--spread` on that spot instead of 0,0 (use the `=` form; coordinates can
   be negative).
-- `--nether` / `--end`: start in the Nether (on the ground below y 110) or on the End island.
+- `--nether` / `--end`: start in the Nether (on the ground below y 110) or on the End island (on
+  the ground below y 75, so not on a pillar's top beside its crystal). Before an End start, the
+  arrows, snowballs and fireballs left in the middle of the island are taken away: an earlier test
+  bot's arrows are saved in flight when the server stops and fly on once their chunk loads again,
+  and one blew up a crystal 2 s after a bench bot got there, killing it at full health in iron
+  armour.
 - `--end-platform` (with `--end`): start where a player coming through an End portal arrives, on
   the obsidian platform the game makes at 100, 48, 0 (five by five, three blocks of air over it)
   instead of on the island, facing west towards it.
