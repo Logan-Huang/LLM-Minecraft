@@ -20,6 +20,7 @@
     "test:trident-shore": "tsx test/integration/trident-shore.ts",
     "test:tunnel-vines": "tsx test/integration/tunnel-vines.ts",
     "test:bucket-pool": "tsx test/integration/bucket-pool.ts",
+    "test:bucket-far": "tsx test/integration/bucket-far.ts",
     "test:obsidian-cast": "tsx test/integration/obsidian-cast.ts",
     "test:recover": "tsx test/integration/recover.ts",
     "test:endermen": "tsx test/integration/endermen.ts",
