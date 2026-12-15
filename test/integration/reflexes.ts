@@ -145,7 +145,7 @@ interface Ctx {
  * with `food`, cooked beef too, so it eats while it waits in the water; with `slope`, the ground
  * steps down a block two blocks from the bot.
  */
-async function endermenWater(c: Ctx, food = false, slope = false): Promise<Check> {
+async function endermenWater(c: Ctx, food = false, slope = false, lift = false): Promise<Check> {
   // The floor gone from two blocks out on one side: the ground a block lower there.
   if (slope) cmd(`fill ${CX - 10} ${P} ${CZ + 2} ${CX + 10} ${P} ${CZ + 12} air`);
   for (const item of ['iron_sword', 'water_bucket', ...(food ? ['cooked_beef 4'] : [])]) cmd(`give ${c.name} ${item}`);
@@ -173,9 +173,21 @@ async function endermenWater(c: Ctx, food = false, slope = false): Promise<Check
   const angered = await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'enderman' && angry(c.bot, e)).length >= 2, 5000);
   let low = h0;
   const until = Date.now() + 45_000;
+  let lifted = false;
+  let liftFrom = 0;
+  let liftTop = 0;
   while (Date.now() < until && !died) {
     low = Math.min(low, c.bot.health);
-    await sleep(250);
+    // As an enderman's hit lifts it the moment the water is down: a second of levitation once it
+    // stands in its water (a dragon bench bot, lifted 1.2 blocks so, took it for being carried out).
+    const feet = c.bot.entity.position.floored();
+    if (lift && !lifted && c.reflexes.busyWith === 'enderman-water' && c.bot.blockAt(feet)?.name === 'water') {
+      cmd(`effect give ${c.name} levitation 1 2 true`);
+      lifted = true;
+      liftFrom = liftTop = feet.y;
+    }
+    if (lifted) liftTop = Math.max(liftTop, c.bot.entity.position.y);
+    await sleep(lifted ? 50 : 250);
   }
   const alive = !died && c.bot.health > 0;
   // By tag: one may have wandered past any distance from the arena centre.
@@ -186,9 +198,10 @@ async function endermenWater(c: Ctx, food = false, slope = false): Promise<Check
   const ate = 4 - countItem(c.bot, 'cooked_beef');
   const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
   // Two hits at most (an enderman's hit takes about 2.2 through iron armour on Easy).
+  const carried = notes.some((n) => n.startsWith('enderman-water:') && n.includes('carried out'));
   return {
-    ok: angered && alive && bucket && low >= h0 - 4.5 && (!food || ate > 0),
-    detail: `${notes.join(' / ')} | ${angered ? 'both endermen angry' : 'the endermen were not both angry'} | health ${h0}→${died ? 'dead' : c.bot.health} (lowest ${low.toFixed(1)}) | water bucket ${bucket ? 'carried' : 'not carried'}${food ? ` | ate ${ate}` : ''} | at ${c.bot.entity.position.floored()}`,
+    ok: angered && alive && bucket && low >= h0 - 4.5 && (!food || ate > 0) && (!lift || (lifted && !carried)),
+    detail: `${notes.join(' / ')} | ${angered ? 'both endermen angry' : 'the endermen were not both angry'} | health ${h0}→${died ? 'dead' : c.bot.health} (lowest ${low.toFixed(1)}) | water bucket ${bucket ? 'carried' : 'not carried'}${food ? ` | ate ${ate}` : ''}${lift ? ` | ${lifted ? `lifted ${(liftTop - liftFrom).toFixed(1)} over its water` : 'never stood in its water'}${carried ? '; took the lift for being carried out' : ''}` : ''} | at ${c.bot.entity.position.floored()}`,
   };
 }
 
@@ -3477,6 +3490,13 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // stands (it comes back to hit); a dragon bench bot in the pit under the perch ran after one
     // that had gone 15 blocks off, out of the pit and into the landing dragon's head.
     return endermanAway(c);
+  },
+
+  async 'enderman-water-lift'(c) {
+    // As enderman-water, the bot lifted out of its water for a second once it stands in it (as a hit
+    // does): a knock-up in the air over the cell is not being carried out of it. A dragon bench bot,
+    // lifted 1.2 blocks by an enderman's hit, picked its water up, and two took it from 19 to 8 health.
+    return endermenWater(c, false, false, true);
   },
 
   async 'enderman-water-slope'(c) {

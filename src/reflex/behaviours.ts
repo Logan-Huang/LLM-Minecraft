@@ -449,6 +449,17 @@ const FOUR_WAYS = [
  * edge of a one-high step two cells off, over the water but above it, it reached a check bot in the
  * middle of its cell three times in 48 s. So no one-high step in the ring two cells out either.
  */
+/**
+ * Carried out of the cell it poured its water in: more than 1.5 blocks off it across, more than a
+ * block below it, or standing more than a block above it. Up in the air over it is not out: a
+ * dragon bench bot, lifted 1.2 blocks by an enderman's hit the moment its water went down, took
+ * that for being carried out, picked the water up, and two endermen took it from 19 to 8 health.
+ */
+export function outOfWaterCell(cell: Vec3, me: Vec3, inAir: boolean): boolean {
+  const off = Math.hypot(cell.x + 0.5 - me.x, cell.z + 0.5 - me.z);
+  return off > 1.5 || cell.y - me.y > 1 || (!inAir && me.y - cell.y > 1);
+}
+
 export function waterSpreadsRound(bot: Bot, feet: Vec3): boolean {
   const solid = (p: Vec3) => bot.blockAt(p)?.boundingBox === 'block';
   for (let dx = -2; dx <= 2; dx++)
@@ -575,7 +586,8 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
       // which runs outward): carried out of it, the endermen reach it. Walking back while off it.
       const me = bot.entity.position;
       const off = Math.hypot(cell.x + 0.5 - me.x, cell.z + 0.5 - me.z);
-      if (off > 1.5 || Math.abs(me.y - cell.y) > 1) {
+      const inAir = !bot.entity.onGround && !(bot.entity as unknown as { isInWater?: boolean }).isInWater;
+      if (outOfWaterCell(cell, me, inAir)) {
         const wet = FOUR_WAYS.map(([dx, dz]) => `${dx},${dz} ${bot.blockAt(cell.offset(dx, 0, dz))?.name}`).join('; ');
         log.debug(`enderman-water: carried out, ${off.toFixed(2)} off the cell ${cell} at ${where()}; beside the cell: ${wet}`);
         why = 'carried out of the water';

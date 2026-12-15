@@ -1321,6 +1321,8 @@ const demoRules: Script = (req, callIndex) => {
           `if (ammo && crystals > 0) {`,
           `  const r = await destroyCrystals();`,
           `  if (!/^Destroyed 0 /.test(r)) return r;`,
+          `  // None hit this turn (out of sight, or the dragon in the way): at it instead, saying so.`,
+          `  return \`\${r}. Then: \${await fightDragon()}\`;`,
           `}`,
           `return await fightDragon();`,
         ].join('\n'),

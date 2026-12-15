@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
-import { angryEndermen, pourCell, pourSpot, waterForEndermen, waterSpreadsRound } from '../../src/reflex/behaviours.js';
+import { angryEndermen, outOfWaterCell, pourCell, pourSpot, waterForEndermen, waterSpreadsRound } from '../../src/reflex/behaviours.js';
 
 const KEYS = ['shared_flags', 'air_supply', 'custom_name', 'custom_name_visible', 'silent', 'no_gravity', 'pose', 'ticks_frozen', 'health', 'mob_flags', 'carry_state', 'creepy', 'stared_at'];
 const CREEPY = KEYS.indexOf('creepy');
@@ -83,4 +83,15 @@ test('pourSpot: its own cell on level ground; else the nearest level cell within
   // Nothing level within 5 (a step every 2 blocks): none.
   const steps = (p: Vec3) => (p.y < 64 - Math.floor(p.z / 2) ? STONE : AIR);
   assert.equal(pourSpot(fakeBot({ blocks: steps })), undefined);
+});
+
+test('outOfWaterCell: off it across or below it is out; up in the air over it (a hit\'s knock-up) is not', () => {
+  const cell = new Vec3(6, 64, 10);
+  assert.equal(outOfWaterCell(cell, new Vec3(6.5, 64, 10.5), false), false); // in it
+  assert.equal(outOfWaterCell(cell, new Vec3(6.52, 65.24, 10.5), true), false); // dragon-j: knocked up 1.2 by a hit
+  assert.equal(outOfWaterCell(cell, new Vec3(6.52, 65.24, 10.5), false), true); // stood on something above it
+  assert.equal(outOfWaterCell(cell, new Vec3(8.2, 64, 10.5), false), true); // 1.7 off across
+  assert.equal(outOfWaterCell(cell, new Vec3(8.2, 65, 10.5), true), true); // knocked off across, in the air
+  assert.equal(outOfWaterCell(cell, new Vec3(6.5, 62.5, 10.5), true), true); // fell below it
+  assert.equal(outOfWaterCell(cell, new Vec3(7.4, 64, 11.2), false), false); // 1.1 off: walks back in
 });
