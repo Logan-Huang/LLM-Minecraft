@@ -442,6 +442,65 @@ function caged(ctx: SkillContext, c: Entity): boolean {
 }
 
 /**
+ * Watching for the dragon's fireballs: at the end of each strafe it fires one at the bot's middle as
+ * it is then, which lands about 2 s later and leaves a cloud 3 blocks round (4 health at once through
+ * iron armour). Seen as it is fired (or, unseen, from the strafe ending in sight: the game puts the
+ * dragon back to circling the moment it fires), with the way it flies, for a step off its line, as a
+ * player sidesteps one; and any draw of the bow put down for it.
+ */
+export class FireballWatch {
+  private incoming: { at: number; dir: { x: number; z: number }; from: Vec3 } | undefined;
+  private lastFired = 0;
+  private lastPhase: number | undefined;
+  private drawing: AbortController | undefined;
+  private readonly timer: ReturnType<typeof setInterval>;
+  constructor(private readonly bot: Bot) {
+    bot.on('entitySpawn', this.fired);
+    this.timer = setInterval(() => this.phase(), 200);
+  }
+  private readonly fired = (e: Entity) => {
+    if (e.name !== 'dragon_fireball') return;
+    const me = this.bot.entity?.position;
+    if (!me || e.position.distanceTo(me) > 96) return;
+    this.lastFired = Date.now();
+    this.incoming = { at: Date.now(), dir: { x: me.x - e.position.x, z: me.z - e.position.z }, from: e.position.clone() };
+    this.drawing?.abort('a fireball on its way');
+  };
+  /**
+   * A strafe that ended in sight, no fireball seen: one fired from where the dragon was. Not when one
+   * was seen in the last 5 s: the phase change can come after it (a bench bot stepped twice for one).
+   */
+  private phase(): void {
+    const me = this.bot.entity?.position;
+    const dragon = Object.values(this.bot.entities ?? {}).find((e) => e.name === 'ender_dragon');
+    if (!me || !dragon) return;
+    const phase = dragonPhase(dragon);
+    const d = dragon.position;
+    if (this.lastPhase === STRAFING && phase === HOLDING && Date.now() - this.lastFired > 5000 && d.distanceTo(me) < 64) {
+      this.lastFired = Date.now();
+      this.incoming = { at: Date.now(), dir: { x: me.x - d.x, z: me.z - d.z }, from: d.clone() };
+      this.drawing?.abort('a fireball on its way');
+    }
+    this.lastPhase = phase;
+  }
+  /** One fired at the bot in the last 2.5 s and not yet stepped from (each is given once). */
+  take(): { dir: { x: number; z: number }; from: Vec3 } | undefined {
+    const inc = this.incoming;
+    this.incoming = undefined;
+    return inc && Date.now() - inc.at < 2500 ? inc : undefined;
+  }
+  /** A context for a shot: its signal also ends as a fireball is fired (the draw put down). */
+  draw(ctx: SkillContext): SkillContext {
+    this.drawing = new AbortController();
+    return { ...ctx, signal: AbortSignal.any([ctx.signal, this.drawing.signal]) };
+  }
+  dispose(): void {
+    clearInterval(this.timer);
+    this.bot.off('entitySpawn', this.fired);
+  }
+}
+
+/**
  * destroyCrystals(): shoot every end crystal in sight off its pillar with a bow (or snowballs or
  * eggs), standing well back from each pillar and trying other sides when a shot misses. Crystals in
  * iron cages are left for later (projectiles can't get through the bars).
@@ -456,6 +515,25 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
   // Its fireballs leave clouds about the island: this steps out of them itself (and the walks go
   // round them), so the leave-breath reflex needn't stop the shooting.
   const release = claim(bot, 'breath');
+  // And out of their way as they are fired (see FireballWatch): a bench bot standing to shoot the
+  // crystals was hit by one, 20 health to 16, where in the fight it stepped out of the way of all 4.
+  const watch = new FireballWatch(bot);
+  let dodges = 0;
+  const dodge = async (): Promise<boolean> => {
+    const inc = watch.take();
+    if (!inc) return false;
+    const me = bot.entity.position;
+    // Up a pillar of its own (to open a cage) there is nowhere to step.
+    const spot = bot.entity.onGround ? dodgeSpot(bot, inc.dir, 6) : undefined;
+    log.debug(`destroyCrystals: fireball fired from ${fmt(inc.from.floored())} at ${fmt(me.floored())}: ${spot ? `sidestep to ${fmt(spot.floored())}` : 'nowhere to step to'}`);
+    if (!spot) return false;
+    dodges++;
+    const startedIn = breathAt(bot, 1);
+    await gotoGoal(ctx, new goals.GoalNearXZ(Math.floor(spot.x), Math.floor(spot.z), 1), 2500, {
+      stopIf: () => (!startedIn && breathAt(bot, 1) ? "the dragon's breath is in the way" : undefined),
+    }).catch(() => {});
+    return true;
+  };
   try {
     for (;;) {
       checkAbort(ctx);
@@ -468,6 +546,7 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
         await sleepCtx(ctx, 250);
         continue;
       }
+      if (await dodge()) continue;
       let c = entities(ctx, 'end_crystal').find((e) => !skipped.has(e.id) && !cagedIds.has(e.id));
       if (c && !opened.has(c.id) && caged(ctx, c)) {
         cagedIds.add(c.id);
@@ -490,6 +569,7 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
       }
       const window = opened.get(c.id);
       let hit = false;
+      let stepped = 0;
       for (let attempt = 0; attempt < 5 && !hit && timeLeft(ctx) > 15_000; attempt++) {
         // A spot on the island side of the pillar (beyond it is the void), further out and a little
         // to one side each try: from further off the line to the top of a tall pillar is flatter.
@@ -500,10 +580,26 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
         const spot = c.position.offset(Math.cos(away) * r, 0, Math.sin(away) * r);
         if (breathOver(bot, new Vec3(spot.x, bot.entity.position.y, spot.z), 1.5) && attempt < 4) continue;
         await gotoGoal(ctx, new goals.GoalNearXZ(Math.round(spot.x), Math.round(spot.z), 3), Math.min(20_000, timeLeft(ctx) - 6000)).catch(() => {});
-        if (!(await shootAt(ctx, c.position.offset(0, 1, 0)))) continue;
+        // A shot put down for a fireball (or one fired as it got there): out of its way, then the
+        // same spot again (not counted as a miss), up to three times for a crystal.
+        const shot = () => shootAt(watch.draw(ctx), c!.position.offset(0, 1, 0)).catch((err) => {
+          if (ctx.signal.aborted) throw err;
+          return false;
+        });
+        const again = async () => {
+          if (!(await dodge())) return false;
+          if (stepped++ < 3) attempt--;
+          return true;
+        };
+        if (await again()) continue;
+        if (!(await shot())) {
+          await again();
+          continue;
+        }
         await sleepCtx(ctx, 300);
         hit = !bot.entities[c.id] || c.isValid === false;
-        if (!hit && timeLeft(ctx) > 9000 && (await shootAt(ctx, c.position.offset(0, 1, 0)))) {
+        if (!hit && (await again())) continue;
+        if (!hit && timeLeft(ctx) > 9000 && (await shot())) {
           await sleepCtx(ctx, 300);
           hit = !bot.entities[c.id] || c.isValid === false;
         }
@@ -512,13 +608,15 @@ export async function destroyCrystals(ctx: SkillContext): Promise<string> {
       else skipped.add(c.id);
     }
   } finally {
+    watch.dispose();
     release();
   }
   const left = entities(ctx, 'end_crystal').length;
   const ammo = launcher(ctx) ? '' : '; out of arrows, snowballs and eggs';
   const cagedNote = cagedIds.size ? `; ${cagedIds.size} in iron cages (call again to open one: it builds up beside it and breaks a window in the bars)` : '';
   const done = notes.length ? `; ${notes.join('; ')}` : '';
-  return `Destroyed ${destroyed} end crystal${destroyed === 1 ? '' : 's'}; ${left} left in sight${cagedNote}${done}${ammo}`;
+  const stepped = dodges ? `; stepped out of the way of ${dodges} fireball${dodges > 1 ? 's' : ''}` : '';
+  return `Destroyed ${destroyed} end crystal${destroyed === 1 ? '' : 's'}; ${left} left in sight${cagedNote}${stepped}${done}${ammo}`;
 }
 
 /** Phases the game syncs to clients (entity data 16): 5 to 7 sit on the fountain; 8 charges at a player. */
@@ -729,23 +827,10 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   let retreats = 0;
   let lastPhase: number | undefined;
   const seenClouds = new Map<number, number | undefined>();
-  // Its fireballs: at the end of each strafe it fires one at the bot's middle as it is then, which
-  // lands about 2 s later and leaves a cloud 3 blocks round (4 health at once through iron armour;
-  // 6 of 10 strafes that ended in sight hit bench bots standing to shoot). Seen as it is fired: the
-  // draw put down and a step off its line, as a player sidesteps one.
-  let incoming: { at: number; dir: { x: number; z: number }; from: Vec3 } | undefined;
-  let drawing: AbortController | undefined;
+  // Its fireballs (see FireballWatch; 6 of 10 strafes that ended in sight hit bench bots standing
+  // to shoot): the draw put down and a step off its line, as a player sidesteps one.
+  const watch = new FireballWatch(bot);
   let dodges = 0;
-  let lastFired = 0;
-  const fired = (e: Entity) => {
-    if (e.name !== 'dragon_fireball') return;
-    const me = bot.entity.position;
-    if (e.position.distanceTo(me) > 96) return;
-    lastFired = Date.now();
-    incoming = { at: Date.now(), dir: { x: me.x - e.position.x, z: me.z - e.position.z }, from: e.position.clone() };
-    drawing?.abort('a fireball on its way');
-  };
-  bot.on('entitySpawn', fired);
   let flameLogged: number | undefined;
   // This loop steps out of the breath itself; the reflex only steps in if it doesn't.
   const release = claim(bot, 'breath');
@@ -815,9 +900,8 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
         continue;
       }
       const d = dragon.position;
-      if (incoming && Date.now() - incoming.at < 2500) {
-        const inc = incoming;
-        incoming = undefined;
+      const inc = watch.take();
+      if (inc) {
         const spot = dodgeSpot(bot, inc.dir, 6);
         log.debug(`fightDragon: fireball fired from ${fmt(inc.from.floored())} at ${fmt(me.floored())}: ${spot ? `sidestep to ${fmt(spot.floored())}` : 'nowhere to step to'}`);
         if (spot) {
@@ -827,21 +911,12 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
         }
         continue;
       }
-      incoming = undefined;
       closest = Math.min(closest, d.distanceTo(me));
       const low = Math.hypot(d.x - top.x, d.z - top.z) < 8 && d.y < top.y + 6;
       // The game tells clients its phase: its head only hurts while it isn't sitting (landing,
       // taking off, charging). Low over the fountain but not sitting: keep well clear of it.
       const phase = dragonPhase(dragon);
       if (phase !== lastPhase) {
-        // A strafe ends with the shot (it goes back to circling the moment it fires): if the fireball
-        // itself wasn't seen, step off the line from where it was. Not when one was seen in the last
-        // 5 s: the change is often read late, after the step out of that one's way (a bench bot
-        // stepped twice for one fireball).
-        if (lastPhase === STRAFING && phase === HOLDING && Date.now() - lastFired > 5000 && d.distanceTo(me) < 64) {
-          lastFired = Date.now();
-          incoming = { at: Date.now(), dir: { x: me.x - d.x, z: me.z - d.z }, from: d.clone() };
-        }
         phaseSince = Date.now();
         log.debug(`fightDragon: dragon phase ${lastPhase ?? '-'} -> ${phase ?? '?'} at ${fmt(d.floored())}, bot ${Math.round(Math.hypot(me.x - d.x, me.z - d.z))} blocks off`);
         lastPhase = phase;
@@ -1020,10 +1095,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       // otherwise wait a little way off the fountain.
       if (launcher(ctx)?.item === 'bow' && d.distanceTo(me) < 64 && Date.now() - lastSwing > 1200) {
         // A fireball fired while the bow is drawn puts the draw down (the step out of its way first).
-        drawing = new AbortController();
-        const shotCtx = { ...ctx, signal: AbortSignal.any([ctx.signal, drawing.signal]) };
-        if (await shootMoving(shotCtx, dragon, new Vec3(0, 2, 0)).catch(() => false)) shots++;
-        drawing = undefined;
+        if (await shootMoving(watch.draw(ctx), dragon, new Vec3(0, 2, 0)).catch(() => false)) shots++;
         lastSwing = Date.now();
         try {
           await equipBest(ctx, 'weapon');
@@ -1042,7 +1114,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
       await sleepCtx(ctx, 250);
     }
   } finally {
-    bot.off('entitySpawn', fired);
+    watch.dispose();
     release();
   }
   const left = entities(ctx, 'ender_dragon')[0];

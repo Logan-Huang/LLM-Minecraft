@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { aimPoint, clearOfHead, dragonCost, dragonParts, gap, headDir, touched } from '../../src/bot/dragon.js';
-import { dodgeSpot, landingPlan, partInReach, perchSpot, REACH } from '../../src/skills/end.js';
+import { EventEmitter } from 'node:events';
+import { dodgeSpot, FireballWatch, landingPlan, partInReach, perchSpot, REACH } from '../../src/skills/end.js';
 import { STRIKE_REACH } from '../../src/reflex/behaviours.js';
 
 // The exit portal as the game builds it, origin (0, 64, 0): a bedrock floor at 63 within 2.5 of the
@@ -158,4 +159,44 @@ test('a fireball fired at the bot: a step 6 blocks off its line, on ground, the 
   // along the pit floor, never into the pillar.
   const pit = dodgeSpot(botAt(new Vec3(1.5, 64, 0.5)), { x: 0, z: -1 }, 6)!;
   assert.ok(pit && Math.abs(pit.x - 1.5) >= 5.5, `${pit}`);
+});
+
+test('the fireball watch: one fired is given once; a strafe ending unseen counts, not after one seen', async () => {
+  const bot = Object.assign(new EventEmitter(), { entity: { position: new Vec3(13.5, 65, 0.5) }, entities: {} as Record<string, unknown> }) as unknown as Bot;
+  const watch = new FireballWatch(bot);
+  try {
+    bot.emit('entitySpawn', { name: 'dragon_fireball', position: new Vec3(-10, 90, 0.5) } as never);
+    const inc = watch.take()!;
+    assert.ok(inc && inc.dir.x > 0 && Math.abs(inc.dir.z) < 1e-9, 'its way, from where it was fired to the bot');
+    assert.equal(watch.take(), undefined, 'given once');
+    // A draw for a shot ends as one is fired.
+    const ctx = { signal: new AbortController().signal } as never;
+    const shot = watch.draw(ctx) as unknown as { signal: AbortSignal };
+    bot.emit('entitySpawn', { name: 'dragon_fireball', position: new Vec3(-10, 90, 0.5) } as never);
+    assert.ok(shot.signal.aborted, 'the draw put down');
+    watch.take();
+    // Its strafe ends (phase 1 to 0) just after: no second one.
+    const dragon = { name: 'ender_dragon', position: new Vec3(-20, 90, 0.5), metadata: Object.assign([], { 16: 1 }) };
+    (bot as unknown as { entities: Record<string, unknown> }).entities[1] = dragon;
+    await new Promise((r) => setTimeout(r, 450));
+    dragon.metadata = Object.assign([], { 16: 0 });
+    await new Promise((r) => setTimeout(r, 450));
+    assert.equal(watch.take(), undefined, 'not again for the one seen');
+  } finally {
+    watch.dispose();
+  }
+  // With none seen, a strafe that ends counts as one fired from where the dragon was.
+  const bot2 = Object.assign(new EventEmitter(), { entity: { position: new Vec3(13.5, 65, 0.5) }, entities: {} as Record<string, unknown> }) as unknown as Bot;
+  const watch2 = new FireballWatch(bot2);
+  try {
+    const dragon = { name: 'ender_dragon', position: new Vec3(-20, 90, 0.5), metadata: Object.assign([], { 16: 1 }) };
+    (bot2 as unknown as { entities: Record<string, unknown> }).entities[1] = dragon;
+    await new Promise((r) => setTimeout(r, 450));
+    dragon.metadata = Object.assign([], { 16: 0 });
+    await new Promise((r) => setTimeout(r, 450));
+    const inc = watch2.take()!;
+    assert.ok(inc && inc.from.x === -20, `${JSON.stringify(inc)}`);
+  } finally {
+    watch2.dispose();
+  }
 });
