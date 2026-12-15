@@ -1121,6 +1121,28 @@ const demoRules: Script = (req, callIndex) => {
     return reply('Nothing of what I need in range: go and look somewhere new.', 'explore', `return await explore('random', 48);`);
   }
 
+  // Through the portal next with no bow and under 3 string, by day with the night no more than 7½
+  // minutes off: up top for the night's spiders first (looking round for one in the shade meanwhile),
+  // as a player short of string waits for them rather than go to the blazes with only a sword. Not in
+  // the morning (a whole day's wait), nor after a night's looks that found none. Recording 76's bot
+  // lost its bow in blaze fire, hunted spiders through its next night to 2 string of 3, and went back
+  // through its portal near dusk with only a sword: no blaze killed in its next 35 minutes there.
+  const upBeforeNightFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[up before the night\] FAILED/.test(l));
+  if (
+    (milestone === 'blaze_rods' || milestone === 'enter_nether') && inOverworld(req.prompt) &&
+    bowWanted && tick >= 4000 && tick < 13000 && armour >= 3 && goodWeapon && noSpiders === 0 && !lastFailure
+  ) {
+    if ((posY < 55 || /^Position: [^\n]*, under rock\)/m.test(req.prompt)) && !upBeforeNightFailed) {
+      return reply('No bow yet and short of string, with the night near: up to the open sky for its spiders before the Nether.', 'up before the night', `return await climbUp(300);`);
+    }
+    if (surfaceY) {
+      return reply(
+        'No bow yet and short of string, with the night near: stay up top for its spiders before the Nether, looking round for one in the shade meanwhile.',
+        'string before the night',
+        `return await getString(3);`,
+      );
+    }
+  }
   switch (milestone) {
     case 'wood':
       if (nothingNearby) return reply('No trees nearby, so explore.', 'find trees', `return await explore('random', 48);`);

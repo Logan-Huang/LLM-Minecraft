@@ -457,3 +457,33 @@ test('hideAndHeal: asks the loop to rest until healed; refuses when healthy, wit
   await assert.rejects(hideAndHeal(ctx(platform)), /No spot to dig in within 5 blocks/);
   assert.deepEqual(asked, [14, 16]);
 });
+
+test('scripted: no bow and short of string with the portal next and the night near: up top for its spiders first', () => {
+  const kit = 'iron_sword x1, iron_leggings x1, iron_boots x1, stone_pickaxe x1, cooked_beef x20, cobblestone x128, string x2';
+  const go = (o: { m?: string; tick?: number; y?: number; rock?: boolean; inv?: string; dim?: string; recent?: string } = {}) => {
+    const p = prompt({ tick: o.tick ?? 9000, y: o.y ?? 70, rock: o.rock, dim: o.dim, armour: 'iron_chestplate', inventory: o.inv ?? kit }).replace(
+      '[milestone:iron_pickaxe]',
+      `[milestone:${o.m ?? 'blaze_rods'}]`,
+    );
+    return code(o.recent ? p.replace('# Observation', `# Recent actions\n${o.recent}\n\n# Observation`) : p);
+  };
+  // Recording 76: 2 string of 3, back through its portal near dusk with only a sword.
+  assert.equal(go(), 'return await getString(3);');
+  assert.equal(go({ m: 'enter_nether', tick: 4500 }), 'return await getString(3);');
+  // Down its mine, or in the rock: up to the open sky first; not after such a climb failed.
+  assert.equal(go({ y: 20 }), 'return await climbUp(300);');
+  assert.equal(go({ y: 64, rock: true }), 'return await climbUp(300);');
+  const failedUp = 'Turn 9 [up before the night] FAILED in 40.0s → Stuck: lava overhead | inventory: no change';
+  assert.notEqual(go({ y: 20, recent: failedUp }), 'return await climbUp(300);');
+  // In the morning (a whole day's wait), with the bow or the string, or in the Nether: on as before.
+  for (const o of [{ tick: 2000 }, { tick: 23500 }, { inv: `${kit}, bow x1, arrow x40` }, { inv: kit.replace('string x2', 'string x3') }, { dim: 'the_nether' }]) {
+    const c = go(o);
+    assert.notEqual(c, 'return await getString(3);', JSON.stringify(o));
+    assert.notEqual(c, 'return await climbUp(300);', JSON.stringify(o));
+  }
+  // Nor after a night's looks that found no spider.
+  const none = 'Turn 9 [spiders for string] OK in 31.0s → String: 2/3 (killed 0 spiders, cut 0 cobwebs); no spiders or cobwebs in sight | inventory: no change';
+  assert.notEqual(go({ recent: none }), 'return await getString(3);');
+  // Other milestones before the portal are work enough by day.
+  assert.notEqual(go({ m: 'obsidian' }), 'return await getString(3);');
+});
