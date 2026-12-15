@@ -4,7 +4,7 @@ import minecraftData from 'minecraft-data';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { advance, CURRICULUM, curriculumUntil, customGoalMilestone, hasPickaxe, hasTool, parseItemTarget, regearTarget, trackStall, usesUpATurn, type CheckContext, type Milestone } from '../../src/goals/curriculum.js';
+import { advance, CURRICULUM, curriculumUntil, customGoalMilestone, hasPickaxe, hasTool, keepFor, parseItemTarget, regearTarget, trackStall, usesUpATurn, type CheckContext, type Milestone } from '../../src/goals/curriculum.js';
 import { ProgressStore } from '../../src/goals/progress.js';
 import { buildTurnPrompt } from '../../src/agent/prompts.js';
 import { BASE_SKILLS } from '../../src/skills/base.js';
@@ -228,12 +228,50 @@ test('after losing everything in the Overworld, the basics come back before the 
   const worn = { worn: { chest: 'iron_chestplate' } };
   assert.equal(regearTarget(CURRICULUM, blazes, 'overworld', holds(ctx(armed, [], worn)))!.id, 'bow_arrows');
   assert.equal(regearTarget(CURRICULUM, blazes, 'overworld', holds(ctx({ ...armed, bow: 1, arrow: 3 }, [], worn)))!.id, 'bow_arrows');
-  assert.equal(regearTarget(CURRICULUM, blazes, 'overworld', holds(ctx({ ...armed, bow: 1, arrow: 8 }, [], worn))), undefined);
-  assert.equal(regearTarget(CURRICULUM, blazes, 'overworld', holds(ctx({ ...armed, snowball: 12 }, [], worn))), undefined);
+  const gold = { worn: { chest: 'iron_chestplate', head: 'golden_helmet' } };
+  assert.equal(regearTarget(CURRICULUM, blazes, 'overworld', holds(ctx({ ...armed, bow: 1, arrow: 8 }, [], gold))), undefined);
+  assert.equal(regearTarget(CURRICULUM, blazes, 'overworld', holds(ctx({ ...armed, snowball: 12 }, [], gold))), undefined);
   assert.equal(regearTarget(CURRICULUM, blazes + 1, 'overworld', holds(ctx(armed, [], worn))), undefined);
-  // Not in the Nether or the End, and not for milestones not reached yet.
+  // Then the gold helmet, worn, while the blaze rods are still to come (recording 75 went back in
+  // without one); one carried but not on is put on by its turn. Not for the pearls.
+  assert.equal(regearTarget(CURRICULUM, blazes, 'overworld', holds(ctx({ ...armed, bow: 1, arrow: 8 }, [], worn)))!.id, 'gold_helmet');
+  assert.equal(regearTarget(CURRICULUM, blazes, 'overworld', holds(ctx({ ...armed, bow: 1, arrow: 8, golden_helmet: 1 }, [], worn)))!.id, 'gold_helmet');
+  assert.equal(regearTarget(CURRICULUM, blazes + 1, 'overworld', holds(ctx({ ...armed, bow: 1, arrow: 8 }, [], worn))), undefined);
+  // In the Nether only the arrows, once too few are left for one more blaze (recording 75 shot its 8
+  // away and stayed by the fortress with its sword), and only while the blaze rods are still to come.
+  // Not the gold helmet or a full quiver: one that went in with 8 arrows is not sent straight back.
+  const nether = (c: CheckContext) => (m: Milestone) => keepFor(m, 'the_nether')!(c);
+  assert.equal(regearTarget(CURRICULUM, blazes, 'the_nether', nether(ctx({ ...armed, bow: 1, arrow: 3 }, [], worn)))!.id, 'bow_arrows');
+  assert.equal(regearTarget(CURRICULUM, blazes, 'the_nether', nether(ctx({ ...armed, bow: 1, arrow: 4 }, [], worn))), undefined);
+  assert.equal(regearTarget(CURRICULUM, blazes, 'the_nether', nether(ctx({ ...armed, snowball: 7 }, [], worn))), undefined);
+  assert.equal(regearTarget(CURRICULUM, blazes, 'the_nether', nether(ctx({ ...armed, snowball: 6 }, [], worn)))!.id, 'bow_arrows');
+  assert.equal(regearTarget(CURRICULUM, blazes, 'the_nether', nether(empty))!.id, 'bow_arrows', 'nothing else is fetched from over there');
+  assert.equal(regearTarget(CURRICULUM, blazes + 1, 'the_nether', nether(ctx({ ...armed, bow: 1 }, [], worn))), undefined);
+  // Not in the End, nor in the Nether for anything else, and not for milestones not reached yet.
+  assert.equal(regearTarget(CURRICULUM, blazes, 'the_end', holds(empty)), undefined);
   assert.equal(regearTarget(CURRICULUM, at, 'the_nether', holds(empty)), undefined);
   assert.equal(regearTarget(CURRICULUM, CURRICULUM.findIndex((m) => m.id === 'stone_sword'), 'overworld', holds(ctx({ stone_pickaxe: 1 }))), undefined);
+});
+
+test('the gold helmet made again: turns with no gold in reach count only after 12', () => {
+  const m = CURRICULUM.find((x) => x.id === 'gold_helmet')!;
+  const aside = m.setAside!;
+  assert.equal(aside.lookHere!(ctx({})), false);
+  assert.equal(aside.lookHere!(ctx({}, ['deepslate_gold_ore'])), true);
+  assert.equal(aside.lookHere!(ctx({ raw_gold: 3, gold_ingot: 2 })), true);
+  const picks = (here: boolean) => {
+    let t = trackStall(undefined, m.id, 0, aside.afterTurns, 3, here);
+    let n = 1;
+    while (!t.stalled && n < 50) {
+      t = trackStall(t.track, m.id, 0, aside.afterTurns, 3, here);
+      n++;
+    }
+    return n;
+  };
+  // On the way back to a portal deep down (recording 75's was 480 blocks off and 140 down).
+  assert.equal(picks(false), 13);
+  // Gold in reach and none got: given up after 5 picks, as before.
+  assert.equal(picks(true), 5);
 });
 
 test('a milestone that stalls is set aside: 3 turns or more, the last 3 with no progress', () => {

@@ -192,6 +192,18 @@ test('bucketCell / pourAim: recording 50 poured lava at its own feet, aiming mid
   assert.equal(bucketCell(() => false, landed, new Vec3(0, -1, 0)), undefined);
 });
 
+test('scripted: the arrows made again from the Nether: back through the portal for them (recording 75)', () => {
+  const plan = (p: string) => JSON.parse(demoScript(req(p), 0)) as { subgoal: string; code: string };
+  const out = netherPrompt({ health: 20, extra: ', bow x1, cooked_beef x12' }).replace('[milestone:blaze_rods]', '[milestone:bow_arrows]');
+  const back = plan(out);
+  assert.equal(back.subgoal, 'back for arrows');
+  assert.match(back.code, /recall\('nether portal \(the_nether\)'\)/);
+  assert.doesNotMatch(back.code, /getString|makeArrows/, 'nothing of the Overworld\'s work over here');
+  // Over there, the usual work (here a climb to the surface first, for the chickens).
+  const over = plan(out.replace('(the_nether, standing on soul_sand)', '(overworld, standing on stone)'));
+  assert.notEqual(over.subgoal, 'back for arrows');
+});
+
 test('scripted: in the Nether with no weapon and no armour: back through the portal to re-arm (recording 50)', () => {
   const plan = (p: string) => JSON.parse(demoScript(req(p), 0)) as { subgoal: string; code: string };
   // Recording 50's bot after the piglin brute: a crafting table in hand, nothing worn.

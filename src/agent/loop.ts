@@ -11,7 +11,7 @@ import { haltBot } from '../bot/halt.js';
 import { closeStrayWindow } from '../bot/crafting.js';
 import { ControlLock } from './control.js';
 import { buildSnapshot, isHostile } from '../bot/observe.js';
-import { advance, makeCheckContext, regearTarget, trackStall, usesUpATurn, type CheckContext, type Milestone, type StallTrack } from '../goals/curriculum.js';
+import { advance, dimensionOf, keepFor, makeCheckContext, regearTarget, trackStall, usesUpATurn, type CheckContext, type Milestone, type StallTrack } from '../goals/curriculum.js';
 import { WorldMemory } from './world.js';
 import type { ActionSummary, DeathRecord, ProgressState, ProgressStore, UsagePause } from '../goals/progress.js';
 import { LLMAuthError, UsageLimitError, type LLMProvider, type LLMRequest, type LLMResponse } from '../llm/types.js';
@@ -97,7 +97,7 @@ export class Agent {
   private idleStreak = { said: '', count: 0 };
   private rethink?: { subgoal: string; errors: string[] };
   /** The action a reflex broke into, to carry on with (see RESUMES_IN_A_ROW). */
-  private resume?: { milestone: string; action: Action; times: number; why: string };
+  private resume?: { milestone: string; action: Action; times: number; why: string; dimension: string };
   private limitBackoffMs = 15 * 60_000;
   private readonly system: string;
   /** Set while paused for a usage limit; the reflex layer uses it to keep the bot safe. */
@@ -267,7 +267,7 @@ export class Agent {
           // Set aside and never done (no chickens about for the bow): not "lost", still put off.
           if (this.regearDropped.has(m.id) || st.setAside?.includes(m.id)) return true;
           try {
-            return m.keep!(cc);
+            return keepFor(m, cc.dimension)?.(cc) ?? true;
           } catch {
             return true;
           }
@@ -280,7 +280,12 @@ export class Agent {
         log.goal(`Lost what "${again.title.replace(/ \(again\)$/, '')}" gave: working on it again before "${current!.title}"`);
         this.d.turnLog.event('regear', { milestone: again.id, before: current!.id });
       }
+    } else if (again && this.regearDimension !== cc.dimension) {
+      // Fetched through the portal (the arrows, see keepInNether): its turns over here count afresh,
+      // the walk back to the portal not among them.
+      this.regearStall = undefined;
     }
+    this.regearDimension = cc.dimension;
     if (again && this.regearStalled(again, cc)) {
       this.regearDropped.add(again.id);
       const why = again.setAside!.why;
@@ -411,6 +416,8 @@ export class Agent {
   }
 
   private regearing?: string;
+  /** The dimension the milestone being made again was last looked at in. */
+  private regearDimension?: string;
   /** Turns on the milestone being made again, for one that can be set aside (see regearStalled). */
   private regearStall?: StallTrack;
   /** Milestones no longer made again (given up after their turns, see regearStalled) until the next death. */
@@ -653,7 +660,12 @@ export class Agent {
     // back to the same blaze code at 11 health and 17 food.
     const starving = bot.health < 14 && bot.food < 18 && !bestFood(bot, mcData) && !mildBadFood(bot, mcData);
     if (starving && this.resume) log.info(`Not carrying on after the reflex: health ${Math.round(bot.health)}/20, food ${bot.food}/20 and nothing to eat; planning afresh`);
-    const again = !spawner && !starving && this.resume && this.resume.milestone === milestone.id && !rethink ? this.resume : undefined;
+    // Nor through a portal: the plan was made for the other side. A test bot sent back for arrows
+    // was walked into its portal by the reflex that broke in, and the same plan, carried on in the
+    // Overworld, took it straight back through.
+    const crossed = this.resume && this.resume.dimension !== dimensionOf(bot);
+    if (crossed) log.info(`Not carrying on after the reflex: the plan was made in the ${this.resume!.dimension}, and the bot is in the ${dimensionOf(bot)} now; planning afresh`);
+    const again = !spawner && !starving && !crossed && this.resume && this.resume.milestone === milestone.id && !rethink ? this.resume : undefined;
     this.resume = undefined;
     let plan: Awaited<ReturnType<Agent['plan']>>;
     try {
@@ -682,6 +694,7 @@ export class Agent {
     // ACT
     const before = inventoryCounts(bot);
     const startPos = bot.entity?.position.clone();
+    const startDimension = dimensionOf(bot);
     let result: RunResult;
     if (action) {
       log.llm(`${action.thought}${action.subgoal ? `  [${action.subgoal}]` : ''}`);
@@ -717,7 +730,7 @@ export class Agent {
     this.reflect(summary, moved, gainedWorth(delta).length > 0);
     const broke = result.interrupted && !this.diedSinceLastTurn ? /Interrupted by reflex: (.*)/.exec(result.error ?? '')?.[1] : undefined;
     const times = (again?.times ?? 0) + 1;
-    if (action && broke && times <= RESUMES_IN_A_ROW) this.resume = { milestone: milestone.id, action, times, why: broke };
+    if (action && broke && times <= RESUMES_IN_A_ROW) this.resume = { milestone: milestone.id, action, times, why: broke, dimension: again?.dimension ?? startDimension };
     library.flush();
 
     turnLog.turn({

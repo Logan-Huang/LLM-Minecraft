@@ -217,7 +217,7 @@ export const SCRIPT_SKILLS = {
     params: '',
     description: 'Mine gold ore, smelt 5 gold ingots, craft a golden helmet and wear it (piglins leave a player in gold alone).',
     keywords: ['gold', 'helmet', 'piglin', 'nether', 'armor', 'armour'],
-    code: `if (countItem('golden_helmet') === 0) {\n  // Raw gold left cooking last time: collect it before mining more.\n  if (inFurnace('raw_gold') > 0) await smeltItem('raw_gold', 'auto', 0);\n  const missing = 5 - countItem('gold_ingot') - countItem('raw_gold') - inFurnace('raw_gold');\n  if (missing > 0) await mineBlock('gold', missing);\n  if (countItem('raw_gold') > 0 && countItem('coal') + countItem('charcoal') === 0 && findBlocks('coal_ore', 24, 1).length) await mineBlock('coal_ore', 2).catch(() => {});\n  const cook = Math.min(countItem('raw_gold'), 5 - countItem('gold_ingot') - inFurnace('raw_gold'));\n  if (cook > 0) await smeltItem('raw_gold', 'auto', cook);\n  if (countItem('gold_ingot') < 5) throw new Error('gold ingots so far: ' + countItem('gold_ingot') + ' of 5 (raw gold ' + countItem('raw_gold') + ', ' + inFurnace('raw_gold') + ' more in the furnace)');\n  await craftItem('golden_helmet', 1);\n}\nconst helmet = bot.inventory.items().find((i) => i.name === 'golden_helmet');\nif (helmet) await bot.equip(helmet, 'head');\nreturn 'head: ' + bot.inventory.slots[5]?.name;`,
+    code: `if (countItem('golden_helmet') === 0) {\n  // Raw gold left cooking last time: collect it before mining more.\n  if (inFurnace('raw_gold') > 0) await smeltItem('raw_gold', 'auto', 0);\n  const missing = 5 - countItem('gold_ingot') - countItem('raw_gold') - inFurnace('raw_gold');\n  if (missing > 0) {\n    // Gold ore drops nothing to less than an iron pickaxe: one lost in a death is made again first.\n    if (['iron_pickaxe', 'diamond_pickaxe', 'netherite_pickaxe'].every((n) => countItem(n) === 0)) {\n      await getIronIngots(3);\n      if (countItem('stick') < 2) await craftItem('stick', 4);\n      await craftItem('iron_pickaxe', 1);\n    }\n    // None in reach (back on the surface after a death): down at the portal, cast at the lava deep down,\n    // gold is common, and the way back goes there anyway; else down to where it is most common.\n    if (!findBlocks('gold', 48, 1).length) {\n      const p = recall('nether portal (overworld)');\n      if (p && typeof p === 'object' && p.y < 16 && bot.entity.position.distanceTo(p) > 16) await travelTo(p.x, p.y, p.z);\n      else if (bot.entity.position.y > -8) await digDown(-16);\n    }\n    await mineBlock('gold', missing);\n  }\n  if (countItem('raw_gold') > 0 && countItem('coal') + countItem('charcoal') === 0 && findBlocks('coal_ore', 24, 1).length) await mineBlock('coal_ore', 2).catch(() => {});\n  const cook = Math.min(countItem('raw_gold'), 5 - countItem('gold_ingot') - inFurnace('raw_gold'));\n  if (cook > 0) await smeltItem('raw_gold', 'auto', cook);\n  if (countItem('gold_ingot') < 5) throw new Error('gold ingots so far: ' + countItem('gold_ingot') + ' of 5 (raw gold ' + countItem('raw_gold') + ', ' + inFurnace('raw_gold') + ' more in the furnace)');\n  await craftItem('golden_helmet', 1);\n}\nconst helmet = bot.inventory.items().find((i) => i.name === 'golden_helmet');\nif (helmet) await bot.equip(helmet, 'head');\nreturn 'head: ' + bot.inventory.slots[5]?.name;`,
   },
 } satisfies Record<string, ScriptSkill>;
 
@@ -226,6 +226,7 @@ const SKILL_DEPS: Record<string, string[]> = {
   makeIronPickaxe: ['getIronIngots'],
   makeIronArmor: ['getIronIngots'],
   makeIronLegsBoots: ['getIronIngots'],
+  makeGoldHelmet: ['getIronIngots'],
   makeWaterBucket: ['getIronIngots'],
   makeIronSword: ['getIronIngots'],
 };
@@ -1238,6 +1239,19 @@ const demoRules: Script = (req, callIndex) => {
         ].join('\n'),
       );
     case 'bow_arrows':
+      // Made again from the Nether (shot away at the fortress, see keepInNether): the feathers and
+      // flint are on the other side of the portal.
+      if (dimHere === 'the_nether')
+        return reply(
+          'Too few arrows left for the blazes, and nothing to make them from in the Nether: back through the portal for feathers and flint.',
+          'back for arrows',
+          [
+            `if (findBlocks('nether_portal', 48, 1).length) return await enterPortal();`,
+            `const p = recall('nether portal (the_nether)');`,
+            `if (p && typeof p === 'object') return bot.entity.position.distanceTo(p) > 6 ? await travelTo(p.x, p.y, p.z) : await enterPortal();`,
+            `throw new Error('Out of arrows, and no portal known this side');`,
+          ].join('\n'),
+        );
       return reply(
         'A bow and arrows for the End crystals: string from spiders at night, flint from gravel and feathers from chickens by day.',
         'bow and arrows',

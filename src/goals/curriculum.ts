@@ -45,6 +45,12 @@ export interface Milestone {
    * player re-makes a pickaxe and a sword and finds food before anything else.
    */
   keep?(c: CheckContext): boolean;
+  /**
+   * What must still hold in the Nether, for the few things worth going back through the portal for
+   * (see regearTarget): nothing is made there, it is fetched from the Overworld. Looser than `keep`,
+   * which is what a bot takes through: one that went in with just enough is not sent straight back.
+   */
+  keepInNether?(c: CheckContext): boolean;
   /** The last milestone (by id) for which `keep` matters; it is not re-made for later ones. */
   keepUntil?: string;
   /**
@@ -365,6 +371,13 @@ export const CURRICULUM: Milestone[] = [
     // the Nether, came back with a bow it made but no arrows, and sat in its walls by the spawner for
     // an hour with 7 to 13 blazes about, killing none. Given up after its turns like the first time.
     keep: (c) => (c.count('bow') >= 1 && c.count('arrow') >= 8) || c.count('snowball') >= 8,
+    // Shot away at the fortress: back through the portal for more once too few are left for one more
+    // blaze (a blaze takes three or four arrows, or seven snowballs). Recording 75's bot went back in
+    // with 8 arrows, had 2 left 16 minutes later and none two minutes after that, killing no blaze
+    // with them, and went on walled in by the fortress with its sword. Given up, as in the Overworld,
+    // after its turns without progress (and not taken up while given up or set aside), so a bot with
+    // no chickens about is not sent to and fro.
+    keepInNether: (c) => (c.count('bow') >= 1 && c.count('arrow') >= 4) || c.count('snowball') >= 7,
     keepUntil: 'blaze_rods',
     // No chickens or spiders about: into the Nether with the sword, and the bow when they turn up,
     // or before the stronghold at the latest.
@@ -447,6 +460,13 @@ export const CURRICULUM: Milestone[] = [
       'level (deepslate_gold_ore): mine 5, smelt the raw gold (smeltItem("raw_gold", "auto", 5)), craft the helmet and put it on (bot.equip(helmet, "head")).',
     doneWhen: 'a piece of gold armour is worn',
     check: (c) => Object.values(c.worn).some((n) => n?.startsWith('golden_')),
+    // Made again after a death while the blaze rods are still to come: the fortress is reached across
+    // the Nether's wastes, where piglins live. Recording 75's bot lost its helmet in lava at 67:15, made
+    // its pickaxe, sword, food, armour and bow again, and went back through at 98:32 in an iron
+    // chestplate alone, toward a fortress 280 blocks off. Not past the blaze rods: the pearls are hunted
+    // on the surface by night and in warped forests, where piglins do not live.
+    keep: (c) => Object.values(c.worn).some((n) => n?.startsWith('golden_')),
+    keepUntil: 'blaze_rods',
     // Gold that is close by, as a player picks it up on the way: not a search of its own. Down where
     // the portal is cast (at the lava, around y -54) there is nearly always some within reach;
     // elsewhere it waits until some is seen.
@@ -461,6 +481,11 @@ export const CURRICULUM: Milestone[] = [
       // it was set aside again: raw plus ingots had gone down.
       progress: (c) => c.count('raw_gold') + 2 * c.count('gold_ingot') + 12 * c.count('golden_helmet'),
       inHand: (c) => c.count('golden_helmet') > 0 || c.count('raw_gold') + c.count('gold_ingot') >= 5,
+      // A turn with gold ore in reach (or the gold carried) is one that could get it. Made again after a
+      // death, the bot is back on the surface, often hundreds of blocks from the portal cast deep down
+      // where the gold is: its turns on the way there count only after 12. Taken up the first time, gold
+      // is always in reach (put off at once otherwise, see putOffWhen).
+      lookHere: (c) => goldOreNear(c, 32) || c.count('golden_helmet') > 0 || c.count('raw_gold') + c.count('gold_ingot') >= 5,
       resumeWhen: (c) => c.dimension === 'overworld' && beforeTheNether(c) && (goldOreNear(c, 12) || c.count('golden_helmet') > 0 || c.count('raw_gold') + c.count('gold_ingot') >= 5),
       putOffWhen: (c) =>
         c.dimension !== 'overworld' ||
@@ -576,19 +601,28 @@ export function advance(curriculum: Milestone[], index: number, passes: (m: Mile
 }
 
 /**
- * A milestone already done whose `keep` no longer holds (the first one), to be worked on again before
- * the current one, worded for that; undefined when the bot still has what it needs, or outside the
- * Overworld (no trees or animals to re-make things from in the Nether or the End).
+ * The rule a milestone already done is held to in a dimension (see regearTarget): `keep` in the
+ * Overworld, `keepInNether` in the Nether, none in the End (there is no way back from it).
+ */
+export function keepFor(m: Milestone, dimension: string): ((c: CheckContext) => boolean) | undefined {
+  const keep = dimension === 'overworld' ? m.keep : dimension === 'the_nether' ? m.keepInNether : undefined;
+  return keep?.bind(m);
+}
+
+/**
+ * A milestone already done whose rule for this dimension (keepFor) no longer holds (the first one),
+ * to be worked on again before the current one, worded for that; undefined when the bot still has
+ * what it needs. In the Nether only what is worth going back through the portal for (no trees or
+ * animals to re-make things from there); none in the End.
  */
 export function regearTarget(curriculum: Milestone[], index: number, dimension: string, holds: (m: Milestone) => boolean): Milestone | undefined {
-  if (dimension !== 'overworld') return undefined;
   const next = curriculum[index];
   if (!next) return undefined;
   const until = (m: Milestone) => {
     const i = m.keepUntil ? curriculum.findIndex((x) => x.id === m.keepUntil) : -1;
     return i < 0 ? Infinity : i;
   };
-  const lost = curriculum.slice(0, index).find((m) => m.keep && index <= until(m) && !holds(m));
+  const lost = curriculum.slice(0, index).find((m) => keepFor(m, dimension) && index <= until(m) && !holds(m));
   if (!lost) return undefined;
   return {
     ...lost,
