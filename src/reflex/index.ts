@@ -2132,7 +2132,7 @@ export class Reflexes {
           const threats = this.threatsNow();
           // Blazes and ghasts (see coverTargets) only: anything on the ground walks up to the window and
           // hits through it.
-          const targets = coverTargets(bot);
+          const targets = coverTargets(bot, Boolean(sh.perch));
           // Not a tiny or small magma cube: one hit, if it comes to the window (see smallCube).
           if (!targets.length) return undefined;
           // Within 10 blocks: the fight shuts the window for one within 8 (see fightFromCover), and

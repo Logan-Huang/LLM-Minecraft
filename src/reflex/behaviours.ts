@@ -3538,18 +3538,28 @@ function reachTo(bot: Bot, e: Entity): number {
  */
 export const GHAST_SHOT = 48;
 
-/** A blaze within 24 blocks or a ghast within GHAST_SHOT: what fightFromCover shoots at. */
+/**
+ * How far off a blaze is shot at from a window in walls on a perch one block wide (fightFromCover):
+ * as far as those walls are kept up for one (see the dig-out reflex), or they would stand with
+ * nothing done about it. Recording 74's bot, on its own bridge one wide 32 blocks over the drop
+ * with a lone blaze hovering 26 to 32 blocks off, was walled in again each time it went on: 8 times
+ * in 16 minutes, a block or two each, shooting at none of them.
+ */
+export const PERCH_BLAZE_SHOT = 32;
+
 /**
  * A mob on foot this near (not a blaze, ghast or small magma cube) shuts a window in the walls, in
  * a window fight and a window strike alike: it would come up to the window and hit through it.
  */
 export const WINDOW_WALKER = 8;
 
-export function coverTargets(bot: Bot): Entity[] {
+/** A blaze within 24 blocks (PERCH_BLAZE_SHOT in perch walls) or a ghast within GHAST_SHOT: what fightFromCover shoots at. */
+export function coverTargets(bot: Bot, perch = false): Entity[] {
   const me = bot.entity.position;
+  const blazeShot = perch ? PERCH_BLAZE_SHOT : 24;
   return Object.values(bot.entities).filter((e) => {
     const d = e.position.distanceTo(me);
-    return (e.name === 'blaze' && d < 24) || (e.name === 'ghast' && d < GHAST_SHOT);
+    return (e.name === 'blaze' && d < blazeShot) || (e.name === 'ghast' && d < GHAST_SHOT);
   });
 }
 
@@ -3643,10 +3653,10 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
         end = `closed the window: a ${walker.name} ${Math.round(walker.position.distanceTo(me))} blocks off`;
         break;
       }
-      const blazes = coverTargets(bot);
+      const blazes = coverTargets(bot, Boolean(s.perch));
       if (blazes.length) lastNear = Date.now();
       else if (Date.now() - lastNear > 8000) {
-        end = `no blaze within 24 blocks or ghast within ${GHAST_SHOT} for 8 s`;
+        end = `no blaze within ${s.perch ? PERCH_BLAZE_SHOT : 24} blocks or ghast within ${GHAST_SHOT} for 8 s`;
         break;
       }
       const inView = blazes.filter((e) => canSee(bot, e));
