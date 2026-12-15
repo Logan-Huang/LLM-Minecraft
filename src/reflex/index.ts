@@ -22,6 +22,7 @@ import { ageDeathSpot } from '../bot/deathSpot.js';
 import { armourUpgrades, dropJunk, freeSlots, junk, wearBest } from '../bot/housekeeping.js';
 import type { DeathRecord } from '../goals/progress.js';
 import { log } from '../log/logger.js';
+import { isWaterBlock } from '../bot/water.js';
 import { watchHurts } from './hurtLog.js';
 import {
   boxIn,
@@ -35,6 +36,8 @@ import {
   digOut,
   fightFromCover,
   coverTargets,
+  WINDOW_WALKER,
+  bankToClimb,
   rodSortie,
   rodToDashFor,
   SORTIE_NEAR,
@@ -82,7 +85,7 @@ import { DONT_HIT } from '../skills/end.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
 import { FireballGuard } from '../bot/deflect.js';
-import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, netherCrowd, noteHitBy, OUTRUN, seals, senseAll, senseThreats, SHOTS, smallCube, swimRoute, threatWeight, type Sense, type Threat } from './senses.js';
+import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, netherCrowd, noteHitBy, OUTRUN, seals, senseAll, senseThreats, SHOTS, smallCube, swimRoute, threatWeight, tridentThrower, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -159,6 +162,12 @@ const reflexesOf = new WeakMap<Bot, Reflexes>();
 
 /** How long walls put up by a blaze spawner stay up at most (see campWalls). */
 export const CAMP_MS = 8 * 60_000;
+
+/**
+ * No window opened in the walls (cover-fight, cover-strike) while a mob on foot is this near: two
+ * blocks past the WINDOW_WALKER that shuts one again, so it does not open only to shut.
+ */
+const COVER_WALKER = WINDOW_WALKER + 2;
 
 /**
  * The agent's code has the reflexes wall the bot in where it stands, beside a blaze spawner, with no
@@ -496,6 +505,9 @@ export class Reflexes {
   private mendGap?: string;
   /** Puts the code's dig listener back if a plugin took it away (see the constructor). */
   private keepDigListener: () => void = () => {};
+
+  /** When the cover-fight check last said what held its window shut (see cover-fight). */
+  private coverHeldNoted = 0;
 
   private threatsNow(): Threat[] {
     const now = Date.now();
@@ -1105,6 +1117,25 @@ export class Reflexes {
       if (safeInNook(this.bot)) return undefined;
       return { action: 'fight', why: `${nearest.name} got into the nook`, target: nearest };
     }
+    // Tridents thrown from the water (see tridentThrower): a sword answers them only at a swim, out
+    // among more of them, by night. Back from the water out of their throw (10 blocks), as a player
+    // walks inland. The pearls bench's night bot, on ice by the water at 16 health, stood 4 s while
+    // tridents took it to 8, then ate, ran and fought by turns among 6 drowned until it died. Only
+    // when the nearest is that one: one that came up onto the land is in reach, and fought there.
+    // Seen is enough, not only one that hit the bot: they miss more than they hit, and a bot that
+    // waited for a hit went back to the shore after each miss to swing at one 4 blocks out in the
+    // water, and was hit from 20 to 7 in 35 s.
+    // In the water by the bank (knocked in, say): the flee climbs out onto it (see bankToClimb),
+    // where a fight would swim out after them.
+    const thrower =
+      tridentThrower(nearest.entity) &&
+      (nearest.attackedUs || nearest.visible) &&
+      nearest.dist > 3.5 &&
+      isWaterBlock(this.bot.blockAt(nearest.entity.position.floored())) &&
+      (!s.inWater || bankToClimb(this.bot, engaged.map((t) => t.entity)))
+        ? nearest
+        : undefined;
+    if (thrower && !cornered) return { action: 'flee', why: `${thrower.name} throwing tridents from the water`, target: thrower };
     if (cornered) return { action: 'fight', why: `cornered by ${nearest.name}`, target: nearest };
     // An angry enderman at its side at low health is the hide's (up out of its reach; running is no
     // use), and the hide waits for the ground. Knocked off its feet by the hit, a flee started in that
@@ -2032,7 +2063,21 @@ export class Reflexes {
           // hits through it.
           const targets = coverTargets(bot);
           // Not a tiny or small magma cube: one hit, if it comes to the window (see smallCube).
-          if (!targets.length || threats.some((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < 16 && !smallCube(t.entity))) return undefined;
+          if (!targets.length) return undefined;
+          // Within 10 blocks: the fight shuts the window for one within 8 (see fightFromCover), and
+          // opens none for one about to come that close. Further off they kept it shut: recording 72's
+          // bot, at full health in walls on a bridge 8 blocks from a spawner for 15 minutes (taken
+          // down and put up again five times), with a bow and 25 arrows, opened no window while 3
+          // blazes became 15; its world saved halfway through had a skeleton 12 blocks off, a hoglin
+          // 10.5 and a wither skeleton 14.
+          const walker = threats.find((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < COVER_WALKER && !smallCube(t.entity));
+          if (walker) {
+            if (s.now - this.coverHeldNoted > 20_000) {
+              this.coverHeldNoted = s.now;
+              log.debug(`cover-fight: no window with a ${walker.name} ${walker.dist.toFixed(1)} blocks off (${targets.length} blazes or ghasts about)`);
+            }
+            return undefined;
+          }
           const blazes = targets.filter((e) => e.name === 'blaze').length;
           const ghasts = targets.length - blazes;
           const what = [blazes ? `${blazes} blaze${blazes === 1 ? '' : 's'}` : '', ghasts ? `${ghasts} ghast${ghasts === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
@@ -2066,7 +2111,7 @@ export class Reflexes {
           // in reach and shut none of them, and burned to death in its walls (see strikeFromCover).
           if (!coverItem(bot, this.mcData)) return undefined;
           // Not a tiny or small magma cube (see smallCube): that is hit through a window too.
-          const walker = this.threatsNow().find((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < 16 && !smallCube(t.entity));
+          const walker = this.threatsNow().find((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < COVER_WALKER && !smallCube(t.entity));
           const t = strikeTarget(bot, sh);
           if (!t) return undefined;
           if (walker) {

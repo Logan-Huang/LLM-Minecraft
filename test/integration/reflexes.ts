@@ -986,6 +986,61 @@ async function ghastStrike(c: Ctx, guard: boolean): Promise<{ ok: boolean; detai
   };
 }
 
+/**
+ * Walled in from three blazes (no AI) at full health with a bow and arrows, then walkers (no AI) put
+ * down at [name, dx, dy, dz] from the walls, each on a block of its own when below. `open`: a window
+ * fight should start within 30 s; else none in 20 s.
+ */
+async function windowWalker(c: Ctx, walkers: [string, number, number, number][], open: boolean): Promise<Check> {
+  const y = P + 50;
+  const x = CX - 30;
+  const z = CZ - 30;
+  cmd(`fill ${x - 15} ${y - 6} ${z - 15} ${x + 15} ${y + 8} ${z + 15} air`);
+  cmd(`fill ${x - 15} ${y} ${z - 15} ${x + 15} ${y} ${z + 15} nether_bricks`);
+  for (const item of ['iron_sword', 'shield', 'cooked_beef 16', 'netherrack 32', 'bow', 'arrow 32']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await waitFor(() => countItem(c.bot, 'netherrack') === 32 && countItem(c.bot, 'arrow') === 32, 3000);
+  await tp(c, x + 0.5, y + 1, z + 0.5);
+  await sleep(500);
+  for (const [dx, dy, dz] of [[-6, 4, -4], [-7, 3, 3], [-5, 5, 0]] as const) cmd(`summon blaze ${x + dx} ${y + dy} ${z + dz} {NoAI:1b}`);
+  const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 12_000);
+  await waitFor(() => !c.reflexes.busy, 8000);
+  const start = c.reflexes.history.length;
+  const o = c.reflexes.sheltered?.origin ?? new Vec3(x, y + 1, z);
+  for (const [name, dx, dy, dz] of walkers) {
+    if (dy < 0) {
+      cmd(`fill ${o.x + dx - 1} ${o.y + dy - 1} ${o.z + dz - 1} ${o.x + dx + 1} ${o.y + dy - 1} ${o.z + dz + 1} nether_bricks`);
+      cmd(`fill ${o.x + dx - 1} ${o.y + dy} ${o.z + dz - 1} ${o.x + dx + 1} ${o.y - 1} ${o.z + dz + 1} air`);
+    }
+    cmd(`summon ${name} ${o.x + dx + 0.5} ${o.y + dy} ${o.z + dz + 0.5} {NoAI:1b,PersistenceRequired:1b}`);
+  }
+  const seen = await waitFor(() => walkers.every(([name]) => Object.values(c.bot.entities).some((e) => e.name === name)), 4000);
+  const t0 = Date.now();
+  const fought = await waitFor(
+    () => c.reflexes.busyWith === 'cover-fight' || c.reflexes.history.slice(start).some((h) => h.name === 'cover-fight'),
+    open ? 30_000 : 20_000,
+  );
+  const took = (Date.now() - t0) / 1000;
+  if (fought) await waitFor(() => c.reflexes.busyWith !== 'cover-fight', 30_000);
+  const shots = 32 - countItem(c.bot, 'arrow');
+  const blazes = Object.values(c.bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(c.bot.entity.position) < 16).length;
+  const dists = walkers.map(([name]) => {
+    const e = Object.values(c.bot.entities).find((m) => m.name === name);
+    return `${name} ${e ? e.position.distanceTo(c.bot.entity.position).toFixed(1) : '?'}`;
+  });
+  const notes = c.reflexes.history.slice(start).map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 90)}`);
+  for (const name of ['blaze', ...walkers.map((w) => w[0])]) cmd(`kill @e[type=${name},x=${x},y=${y},z=${z},distance=..40]`);
+  await waitFor(() => !c.reflexes.busy, 15_000);
+  await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+  cmd(`fill ${x - 15} ${y - 6} ${z - 15} ${x + 15} ${y + 8} ${z + 15} air`);
+  return {
+    ok: walled && seen && (open ? fought && shots > 0 : !fought) && c.host.deaths.length === 0,
+    detail: `${notes.slice(-3).join(' / ')} | walled ${walled}; ${dists.join(', ')}; window fight ${fought ? `at ${took.toFixed(0)} s` : `none in ${open ? 30 : 20} s`}; ${shots} arrows shot, ${blazes} of 3 blazes left | health ${c.bot.health.toFixed(1)}`,
+  };
+}
+
 const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   async 'zombie-fight'(c) {
     cmd(`give ${c.name} stone_sword`);
@@ -2562,6 +2617,71 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return towerGhast(c, [22, 8, 22], 8000);
   },
 
+  async 'perch-walls-twice'(c) {
+    // On a bridge one block wide 26 over the Nether's lava, a ghast (no AI) 33 blocks off: walls go
+    // up for the perch, the ghast goes, they come down; then again. Recording 72's bot had its walls
+    // on such a bridge taken down five times in 11 minutes and put up again each time; the blocks dug
+    // from the two sides over the drop fell into it, and the sixth time it was out of blocks, left a
+    // gap and burned to death. The sides stay up when the walls come down, and serve again: with
+    // them standing the bridge is no longer a perch a fireball can knock it off (nothing open at its
+    // sides), so the second time the walls need not go up at all. With a stone pickaxe, as recording
+    // 72's bot had two, so the blocks dug come back.
+    const x = 7600;
+    const y = 100;
+    const z = 7600;
+    const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+    nether(`forceload add ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
+    nether(`fill ${x - 24} ${y - 27} ${z - 24} ${x + 24} ${y - 27} ${z + 24} lava`);
+    for (let y0 = y - 26; y0 <= y + 12; y0 += 10) nether(`fill ${x - 24} ${y0} ${z - 24} ${x + 24} ${Math.min(y + 12, y0 + 9)} ${z + 24} air`);
+    nether(`fill ${x - 6} ${y - 1} ${z} ${x + 6} ${y - 1} ${z} nether_bricks`);
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+    for (const item of ['iron_sword', 'stone_pickaxe', 'shield', 'netherrack 64', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    }
+    await waitFor(() => countItem(c.bot, 'netherrack') === 64, 3000);
+    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+    nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
+    await Promise.race([moved, sleep(5000)]);
+    await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+    await c.bot.waitForChunksToLoad();
+    await sleep(1500);
+    let low = c.bot.entity.position.y;
+    const track = setInterval(() => (low = Math.min(low, c.bot.entity.position.y)), 50);
+    const n0 = countItem(c.bot, 'netherrack');
+    const rounds: string[] = [];
+    let ok = true;
+    const sideCells = () => [[0, 1], [0, -1]].flatMap(([dx, dz]) => [-1, 0, 1].map((dy) => new Vec3(x + dx!, y + dy, z + dz!))).filter((p) => c.bot.blockAt(p)?.boundingBox === 'block').length;
+    for (let i = 0; i < 2; i++) {
+      const guarded = sideCells() === 6;
+      nether(`summon ghast ${x + 22} ${y + 8} ${z + 22} {NoAI:1b}`);
+      const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 15_000);
+      const placed = c.reflexes.sheltered?.placed?.length ?? 0;
+      await sleep(4000);
+      nether(`kill @e[type=ghast,x=${x},y=${y},z=${z},distance=..60]`);
+      const down = await waitFor(() => !c.reflexes.sheltered && !c.reflexes.busy, 60_000);
+      await sleep(1500);
+      const sides = sideCells();
+      rounds.push(
+        `round ${i + 1}: ${walled ? `walled (${placed} placed)` : guarded ? 'not walled, the sides left from before guarding it' : 'not walled'}, down ${down}, ${sides} of 6 side cells standing (the sides and the blocks under them), netherrack ${countItem(c.bot, 'netherrack')}`,
+      );
+      ok &&= (walled || guarded) && down;
+    }
+    clearInterval(track);
+    const used = n0 - countItem(c.bot, 'netherrack');
+    const notes = c.reflexes.history.filter((h) => ['hide', 'dig-out'].includes(h.name)).map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 70)}`);
+    const died = c.host.deaths.length > 0;
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+    nether(`fill ${x - 6} ${y - 1} ${z - 1} ${x + 6} ${y + 3} ${z + 1} air`);
+    nether(`forceload remove ${x - 28} ${z - 28} ${x + 28} ${z + 28}`);
+    return {
+      // Six stay in the walls (the four sides and the two blocks under them); two more for a dug block
+      // that bounces off a bridge one block wide.
+      ok: ok && !died && low > y - 2 && used <= 8,
+      detail: `${notes.slice(-4).join(' / ')} | ${rounds.join('; ')}; ${used} netherrack gone in all (8 at most); lowest ${(low - y).toFixed(1)}; ${died ? 'died' : `health ${c.bot.health.toFixed(1)}`}`,
+    };
+  },
+
   async 'tower-ghast-bow'(c) {
     // The tower of tower-ghast with a bow and arrows, and a ghast that moves and shoots, 25 blocks off.
     // Recording 54's bot, on a bridge one wide with a ghast 19 to 32 blocks off, waited in its perch
@@ -2769,6 +2889,26 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
       ok: walled && h0 < 16 && h0 >= 14 && food0 < 18 && fought && c.host.deaths.length === 0,
       detail: `${notes.slice(-3).join(' / ')} | walled ${walled}; health ${h0.toFixed(1)} (food ${food0}); ${healedAt ? `16 at ${((healedAt - t0) / 1000).toFixed(0)} s` : 'never 16'}; window fight ${fought ? `at ${took.toFixed(0)} s` : 'none in 90 s'}; ate ${eaten} raw chicken; ${shots} arrows shot`,
     };
+  },
+
+  async 'window-far-walker'(c) {
+    // Walled in on a nether-brick floor in the sky from three blazes (no AI), at full health with a bow and 32
+    // arrows, a skeleton 12 blocks off at the same level and a wither skeleton 13 blocks off and 5
+    // below (no AI, so they stay there). Recording 72's bot, at 20 health in walls on a bridge 8
+    // blocks from a spawner for 15 minutes (taken down and put up again five times), with a bow and
+    // 25 arrows, opened no window while 3 blazes became 15. Its saved entities had a skeleton 12
+    // blocks off, a hoglin 10.5 and a wither skeleton 14. A window
+    // waited for nothing but blazes within 16, though the fight shuts it for a mob within 8.
+    // It should open a window and shoot.
+    return windowWalker(c, [
+      ['skeleton', 12, 0, 1],
+      ['wither_skeleton', 3, -5, 13],
+    ], true);
+  },
+
+  async 'window-near-walker'(c) {
+    // As window-far-walker, with the skeleton 6 blocks off: the window stays shut.
+    return windowWalker(c, [['skeleton', 6, 0, 1]], false);
   },
 
   async 'mob-in-corner'(c) {

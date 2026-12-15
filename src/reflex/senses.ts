@@ -325,6 +325,18 @@ export function isDying(e: Entity | undefined): boolean {
   return Boolean(e && (e as Entity & { dying?: number }).dying);
 }
 
+/**
+ * A drowned holding a trident: it throws it, from up to 10 blocks off and from the water, so it is
+ * an archer more than a mob that walks up. The pearls bench's night bot came out of the water onto
+ * ice at 16 health and stood there while tridents from the water took it to 8 in 4 s: hit from 10
+ * blocks and more, a mob that walks up is no threat to the reflexes (see senseThreats).
+ */
+export function tridentThrower(e: Entity): boolean {
+  if (e.name !== 'drowned') return false;
+  const held = (e as unknown as { heldItem?: { name?: string } | null }).heldItem ?? (e as unknown as { equipment?: Array<{ name?: string } | null> }).equipment?.[0];
+  return held?.name === 'trident';
+}
+
 export function senseThreats(bot: Bot, mcData: IndexedData, attackers: Map<number, number>, now: number): Threat[] {
   const me = bot.entity.position;
   const out: Threat[] = [];
@@ -346,7 +358,7 @@ export function senseThreats(bot: Bot, mcData: IndexedData, attackers: Map<numbe
     const hostile = isHostile(e, mcData) || NEUTRAL.has(name);
     if (!hostile && !attackedUs) continue;
     if (!attackedUs && isNeutralNow(bot, name, e)) continue;
-    const kind = classify(name);
+    const kind = tridentThrower(e) ? 'ranged' : classify(name);
     const dy = Math.abs(e.position.y - me.y);
     const visible = dist <= 24 ? canSee(bot, e) : false;
     let engage: boolean;

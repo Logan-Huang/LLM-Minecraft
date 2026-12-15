@@ -88,6 +88,8 @@ test('digOut: a box comes down, but not a wall with lava behind it', async () =>
   placed.push(new Vec3(0, 8, 0));
   cells['0,8,0'] = { name: 'netherrack', boundingBox: 'block' };
   cells['2,6,0'] = { name: 'lava', boundingBox: 'empty' };
+  // On the ground (walls over a drop are left standing: see sideOverDrop).
+  for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) cells[`${x},5,${z}`] = { name: 'netherrack', boundingBox: 'block' };
   const dug: string[] = [];
   const bot = Object.assign(botAt(new Vec3(0.5, 6, 0.5), cells), {
     tool: { equipForBlock: async () => {} },
@@ -101,6 +103,33 @@ test('digOut: a box comes down, but not a wall with lava behind it', async () =>
   assert.equal(dug.length, 8, 'the roof and seven walls');
   assert.ok(!dug.includes(new Vec3(1, 6, 0).toString()), 'not the wall with lava against it');
   assert.match(note, /left 1 with lava behind/);
+});
+
+test('digOut: walls on a bridge one wide leave the four side cells over the drop standing', async () => {
+  // A bridge along x at y 5 (x -3..3, z 0 only), walled in at (0, 6, 0); as boxIn does, a block
+  // under each side cell off the bridge first, to place it against.
+  const placed: Vec3[] = [];
+  const cells: Record<string, Cell> = {};
+  for (let x = -3; x <= 3; x++) cells[`${x},5,0`] = { name: 'nether_bricks', boundingBox: 'block' };
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
+    for (const y of z ? [5, 6, 7] : [6, 7]) {
+      placed.push(new Vec3(x, y, z));
+      cells[`${x},${y},${z}`] = { name: 'netherrack', boundingBox: 'block' };
+    }
+  placed.push(new Vec3(0, 8, 0));
+  cells['0,8,0'] = { name: 'netherrack', boundingBox: 'block' };
+  const dug: string[] = [];
+  const bot = Object.assign(botAt(new Vec3(0.5, 6, 0.5), cells), {
+    tool: { equipForBlock: async () => {} },
+    dig: async (b: { position: Vec3 }) => {
+      dug.push(b.position.toString());
+      delete cells[`${b.position.x},${b.position.y},${b.position.z}`];
+    },
+  }) as unknown as Bot;
+  const c = { bot, mcData: {} as never, signal: new AbortController().signal, fleeMovements: undefined };
+  const note = await digOut(c, { type: 'box', origin: new Vec3(0, 6, 0), cover: new Vec3(0, 8, 0), kind: 'emergency', since: 0, placed, perch: true });
+  assert.deepEqual(dug.sort(), ['(-1, 6, 0)', '(-1, 7, 0)', '(0, 8, 0)', '(1, 6, 0)', '(1, 7, 0)'].sort(), 'the roof and the two ends on the bridge');
+  assert.match(note, /left 6 over the drop/);
 });
 
 test('fallsSettled: waits for gravel on its way down into a dug cell, not after plain stone', async () => {

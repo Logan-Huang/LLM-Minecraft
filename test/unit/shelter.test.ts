@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import type { IndexedData } from 'minecraft-data';
-import { boxPlan, coverItem, coverOrder, pillarPlan, shelterPlan } from '../../src/reflex/behaviours.js';
+import { boxPlan, coverItem, coverOrder, pillarPlan, shelterPlan, sideOverDrop } from '../../src/reflex/behaviours.js';
 
 /** A 3-wide nether-brick bridge along z at y 63 with nothing under it; `solid` adds blocks. */
 function bridgeBot(carried: Array<{ name: string; count: number }>, solid: Vec3[] = []) {
@@ -244,4 +244,27 @@ test('shelterPlan: dig times with the best tool carried, not the sword in hand (
   assert.ok(shelterPlan(make(true), mcData, new Vec3(0, 64, 0)).ok);
   const r = shelterPlan(make(false), mcData, new Vec3(0, 64, 0));
   assert.ok(!r.ok && /too long to dig/.test(r.why));
+});
+
+test('sideOverDrop: on a bridge one wide, the side cells over the drop stay up; the ends on the bridge and the roof come down', () => {
+  // A bridge one wide along z at y 63: only x 0 is solid.
+  const blockAt = (p: Vec3) => (p.y === 63 && p.x === 0 ? { boundingBox: 'block' } : { boundingBox: 'empty' });
+  const bot = { blockAt } as unknown as Bot;
+  const o = new Vec3(0, 64, 0);
+  assert.equal(sideOverDrop(bot, o, new Vec3(1, 64, 0)), true);
+  assert.equal(sideOverDrop(bot, o, new Vec3(-1, 65, 0)), true);
+  assert.equal(sideOverDrop(bot, o, new Vec3(0, 64, 1)), false, 'the bridge goes on there');
+  assert.equal(sideOverDrop(bot, o, new Vec3(0, 65, -1)), false);
+  assert.equal(sideOverDrop(bot, o, new Vec3(0, 66, 0)), false, 'the roof');
+  // With the block put under a side to place it against (boxIn does, off the edge of a bridge): it
+  // is the walls' own, not a floor, so the side and the block under it both stay up.
+  const under = new Vec3(1, 63, 0);
+  const propped = { blockAt: (p: Vec3) => ((p.y === 63 && p.x === 0) || p.equals(under) ? { boundingBox: 'block' } : { boundingBox: 'empty' }) } as unknown as Bot;
+  assert.equal(sideOverDrop(propped, o, new Vec3(1, 64, 0)), false, 'a floor that is not the walls\' own');
+  assert.equal(sideOverDrop(propped, o, new Vec3(1, 64, 0), [under]), true);
+  assert.equal(sideOverDrop(propped, o, under, [under]), true, 'the block under the side');
+  assert.equal(sideOverDrop(propped, o, new Vec3(1, 62, 0), [under]), false, 'lower down is none of the walls');
+  // On a floor three wide all of it comes down.
+  const wide = { blockAt: (p: Vec3) => (p.y === 63 && Math.abs(p.x) <= 1 ? { boundingBox: 'block' } : { boundingBox: 'empty' }) } as unknown as Bot;
+  assert.equal(sideOverDrop(wide, o, new Vec3(1, 64, 0)), false);
 });

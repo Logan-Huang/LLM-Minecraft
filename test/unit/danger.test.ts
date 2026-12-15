@@ -193,6 +193,29 @@ test('a piglin is a threat to a bot with no gold on, and left alone by one weari
   assert.deepEqual(senseThreats(bot, mcData, new Map([[9, Date.now()]]), Date.now()).map((t) => t.name), ['piglin']);
 });
 
+test('a drowned with a trident is an archer: it hit the bot from 12 blocks and is engaged', () => {
+  const me = new Vec3(0, 64, 0);
+  const thrower = { id: 21, name: 'drowned', position: new Vec3(12, 62, 0), height: 1.95, metadata: [], heldItem: { name: 'trident' } };
+  const bare = { id: 22, name: 'drowned', position: new Vec3(0, 62, 12), height: 1.95, metadata: [], heldItem: null };
+  const bot = {
+    entity: { position: me, height: 1.8 },
+    entities: { 21: thrower, 22: bare },
+    inventory: { items: () => [], slots: Array(46).fill(null) },
+    world: { raycast: () => null },
+    blockAt: () => ({ name: 'water', boundingBox: 'empty' }),
+    time: { isDay: false },
+  } as never;
+  const mcData = { entitiesByName: { drowned: { type: 'hostile' } } } as never;
+  const now = Date.now();
+  const t = senseThreats(bot, mcData, new Map([[21, now], [22, now]]), now);
+  const by = Object.fromEntries(t.map((x) => [x.entity.id, x]));
+  assert.equal(by[21]!.kind, 'ranged');
+  assert.equal(by[21]!.engage, true);
+  // One with nothing in its hands that hit the bot 12 blocks off walks up: not engaged from there.
+  assert.equal(by[22]!.kind, 'melee');
+  assert.equal(by[22]!.engage, false);
+});
+
 test("sculk in range stops a dig and marks the deep dark to keep off", async () => {
   const { sculkNear } = await import('../../src/skills/progression.js');
   const bot = fakeBot(['iron_sword'], { 6: 'iron_chestplate', 7: 'iron_leggings' }) as unknown as Record<string, unknown>;

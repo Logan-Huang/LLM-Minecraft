@@ -1228,11 +1228,42 @@ async function digNook(ctx: SkillContext): Promise<Vec3 | undefined> {
   return undefined;
 }
 
+/**
+ * A plant in a cell that breaks at a touch and that a block cannot go into as it goes into grass:
+ * weeping or twisting vines, a flower, a sapling, a mushroom or fungus. Not a torch (light the bot
+ * put up), redstone or a tripwire.
+ */
+export function softPlant(b: Block | null): boolean {
+  if (!b || isPlaceableAt(b) || b.boundingBox !== 'empty' || !b.diggable) return false;
+  if (/torch|redstone|tripwire|fire|portal|^water$|^lava$|bubble_column/.test(b.name)) return false;
+  return (b as unknown as { hardness?: number }).hardness === 0;
+}
+
 export async function placeAt(ctx: SkillContext, itemName: string, target: Vec3): Promise<string> {
   const { bot, mcData } = ctx;
-  const existing = bot.blockAt(target);
+  let existing = bot.blockAt(target);
   // Into lava too, as a player stops it running at them (it takes a block as water does).
   const open = (b: Block | null) => isPlaceableAt(b) || b?.name === 'lava';
+  // A plant in the way is broken first, as a player knocks it out of the cell before putting a block
+  // there. Recording 72's bot, at 8 health in the Nether going through the rock back to its portal,
+  // set off 9 times in 3 s (4 turns) on a tunnel whose next floor cell held weeping vines hanging
+  // from a ledge: each leg stopped at once, "Cannot place at …: occupied by weeping_vines_plant",
+  // until a "move on" sent it 34 blocks the other way. Its Nether search legs had stopped the same
+  // way three times at 01:36.
+  if (softPlant(existing) && existing) {
+    if (bot.entity.position.offset(0, 1.62, 0).distanceTo(target.offset(0.5, 0.5, 0.5)) > 4.4) {
+      await gotoGoal(ctx, new goals.GoalNear(target.x, target.y, target.z, 3), 8000).catch((e: Error) => {
+        checkAbort(ctx);
+        log.debug(`placeAt ${target}: the step closer to the ${existing?.name} did not take: ${e.message}`);
+      });
+    }
+    if (bot.canDigBlock(existing)) {
+      const name = existing.name;
+      await abortableWithin(ctx, bot.dig(existing, true), 3000, `Breaking ${name} at (${target.x}, ${target.y}, ${target.z})`, () => bot.stopDigging());
+      log.debug(`placeAt: broke the ${name} in the way at (${target.x}, ${target.y}, ${target.z})`);
+    }
+    existing = bot.blockAt(target);
+  }
   if (!open(existing)) {
     throw new SkillError(`Cannot place at (${target.x}, ${target.y}, ${target.z}): occupied by ${existing?.name ?? 'unloaded chunk'}`);
   }

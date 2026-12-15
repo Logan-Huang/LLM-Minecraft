@@ -42,6 +42,23 @@ export function holdChaseMoves(bot: Bot): () => void {
   };
 }
 
+/**
+ * mineflayer-pvp's chase goal (a GoalFollow) is aimed at the cell the target stood in, and moves on
+ * only when the target goes more than its range (2) from there. A mob knocked back a block or two
+ * by a hit that then stands still (a drowned throwing tridents, a skeleton) is left out of sword
+ * reach with the goal met: the trident-shore check's bot stood 18 s 3.8 blocks from one on the
+ * beach, one swing in all, while its tridents took it from 20 health to 8. True when the bot is
+ * standing still under such a goal, the target past `reach` and out of the goal's cell.
+ */
+export function staleChase(bot: Bot, target: Entity, reach = 3.5): boolean {
+  const pf = (bot as unknown as { pathfinder?: { goal?: unknown; isMoving?: () => boolean } }).pathfinder;
+  const g = pf?.goal as { entity?: Entity; x?: number; y?: number; z?: number; rangeSq?: number } | null | undefined;
+  if (!g || g.entity !== target || typeof g.rangeSq !== 'number' || pf?.isMoving?.()) return false;
+  const p = target.position.floored();
+  if (p.x === g.x && p.y === g.y && p.z === g.z) return false;
+  return target.position.distanceTo(bot.entity.position) > reach;
+}
+
 /** Ticks from the jump to the hit: the bot is past the top of the jump and falling by then. */
 const LEAD_TICKS = [7, 8, 9];
 

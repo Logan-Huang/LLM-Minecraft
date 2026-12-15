@@ -3,7 +3,7 @@
 // the LLM sees on its next turn.
 
 import type { Bot } from 'mineflayer';
-import { cliffEdge, dropNear, holdChaseMoves, isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, shotInSight, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
+import { cliffEdge, dropNear, holdChaseMoves, isFlyer, PvpWatch, riskyFooting, safeFooting, ShieldGuard, shotInSight, staleChase, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
 import type { IndexedData } from 'minecraft-data';
 import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
@@ -24,7 +24,7 @@ import type { JunkHole } from '../bot/housekeeping.js';
 import { blockedByEntity, FALLS, gotoGoal } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { launcher, shootMoving } from '../skills/end.js';
-import { angryPiglins, canSee, feetCell, findSafeSpots, headInWater, isDying, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, smallCube, swimRoute, threatWeight, touchingLava, type Threat } from './senses.js';
+import { angryPiglins, canSee, feetCell, findSafeSpots, headInWater, isDying, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, smallCube, swimRoute, threatWeight, touchingLava, tridentThrower, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
 
@@ -1680,21 +1680,33 @@ export async function fight(
   // Nor is an arrow from the target itself, shot from out of sword reach: side run 2's bot, with no
   // armour, stood 8 s by a skeleton spawner with its skeleton 5 to 6 blocks off where it could not
   // get at it, not one swing, the skeleton's arrows keeping the fight going, from 14.5 health to 6.
-  // Against an archer a fight that gets nowhere ends sooner too, after ARCHER_STALL_MS.
+  // Against an archer a fight that gets nowhere ends sooner too, after ARCHER_STALL_MS. A drowned
+  // throwing tridents is one: the trident-shore check's bot stood 18 s with one 3.8 blocks off on the
+  // beach, not one swing after the first, its tridents keeping the fight going from 20 health to 8.
   let progress = Date.now();
   const distTo = (e: Entity) => e.position.distanceTo(bot.entity.position);
+  const archer = (e: Entity) => ARCHERS.has(e.name ?? '') || tridentThrower(e);
   let closest = distTo(target);
   const onHurt = (e: Entity, source?: Entity) => {
     const byUs = !source || source.id === bot.entity.id;
-    const shotFromAfar = Boolean(source && ARCHERS.has(source.name ?? '') && distTo(source) > 3.5);
+    const shotFromAfar = Boolean(source && archer(source) && distTo(source) > 3.5);
     if ((targeted.has(e) && byUs) || (e === bot.entity && source && targeted.has(source) && !shotFromAfar)) progress = Date.now();
   };
   bot.on('entityHurt', onHurt);
+  // Why a chase gets nowhere (see flee's): each failed path once.
+  let pathSaid = '';
+  const onPath = (r: { status: string; path: unknown[] }) => {
+    if (r.status === 'success' || r.status === pathSaid) return;
+    pathSaid = r.status;
+    log.debug(`fight: path ${r.status} (${r.path.length} steps) to ${bot.pathfinder.goal?.constructor.name ?? '-'}, ${target.name} ${distTo(target).toFixed(1)} off`);
+  };
+  bot.on('path_update', onPath as never);
   let stepping = false;
   let shots = 0;
   let lastShotAny = false;
   // A blaze or ghast out of sword reach, with nothing to shoot at it and no ground under it to step to.
   let outOfReachSince: number | undefined;
+  let offshoreSince: number | undefined;
   let outOfReach: Entity | undefined;
   let stalled: Entity | undefined;
   try {
@@ -1703,6 +1715,7 @@ export async function fight(
     let lastStep = 0;
     let jumpedAt = 0;
     let reEquipped = 0;
+    let rechased = 0;
     let lastShot = 0;
     let tickMs = 150;
     while (Date.now() < end) {
@@ -1713,7 +1726,7 @@ export async function fight(
         closest = d;
         progress = Date.now();
       }
-      if (Date.now() - progress > (ARCHERS.has(target.name ?? '') ? ARCHER_STALL_MS : 8000)) {
+      if (Date.now() - progress > (archer(target) ? ARCHER_STALL_MS : 8000)) {
         outcome = 'could not get at it';
         stalled = target;
         break;
@@ -1722,7 +1735,7 @@ export async function fight(
       // A blaze or ghast to shoot at: until 24 off (one knocked back by an arrow went on shooting from there).
       const keep = isFlyer(target) && launcher(skillCtx(c, 1000))?.item === 'bow' ? 24 : 16;
       const near = threats().filter((t) => (t.engage || (t.entity === target && t.dist < keep)) && t.kind !== 'explosive' && t.kind !== 'avoid');
-      log.debug(`fight #${target.id}: alive=${alive(target)} near=${near.map((t) => `${t.name}@${t.dist.toFixed(1)}`).join(',')} health=${bot.health} held=${bot.heldItem?.name ?? '-'} ${watch.state()}`);
+      log.debug(`fight #${target.id}: alive=${alive(target)} near=${near.map((t) => `${t.name}@${t.dist.toFixed(1)}`).join(',')} health=${bot.health} held=${bot.heldItem?.name ?? '-'}${bot.usingHeldItem ? ' (in use)' : ''} goal=${bot.pathfinder.goal?.constructor.name ?? '-'}${bot.pathfinder.isMoving() ? ' moving' : ''} ${watch.state()}`);
       if (!near.length) break;
       // Something else swapped the sword out (an action still winding down, a bow drawn): put it back.
       // Every half second: recording 43 swung dirt at a zombie for 2 s, the interrupted climb having
@@ -1764,7 +1777,13 @@ export async function fight(
         HARD_HITTERS.has(target.name ?? '') &&
         near.filter((t) => HARD_HITTERS.has(t.name) && t.dist <= 5).length >= 2 &&
         bot.inventory.slots[45]?.name === 'shield';
-      if (isFlyer(target) || unsafeToChase(bot, target) || riskyFooting(bot) || guarding) {
+      // A drowned with a trident out in the water, the bot on land: hold the shore, shield up at it
+      // (a shield stops a trident), and hit it if it comes into reach, but don't wade in after it,
+      // among more of them, where a sword swings slowly and they throw all the while. The trident-
+      // shore check's bot went into the sea after one at 20 health and was dead within 20 s.
+      const offshore =
+        tridentThrower(target) && !(bot.entity as unknown as { isInWater?: boolean }).isInWater && isWater(bot.blockAt(target.position.floored()));
+      if (isFlyer(target) || offshore || unsafeToChase(bot, target) || riskyFooting(bot) || guarding) {
         // A blaze or ghast over lava, or standing by lava or an edge: hold this ground (shield up)
         // and hit it when it is in reach rather than follow it to the edge.
         if (bot.pvp.target) bot.pvp.forceStop();
@@ -1809,6 +1828,15 @@ export async function fight(
             break;
           }
         } else outOfReachSince = undefined;
+        // Out in the water past sword reach for 2 s: the fight is over (not out of reach for the
+        // next 30 s, as above: the reflexes walk the bot inland from it, see combatChoice).
+        if (offshore && reach > 4.5) {
+          offshoreSince ??= Date.now();
+          if (Date.now() - offshoreSince > 2000) {
+            outcome = `${target.name} out in the water throwing tridents`;
+            break;
+          }
+        } else offshoreSince = undefined;
         // Out of reach and out of sight, with a bow or snowballs: step to where it is in sight, as a
         // player steps round a wall (and as the blaze skill's fight does). Side run 11's bot, at a
         // fortress with a bow and 32 arrows, stood twice 8 s by a blaze 4 to 5.5 blocks off behind the
@@ -1827,8 +1855,8 @@ export async function fight(
             log.debug(`fight: ${target.name} #${target.id} out of sight ${reach.toFixed(1)} off: stepping to ${spot} to see it`);
           }
         }
-        // Out of reach: step to the safe spot nearest under it, as a player would.
-        if (!sought && reach > 3 && Date.now() - lastStep > 2500) {
+        // Out of reach: step to the safe spot nearest under it, as a player would (not into the water).
+        if (!sought && !offshore && reach > 3 && Date.now() - lastStep > 2500) {
           lastStep = Date.now();
           const spot = standNear(bot, target);
           if (spot && spot.distanceTo(bot.entity.position.floored()) >= 1) {
@@ -1882,12 +1910,20 @@ export async function fight(
       }
       guardShield.lower();
       if (!bot.pvp.target && alive(target)) void bot.pvp.attack(target).catch(() => {});
+      // Knocked back out of reach under a chase goal still aimed where it stood (see staleChase):
+      // aim it afresh, at the mob where it is now.
+      else if (bot.pvp.target === target && staleChase(bot, target, bot.pvp.attackRange) && Date.now() - rechased > 1000) {
+        rechased = Date.now();
+        bot.pathfinder.setGoal(new goals.GoalFollow(target, bot.pvp.followRange), true);
+        log.debug(`fight: chase goal behind ${target.name} #${target.id} (${distTo(target).toFixed(1)} off); aimed afresh`);
+      }
       // Whatever mineflayer-pvp is up to: in reach with no swing for 1.5 s, hit it by hand.
       if (await watch.check(target)) log.debug(`fight: no swing at ${target.name} #${target.id} in reach (${watch.state()}); hit it by hand`);
     }
     if (Date.now() >= end) outcome = 'gave up after 20s';
   } finally {
     bot.removeListener('entityHurt', onHurt);
+    bot.removeListener('path_update', onPath as never);
     watch.dispose();
     stopCrits();
     guardShield.lower();
@@ -1972,6 +2008,7 @@ export async function flee(
   const startHealth = bot.health;
   const began = Date.now();
   let losing = false;
+  let climbs = 0;
   try {
     const end = Date.now() + 12_000;
     while (Date.now() < end) {
@@ -2032,8 +2069,28 @@ export async function flee(
         (!working && Date.now() - setAt > (digging ? 6000 : 3000)) ||
         (!working && !bot.pathfinder.isMoving()) ||
         t.some((x) => x.entity.position.distanceTo(target!) < x.entity.position.distanceTo(bot.entity.position));
+      // In the water by a bank: climb out onto it, as a player swims for the shore. The pathfinder
+      // swims but won't climb out of deep water onto a bank (see leaveWater): the trident-shore
+      // check's bot, knocked into the sea at its edge with two drowned throwing from it, found no
+      // path to any spot on the beach a block away ("noPath"), was hit from 20 to 2.5 there and died.
+      if (climbs < 3 && (bot.entity as unknown as { isInWater?: boolean }).isInWater) {
+        const bank = bankToClimb(bot, t.map((x) => x.entity));
+        if (bank) {
+          climbs++;
+          bot.pathfinder.setGoal(null);
+          const out = await scramble(c, bank, steadyOn(bot, bank), 2500);
+          log.debug(`flee: in the water by a bank; climbing out onto ${at(bank)}: ${out ? 'out' : `not out, at ${at(bot.entity.position.floored())}`}`);
+          target = undefined;
+          lastPos = bot.entity.position.clone();
+          lastMove = Date.now();
+          continue;
+        }
+      }
       if (stale) {
-        const next = escapePoint(bot, t, all);
+        // On dry land, with none well away from them all, then any dry spot that is no nearer to any
+        // of them (along the shore, say) before the straight line away (see below).
+        const dry = !(bot.entity as unknown as { isInWater?: boolean }).isInWater;
+        const next = escapePoint(bot, t, all) ?? (dry ? escapePoint(bot, t, all, 0) : undefined);
         if (next) {
           target = next;
           setAt = Date.now();
@@ -2041,7 +2098,15 @@ export async function flee(
         } else {
           // No standable spot that way (all leaves, water, a cliff): head for the column instead.
           const away = awayFrom(bot, t);
-          target = bot.entity.position.offset(Math.cos(away) * 10, 0, Math.sin(away) * 10).floored();
+          const col = bot.entity.position.offset(Math.cos(away) * 10, 0, Math.sin(away) * 10).floored();
+          // Not off dry land into water: drowned are at home in it and a swimmer is slow. The trident-
+          // shore check's bot, on the beach with a drowned come ashore beside it and two throwing from
+          // the sea, ran from them into the sea, was hit from 17.5 to 7 there, ran on out at 7 and died.
+          if (dry && wetColumn(bot, col)) {
+            log.debug('flee: only water that way; not running into it');
+            break;
+          }
+          target = col;
           setAt = Date.now();
           bot.pathfinder.setGoal(new goals.GoalXZ(target.x, target.z));
         }
@@ -2078,6 +2143,31 @@ export async function flee(
   };
 }
 
+/**
+ * A dry spot to climb out onto from the water the bot is in, within `radius` across: no more than a
+ * block over the top of the water (a bank higher than that needs steps dug into it, see
+ * leaveWater), and no nearer to any of `from` than the bot is. Nearest first.
+ */
+export function bankToClimb(bot: Bot, from: Entity[] = [], radius = 3): Vec3 | undefined {
+  const me = bot.entity.position;
+  let top = me.floored();
+  for (let i = 0; i < 8 && isWater(bot.blockAt(top.offset(0, 1, 0))); i++) top = top.offset(0, 1, 0);
+  return findSafeSpots(bot, radius, { dry: true, up: top.y + 2 - me.floored().y }, 24).find(
+    (p) => p.y <= top.y + 2 && from.every((e) => e.position.distanceTo(p.offset(0.5, 0, 0.5)) >= e.position.distanceTo(me) - 0.5),
+  );
+}
+
+/** Whether the first thing under the open air at column `p` (from 3 over it to 4 under) is water. */
+export function wetColumn(bot: Bot, p: Vec3): boolean {
+  for (let dy = 3; dy >= -4; dy--) {
+    const b = bot.blockAt(p.offset(0, dy, 0));
+    if (!b) return false;
+    if (isWater(b)) return true;
+    if (b.name !== 'air' && b.name !== 'cave_air' && b.name !== 'void_air') return false;
+  }
+  return false;
+}
+
 /** Mobs that shoot fireballs from afar. */
 export const FIREBALLERS = new Set(['blaze', 'ghast']);
 
@@ -2103,7 +2193,7 @@ function awayFrom(bot: Bot, threats: Threat[]): number {
  * hostile mob (`others`: one the bot isn't fleeing yet, say a wither skeleton round the corner),
  * as a player looks where they run.
  */
-export function escapePoint(bot: Bot, threats: Threat[], others: Threat[] = []): Vec3 | undefined {
+export function escapePoint(bot: Bot, threats: Threat[], others: Threat[] = [], margin = 0.5): Vec3 | undefined {
   const me = bot.entity.position;
   const ahead = others.filter((o) => !threats.includes(o) && o.dist < 24);
   const intoOthers = (feet: Vec3) => ahead.some((o) => o.entity.position.distanceTo(feet) < Math.min(8, o.dist));
@@ -2119,7 +2209,7 @@ export function escapePoint(bot: Bot, threats: Threat[], others: Threat[] = []):
         if (!isPassable(bot.blockAt(feet)) || !isPassable(bot.blockAt(feet.offset(0, 1, 0)))) continue;
         if (!isStandable(bot.blockAt(feet.offset(0, -1, 0)))) continue;
         if (isWater(bot.blockAt(feet)) || lavaAround(bot, feet) || breathOver(bot, feet, 1)) break;
-        if (threats.every((t) => t.entity.position.distanceTo(feet) > t.entity.position.distanceTo(me) + radius / 2) && !intoOthers(feet)) return feet;
+        if (threats.every((t) => t.entity.position.distanceTo(feet) > t.entity.position.distanceTo(me) + radius * margin) && !intoOthers(feet)) return feet;
         break;
       }
     }
@@ -3121,6 +3211,20 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
   };
 }
 
+/**
+ * A wall cell to one side of the walls' origin (at the feet or the head, or the block put under a
+ * side off the edge of a bridge) with nothing to stand on under it: no solid block in the two under
+ * its feet-level cell but the walls' own (`own`, the blocks they put down).
+ */
+export function sideOverDrop(bot: Bot, origin: Vec3, p: Vec3, own: Vec3[] = []): boolean {
+  if (p.x === origin.x && p.z === origin.z) return false;
+  if (p.y < origin.y - 1 || p.y > origin.y + 1) return false;
+  return [1, 2].every((d) => {
+    const q = new Vec3(p.x, origin.y - d, p.z);
+    return own.some((o) => o.equals(q)) || bot.blockAt(q)?.boundingBox !== 'block';
+  });
+}
+
 export async function digOut(c: ReflexCtx, s: Shelter): Promise<string> {
   const { bot } = c;
   if (s.type === 'pillar') return climbDown(c, s);
@@ -3130,6 +3234,7 @@ export async function digOut(c: ReflexCtx, s: Shelter): Promise<string> {
     // bot, boxed in by the rest of its walls, burned.
     let dug = 0;
     let kept = 0;
+    let overDrop = 0;
     const faces = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const;
     for (const p of [...(s.placed ?? [])].reverse()) {
       const b = bot.blockAt(p);
@@ -3138,13 +3243,25 @@ export async function digOut(c: ReflexCtx, s: Shelter): Promise<string> {
         kept++;
         continue;
       }
+      // A wall cell beside the bot with no floor under it (the sides of walls on a bridge one block
+      // wide): left standing. It is in no way out, and dug, its block falls out of reach. Recording
+      // 72's bot had its walls on a bridge over a 32-block drop by a spawner taken down five times in
+      // 11 minutes, and put up again each time; the sixth time it was out of blocks and left a gap,
+      // and it burned to death among 15 blazes with 3 cobbled deepslate and 2 wool left. The block
+      // put under such a cell to place it against stays with it (taken first, the cell above it is
+      // then over the drop).
+      if (sideOverDrop(bot, s.origin, p, s.placed)) {
+        overDrop++;
+        continue;
+      }
       await guard(bot.tool.equipForBlock(b, {}), c.signal).catch(() => {});
       await guard(bot.dig(b, true), c.signal).catch((err) => {
         if (err instanceof ReflexAborted) throw err;
       });
       dug++;
     }
-    return `Took down the walls at ${at(s.origin)} (${dug} blocks${kept ? `; left ${kept} with lava behind them` : ''}).`;
+    const left = [kept ? `${kept} with lava behind them` : '', overDrop ? `${overDrop} over the drop` : ''].filter(Boolean).join(', ');
+    return `Took down the walls at ${at(s.origin)} (${dug} blocks${left ? `; left ${left}` : ''}).`;
   }
   const roof = bot.blockAt(s.cover);
   if (roof && roof.boundingBox === 'block' && bot.entity.position.distanceTo(s.cover) < 4) {
@@ -3175,6 +3292,12 @@ function reachTo(bot: Bot, e: Entity): number {
 export const GHAST_SHOT = 48;
 
 /** A blaze within 24 blocks or a ghast within GHAST_SHOT: what fightFromCover shoots at. */
+/**
+ * A mob on foot this near (not a blaze, ghast or small magma cube) shuts a window in the walls, in
+ * a window fight and a window strike alike: it would come up to the window and hit through it.
+ */
+export const WINDOW_WALKER = 8;
+
 export function coverTargets(bot: Bot): Entity[] {
   const me = bot.entity.position;
   return Object.values(bot.entities).filter((e) => {
@@ -3266,7 +3389,7 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
       // blocks off had a test bot's window shut 83 times in 18 minutes with blazes about, none shot at.
       const hostileNow = threats ? new Set(threats()) : undefined;
       const walker = Object.values(bot.entities).find(
-        (e) => e !== bot.entity && (hostileNow ? hostileNow.has(e) : isHostile(e, mcData)) && !FIREBALLERS.has(e.name ?? '') && e.position.distanceTo(me) < 8,
+        (e) => e !== bot.entity && (hostileNow ? hostileNow.has(e) : isHostile(e, mcData)) && !FIREBALLERS.has(e.name ?? '') && e.position.distanceTo(me) < WINDOW_WALKER,
       );
       if (walker) {
         await shut();
@@ -3474,7 +3597,7 @@ export async function strikeFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, 
       const hostileNow = threats ? new Set(threats()) : undefined;
       // Not a tiny or small magma cube: struck through the window like a blaze (see strikeTarget).
       const walker = Object.values(bot.entities).find(
-        (e) => e !== bot.entity && (hostileNow ? hostileNow.has(e) : isHostile(e, mcData)) && !FIREBALLERS.has(e.name ?? '') && !smallCube(e) && e.position.distanceTo(me) < 8,
+        (e) => e !== bot.entity && (hostileNow ? hostileNow.has(e) : isHostile(e, mcData)) && !FIREBALLERS.has(e.name ?? '') && !smallCube(e) && e.position.distanceTo(me) < WINDOW_WALKER,
       );
       if (walker) {
         shield.lower();

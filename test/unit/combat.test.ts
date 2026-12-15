@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
-import { PvpWatch } from '../../src/bot/combat.js';
+import { PvpWatch, staleChase } from '../../src/bot/combat.js';
 import { clearStuckDig } from '../../src/bot/digWatch.js';
 import { enderUpon } from '../../src/reflex/index.js';
 
@@ -17,6 +17,25 @@ function fakeBot(targetAt: Vec3) {
   bot.attack = (e: unknown) => hits.push(e);
   return { bot: bot as unknown as Bot, target, hits, pvp: bot.pvp as { timeToNextAttack: number } };
 }
+
+test('staleChase: a chase goal met where the mob stood before a hit knocked it 2 blocks back', () => {
+  const drowned = { position: new Vec3(3.8, 64, 0.5) };
+  let moving = false;
+  // A GoalFollow as mineflayer-pathfinder keeps it: the cell the mob was in when last aimed at.
+  const goal = { entity: drowned, x: 2, y: 64, z: 0, rangeSq: 4 };
+  const bot = { entity: { position: new Vec3(0, 64, 0.5) }, pathfinder: { goal, isMoving: () => moving } } as unknown as Bot;
+  assert.equal(staleChase(bot, drowned as never), true, 'standing 3.8 off with the goal at 2');
+  assert.equal(staleChase(bot, drowned as never, 4), false, 'in reach');
+  moving = true;
+  assert.equal(staleChase(bot, drowned as never), false, 'still walking');
+  moving = false;
+  goal.x = 3;
+  assert.equal(staleChase(bot, drowned as never), false, 'the goal is on the mob');
+  goal.x = 2;
+  assert.equal(staleChase(bot, { position: new Vec3(3.8, 64, 0.5) } as never), false, 'a goal after another mob');
+  (bot as unknown as { pathfinder: { goal: unknown } }).pathfinder.goal = { x: 2, y: 64, z: 0 };
+  assert.equal(staleChase(bot, drowned as never), false, 'not a chase goal');
+});
 
 test('a stalled mineflayer-pvp gets a hand swing and its timer restarted, a working one is left alone', async (t) => {
   t.mock.timers.enable({ apis: ['Date'] });
@@ -145,6 +164,50 @@ test('a flee does not run at another hostile mob it was not fleeing yet', async 
   assert.ok(round, 'somewhere to go');
   assert.ok(round.distanceTo(new Vec3(14, 64, 0)) >= 8, `not toward the wither skeleton: ${round}`);
   for (const c of cubes) assert.ok((c as { entity: { position: Vec3 } }).entity.position.distanceTo(round) > 4, `still away from the cubes: ${round}`);
+});
+
+test('a flee on a beach looks along the shore and never runs into the sea', async () => {
+  const { escapePoint, wetColumn } = await import('../../src/reflex/behaviours.js');
+  // Land at x 4 and less (stone to y 63), sea from x 5 (water to y 63 over stone at y 58).
+  const blockAt = (p: Vec3) =>
+    p.y >= 64 ? { name: 'air', boundingBox: 'empty' } : p.x >= 5 && p.y >= 59 ? { name: 'water', boundingBox: 'empty' } : { name: 'stone', boundingBox: 'block' };
+  const bot = { entity: { position: new Vec3(3.5, 64, 0.5), yaw: 0 }, blockAt } as unknown as Bot;
+  const mob = (name: string, x: number, z: number) => {
+    const position = new Vec3(x, x >= 5 ? 62 : 64, z);
+    return { name, entity: { position }, dist: position.distanceTo(bot.entity.position) } as never;
+  };
+  assert.equal(wetColumn(bot, new Vec3(12, 64, 0)), true, 'the sea');
+  assert.equal(wetColumn(bot, new Vec3(-6, 64, 0)), false, 'the land');
+  // One come ashore 2 blocks inland, two in the water: straight away from them is the sea.
+  const drowned = [mob('drowned', 1.5, 0.5), mob('drowned', 8, -3), mob('drowned', 8, 4)];
+  const spot = escapePoint(bot, drowned, drowned, 0);
+  assert.ok(spot, 'somewhere dry to go');
+  assert.ok(spot.x <= 4, `on the land: ${spot}`);
+  for (const d of drowned) {
+    const at = (d as { entity: { position: Vec3 } }).entity.position;
+    assert.ok(at.distanceTo(spot) >= at.distanceTo(bot.entity.position), `no nearer to any of them: ${spot}`);
+  }
+});
+
+test('bankToClimb: out of the sea onto the beach beside it, not past a drowned, not up a high bank', async () => {
+  const { bankToClimb } = await import('../../src/reflex/behaviours.js');
+  // Land at x 4 and less, its top at `land` (feet a block over it); sea from x 5, water to y 63.
+  const beach = (land: number) => (p: Vec3) =>
+    p.x <= 4 ? (p.y <= land ? { name: 'stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' }) : p.y >= 64 ? { name: 'air', boundingBox: 'empty' } : p.y >= 59 ? { name: 'water', boundingBox: 'empty' } : { name: 'stone', boundingBox: 'block' };
+  // Knocked into the sea at its edge and sunk a block: the beach a block over the water.
+  const bot = { entity: { position: new Vec3(5.5, 62, 0.5) }, blockAt: beach(63) } as unknown as Bot;
+  const sea = { position: new Vec3(9.5, 62, 0.5) } as never;
+  const bank = bankToClimb(bot, [sea]);
+  assert.ok(bank, 'a bank to climb onto');
+  assert.equal(bank.x, 4);
+  assert.equal(bank.y, 64);
+  // One come ashore just there: not onto the beach beside it.
+  const ashore = { position: new Vec3(3.5, 64, 0.5) } as never;
+  const away = bankToClimb(bot, [sea, ashore]);
+  assert.ok(!away || Math.abs(away.z) >= 2, `not beside the one ashore: ${away}`);
+  // A bank 3 over the water: steps to dig, not a climb.
+  const high = { entity: { position: new Vec3(5.5, 62, 0.5) }, blockAt: beach(65) } as unknown as Bot;
+  assert.equal(bankToClimb(high, [sea]), undefined);
 });
 
 test('putOutFire punches out fire within reach and leaves the rest', async () => {
