@@ -1360,7 +1360,7 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
     return 0;
   });
   if (went >= 8) {
-    crowdsLeftOf(bot).push({ p: bot.entity.position.clone(), at: Date.now() });
+    noteCrowdLeft(bot, bot.entity.position);
     return { note: `Tunnelled ${went} blocks off through the rock from ${them} round the reflexes' ${where}`, stayed: false };
   }
   let tried = '';
@@ -1375,7 +1375,7 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
       return { steps: 0, why: err.message };
     });
     if (way.steps > 0) {
-      crowdsLeftOf(bot).push({ p: from.clone(), at: Date.now() });
+      noteCrowdLeft(bot, from);
       return {
         note: `Boxed a way out ${way.steps} steps from ${them} round the reflexes' ${where}, walled in as it went (${way.why})`,
         stayed: way.why === 'the time limit',
@@ -1537,11 +1537,35 @@ function walkedOf(bot: object): Array<{ p: Vec3; at: number }> {
  */
 const crowdsLeft = new WeakMap<object, Array<{ p: Vec3; at: number }>>();
 export const CROWD_ZONE = 40;
-function crowdsLeftOf(bot: object): Array<{ p: Vec3; at: number }> {
+/**
+ * The crowds left, less those that are gone (see crowdGone): a crowd shot down from the walls is no
+ * reason to keep away. Recording 71's bot shot 5 blazes dead from walls by a spawner, one left, then
+ * held back from where they died, 18 to 24 blocks off, as it had left a crowd of 8 there 99 s before.
+ */
+function crowdsLeftOf(bot: Bot): Array<{ p: Vec3; at: number }> {
   const now = Date.now();
-  const list = (crowdsLeft.get(bot) ?? []).filter((z) => now - z.at < SPAWNER_MISS_MS);
+  const me = bot.entity?.position;
+  const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze').map((e) => e.position);
+  const list = (crowdsLeft.get(bot) ?? []).filter((z) => {
+    if (now - z.at >= SPAWNER_MISS_MS) return false;
+    if (!me || !crowdGone(z, me, blazes)) return true;
+    log.debug(`the crowd of blazes left at ${z.p.floored()} is gone: ${blazes.filter((b) => b.distanceTo(z.p) < 32).length} within 32 blocks of it`);
+    return false;
+  });
   crowdsLeft.set(bot, list);
   return list;
+}
+/** Where the bot left a crowd of blazes, now (see crowdsLeftOf). */
+export function noteCrowdLeft(bot: Bot, p: Vec3): void {
+  crowdsLeftOf(bot).push({ p: p.clone(), at: Date.now() });
+}
+/**
+ * A crowd of blazes left at a place is gone: the bot within 48 blocks of it (near enough that any
+ * blaze still there is known to it) and at most one blaze within 32 blocks of it, the rest shot or
+ * despawned.
+ */
+export function crowdGone(zone: { p: Vec3 }, me: Vec3, blazes: readonly Vec3[]): boolean {
+  return zone.p.distanceTo(me) < 48 && blazes.filter((b) => b.distanceTo(zone.p) < 32).length <= 1;
 }
 /** Within 40 blocks of a crowd of blazes left less than 5 minutes ago. */
 export function nearCrowdLeft(zones: ReadonlyArray<{ p: Vec3; at: number }>, p: Vec3, now = Date.now()): boolean {
@@ -1613,14 +1637,18 @@ const watchingBlazes = new WeakSet<Bot>();
  * often stops the call and then fights on, and its kills were lost. A bot on a fortress ledge killed
  * 8 blazes so in 30 turns, most of them while no call was running, and came away with 1 rod.
  */
+/** A blaze died at p, now: the next call to killBlazes walks over for its rod (see blazeDeaths). */
+export function noteBlazeDeath(bot: Bot, p: Vec3): void {
+  const list = (blazeDeaths.get(bot) ?? []).filter((d) => Date.now() - d.at < 240_000).slice(-15);
+  list.push({ p: p.clone(), at: Date.now() });
+  blazeDeaths.set(bot, list);
+}
 function watchBlazeDeaths(bot: Bot): void {
   if (watchingBlazes.has(bot)) return;
   watchingBlazes.add(bot);
   bot.on('entityDead', (e: Entity) => {
     if (e.name !== 'blaze' || killingBlazes.has(bot) || !bot.entity || e.position.distanceTo(bot.entity.position) > 48) return;
-    const list = (blazeDeaths.get(bot) ?? []).filter((d) => Date.now() - d.at < 240_000).slice(-15);
-    list.push({ p: e.position.clone(), at: Date.now() });
-    blazeDeaths.set(bot, list);
+    noteBlazeDeath(bot, e.position);
     log.debug(`a blaze died at ${e.position.floored()} between calls to killBlazes, ${e.position.distanceTo(bot.entity.position).toFixed(1)} blocks off`);
   });
 }
@@ -1936,7 +1964,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         checkAbort(ctx);
         return { steps: 0, why: err.message };
       });
-      if (out.steps > 0) crowdsLeftOf(bot).push({ p: from.clone(), at: Date.now() });
+      if (out.steps > 0) noteCrowdLeft(bot, from);
     }
     release = claim(bot, 'mob:blaze');
     return (
@@ -2099,7 +2127,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           release = claim(bot, 'mob:blaze');
           if (way.steps > 0) {
             if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
-            crowdsLeftOf(bot).push({ p: from.clone(), at: Date.now() });
+            noteCrowdLeft(bot, from);
             note = `; boxed a way out ${way.steps} steps from ${them} round the reflexes' ${coverNow === 'hole' ? 'hole' : 'walls'}${home ? ` by the spawner at ${fmt(home)}` : ''}, walled in as it went (${way.why}; too many at once, and they despawn with the bot 32 blocks off)${way.why === 'the time limit' ? ': call again to go on along it' : ': another spawner 40 blocks or more from them, or this one in 5 minutes'}`;
             break;
           }
@@ -2109,7 +2137,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         if (went >= 8) {
           const home = pickSpawner(32);
           if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
-          crowdsLeftOf(bot).push({ p: (home ?? bot.entity.position).clone(), at: Date.now() });
+          noteCrowdLeft(bot, home ?? bot.entity.position);
           note = `; tunnelled ${went} blocks away from ${them} round the reflexes' ${hidIn === 'hole' ? 'hole' : 'walls'}${home ? ` by the spawner at ${fmt(home)}` : ''} (too many at once; they despawn with the bot 32 blocks off): another spawner 40 blocks or more from them, or this one in 5 minutes`;
           break;
         }
@@ -2159,7 +2187,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       if (crowd >= 7) {
         const home = pickSpawner(32);
         if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
-        crowdsLeftOf(bot).push({ p: (home ?? bot.entity.position).clone(), at: Date.now() });
+        noteCrowdLeft(bot, home ?? bot.entity.position);
         ctx.log(`${crowd} blazes within 20 blocks: leaving ${home ? `the spawner at ${fmt(home)}` : 'them'} for a few minutes`);
         release();
         // Not out among them without a box's worth of blocks: two test bots walked off from 13 and

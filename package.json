@@ -32,6 +32,7 @@
     "test:respawn-walk": "tsx test/integration/respawn-walk.ts",
     "test:bare-walk": "tsx test/integration/bare-walk.ts",
     "test:fetch-drops": "tsx test/integration/fetch-drops.ts",
+    "test:crowd-gone": "tsx test/integration/crowd-gone.ts",
     "test:spawner": "tsx test/integration/spawner.ts",
     "test:build-down": "tsx test/integration/build-down.ts",
     "test:bed-nook": "tsx test/integration/bed-nook.ts",

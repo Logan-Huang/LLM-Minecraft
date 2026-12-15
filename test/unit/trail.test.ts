@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import { routeBack } from '../../src/bot/trail.js';
-import { CROWD_ZONE, nearCrowdLeft } from '../../src/skills/nether.js';
+import { CROWD_ZONE, crowdGone, nearCrowdLeft } from '../../src/skills/nether.js';
 
 /** Points every 3 blocks along straight legs through the given corners. */
 function path(...corners: Vec3[]): Vec3[] {
@@ -82,4 +82,20 @@ test('nearCrowdLeft: 40 blocks round a crowd of blazes left, for 5 minutes', () 
   assert.equal(nearCrowdLeft(zones, new Vec3(-237492, 63, 312654), now + 241_000), false);
   assert.equal(nearCrowdLeft([], new Vec3(0, 64, 0), now), false);
   assert.equal(CROWD_ZONE, 40);
+});
+
+test('crowdGone: the bot near enough to know, and at most one blaze left there', () => {
+  // Recording 71: walls at (787567, 75, -675281), the crowd left there; 5 of 6 shot dead from them,
+  // the last one 24 blocks off by the spawner, and the rods 18 blocks off.
+  const zone = { p: new Vec3(787567, 75, -675281) };
+  const me = new Vec3(787567, 75, -675281);
+  const last = new Vec3(787586, 77, -675296);
+  assert.equal(crowdGone(zone, me, [last]), true);
+  assert.equal(crowdGone(zone, me, []), true);
+  // Two or more still there: still a crowd.
+  assert.equal(crowdGone(zone, me, [last, new Vec3(787583, 79, -675295)]), false);
+  // Blazes further off count for nothing (they are not the crowd left there).
+  assert.equal(crowdGone(zone, me, [last, new Vec3(787567 + 40, 75, -675281)]), true);
+  // Too far off to know what is still there: kept.
+  assert.equal(crowdGone(zone, new Vec3(787567 + 50, 75, -675281), []), false);
 });
