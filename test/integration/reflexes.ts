@@ -139,9 +139,12 @@ interface Ctx {
   name: string;
 }
 
-/** Two angry endermen beside a bot at 16 health in iron with a sword and a water bucket, for 45 s. */
-async function endermenWater(c: Ctx): Promise<Check> {
-  for (const item of ['iron_sword', 'water_bucket']) cmd(`give ${c.name} ${item}`);
+/**
+ * Two angry endermen beside a bot at 16 health in iron with a sword and a water bucket, for 45 s;
+ * with `food`, cooked beef too, so it eats while it waits in the water.
+ */
+async function endermenWater(c: Ctx, food = false): Promise<Check> {
+  for (const item of ['iron_sword', 'water_bucket', ...(food ? ['cooked_beef 4'] : [])]) cmd(`give ${c.name} ${item}`);
   for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
     cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
   }
@@ -150,14 +153,13 @@ async function endermenWater(c: Ctx): Promise<Check> {
   await waitFor(() => c.bot.food <= 17, 10_000);
   cmd(`effect clear ${c.name} hunger`);
   cmd(`damage ${c.name} 4 minecraft:generic`);
-  await waitFor(() => c.bot.health <= 16 && countItem(c.bot, 'water_bucket') === 1, 3000);
+  await waitFor(() => c.bot.health <= 16 && countItem(c.bot, 'water_bucket') === 1 && (!food || countItem(c.bot, 'cooked_beef') === 4), 3000);
   const h0 = c.bot.health;
   let died = false;
   const onDeath = () => {
     died = true;
   };
   c.bot.on('death', onDeath);
-  const here = `x=${CX},y=${P},z=${CZ},distance=..24`;
   cmd(`summon enderman ${CX + 0.5 + 1.6} ${P + 1} ${CZ + 0.5} {Tags:["ew1"]}`);
   cmd(`summon enderman ${CX + 0.5} ${P + 1} ${CZ + 0.5 + 1.6} {Tags:["ew2"]}`);
   await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'enderman').length >= 2, 5000);
@@ -177,11 +179,12 @@ async function endermenWater(c: Ctx): Promise<Check> {
   await waitFor(() => died || !c.reflexes.busy, 15_000);
   c.bot.removeListener('death', onDeath);
   const bucket = countItem(c.bot, 'water_bucket') === 1;
+  const ate = 4 - countItem(c.bot, 'cooked_beef');
   const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
   // Two hits at most (an enderman's hit takes about 2.2 through iron armour on Easy).
   return {
-    ok: angered && alive && bucket && low >= h0 - 4.5,
-    detail: `${notes.join(' / ')} | ${angered ? 'both endermen angry' : 'the endermen were not both angry'} | health ${h0}→${died ? 'dead' : c.bot.health} (lowest ${low.toFixed(1)}) | water bucket ${bucket ? 'carried' : 'not carried'} | at ${c.bot.entity.position.floored()}`,
+    ok: angered && alive && bucket && low >= h0 - 4.5 && (!food || ate > 0),
+    detail: `${notes.join(' / ')} | ${angered ? 'both endermen angry' : 'the endermen were not both angry'} | health ${h0}→${died ? 'dead' : c.bot.health} (lowest ${low.toFixed(1)}) | water bucket ${bucket ? 'carried' : 'not carried'}${food ? ` | ate ${ate}` : ''} | at ${c.bot.entity.position.floored()}`,
   };
 }
 
@@ -3289,6 +3292,13 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // dead in 10 s). Water at its feet, which they will not walk or teleport into, until their anger
     // passes; then the water back in the bucket. Live through 45 s, the bucket carried at the end.
     return endermenWater(c);
+  },
+
+  async 'enderman-water-eat'(c) {
+    // As enderman-water, with food: it eats while it waits in the water, and the bite takes the empty
+    // bucket out of its hand (a bench bot then left the water there, and had none for the next
+    // endermen). The bucket carried at the end, and at least one bite.
+    return endermenWater(c, true);
   },
 
   async 'junk-in-tunnel'(c) {

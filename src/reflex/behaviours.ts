@@ -491,8 +491,12 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
       if (bot.entity.pitch > -1.2) await guard(bot.look(bot.entity.yaw, -Math.PI / 2, true), c.signal);
     }
   } finally {
-    // Scoop it back up (from the bot's own cell: straight down from its eyes).
-    // Not when stopped for something more urgent (lava, air): that reflex has the bot's hands then.
+    // Scoop it back up (from the bot's own cell: straight down from its eyes), the empty bucket in
+    // hand again if it ate meanwhile (a bench bot left its water there after a bite, and had none
+    // for the next endermen). Not when stopped for something more urgent (lava, air): that reflex
+    // has the bot's hands then.
+    const empty = bot.inventory.items().find((i) => i.name === 'bucket');
+    if (!c.signal.aborted && empty && bot.heldItem?.name !== 'bucket' && bot.blockAt(cell)?.name.includes('water')) await bot.equip(empty, 'hand').catch(() => {});
     for (let i = 0; i < 4 && !c.signal.aborted && bot.heldItem?.name === 'bucket' && bot.blockAt(cell)?.name.includes('water'); i++) {
       await bot.look(bot.entity.yaw, -Math.PI / 2, true).catch(() => {});
       bot.activateItem();
