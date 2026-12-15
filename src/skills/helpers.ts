@@ -174,7 +174,12 @@ export function lakeCrossing(
     const [x, z] = col(k);
     if (surfaceY === undefined) {
       if (k > 6) return undefined;
-      for (let y = y0 + 1; y >= y0 - 4; y--) {
+      // From up to three blocks over the feet, through water all the way up: a bot that went down
+      // into the lake before its walk was turned down as too far under water is under the surface
+      // (a stronghold run's bot, at y 60 under a surface at 62, ten calls running).
+      for (let y = y0 + 3; y >= y0 - 4; y--) {
+        if (y > y0 + 1 && !(k === 0 || k === 0.5)) continue;
+        if (y > y0 + 1 && ![...Array(y - y0 - 1).keys()].every((i) => isWaterBlock(at(x, y0 + 1 + i, z)))) continue;
         if (isWaterBlock(at(x, y, z)) && open(at(x, y + 1, z))) {
           surfaceY = y;
           start = k;

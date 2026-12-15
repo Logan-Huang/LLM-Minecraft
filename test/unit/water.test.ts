@@ -221,6 +221,12 @@ test('a lake on the way: where its surface starts and a bank to climb out on (re
   // Already swimming in it, half way: the rest of the way.
   const mid = lakeCrossing(bot(0, new Vec3(12.5, 62.2, 6.5)), east);
   assert.equal(mid?.start, 0);
+  // Gone down into it, two blocks under the surface (a stronghold run, ten calls running): up and
+  // across all the same.
+  const under = lakeCrossing(bot(0, new Vec3(3.5, 60, 6.5)), east);
+  assert.deepEqual([under?.start, under?.surfaceY, under?.exit.x], [0, 62, 24]);
+  // In a dry tunnel under the west bank, as deep: the lake's surface is not over the bot.
+  assert.equal(lakeCrossing(bot(0, new Vec3(-3.5, 59, 6.5)), east), undefined);
   // No water on the way (going north along the west bank).
   assert.equal(lakeCrossing(bot(0, west), new Vec3(-3.5, 63, -30)), undefined);
   // Water only far ahead (more than 6 blocks): not this walk's business yet.
