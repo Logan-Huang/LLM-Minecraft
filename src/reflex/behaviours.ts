@@ -1955,6 +1955,7 @@ export async function fight(
     let rechased = 0;
     let lastShot = 0;
     let tickMs = 150;
+    const waitedFor = new Set<number>();
     while (Date.now() < end) {
       await sleep(tickMs, c.signal);
       tickMs = 150;
@@ -2020,7 +2021,16 @@ export async function fight(
       // shore check's bot went into the sea after one at 20 health and was dead within 20 s.
       const offshore =
         tridentThrower(target) && !(bot.entity as unknown as { isInWater?: boolean }).isInWater && isWater(bot.blockAt(target.position.floored()));
-      if (isFlyer(target) || offshore || unsafeToChase(bot, target) || riskyFooting(bot) || guarding) {
+      // An enderman that has teleported off: wait for it where the bot stands, as a player does (it
+      // comes back to hit), rather than run after it. A bench bot in the pit under the dragon's perch,
+      // as the dragon came down, ran 6 blocks after one that had gone 15 blocks off, out of the pit
+      // and into the dragon's head (two hits); later it ran 10 blocks after another one.
+      const awayEnderman = target.name === 'enderman' && distTo(target) > 5;
+      if (awayEnderman && !waitedFor.has(target.id)) {
+        waitedFor.add(target.id);
+        log.debug(`fight: ${target.name} #${target.id} ${distTo(target).toFixed(1)} off (teleported): holding ground for it to come back`);
+      }
+      if (isFlyer(target) || offshore || unsafeToChase(bot, target) || riskyFooting(bot) || guarding || awayEnderman) {
         // A blaze or ghast over lava, or standing by lava or an edge: hold this ground (shield up)
         // and hit it when it is in reach rather than follow it to the edge.
         if (bot.pvp.target) bot.pvp.forceStop();
@@ -2093,7 +2103,7 @@ export async function fight(
           }
         }
         // Out of reach: step to the safe spot nearest under it, as a player would (not into the water).
-        if (!sought && !offshore && reach > 3 && Date.now() - lastStep > 2500) {
+        if (!sought && !offshore && !awayEnderman && reach > 3 && Date.now() - lastStep > 2500) {
           lastStep = Date.now();
           const spot = standNear(bot, target);
           if (spot && spot.distanceTo(bot.entity.position.floored()) >= 1) {

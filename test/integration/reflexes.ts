@@ -191,6 +191,50 @@ async function endermenWater(c: Ctx, food = false, slope = false): Promise<Check
   };
 }
 
+/**
+ * An angry enderman fighting a bot at full health in iron with a sword, sent 12 blocks off once the
+ * fight is on (as one teleports): how far the bot goes from where it stood while the enderman is
+ * more than 6 blocks off, and whether it kills it once it comes back.
+ */
+async function endermanAway(c: Ctx): Promise<Check> {
+  cmd(`give ${c.name} iron_sword`);
+  for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await waitFor(() => countItem(c.bot, 'iron_sword') === 1, 3000);
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  const ender = () => Object.values(c.bot.entities).find((e) => e.name === 'enderman' && e.position);
+  cmd(`summon enderman ${CX + 0.5 + 1.6} ${P + 1} ${CZ + 0.5} {Tags:["ea1"]}`);
+  const seen = await waitFor(() => Boolean(ender()), 5000);
+  cmd(`damage @e[type=enderman,tag=ea1,limit=1] 1 minecraft:player_attack by ${c.name}`);
+  const fighting = await waitFor(() => died || c.reflexes.busyWith === 'fight', 10_000);
+  const from = c.bot.entity.position.clone();
+  cmd(`tp @e[type=enderman,tag=ea1] ${CX + 0.5 + 12} ${P + 1} ${CZ + 0.5}`);
+  const off = await waitFor(() => (ender()?.position.distanceTo(c.bot.entity.position) ?? 0) > 6, 3000);
+  // While it is away: how far the bot goes from where it stood (looked at for 6 s at most).
+  let went = 0;
+  const until = Date.now() + 6000;
+  while (Date.now() < until && !died) {
+    const e = ender();
+    if (!e || e.position.distanceTo(c.bot.entity.position) <= 6) break;
+    went = Math.max(went, Math.hypot(c.bot.entity.position.x - from.x, c.bot.entity.position.z - from.z));
+    await sleep(100);
+  }
+  const killed = await waitFor(() => died || !ender(), 40_000);
+  cmd(`kill @e[type=enderman,tag=ea1]`);
+  await waitFor(() => died || !c.reflexes.busy, 10_000);
+  c.bot.removeListener('death', onDeath);
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+  return {
+    ok: seen && fighting && off && !died && went < 2 && killed,
+    detail: `${notes.join(' / ')} | ${fighting ? 'fight on' : 'no fight'}; ${off ? 'enderman sent off' : 'enderman not seen off'}; the bot went ${went.toFixed(1)} blocks while it was away | health ${died ? 'dead' : c.bot.health} | ${killed ? 'enderman killed' : 'enderman still alive'}`,
+  };
+}
+
 /** An angry enderman pressed against a bot at 6 health; held at the bot for `pinMs` if given. */
 async function endermanPressed(c: Ctx, pinMs: number): Promise<{ ok: boolean; detail: string }> {
   for (const item of ['iron_sword', 'iron_pickaxe', 'iron_shovel', 'netherrack 16']) cmd(`give ${c.name} ${item}`);
@@ -3302,6 +3346,13 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // bucket out of its hand (a bench bot then left the water there, and had none for the next
     // endermen). The bucket carried at the end, and at least one bite.
     return endermenWater(c, true);
+  },
+
+  async 'enderman-away'(c) {
+    // An enderman the bot is fighting teleports 12 blocks off. A player waits for it where it
+    // stands (it comes back to hit); a dragon bench bot in the pit under the perch ran after one
+    // that had gone 15 blocks off, out of the pit and into the landing dragon's head.
+    return endermanAway(c);
   },
 
   async 'enderman-water-slope'(c) {
