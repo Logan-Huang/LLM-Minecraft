@@ -1553,6 +1553,14 @@ or spiders found") and went on to the blaze rods (its sea swim is fixed: see `ex
 npm run test:integration -- --runs 2 --day --spread 300 --at=-5000,6200 --from blaze_rods --until blaze_rods --max-turns 14 --give "stone_pickaxe, iron_sword, shield, iron_chestplate, iron_leggings, iron_boots, bow, arrow 64, cooked_beef 24, oak_log 32, crafting_table, cobblestone 32, torch 16"
 ```
 
+Before going back into the End after a death there, the water bucket and a bow with 8 or more arrows
+(or 8 snowballs) must hold again too (`keepAgainAt`): water at the feet keeps endermen off there (see
+the enderman-water reflex) and breaks falls, and the arrows are for the crystals still standing. A
+late-chain test bot that died up its tower by a cage (see the cage-tower check) made its pickaxe,
+sword, food, chestplate and shield again, went back through its stronghold's portal with no bucket and
+a bow it made from string it had, with a few arrows, and two endermen took it from 20 health to 1 in
+5 s on the island; it died there again (unit test only; not yet in a live run).
+
 In the Nether only the arrows are fetched back through the portal (`keepInNether`): with fewer left
 than one more blaze takes (four arrows, or seven snowballs), the bow is made again from there, which
 walks the bot back to its portal and through, and over there it makes arrows as before. Recording

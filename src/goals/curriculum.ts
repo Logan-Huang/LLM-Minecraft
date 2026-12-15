@@ -54,6 +54,11 @@ export interface Milestone {
   /** The last milestone (by id) for which `keep` matters; it is not re-made for later ones. */
   keepUntil?: string;
   /**
+   * Later milestones (by id), past `keepUntil`, for which `keep` matters again: what a bot respawned
+   * in the Overworld after a death in the End makes again before going back through the portal.
+   */
+  keepAgainAt?: string[];
+  /**
    * A milestone a player puts off when the world doesn't offer it yet (no sheep about for a bed).
    * After `afterTurns` turns or more, the last 3 of them with `progress` not going up, it is set
    * aside and the next one taken up. It is taken up again once `resumeWhen` holds (sheep in sight,
@@ -355,6 +360,13 @@ export const CURRICULUM: Milestone[] = [
       'and turns lava into obsidian.',
     doneWhen: 'inventory has a water bucket',
     check: (c) => c.has('water_bucket'),
+    // Not made again for the milestones after it (the obsidian stage fills its own bucket), but before
+    // going back into the End after a death there, where water at the feet keeps endermen off and
+    // breaks falls. A test bot (job1111) died there, came back with no bucket, and two endermen took it
+    // from 20 health to 1 in 5 s on the island; it died there again.
+    keep: (c) => c.has('water_bucket'),
+    keepUntil: 'water_bucket',
+    keepAgainAt: ['ender_dragon'],
   },
   {
     id: 'bow_arrows',
@@ -379,6 +391,9 @@ export const CURRICULUM: Milestone[] = [
     // no chickens about is not sent to and fro.
     keepInNether: (c) => (c.count('bow') >= 1 && c.count('arrow') >= 4) || c.count('snowball') >= 7,
     keepUntil: 'blaze_rods',
+    // And before going back into the End after a death there, for the crystals still standing: the
+    // same test bot went back with a bow it made from string it had and a few arrows.
+    keepAgainAt: ['ender_dragon'],
     // No chickens or spiders about: into the Nether with the sword, and the bow when they turn up,
     // or before the stronghold at the latest.
     setAside: {
@@ -622,7 +637,7 @@ export function regearTarget(curriculum: Milestone[], index: number, dimension: 
     const i = m.keepUntil ? curriculum.findIndex((x) => x.id === m.keepUntil) : -1;
     return i < 0 ? Infinity : i;
   };
-  const lost = curriculum.slice(0, index).find((m) => keepFor(m, dimension) && index <= until(m) && !holds(m));
+  const lost = curriculum.slice(0, index).find((m) => keepFor(m, dimension) && (index <= until(m) || Boolean(m.keepAgainAt?.includes(next.id))) && !holds(m));
   if (!lost) return undefined;
   return {
     ...lost,

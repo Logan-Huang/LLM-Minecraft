@@ -247,6 +247,19 @@ test('after losing everything in the Overworld, the basics come back before the 
   assert.equal(regearTarget(CURRICULUM, blazes, 'the_nether', nether(ctx({ ...armed, snowball: 6 }, [], worn)))!.id, 'bow_arrows');
   assert.equal(regearTarget(CURRICULUM, blazes, 'the_nether', nether(empty))!.id, 'bow_arrows', 'nothing else is fetched from over there');
   assert.equal(regearTarget(CURRICULUM, blazes + 1, 'the_nether', nether(ctx({ ...armed, bow: 1 }, [], worn))), undefined);
+  // After a death in the End, the water bucket and then the bow with its arrows (or snowballs) before
+  // going back through the portal: a test bot went back with neither and endermen killed it there
+  // again. Not before the stronghold or the portal, and not in the End itself.
+  const dragon = CURRICULUM.findIndex((m) => m.id === 'ender_dragon');
+  assert.equal(regearTarget(CURRICULUM, dragon, 'overworld', holds(ctx(armed, [], worn)))!.id, 'water_bucket');
+  assert.equal(regearTarget(CURRICULUM, dragon, 'overworld', holds(ctx({ ...armed, water_bucket: 1, bow: 1, arrow: 4 }, [], worn)))!.id, 'bow_arrows');
+  assert.equal(regearTarget(CURRICULUM, dragon, 'overworld', holds(ctx({ ...armed, water_bucket: 1, bow: 1, arrow: 8 }, [], worn))), undefined);
+  assert.equal(regearTarget(CURRICULUM, dragon, 'overworld', holds(ctx({ ...armed, water_bucket: 1, snowball: 16 }, [], worn))), undefined);
+  assert.equal(regearTarget(CURRICULUM, dragon, 'overworld', holds(empty))!.id, 'stone_pickaxe', 'the basics first');
+  for (const id of ['stronghold', 'end_portal', 'enter_end']) {
+    assert.equal(regearTarget(CURRICULUM, CURRICULUM.findIndex((m) => m.id === id), 'overworld', holds(ctx(armed, [], worn))), undefined, id);
+  }
+  assert.equal(regearTarget(CURRICULUM, dragon, 'the_end', holds(ctx(armed, [], worn))), undefined);
   // Not in the End, nor in the Nether for anything else, and not for milestones not reached yet.
   assert.equal(regearTarget(CURRICULUM, blazes, 'the_end', holds(empty)), undefined);
   assert.equal(regearTarget(CURRICULUM, at, 'the_nether', holds(empty)), undefined);
