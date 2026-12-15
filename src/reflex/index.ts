@@ -201,6 +201,18 @@ export function handOverShelter(bot: Bot): void {
   if (sh) givenUp.add(sh);
 }
 
+/**
+ * The agent's code has dug the bot into a covered hole of its own (see dropOutOfWalls in
+ * skills/nether): the reflexes keep it as theirs, as if they had dug it (waited in, not climbed out
+ * of into a crowd), so the code's next call sees the bot in a hole. Undefined if there are no
+ * reflexes for the bot.
+ */
+export function adoptHole(bot: Bot, origin: Vec3, cover: Vec3): Shelter | undefined {
+  const r = reflexesOf.get(bot);
+  if (!r) return undefined;
+  return r.adoptHole(origin, cover);
+}
+
 /** Bots whose code is walking its own walled way out (see coveredWay in skills/nether), and since when. */
 const coveredWalks = new WeakMap<Bot, number>();
 
@@ -944,6 +956,13 @@ export class Reflexes {
   private campBlazeAt = 0;
   /** When the cover-strike check last said what kept its windows shut (a debug line, at most every 30 s). */
   private strikeHeldSaid = 0;
+
+  /** A covered hole the agent's code dug, kept as the reflexes' own (see adoptHole). */
+  adoptHole(origin: Vec3, cover: Vec3): Shelter {
+    const sh: Shelter = { type: 'hole', origin: origin.clone(), cover: cover.clone(), kind: 'emergency', since: Date.now() };
+    this.shelter = sh;
+    return sh;
+  }
 
   /** Walls put up where the bot stands, for the agent's code (see campWalls). */
   async campIn(signal: AbortSignal): Promise<{ ok: boolean; note: string }> {

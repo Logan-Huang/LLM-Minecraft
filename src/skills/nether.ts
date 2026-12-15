@@ -12,8 +12,8 @@ import { log } from '../log/logger.js';
 import { craftItem, eat, fightEntity } from './base.js';
 import { launcher } from './end.js';
 import { angryPiglins, canSee, crowdEntities, describeCrowd, feetCell, isOnFire, netherCrowd, seals } from '../reflex/senses.js';
-import { CAMP_MS, campWalls, handOverShelter, shelterOf, walkingCovered, walkingToCamp } from '../reflex/index.js';
-import { boxPlan } from '../reflex/behaviours.js';
+import { adoptHole, CAMP_MS, campWalls, handOverShelter, shelterOf, walkingCovered, walkingToCamp } from '../reflex/index.js';
+import { boxPlan, shelterPlan } from '../reflex/behaviours.js';
 import { clearShot } from '../bot/combat.js';
 import { restUp } from './survival.js';
 import { abortable, blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
@@ -1123,6 +1123,99 @@ export async function slipAway(ctx: SkillContext, blocks = 24): Promise<number> 
   return Math.round(moved.x * way.d.x + moved.z * way.d.z);
 }
 
+/** Mobs on foot that make the ground under the reflexes' walls no place to come down to. */
+const GROUND_FOES = /^(wither_skeleton|piglin_brute|hoglin|zoglin|magma_cube|skeleton|zombie|husk|drowned|vindicator|pillager|ravager|warden)$/;
+
+/**
+ * The way down out of the reflexes' walls on a bridge or pillar of the bot's own, through the block
+ * it stands on (see dropOutOfWalls): where it comes down, and how far it falls. Or why there is none:
+ * no floor within `maxDrop` blocks straight down, the fall costing so much that less than 10 health
+ * would be left, lava, fire, water or magma on the way or at the bottom, no covered hole to dig where
+ * it lands (rock three deep, solid all round it; see shelterPlan), or mobs on foot within 8 blocks
+ * of the spot.
+ */
+export function dropPlan(ctx: SkillContext, maxDrop = 12): { landing: Vec3; drop: number } | { why: string } {
+  const { bot } = ctx;
+  const feet = feetCell(bot);
+  const under = bot.blockAt(feet.offset(0, -1, 0));
+  if (!under || under.boundingBox !== 'block' || !under.diggable || under.name === 'bedrock') return { why: 'nothing to dig out from under it' };
+  if (!digSafety(bot, under.position).ok) return { why: `not digging the ${under.name} under it (${digSafety(bot, under.position).why})` };
+  for (let dy = 2; dy <= maxDrop + 1; dy++) {
+    const c = feet.offset(0, -dy, 0);
+    const b = bot.blockAt(c);
+    if (!b) return { why: `${fmt(c)} is not loaded` };
+    if (/lava|fire|water|magma|campfire|cobweb|powder_snow|pointed_dripstone|sweet_berry/.test(b.name)) return { why: `${b.name} ${dy} blocks down` };
+    if (passable(b)) continue;
+    const landing = c.offset(0, 1, 0);
+    const drop = dy - 1;
+    // Fall damage is a point for each block past the third, whatever the armour.
+    if (bot.health - Math.max(0, drop - 3) < 10) return { why: `a ${drop}-block fall at health ${Math.round(bot.health)}` };
+    const hole = shelterPlan(bot, ctx.mcData, landing);
+    if (!hole.ok) return { why: `no hole to dig ${drop} blocks down at ${fmt(landing)} (${hole.why})` };
+    const foe = Object.values(bot.entities).find((e) => e !== bot.entity && GROUND_FOES.test(e.name ?? '') && e.position.distanceTo(landing) < 8);
+    if (foe || angryPiglins(bot).some((e) => e.position.distanceTo(landing) < 12)) return { why: `${foe?.name ?? 'angry zombified piglins'} by the spot ${drop} blocks down` };
+    return { landing, drop };
+  }
+  return { why: `no floor within ${maxDrop} blocks down` };
+}
+
+/**
+ * Down out of the reflexes' walls on a bridge or pillar of the bot's own, over ground no more than
+ * 12 blocks below, where there is no rock round the walls to tunnel off into (see slipAway) and too
+ * few blocks for a covered way (see coveredWay): through the floor, as a player drops off a bridge
+ * to the ground, straight into a covered hole there (see shelterPlan), and off from it through the
+ * rock, which gives back blocks to build with. At 16 health or more, and only where dropPlan finds
+ * the way down safe. The reflexes leave the drop and the dig to it (see walkingCovered), and keep the
+ * hole as theirs (see adoptHole). Returns how far it went off through the rock and what it did, or
+ * undefined where it did not go down. Recording 73's bot, walled in on its own bridge one wide 10
+ * blocks over a warped forest, 13 blocks from a spawner, with 8 to 12 blazes about and 12 blocks
+ * left, waited in those walls turn after turn at full health for over an hour, with no rods.
+ */
+export async function dropOutOfWalls(ctx: SkillContext): Promise<{ went: number; note: string } | undefined> {
+  const { bot } = ctx;
+  if (shelterOf(bot)?.type !== 'box' || bot.health < 16) return undefined;
+  const plan = dropPlan(ctx);
+  if ('why' in plan) {
+    ctx.log(`no way down out of the walls: ${plan.why}`);
+    return undefined;
+  }
+  const from = feetCell(bot);
+  ctx.log(`down out of the walls at ${fmt(from)}: ${plan.drop} blocks to ${fmt(plan.landing)}, then into the rock there`);
+  handOverShelter(bot);
+  walkingCovered(bot, true);
+  let holeAt: Vec3 | undefined;
+  try {
+    await digAt(ctx, from.offset(0, -1, 0));
+    const end = Date.now() + 4000;
+    while (Date.now() < end && !(bot.entity.onGround && bot.entity.position.y < from.y - 1)) await sleepCtx(ctx, 100);
+    const here = feetCell(bot);
+    if (!bot.entity.onGround || here.y >= from.y) return { went: 0, note: `dug out the floor of the walls at ${fmt(from)} but did not come down (at ${fmt(here)})` };
+    const hole = shelterPlan(bot, ctx.mcData, here);
+    if (!hole.ok) return { went: 0, note: `came down ${from.y - here.y} blocks out of the walls to ${fmt(here)} (health ${Math.round(bot.health)}/20), and found no hole to dig there (${hole.why})` };
+    for (const p of hole.cells) {
+      await digAt(ctx, p);
+      const until = Date.now() + 2000;
+      while (Date.now() < until && bot.entity.position.y > p.y + 0.1) await sleepCtx(ctx, 100);
+    }
+    // The dug blocks picked up before one goes over the head.
+    if (!filler(ctx)) await sleepCtx(ctx, 600);
+    const f = filler(ctx);
+    if (!f) return { went: 0, note: `came down out of the walls and dug a hole at ${fmt(here)}, with nothing to roof it with` };
+    await placeAt(ctx, f.name, hole.cells[0]!);
+    adoptHole(bot, here, hole.cells[0]!);
+    holeAt = here;
+  } finally {
+    walkingCovered(bot, false);
+  }
+  const went = await slipAway(ctx).catch((err) => {
+    checkAbort(ctx);
+    log.debug(`dropOutOfWalls: slipAway: ${(err as Error).message}`);
+    return 0;
+  });
+  const down = `came down ${plan.drop} blocks out of the reflexes' walls into a covered hole at ${fmt(holeAt!)} (health ${Math.round(bot.health)}/20)`;
+  return { went, note: went > 0 ? `${down}, and tunnelled ${went} blocks off through the rock` : `${down}; no way off through the rock from it yet` };
+}
+
 /**
  * A covered way out (see coveredWay) cut off part way (the time limit, a reflex that stopped the
  * code to eat), to go on with on the next call: where it got to, and from what.
@@ -1387,6 +1480,17 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
       };
     }
     tried = `; a covered way out got nowhere (${way.why})`;
+  }
+  // Too few blocks for that, and ground not far under the walls: down to it and into the rock.
+  if (went < 8 && shelterOf(bot)?.type === 'box' && fillerCount(ctx) < 20) {
+    const down = await dropOutOfWalls(ctx).catch((err: Error) => {
+      checkAbort(ctx);
+      return { went: 0, note: `the way down out of the walls failed (${err.message})` };
+    });
+    if (down) {
+      if (down.went >= 8) noteCrowdLeft(bot, bot.entity.position);
+      return { note: `${down.note[0]!.toUpperCase()}${down.note.slice(1)}, from ${them}`, stayed: down.went < 8 };
+    }
   }
   if (went > 0) return { note: `Tunnelled ${went} blocks off through the rock from ${them} round the reflexes' ${where}`, stayed: false };
   await sleepCtx(ctx, Math.min(15_000, Math.max(0, timeLeft(ctx) - 3000)));
@@ -2094,7 +2198,12 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // 21 blocks off with 12, had them taken down at full health 30 s later with blazes about, was
         // walled in again at once, and had 7 left; kept as a camp, they stay up while blazes are near.
         const few = fillerCount(ctx) < COVER_RESERVE;
-        if (sp && (off <= 5 || few)) {
+        // But not as a camp further off with a crowd about, where the ground is not far under the
+        // walls: down to it and into the rock for more blocks (see dropOutOfWalls, below). Recording
+        // 73's bot, with 12 blocks, kept its walls on its own bridge 13 blocks from the spawner as a
+        // camp for 8 minutes, and no blaze came within reach of them.
+        const downFirst = off > 5 && few && netherCrowd(bot) >= 4 && bot.health >= 16 && 'landing' in dropPlan(ctx);
+        if (sp && (off <= 5 || (few && !downFirst))) {
           const r = await campWalls(bot, ctx.signal);
           if (r.ok) {
             note =
@@ -2158,6 +2267,23 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
             break;
           }
           release();
+        }
+        // Too few blocks for that, and ground not far under the walls: down to it and into the rock.
+        if (went < 8 && coverNow === 'box' && fillerCount(ctx) < 20) {
+          const down = await dropOutOfWalls(ctx).catch((err: Error) => {
+            checkAbort(ctx);
+            return { went: 0, note: `the way down out of the walls failed (${err.message})` };
+          });
+          if (down) {
+            release = claim(bot, 'mob:blaze');
+            if (down.went >= 8) {
+              const home = pickSpawner(32);
+              if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
+              noteCrowdLeft(bot, home ?? bot.entity.position);
+            }
+            note = `; ${down.note}${down.went >= 8 ? ` from ${them} (too many at once; they despawn with the bot 32 blocks off): another spawner 40 blocks or more from them, or this one in 5 minutes` : ': call again to go on'}`;
+            break;
+          }
         }
         release = claim(bot, 'mob:blaze');
         if (went >= 8) {
