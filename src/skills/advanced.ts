@@ -734,7 +734,15 @@ async function sleepInBed(ctx: SkillContext): Promise<string> {
         }
         await sleepCtx(ctx, 150);
       }
-      return bot.inventory.items().some((it) => it.name.endsWith('_bed')) ? ' Picked the bed up again to carry it on.' : ' Broke the bed but did not get it back.';
+      if (hasBed()) return ' Picked the bed up again to carry it on.';
+      // Say where the bed went, for the logs: still lying near, or gone from sight (a portal, lava, a drop).
+      const lying = Object.values(bot.entities).find(
+        (e) => e.name === 'item' && e.position.distanceTo(bed!.position) < 16 && Boolean((e as Entity & { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name.endsWith('_bed')),
+      );
+      log.debug(
+        `sleepInBed: the bed broken at ${bed!.position} was not picked up; ${lying ? `it lies at ${lying.position.floored()}, ${lying.position.distanceTo(bot.entity.position).toFixed(1)} blocks from the bot at ${bot.entity.position.floored()}` : 'no bed lying within 16 blocks'}`,
+      );
+      return ' Broke the bed but did not get it back.';
     } catch (err) {
       checkAbort(ctx);
       return ` Could not pick the bed up: ${(err as Error).message}`;

@@ -1817,12 +1817,14 @@ within 4 blocks it walks to one up to 12 blocks off. No spot is within 2 blocks 
 a bed dug up there in the morning drops as an item, and an item that touches a portal goes through
 it. Recording 83's bot, out of its portal at y −54 at night, set its bed down a block from the
 portal, slept, broke the bed in the morning with 6 slots free in its bag and did not get it back;
-the log does not show where the bed went, and the portal is the likely way (fixed: no bed spot, and
-no bed room dug, within 2 blocks of a portal; unit test; not yet in a live run). Once there is a
-bed (the `bed` milestone: wool from three sheep of one colour), the scripted plan sleeps as soon as
-night falls in the Overworld (but not for three turns after the bed could not be placed: it works on
-and tries again somewhere else), and the prompt tells the model to do the same: a night skipped is a
-night not fought through in the dark.
+the log does not show where the bed went, and the portal is the likely way. Its first night by the
+portal, 32 minutes before, had gone the same way 2 blocks from it, and that bed was picked up only
+on its walk into the portal 85 s later (fixed: no bed spot, and no bed room dug, within 2 blocks of
+a portal; unit test; not yet in a live run). A bed not got back is now logged with where it lies, if
+it lies within 16 blocks. Once there is a bed (the `bed` milestone: wool from three sheep of one
+colour), the scripted plan sleeps as soon as night falls in the Overworld (but not for three turns
+after the bed could not be placed: it works on and tries again somewhere else), and the prompt tells
+the model to do the same: a night skipped is a night not fought through in the dark.
 
 Going deeper and on to the Nether (`src/skills/progression.ts`, `src/skills/nether.ts`):
 
