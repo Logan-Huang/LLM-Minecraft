@@ -53,6 +53,7 @@
     "test:crowd-gone": "tsx test/integration/crowd-gone.ts",
     "test:spawner-abort": "tsx test/integration/spawner-abort.ts",
     "test:bridge-end": "tsx test/integration/bridge-end.ts",
+    "test:bridge-drop": "tsx test/integration/bridge-drop.ts",
     "test:bridge-out": "tsx test/integration/bridge-out.ts",
     "test:end-arrival": "tsx test/integration/end-arrival.ts",
     "test:cage-tower": "tsx test/integration/cage-tower.ts",

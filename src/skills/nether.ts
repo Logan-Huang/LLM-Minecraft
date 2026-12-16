@@ -17,7 +17,7 @@ import { adoptHole, CAMP_MS, campWalls, handOverShelter, shelterOf, walkingCover
 import { boxPlan, shelterPlan } from '../reflex/behaviours.js';
 import { clearShot } from '../bot/combat.js';
 import { restUp } from './survival.js';
-import { abortable, blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil } from './helpers.js';
+import { abortable, blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil, withDrops } from './helpers.js';
 import { Vec3 } from 'vec3';
 import { placeAt } from './base.js';
 import { buildBlock, buildBlockCount, COMPASS, COMPASS_ORDER, digAt, digSafety, digTowards, facing, fmt, heading, openSafety, passable, pickUpNearby, pillarStep, stairStep, standable, stepAhead, tunnel } from './progression.js';
@@ -1835,8 +1835,15 @@ export async function fetchDrops(ctx: SkillContext, at: Vec3, names: string[], r
     }
     if (!floor || floor.name === 'lava') continue;
     ctx.log(`to the drop where a mob died, ${Math.round(d.position.distanceTo(bot.entity.position))} blocks off`);
-    // To where it lands, not where it is in the air.
-    await gotoGoal(ctx, new goals.GoalNear(d.position.x, floor.y + 1, d.position.z, 1), Math.min(20_000, timeLeft(ctx) - 8000)).catch(() => {});
+    // To where it lands, not where it is in the air. Lying more than 2 blocks down, off the side of
+    // a one-wide bridge, say: down to it as a player jumps down, with health to spare (see withDrops).
+    // With drops of 2 at most the walk's search found no way down, and its plans that came nearest
+    // bridged and towered on in the air: a bot at the end of its bridge, 7 blocks over the floor a
+    // blaze's rod lay on, never went down for it in its 20 s (test:bridge-drop).
+    const goal = new goals.GoalNear(d.position.x, floor.y + 1, d.position.z, 1);
+    const ms = Math.min(20_000, timeLeft(ctx) - 8000);
+    const down = bot.entity.position.y - (floor.y + 1) > 2;
+    await (down ? withDrops(bot, () => gotoGoal(ctx, goal, ms, { drops: true })) : gotoGoal(ctx, goal, ms)).catch(() => {});
     await sleepCtx(ctx, 250);
   }
   return names.reduce((n, x) => n + countItem(bot, x), 0) - before;

@@ -356,12 +356,23 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   // Nor onto pointed dripstone: a stalactite hanging under the block it digs is not a floor (it
   // falls when that block goes, and the bot after it: recording 42), and a stalagmite doubles a fall.
   const dripstone = mcData.blocksByName.pointed_dripstone?.id;
+  // And not over a fall of more than 3 blocks, even with drops allowed (see withDrops): the dig guard
+  // (digGuard.ts) turns that dig down, the walk plans it again and the dig is turned down again, every
+  // tick. A probe's bot at the end of its one-wide bridge, walking with drops of up to 8 to the floor 7
+  // below it, did so 497 times in 25 s; off the bridge's side, a drop the guard has no say in, is the
+  // way down (test:bridge-drop).
+  const waterAt = (p: Pt) => bot.blockAt(new Vec3(p.x, p.y, p.z))?.name === 'water';
   mdn.getMoveDown = function (this: { maxDropDown: number; infiniteLiquidDropdownDistance: boolean }, node, neighbors) {
     const n = neighbors.length;
     moveDown.call(this, node, neighbors);
     for (let i = neighbors.length - 1; i >= n; i--) {
       const to = neighbors[i]!;
-      if ((!this.infiniteLiquidDropdownDistance && node.y - to.y > this.maxDropDown) || (dripstone !== undefined && bot.blockAt(new Vec3(to.x, to.y - 1, to.z))?.type === dripstone)) neighbors.splice(i, 1);
+      if (
+        (!this.infiniteLiquidDropdownDistance && node.y - to.y > this.maxDropDown) ||
+        (node.y - to.y > 3 && !waterAt(to)) ||
+        (dripstone !== undefined && bot.blockAt(new Vec3(to.x, to.y - 1, to.z))?.type === dripstone)
+      )
+        neighbors.splice(i, 1);
     }
   };
   // The dragon's breath: walk round the clouds (a cost on every move into one, diagonals and jumps
