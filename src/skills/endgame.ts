@@ -19,6 +19,7 @@ import { zonesToAvoid } from '../bot/danger.js';
 import { isWaterBlock } from '../bot/water.js';
 import { findSafeSpots, netherCrowd } from '../reflex/senses.js';
 import { trailThisVisit, trailToward } from '../bot/trail.js';
+import { inPlainSight } from '../bot/sightings.js';
 import { restUp } from './survival.js';
 import { approach, backToRock, fetchDrops, fillerCount, keepPickaxe, lavaOverhead, netherLeg, outFromUnderLava, pickaxeMakings, pickaxeUsesLeft, restockFiller, towerUp } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
@@ -1008,6 +1009,8 @@ interface HuntMemory {
   misses: Map<number, number>;
   stuck: Map<number, number>;
   leftAlone: Set<number>;
+  /** Pearls lying further off that the bot went for once (each is tried once). */
+  pearlsTried: Set<number>;
   at: number;
 }
 const huntMemory = new WeakMap<Bot, HuntMemory>();
@@ -1015,10 +1018,24 @@ const HUNT_MEMORY_MS = 5 * 60_000;
 
 function memoryOf(bot: Bot): HuntMemory {
   const old = huntMemory.get(bot);
-  const m = old && Date.now() - old.at < HUNT_MEMORY_MS ? old : { misses: new Map(), stuck: new Map(), leftAlone: new Set<number>(), at: 0 };
+  const m = old && Date.now() - old.at < HUNT_MEMORY_MS ? old : { misses: new Map(), stuck: new Map(), leftAlone: new Set<number>(), pearlsTried: new Set<number>(), at: 0 };
   m.at = Date.now();
   huntMemory.set(bot, m);
   return m;
+}
+
+/**
+ * The nearest ender pearl lying 8 to 24 blocks off in plain sight, not one tried before: the pick-up
+ * after a kill looks only 8 blocks round. In a pearls bench run a kill left a pearl lying 13 blocks
+ * off and 8 down in a dip, in sight of the bot, and the run ended with it still there.
+ */
+export function farPearl(bot: Bot, tried: Set<number>): Entity | undefined {
+  const me = bot.entity.position;
+  return Object.values(bot.entities)
+    .filter((e) => e.name === 'item' && !tried.has(e.id) && (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name === 'ender_pearl')
+    .map((e) => ({ e, d: e.position.distanceTo(me) }))
+    .filter(({ e, d }) => d > 8 && d <= 24 && inPlainSight(bot, { position: e.position, height: 0.25 }))
+    .sort((a, b) => a.d - b.d)[0]?.e;
 }
 
 export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
@@ -1186,6 +1203,17 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         }
         const deathAt = target.position.clone();
         await pickUpNearby(ctx, 8, ['ender_pearl']);
+        // A pearl lying further off in sight (fallen down a slope, or dropped where an enderman that
+        // teleported died): over to it while no angry one is close, once each.
+        const pearl = farPearl(bot, memory.pearlsTried);
+        const angryClose = Object.values(bot.entities).some((e) => e.name === 'enderman' && angry(bot, e) && e.position.distanceTo(bot.entity.position) < 16);
+        if (pearl && bot.health >= 12 && timeLeft(ctx) > 15_000 && !angryClose) {
+          memory.pearlsTried.add(pearl.id);
+          const had = countItem(bot, 'ender_pearl');
+          ctx.log(`an ender pearl lying ${Math.round(pearl.position.distanceTo(bot.entity.position))} blocks off in sight: going for it`);
+          await fetchDrops(ctx, pearl.position.clone(), ['ender_pearl'], 2).catch(() => (checkAbort(ctx), 0));
+          log.debug(`huntEndermen: far pearl: pearls ${had} → ${countItem(bot, 'ender_pearl')}`);
+        }
         if (/^Killed/.test(r)) {
           log.debug(`huntEndermen: pearls ${pearlsBefore} → ${countItem(bot, 'ender_pearl')} after the pick-up`);
           // No time left to walk over to it: the next call does.
