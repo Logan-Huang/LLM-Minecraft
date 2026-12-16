@@ -1086,7 +1086,9 @@ const demoRules: Script = (req, callIndex) => {
     buildable < 96 &&
     /_pickaxe x/.test(inventory) &&
     blockTries.length < 3 &&
-    !blockTries.some((l) => /FAILED/.test(l))
+    // Nor after a try that got nowhere: recording 83's portal stood in the deep dark, where the tunnel
+    // stops at once by sculk, and three turns running tunnelled 0 blocks in 0.0 s.
+    !blockTries.some((l) => /FAILED|Tunnelled 0 blocks|Mined 0\b/.test(l))
   ) {
     const why = `Blocks for the Nether (${buildable} to build with): bridges, pillars and walls against blazes take them, and netherrack is not always in reach there.`;
     if (posY < 50 || /\bunder rock\b/.test(req.prompt)) return reply(`${why} Tunnel a little for stone first.`, 'blocks for the Nether', `return await tunnel('ahead', 32);`);

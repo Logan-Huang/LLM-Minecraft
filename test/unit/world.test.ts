@@ -705,6 +705,12 @@ test('the scripted provider stocks blocks to build with before the Nether', () =
   assert.notEqual(plan({ inv: `${kit}, cobblestone x30`, y: -55, rock: true, recent: 'Turn 40 [blocks for the Nether] FAILED in 3.0s → SkillError: lava ahead' }).subgoal, 'blocks for the Nether');
   const three = Array.from({ length: 3 }, (_, i) => `Turn ${40 + i} [blocks for the Nether] OK in 50.0s → Tunnelled 32 blocks`).join('\n');
   assert.notEqual(plan({ inv: `${kit}, cobblestone x30`, y: -55, rock: true, recent: three }).subgoal, 'blocks for the Nether');
+  // A try that got nowhere ends it: recording 83's portal stood in the deep dark, where the tunnel
+  // stops at once by sculk, and three turns running tunnelled 0 blocks.
+  const nowhere = "Turn 106 [blocks for the Nether] OK in 0.0s → Tunnelled 0 blocks north to (-644, -59, 306) (stopped: the deep dark's sculk at (-644, -54, 308); a warden comes when it shrieks) | no change";
+  assert.notEqual(plan({ inv: `${kit}, cobblestone x30`, y: -55, rock: true, recent: nowhere }).subgoal, 'blocks for the Nether');
+  const some = 'Turn 106 [blocks for the Nether] OK in 30.0s → Tunnelled 12 blocks north to (-644, -59, 294) | +24 cobbled_deepslate';
+  assert.equal(plan({ inv: `${kit}, cobblestone x30`, y: -55, rock: true, recent: some }).subgoal, 'blocks for the Nether');
 });
 
 test('the scripted provider goes back through the portal for food when it runs out in the Nether', () => {

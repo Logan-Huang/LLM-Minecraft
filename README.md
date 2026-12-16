@@ -918,7 +918,10 @@ the old planner went straight on with the pearls in both. Not yet seen in a run.
 Blocks to build with are stocked the same way (`blocks for the Nether`): for the way in or blaze rods
 in the Overworld, with a pickaxe and fewer than 96 blocks of every building kind together, it
 tunnels 32 blocks down a mine or under rock, or mines the stone in sight up top; no more than 3
-tries in 8 turns, not after a failed one, and not after a failure. Housekeeping now keeps two stacks
+tries in 8 turns, not after a failed one, and not after a failure. Recording 83's portal stood in
+the deep dark, where the tunnel stops at once by sculk, and three turns running tunnelled 0 blocks
+in 0.0 s before the bot went through with 83 (fixed: a try that tunnelled or mined 0 ends it too;
+unit test; not yet in a live run). Housekeeping now keeps two stacks
 of cobbled deepslate, as of cobblestone, so the blocks dug round a portal built deep stay in the bag.
 This floor is a player's habit, not drawn from a run: recording 65 went into the Nether with 124
 blocks, more than it, and still had none left 14 minutes later, by a fortress over a 32-block drop
