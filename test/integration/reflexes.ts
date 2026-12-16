@@ -31,7 +31,8 @@ import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
 import { headUnderWater, isWaterBlock, readAir } from '../../src/bot/water.js';
 import { breathAt } from '../../src/bot/breath.js';
 import { claim } from '../../src/bot/claims.js';
-import { clearOfHead, inPerchReach } from '../../src/bot/dragon.js';
+import { clearOfHead, dragonPhase, inPerchReach } from '../../src/bot/dragon.js';
+import { fightDragon } from '../../src/skills/end.js';
 import { angry, safeInNook, travelTo } from '../../src/skills/endgame.js';
 import { explore } from '../../src/skills/base.js';
 import { gotoGoal } from '../../src/skills/helpers.js';
@@ -302,6 +303,103 @@ async function perchWater(c: Ctx, live = false): Promise<Check> {
   return {
     ok: there && sitting && angered && !died && poured !== undefined && inReach === 0,
     detail: `${head}${angered ? 'both endermen angry' : 'the endermen were not both angry'}; dragon ${sitting ? `on the fountain, at ${dragonAt} at the end` : 'not seen'} | ${poured ? `poured at ${poured}, ${off(poured)} from the fountain's middle` : 'never stood in its water'}; ${(inReach / 1000).toFixed(1)} s in it within the head's reach | ${health}`,
+  };
+}
+
+/**
+ * The dragon fight's walk in to a dragon sitting on the fountain. Level end stone round the End's
+ * middle, its top at y 64, with the exit portal as the game builds it (a bedrock rim at y 64 out to 3.5
+ * blocks from the middle, the pit inside it within 2.5 a block down, on bedrock) and the bedrock pillar
+ * at x 0, z 0 up to y 67 as the fountain; the bot 16 blocks out at full health in full
+ * iron with an iron sword (no bow, no water: nothing else to do), a live dragon sitting on the pillar
+ * and scanning (its middle at y 68, or with `y` lower), so it turns to face the bot. With `widePit`
+ * the pit is a square 7 wide, out to the rim's edge, wider than the game makes it, so the walk in to
+ * a spot in it goes nearer the head. fightDragon runs
+ * 30 s. It passes when the bot lives, gets under the dragon's middle (out of its head's reach
+ * whichever way it turns) and loses no health before it is first there (a hit of the head's is 3.1
+ * through iron).
+ */
+async function perchApproach(c: Ctx, y = 68, widePit = false): Promise<Check> {
+  const end = (s: string) => cmd(`execute in minecraft:the_end run ${s}`);
+  end('forceload add -24 -24 24 24');
+  end('kill @e[type=!player,x=0,y=64,z=0,distance=..80]');
+  end('fill -20 50 -20 20 63 20 end_stone');
+  end('fill -20 64 -20 20 64 20 end_stone');
+  end('fill -20 65 -20 20 80 20 air');
+  if (widePit) {
+    end('fill -3 63 -3 3 63 3 bedrock');
+    end('fill -3 64 -3 3 64 3 air');
+  } else {
+    end('fill -3 63 -3 3 64 3 bedrock');
+    end('fill -2 64 -1 2 64 1 air');
+    end('fill -1 64 -2 1 64 2 air');
+  }
+  end('fill 0 64 0 0 67 0 bedrock');
+  cmd(`give ${c.name} iron_sword`);
+  for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await waitFor(() => countItem(c.bot, 'iron_sword') === 1, 3000);
+  const inEnd = () => String(c.bot.game?.dimension ?? '').includes('the_end');
+  const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  end(`tp ${c.name} 0.5 65 -15.5`);
+  await Promise.race([moved, sleep(8000)]);
+  const there = await waitFor(() => inEnd() && c.bot.blockAt(new Vec3(0, 67, 0))?.name === 'bedrock' && c.bot.entity.onGround, 15_000);
+  await sleep(1000);
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  const dragon = () => Object.values(c.bot.entities).find((e) => e.name === 'ender_dragon');
+  end(`summon ender_dragon 0.5 ${y} 0.5 {DragonPhase:6,Tags:["pa0"]}`);
+  const sitting = await waitFor(() => Boolean(dragon()), 5000);
+  const h0 = c.bot.health;
+  let low = h0;
+  let underAt: number | undefined;
+  let lostBefore = 0;
+  const phases: number[] = [];
+  const t0 = Date.now();
+  const action = await c.host.startAction();
+  const ac = new AbortController();
+  void action.interrupted.then(() => ac.abort());
+  let note = '';
+  let watching = true;
+  const watch = (async () => {
+    while (watching) {
+      low = Math.min(low, c.bot.health);
+      const d = dragon();
+      const ph = d ? dragonPhase(d) : undefined;
+      if (ph !== undefined && phases.at(-1) !== ph) phases.push(ph);
+      if (d && underAt === undefined && ph !== undefined && [5, 6, 7].includes(ph) && clearOfHead(c.bot.entity.position, d.position, 0.05)) {
+        underAt = Date.now() - t0;
+        lostBefore = h0 - low;
+      }
+      await sleep(100);
+    }
+  })();
+  try {
+    const ctx: SkillContext = { bot: c.bot, mcData: c.mcData, signal: ac.signal, deadline: Date.now() + 30_000, log: (m) => log.info(`  ${m}`) };
+    note = await fightDragon(ctx);
+  } catch (e) {
+    note = `error "${(e as Error).message}"`;
+  } finally {
+    action.stop();
+  }
+  watching = false;
+  await watch;
+  if (underAt === undefined) lostBefore = h0 - low;
+  const reason = c.host.interrupts.at(-1) ?? '';
+  end('kill @e[type=ender_dragon]');
+  end('kill @e[type=area_effect_cloud]');
+  await waitFor(() => died || !c.reflexes.busy, 15_000);
+  c.bot.removeListener('death', onDeath);
+  if (!died) await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+  end('forceload remove -24 -24 24 24');
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 90)}`);
+  return {
+    ok: there && sitting && !died && underAt !== undefined && lostBefore < 1,
+    detail: `${there ? '' : 'NOT IN THE END (set-up failed) | '}${notes.join(' / ')} | phases ${phases.join(',')} | ${underAt === undefined ? 'never under its middle' : `under its middle after ${(underAt / 1000).toFixed(1)} s`}, ${lostBefore.toFixed(1)} health lost before | fightDragon: "${note.slice(0, 200)}"; interrupt "${reason}" | health ${h0}→${died ? 'dead' : c.bot.health.toFixed(1)} (lowest ${low.toFixed(1)})`,
   };
 }
 
@@ -3755,6 +3853,27 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // before the dragon there lost its AI, a bot standing so went from 20 health to 4 in 3 s). Out of
     // the head's reach, whichever way it turns, and of the breath it aims there next.
     return perchWater(c, true);
+  },
+
+  async 'perch-approach'(c) {
+    // The tenth late chain's bot, 16 blocks out as the dragon sat down on the fountain and turned to
+    // face it, walked in for the pit under its middle and through its head: three of the head's hits
+    // in 2 s through iron (18.4 health to 9.1), and a fourth before the dragon head reflex took it out
+    // at 5.9.
+    return perchApproach(c);
+  },
+
+  async 'perch-approach-low'(c) {
+    // The same with the dragon on its low seat, level with the top bedrock (as the tenth late chain's
+    // sat, 67 and a bit): its head and neck a block lower, over the ground round the pit.
+    return perchApproach(c, 67.2);
+  },
+
+  async 'perch-approach-wide'(c) {
+    // The same with the pit a square 7 wide (wider than the game makes it): the walk in to a spot in
+    // it goes nearer the head, as the tenth late chain's did. The check's first arena; the code before
+    // the swept head cost was hit on the way in in 3 of 4 runs here, with the game's own pit in none.
+    return perchApproach(c, 68, true);
   },
 
   async 'junk-in-tunnel'(c) {

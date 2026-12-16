@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
-import { aimPoint, atPerch, clearOfHead, dragonCost, dragonParts, fountainTop, gap, headDir, inPerchReach, touched } from '../../src/bot/dragon.js';
+import { aimPoint, atPerch, clearOfHead, dragonCost, dragonParts, fountainTop, gap, headDir, headWays, inPerchReach, touched } from '../../src/bot/dragon.js';
 import { EventEmitter } from 'node:events';
 import { dodgeSpot, FireballWatch, landingPlan, partInReach, perchSpot, REACH } from '../../src/skills/end.js';
 import { STRIKE_REACH } from '../../src/reflex/behaviours.js';
@@ -117,6 +117,36 @@ test('walks are charged for spots the head or neck would touch, not for the pit 
   assert.equal(cost(0, 65, 5), 60);
   assert.equal(cost(1, 64, 0), 0);
   assert.equal(cost(10, 65, 10), 0);
+});
+
+test('sitting, walks keep off its head both ways it may point: the yaw seen, and (scanning or roaring) the way to the bot (late chain 10)', () => {
+  const md: unknown[] = [];
+  md[16] = 7;
+  // Its yaw says its head points east; the bot is 16 blocks north, walking in.
+  const dragon = { id: 5, name: 'ender_dragon', position: new Vec3(0.5, 68, 0.5), yaw: Math.PI / 2, metadata: md };
+  assert.deepEqual(
+    [headDir(dragon.yaw).x, headDir(dragon.yaw).z].map((v) => Math.round(v * 100) / 100),
+    [1, 0],
+  );
+  const me = new Vec3(0.5, 65, -15.5);
+  const cost = dragonCost(botAt(me, { 5: dragon }));
+  // Where its head would be facing the bot, on the ground 6 out: charged while it roars.
+  assert.equal(cost(0, 65, -7), 60);
+  // Its yaw's way, and 18 degrees off it (the yaw seen is a few degrees out at times).
+  assert.equal(cost(6, 65, 0), 60);
+  assert.equal(cost(6, 65, 2), 60);
+  // Behind it, and the pit under its middle: free.
+  assert.equal(cost(-7, 65, 0), 0);
+  assert.equal(cost(1, 64, 0), 0);
+  // Breathing, the way it faces is fixed (the flame shows it): the yaw's way only.
+  md[16] = 5;
+  const fixed = dragonCost(botAt(me, { 5: dragon }));
+  assert.equal(fixed(0, 65, -7), 0);
+  assert.equal(fixed(6, 65, 0), 60);
+  assert.equal(headWays(dragon, 5, me).length, 3);
+  assert.equal(headWays(dragon, 7, me).length, 6);
+  // Flying: the yaw's way alone.
+  assert.equal(headWays(dragon, 0, me).length, 1);
 });
 
 test('coming down, the bot plans for the low seat: from the pit over to the pillar, not 4 out where its head reached', () => {

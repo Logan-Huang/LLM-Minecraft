@@ -152,8 +152,27 @@ export function aimPoint(eye: Vec3, b: Box, clear: (from: Vec3, to: Vec3) => boo
 }
 
 /**
+ * The ways its head may point, sitting: the way its yaw says, and a fifth of a right angle (18
+ * degrees) either side of it; and while it scans or roars (it turns to face a player near it, and the
+ * yaw seen lags), the way to the bot too, and either side of that. Flying, the yaw's way alone.
+ */
+export function headWays(d: { position: Vec3; yaw: number }, phase: number | undefined, me: Vec3 | undefined): Array<{ x: number; z: number }> {
+  const f = headDir(d.yaw);
+  if (phase === undefined || !SITTING.has(phase)) return [f];
+  const ways = [f];
+  const r = me ? Math.hypot(me.x - d.position.x, me.z - d.position.z) : 0;
+  if (me && phase !== 5 && r > 1) ways.push({ x: (me.x - d.position.x) / r, z: (me.z - d.position.z) / r });
+  const turn = (w: { x: number; z: number }, a: number) => ({ x: w.x * Math.cos(a) - w.z * Math.sin(a), z: w.x * Math.sin(a) + w.z * Math.cos(a) });
+  return ways.flatMap((w) => [w, turn(w, 0.314), turn(w, -0.314)]);
+}
+
+/**
  * A path cost for spots where the dragon's head or neck would touch a player, so walks to and from
  * the perch go round them. Read at most every 150 ms (a path search asks about thousands of spots).
+ * Sitting, for each way its head may point (see headWays): the tenth late chain's bot, 16 blocks
+ * out as the dragon sat down and turned to it, walked in for the pit under its middle in a straight
+ * line through its head (three hits in 2 s through iron, 18.4 health to 9.1). In the
+ * perch-approach-wide check the code before this was hit on the way in in 2 runs of 3, this in none.
  */
 export function dragonCost(bot: Bot, cost = 60): (x: number, y: number, z: number) => number {
   let seen = { at: 0, zones: [] as Box[] };
@@ -162,7 +181,8 @@ export function dragonCost(bot: Bot, cost = 60): (x: number, y: number, z: numbe
       const me = bot.entity?.position;
       const d = Object.values(bot.entities ?? {}).find((e) => e.name === 'ender_dragon' && me && Math.hypot(e.position.x - me.x, e.position.z - me.z) < 40);
       const ph = d ? dragonPhase(d) : undefined;
-      seen = { at: Date.now(), zones: d ? hurtZones(dragonParts(d.position, headDir(d.yaw), ph !== undefined && SITTING.has(ph))) : [] };
+      const sitting = ph !== undefined && SITTING.has(ph);
+      seen = { at: Date.now(), zones: d ? headWays(d, ph, me).flatMap((w) => hurtZones(dragonParts(d.position, w, sitting))) : [] };
     }
     if (!seen.zones.length) return 0;
     const feet = new Vec3(x + 0.5, y, z + 0.5);

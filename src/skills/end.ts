@@ -1310,10 +1310,19 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
         }
         const from = me.clone();
         // Walks go round its head and neck (a path cost) as they are when the walk starts: one that
-        // set off before it turned is planned again.
+        // set off before it turned is planned again. One that gets the bot hit stops there, for the
+        // step out of its head's way above (a late chain's bot walking in took three of its hits in
+        // 2 s before its walk stopped for the breath).
         const yaw0 = dragon.yaw;
+        const hp0 = bot.health;
         const breathStop = intoBreath();
-        const stopIf = () => breathStop() ?? (Math.abs(Math.atan2(Math.sin(dragon.yaw - yaw0), Math.cos(dragon.yaw - yaw0))) > 0.35 ? 'it turned' : undefined);
+        const stopIf = () =>
+          breathStop() ?? (Math.abs(Math.atan2(Math.sin(dragon.yaw - yaw0), Math.cos(dragon.yaw - yaw0))) > 0.35 ? 'it turned' : bot.health < hp0 - 1.5 ? 'hit' : undefined);
+        if (fwd) {
+          const toMe = Math.atan2(me.z - dd.z, me.x - dd.x);
+          const head = Math.atan2(fwd.z, fwd.x);
+          log.debug(`fightDragon: walk in from ${r.toFixed(1)} out, its head (by its yaw) ${Math.round((Math.abs(((toMe - head + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) * 180) / Math.PI)} deg off the way to the bot (phase ${phase})`);
+        }
         const walked = await gotoGoal(ctx, new goals.GoalBlock(spot.at.x, spot.at.y, spot.at.z), 5000, { stopIf }).then(
           () => 'there',
           (err) => {
