@@ -15,6 +15,8 @@ import { log } from '../log/logger.js';
 import { describeSightings } from '../bot/sightings.js';
 import { deathSpot, itemTimeLeft, TICK_RANGE, worthFetching } from '../bot/deathSpot.js';
 import { geared } from '../bot/danger.js';
+import { inPlainSight } from '../bot/sightings.js';
+import { isUnreachable } from '../skills/helpers.js';
 
 const MAX_NOTES = 30;
 const MAX_MODEL_PLACES = 30;
@@ -29,6 +31,8 @@ export class WorldMemory {
   private lastPos = new Map<string, Vec3>();
   private dimension: string;
   private diedAt = 0;
+  /** Where the bot last looked round for water (noteWater). */
+  private waterLookedFrom: Vec3 | undefined;
   private readonly listeners: Array<[string, (...a: unknown[]) => void]> = [];
   private readonly clientListeners: Array<[string, (...a: unknown[]) => void]> = [];
 
@@ -122,6 +126,7 @@ export class WorldMemory {
         const known = this.st.places[key];
         if (portal && (!known || portal.position.distanceTo(vec(known)) > 24)) this.savePlace(key, portal.position, dim, 'auto');
       }
+      if (dim === 'overworld') this.noteWater();
       if (dim === 'the_end' && this.st.flags.exitPortalOpen !== true) {
         // Before the dragon dies the exit portal in the middle is bare bedrock; afterwards it holds end_portal blocks.
         const id = this.mcData.blocksByName.end_portal?.id;
@@ -131,6 +136,35 @@ export class WorldMemory {
     } catch (err) {
       log.debug(`world scan failed: ${(err as Error).message}`);
     }
+  }
+
+  /**
+   * Water in plain sight, saved as "water (overworld)", as a player remembers the lake they passed
+   * and goes back to it for a bucketful. Recording 83's bot found a pool 24 blocks off, ran out of
+   * time on its way there and explored on at random, and five minutes later, in the mountains, had
+   * "No water source block within 48 blocks". Only while no water bucket is carried,
+   * and once the bot has moved 16 blocks since the last look: the search is the cost of a scan.
+   */
+  private noteWater(): void {
+    const bot = this.bot;
+    const here = bot.entity.position;
+    if (this.waterLookedFrom && this.waterLookedFrom.distanceTo(here) < 16) return;
+    if (bot.inventory?.items?.().some((i) => i.name === 'water_bucket')) return;
+    const id = this.mcData.blocksByName.water?.id;
+    if (id === undefined) return;
+    this.waterLookedFrom = here.clone();
+    const isSource = (b: { type: number; metadata?: number; getProperties?: () => Record<string, unknown> }) =>
+      b.type === id && Number(b.getProperties?.().level ?? b.metadata ?? 0) === 0;
+    const seen = bot
+      .findBlocks({ matching: isSource as never, maxDistance: 32, count: 48 })
+      .filter((p) => !isUnreachable(bot, p))
+      .slice(0, 16)
+      .find((p) => inPlainSight(bot, { position: p.offset(0.5, 0, 0.5), height: 1 }));
+    if (!seen) return;
+    const key = 'water (overworld)';
+    const known = this.st.places[key];
+    if (known && known.dimension === 'overworld' && seen.distanceTo(vec(known)) <= 24) return;
+    this.savePlace(key, seen, 'overworld', 'auto');
   }
 
   private setFlag(name: string, note: string): void {

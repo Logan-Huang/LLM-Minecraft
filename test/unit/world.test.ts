@@ -141,6 +141,53 @@ test('the scripted provider explores when the water in range could not be reache
   assert.match(r.code, /explore\(/);
 });
 
+test('the turn scan remembers water in plain sight, and the scripted provider goes back to it', async () => {
+  // Recording 83's bot left the pool it had found, explored on, and in the mountains had no water
+  // within 48 blocks turn after turn.
+  const { markUnreachable } = await import('../../src/skills/helpers.js');
+  const s = setup();
+  let water = [new Vec3(110, 62, 200), new Vec3(111, 62, 200)];
+  s.bot.findBlocks = ({ matching }: { matching: unknown }) => (typeof matching === 'function' ? water : []);
+  s.bot.inventory = { items: () => [] };
+  s.world.scan();
+  assert.deepEqual([s.progress.state.places['water (overworld)']?.x, s.progress.state.places['water (overworld)']?.y], [110, 62]);
+  // Not looked for again until the bot has moved 16 blocks; then a pool within 24 of the saved one
+  // leaves it as it is, and one further off takes its place.
+  water = [new Vec3(300, 62, 300)];
+  s.world.scan();
+  assert.equal(s.progress.state.places['water (overworld)']?.x, 110);
+  move(s.bot, 130, 64, 200);
+  water = [new Vec3(120, 62, 205)];
+  s.world.scan();
+  assert.equal(s.progress.state.places['water (overworld)']?.x, 110);
+  move(s.bot, 160, 64, 200);
+  water = [new Vec3(170, 62, 200)];
+  markUnreachable(s.bot as never, new Vec3(170, 62, 200));
+  s.world.scan();
+  assert.equal(s.progress.state.places['water (overworld)']?.x, 110, 'water marked out of reach is not saved');
+  move(s.bot, 190, 64, 200);
+  water = [new Vec3(200, 62, 200)];
+  s.bot.inventory = { items: () => [{ name: 'water_bucket' }] };
+  s.world.scan();
+  assert.equal(s.progress.state.places['water (overworld)']?.x, 110, 'no looking while a water bucket is carried');
+  s.bot.inventory = { items: () => [] };
+  move(s.bot, 220, 64, 200);
+  s.world.scan();
+  assert.equal(s.progress.state.places['water (overworld)']?.x, 200);
+  assert.match(s.world.describe(), /water \(overworld\): \(200, 62, 200\)/);
+
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const failed = 'LAST ACTION FAILED: SkillError: No water source block within 48 blocks: go back to water seen before ("water (overworld)" under Places you know), or explore';
+  const skills = '# Your learned skills (all 2)\n- getIronIngots(n) — ...\n- makeWaterBucket() — ...';
+  const back = JSON.parse(demoScript(req(`[milestone:water_bucket]\n${failed}\n${skills}`), 4));
+  assert.match(back.code, /recall\('water \(overworld\)'\)/);
+  assert.match(back.code, /travelTo\(w\.x, w\.y, w\.z\)/);
+  const tries = 'Turn 40 [back to water seen] OK in 30.0s → Arrived\nTurn 41 [water bucket] FAILED in 1.0s → x\nTurn 42 [back to water seen] OK in 30.0s → Arrived';
+  const again = JSON.parse(demoScript(req(`[milestone:water_bucket]\n# Recent actions (oldest first)\n${tries}\n${failed}\n${skills}`), 5));
+  assert.doesNotMatch(again.code, /recall\(/, 'twice in ten turns at most');
+  assert.match(again.code, /explore\(/);
+});
+
 test('the scripted provider fetches logs when a recipe needs a crafting table and there are no planks', () => {
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
   const failed = 'LAST ACTION FAILED: SkillError: This recipe needs a crafting table; there is none nearby or in inventory, and there are no planks to make one (craft one from 4 planks).';

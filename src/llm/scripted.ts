@@ -1227,9 +1227,22 @@ const demoRules: Script = (req, callIndex) => {
     case 'iron_armor':
       if (nothingNearby) return reply('No iron in range; explore.', 'find iron', `return await explore('random', 48);`);
       return viaSkill(req, 'Iron chestplate and a shield.', 'iron armour', S.makeIronArmor, 'makeIronArmor()');
-    case 'water_bucket':
+    case 'water_bucket': {
+      // No water in range: back to water seen before (the turn scan saves "water (overworld)"), as a
+      // player walks back to the lake they passed, before a random look round; twice in ten turns at
+      // most. Recording 83's bot left a pool it had found and then explored the mountains for it.
+      const backTries = recentActions.trim().split('\n').slice(-10).filter((l) => /\[back to water seen\]/.test(l)).length;
+      if (/No water source block within/.test(lastFailure) && backTries < 2) {
+        return reply('No water in range: back to the water I saw before, else explore.', 'back to water seen', [
+          `const w = recall('water (overworld)');`,
+          `const d = w && typeof w === 'object' && w.dimension === 'overworld' ? bot.entity.position.distanceTo(w) : Infinity;`,
+          `if (d > 40 && d < 400) return (await travelTo(w.x, w.y, w.z)) + ' (back to the water seen at ' + w.x + ', ' + w.y + ', ' + w.z + ')';`,
+          `return await explore('random', 48);`,
+        ].join('\n'));
+      }
       if (nothingNearby) return reply('No iron or water in range; explore.', 'explore', `return await explore('random', 48);`);
       return viaSkill(req, 'A bucket of water for falls and obsidian.', 'water bucket', S.makeWaterBucket, 'makeWaterBucket()');
+    }
     case 'diamond_pickaxe':
       return reply(
         'Diamonds are deep: take a crafting table and sticks along, dig down to diamond level, mine 3, then craft the pickaxe.',

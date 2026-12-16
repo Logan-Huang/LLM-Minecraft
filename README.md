@@ -940,7 +940,14 @@ lists it with distances:
 
 - **Places found for the model**: both ends of every nether portal the bot goes through, the
   stronghold's portal room when end portal frames come within 48 blocks, a nether fortress when
-  nether bricks come within 32.
+  nether bricks come within 32, and `water (overworld)`, a water source within 32 blocks in plain
+  sight and not marked out of reach, looked for while no water bucket is carried, each time the bot
+  has moved 16 blocks since the last look, and kept until one more than 24 blocks from it is seen.
+  Recording 83's bot found a pool 24 blocks off, ran out of time on its way there and explored on,
+  and five minutes later, in the mountains, had no water within 48 blocks. Now
+  `fillBucket` with none in range says to go back to it, and the scripted provider walks back to it
+  (`travelTo`) when it is 40 to 400 blocks off, at most twice in ten turns, before exploring at
+  random (unit test; not yet in a live run).
 - **Places and notes the model keeps**: `remember("base")` saves where the bot stands,
   `remember("iron", {x, y, z})` a position, `remember("plan", "text")` a note (up to 30 of each);
   `recall` and `forget` read and remove them.

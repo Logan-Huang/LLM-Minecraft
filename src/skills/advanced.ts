@@ -129,7 +129,10 @@ export async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<s
     .map((p) => ({ p, open: isOpenAbove(bot, p), side: airSide(p) }));
   // Water it could not get to before (up a cliff, behind a wall) is left out.
   const sources = rankSources(here, found.filter((s) => !isUnreachable(bot, s.p)));
-  if (!found.length) throw new SkillError(`No ${kind} source block within 48 blocks`);
+  if (!found.length) {
+    const back = kind === 'water' ? ': go back to water seen before ("water (overworld)" under Places you know), or explore' : '';
+    throw new SkillError(`No ${kind} source block within 48 blocks${back}`);
+  }
   if (!sources.length) throw new SkillError(`The ${kind} within 48 blocks could not be reached; explore to find more`);
   const eye = () => bot.entity.position.offset(0, 1.62, 0);
   const scoop = async (p: Vec3): Promise<boolean> => {
