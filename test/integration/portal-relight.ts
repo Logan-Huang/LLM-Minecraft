@@ -11,7 +11,10 @@
 // `dug` takes one side block of the frame away (the bot carries it, as there), `blast` the portal
 // blocks only. The bot stands 3 blocks off with a flint and steel and calls enterPortal().
 // `unlit` is recording 61's: the frame built and never lit, and buildNetherPortal() called again with
-// no obsidian left; it passes when the frame is lit.
+// no obsidian left; it passes when the frame is lit. `gravel` is recording 82's: the same, with two
+// gravel fallen onto the inside bottom (the frame stood 55 blocks down under a gravel roof).
+//
+//   npm run test:portal-relight -- --case gravel [--server-cmd server/cmd.txt]
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,7 +32,8 @@ if (!fs.existsSync(cmdFile)) {
   console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
   process.exit(2);
 }
-const which = values.case === 'blast' || values.case === 'unlit' ? values.case : 'dug';
+const which = values.case === 'blast' || values.case === 'unlit' || values.case === 'gravel' ? values.case : 'dug';
+const unlit = which === 'unlit' || which === 'gravel';
 const cmd = (c: string) => fs.appendFileSync(cmdFile, `${c}\n`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const X = 6900, Y = 150, Z = 6900;
@@ -44,11 +48,12 @@ async function main() {
   // The frame: obsidian round a hole two wide (z 0..1) and three high, lit with fire.
   cmd(`fill ${X} ${Y - 1} ${Z - 1} ${X} ${Y + 3} ${Z + 2} obsidian`);
   cmd(`fill ${X} ${Y} ${Z} ${X} ${Y + 2} ${Z + 1} air`);
-  if (which !== 'unlit') cmd(`setblock ${X} ${Y} ${Z} fire`);
+  if (!unlit) cmd(`setblock ${X} ${Y} ${Z} fire`);
   await sleep(1000);
   // Put out: a side block of the frame gone, or the portal blocks only.
   if (which === 'dug') cmd(`setblock ${X} ${Y + 1} ${Z + 2} air`);
   else cmd(`fill ${X} ${Y} ${Z} ${X} ${Y + 2} ${Z + 1} air`);
+  if (which === 'gravel') cmd(`fill ${X} ${Y} ${Z} ${X} ${Y} ${Z + 1} gravel`);
   cmd(`kill @e[type=item,x=${X},y=${Y},z=${Z},distance=..20]`);
   cmd(`gamemode survival ${name}`);
   await sleep(1500);
@@ -65,7 +70,7 @@ async function main() {
   const portalId = mcData.blocksByName.nether_portal!.id;
   const litBefore = bot.findBlocks({ matching: portalId, maxDistance: 16, count: 8 }).length;
   const obsidian = bot.findBlocks({ matching: mcData.blocksByName.obsidian!.id, maxDistance: 16, count: 20 }).length;
-  const enter = new SkillRegistry().get(which === 'unlit' ? 'buildNetherPortal' : 'enterPortal')!;
+  const enter = new SkillRegistry().get(unlit ? 'buildNetherPortal' : 'enterPortal')!;
   const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 60_000, log: (m) => log.info(`  ${m}`) };
   const t0 = Date.now();
   let result: string;
@@ -76,7 +81,7 @@ async function main() {
   }
   const dim = String(bot.game.dimension);
   const litAfter = bot.findBlocks({ matching: portalId, maxDistance: 16, count: 8 }).length;
-  const ok = litBefore === 0 && obsidian === (which === 'dug' ? 13 : 14) && (which === 'unlit' ? litAfter > 0 : /nether/.test(dim));
+  const ok = litBefore === 0 && obsidian === (which === 'dug' ? 13 : 14) && (unlit ? litAfter > 0 : /nether/.test(dim));
   log.info(`${ok ? 'PASS' : 'FAIL'} a portal gone out (${which}): ${result} | ${litBefore} portal blocks and ${obsidian} frame obsidian before, now in ${dim} with ${litAfter} portal blocks in sight, after ${((Date.now() - t0) / 1000).toFixed(1)}s`);
   cmd(`execute in minecraft:overworld run tp ${name} ${X} ${Y + 10} ${Z}`);
   await sleep(1500);

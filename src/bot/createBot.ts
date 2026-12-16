@@ -18,6 +18,7 @@ import { log } from '../log/logger.js';
 import { installDigGuard } from './digGuard.js';
 import { installSweepGuard } from './sweep.js';
 import { installHitSightGuard } from './hitSight.js';
+import { inPlanStart, installTowerPlace, trackPlanStart } from './towerPlace.js';
 import { dangerStepCost } from './danger.js';
 import { burnStepCost, isSwim } from './burns.js';
 import { pileStepCost } from './housekeeping.js';
@@ -305,6 +306,12 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   (m as unknown as { exclusionAreasPlace: Array<(b: { position?: Vec3 } | null) => number> }).exclusionAreasPlace.push((block) =>
     !towering && block?.position && bridgeOverDrop((p) => bot.blockAt(p), block.position) ? 101 : 0,
   );
+  // No block planned into the cells the bot stands in when the search begins, but by a tower step:
+  // the pathfinder drops the step aside that such a plan starts with (see towerPlace.ts).
+  trackPlanStart(bot);
+  (m as unknown as { exclusionAreasPlace: Array<(b: { position?: Vec3 } | null) => number> }).exclusionAreasPlace.push((block) =>
+    !towering && block?.position && inPlanStart(bot, block.position) ? 101 : 0,
+  );
   const mup = m as unknown as { getMoveUp: (node: Pt, neighbors: Array<Pt & { cost: number; toPlace: unknown[] }>) => void };
   const moveUp = mup.getMoveUp;
   mup.getMoveUp = function (this: { getBlock: (n: Pt, dx: number, dy: number, dz: number) => { physical: boolean } }, node, neighbors) {
@@ -493,6 +500,8 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   bot.once('spawn', () => installSweepGuard(bot));
   // And no hit on a mob behind a wall, which the server would take (see hitSight.ts).
   bot.once('spawn', () => installHitSightGuard(bot));
+  // And bot.placeBlock: a tower block goes in once the feet are above its cell (see towerPlace.ts).
+  bot.once('spawn', () => installTowerPlace(bot));
   installDigWatchdog(bot);
   // Which windows open, for the logs: one opened by putting a block against a furnace or table
   // makes the server ignore clicks in the inventory until it is closed.

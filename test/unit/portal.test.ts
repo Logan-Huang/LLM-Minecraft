@@ -91,6 +91,27 @@ test('dead portal frame: found whole, or a block or two short, and not when lit'
   assert.equal(deadPortalFrame(world(portal(false)), OBSIDIAN, new Vec3(60, 65, 20), 12), undefined);
 });
 
+test('dead portal frame: gravel or sand fallen in is dug out, not a reason to look elsewhere (recording 82)', () => {
+  const near = new Vec3(11, 65, 22);
+  // Recording 82: the frame built 55 blocks down, two gravel on the inside's bottom.
+  const fell = portal(false);
+  fell.set('10,65,20', 'gravel');
+  fell.set('11,65,20', 'gravel');
+  const f = deadPortalFrame(world(fell), OBSIDIAN, near);
+  assert.ok(f);
+  assert.equal(f.missing.length, 0);
+  assert.deepEqual(f.fallen, [new Vec3(10, 65, 20), new Vec3(11, 65, 20)]);
+  const sand = portal(false);
+  sand.set('11,66,20', 'sand');
+  assert.deepEqual(deadPortalFrame(world(sand), OBSIDIAN, near)?.fallen, [new Vec3(11, 66, 20)]);
+  // An empty frame has nothing to dig.
+  assert.deepEqual(deadPortalFrame(world(portal(false)), OBSIDIAN, near)?.fallen, []);
+  // Gravel filling most of a ring of obsidian is no frame of the bot's.
+  const full = portal(false);
+  for (const k of ['10,65,20', '11,65,20', '10,66,20', '11,66,20']) full.set(k, 'gravel');
+  assert.equal(deadPortalFrame(world(full), OBSIDIAN, near), undefined);
+});
+
 const req = (prompt: string): LLMRequest => ({ system: '', prompt, purpose: 'plan' });
 
 function netherPrompt(o: { rethink?: string; health?: number; extra?: string }): string {

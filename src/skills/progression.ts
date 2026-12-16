@@ -2423,6 +2423,10 @@ export async function buildNetherPortal(ctx: SkillContext): Promise<string> {
     await gotoGoal(ctx, new goals.GoalBlock(plan.stand.x, plan.stand.y, plan.stand.z), 8000).catch(() => {});
     await placeAt(ctx, item, c);
   }
+  // Gravel or sand that fell in from over the inside once it was dug out (the top of the frame shuts
+  // the way in after it): dug out again. Recording 82's frame, 55 blocks down in gravel, had two
+  // gravel blocks on its bottom and did not light.
+  await clearFallenInside(ctx, plan.inside);
   // Light it from inside the frame's bottom.
   await gotoGoal(ctx, new goals.GoalBlock(plan.stand.x, plan.stand.y, plan.stand.z), 8000).catch(() => {});
   const fs = await carried(ctx, 'flint_and_steel');
@@ -2435,11 +2439,31 @@ export async function buildNetherPortal(ctx: SkillContext): Promise<string> {
   return `Built and lit a nether portal at ${fmt(plan.inside[0]!)}`;
 }
 
+/** Blocks that fall: dug out of a portal's inside after they have fallen in from over it. */
+const FALLEN = new Set(['gravel', 'sand', 'red_sand', 'suspicious_gravel', 'suspicious_sand']);
+
+/** Dig out of a portal's inside what has fallen in: a falling block still on its way first lands. */
+async function clearFallenInside(ctx: SkillContext, inside: Vec3[]): Promise<void> {
+  const { bot } = ctx;
+  const falling = () => Object.values(bot.entities).some((e) => e.name === 'falling_block' && inside.some((c) => Math.floor(e.position.x) === c.x && Math.floor(e.position.z) === c.z && e.position.distanceTo(c) < 8));
+  if (falling()) await waitFor(ctx, () => !falling(), 3000);
+  // The bottom first: digging one lets the ones over it fall to the bottom.
+  for (let round = 0; round < 6; round++) {
+    const c = [...inside].sort((a, b) => a.y - b.y).find((v) => FALLEN.has(bot.blockAt(v)?.name ?? ''));
+    if (!c) return;
+    checkAbort(ctx);
+    await digAt(ctx, c);
+    await waitFor(ctx, () => !falling(), 2000);
+  }
+}
+
 /** A nether portal frame with nothing lit inside: its 10 frame cells, the 6 inside, and which frame cells lack obsidian. */
 export interface DeadFrame {
   frame: Vec3[];
   inside: Vec3[];
   missing: Vec3[];
+  /** Inside cells with gravel or sand fallen in, to dig out before it can be lit. */
+  fallen: Vec3[];
   /** A bottom frame block with obsidian, to light from (its top face is inside the frame). */
   light: Vec3;
 }
@@ -2449,7 +2473,7 @@ const FRAME_FILL = new Set(['air', 'cave_air', 'void_air', 'fire', 'soul_fire', 
 /**
  * The frame of a 2-wide, 3-high nether portal within `radius` of `near` that is out (a ghast's
  * blast puts the portal blocks out; a dug frame block too), with at most `maxMissing` frame cells
- * short of obsidian and nothing in the way inside. The fullest frame first, then the nearest. The
+ * short of obsidian and nothing in the way inside but gravel or sand fallen in. The fullest frame first, then the nearest. The
  * portals a player builds, and those the game makes on the far side, are this size.
  */
 export function deadPortalFrame(bot: Pick<Bot, 'blockAt' | 'findBlocks'>, obsidianId: number, near: Vec3, radius = 12, maxMissing = 2): DeadFrame | undefined {
@@ -2473,7 +2497,10 @@ export function deadPortalFrame(bot: Pick<Bot, 'blockAt' | 'findBlocks'>, obsidi
         if (seen.has(key)) continue;
         seen.add(key);
         const inside = [0, 1].flatMap((i) => [0, 1, 2].map((j) => i0.plus(a.scaled(i)).plus(up.scaled(j))));
-        if (!inside.every((c) => FRAME_FILL.has(bot.blockAt(c)?.name ?? 'unloaded'))) continue;
+        const insideNames = inside.map((c) => bot.blockAt(c)?.name ?? 'unloaded');
+        if (!insideNames.every((n) => FRAME_FILL.has(n) || FALLEN.has(n))) continue;
+        // Not all of it: a block of gravel in a ring of obsidian is no frame.
+        if (insideNames.filter((n) => FALLEN.has(n)).length > 3) continue;
         const frame = [
           i0.minus(up),
           i0.minus(up).plus(a),
@@ -2491,7 +2518,8 @@ export function deadPortalFrame(bot: Pick<Bot, 'blockAt' | 'findBlocks'>, obsidi
         const light = frame.slice(0, 2).find((_, k) => names[k] === 'obsidian') ?? frame[0]!;
         const score = 10 - missing.length;
         const dist = i0.distanceTo(near);
-        if (!best || score > best.score || (score === best.score && dist < best.dist)) best = { frame, inside, missing, light, score, dist };
+        const fallen = inside.filter((_, k) => FALLEN.has(insideNames[k]!));
+        if (!best || score > best.score || (score === best.score && dist < best.dist)) best = { frame, inside, missing, fallen, light, score, dist };
       }
     }
   }
@@ -2521,6 +2549,7 @@ export async function relightPortal(ctx: SkillContext, near?: Vec3): Promise<str
     if (!passable(bot.blockAt(c))) await digAt(ctx, c);
     await placeAt(ctx, 'obsidian', c);
   }
+  if (frame.fallen.length) await clearFallenInside(ctx, frame.inside);
   const fs = await carried(ctx, 'flint_and_steel');
   if (!fs) throw new SkillError(`No flint and steel found to light the portal frame at ${fmt(frame.inside[0]!)} (makeFlintAndSteel())`);
   const bottom = bot.blockAt(frame.light)!;
@@ -2531,7 +2560,8 @@ export async function relightPortal(ctx: SkillContext, near?: Vec3): Promise<str
   await abortableWithin(ctx, bot.activateBlock(bottom, new Vec3(0, 1, 0) as never), 5000, 'lighting the portal');
   const ok = await waitFor(ctx, () => Boolean(bot.findBlock({ matching: portalId, maxDistance: 8 })), 2000);
   if (!ok) throw new SkillError(`Lit the frame at ${fmt(frame.inside[0]!)} but no portal came (is every frame block obsidian, and the inside empty?)`);
-  return `Lit the nether portal at ${fmt(frame.inside[0]!)} again${frame.missing.length ? ` (put back ${frame.missing.length} obsidian)` : ''}`;
+  const fixed = [frame.missing.length ? `put back ${frame.missing.length} obsidian` : '', frame.fallen.length ? `dug out ${frame.fallen.length} gravel or sand fallen in` : ''].filter(Boolean);
+  return `Lit the nether portal at ${fmt(frame.inside[0]!)} again${fixed.length ? ` (${fixed.join(', ')})` : ''}`;
 }
 
 /**

@@ -1552,6 +1552,22 @@ blocks: the rule against bridging over a drop looked for a floor within 3 blocks
 placed, and a pillar's floor is the blocks it has yet to place. Towers are now left out of that
 rule. And a walk that digs or builds on one spot gets 50 s, not 25, when it is digging rock by hand
 (7.5 s a block). Checked against the server (`npm run test:pit-out`, below).
+No block the pathfinder plans goes into a cell the bot stands in when its search begins, but by a
+tower step, a block put under the bot as it jumps (`src/bot/towerPlace.ts`). To climb a step it has
+to build, the pathfinder steps aside, puts a block in the cell it left and jumps onto it. Its search
+often runs over several ticks, and when a fuller result comes in it drops from the front the steps
+it takes as done, the step aside among them whenever the bot is nearer the next step than that one.
+The bot, still in the cell, then put the block into it, the server turned it down (a block is not
+put into a player), and the pathfinder planned the same again. Recording 82's bot, walking back to
+its death spot 50 blocks off, stood for 8 to 9 s at a time on a block it could not put down
+("Stuck: placing for 8s ... and it does not take", 8 to 21 failed placements a walk, five walks),
+was shot dead by a skeleton on the way and lost its things; a pearls bench bot failed 50
+placements on one walk to a warped forest in the Nether. A placement into the bot's own cells that
+still comes fails at once, with no packet the server would turn down, and a tower block is sent only
+once the server has the bot's feet above its cell, the look snapped to the block's top rather than
+turned (mineflayer turns the head at most 0.15 rad a tick before it sends, half a jump from straight
+ahead to straight down) (fixed: scenario `tower-place`, see Testing; old 1 of 6 rounds up, 5 to 28
+failed placements a round, new 5 of 5, none failed; not yet in a live run).
 No walk digs a block with lava over it or beside it: the pathfinder has a check for that, but
 collectBlock turns it off for good on the first block it mines.
 Nor one with water under rock over it (a flooded cave or tunnel: going up from that water it ends at
@@ -1887,7 +1903,7 @@ src/
                      housekeeping (armour, junk), combat (critical hits, safe footing, stepping under
                      flyers, the shield), the dragon's breath, the last death spot, aiming shots, not
                      staring at endermen, fast block searches, unsticking mineflayer-pvp and the
-                     pathfinder
+                     pathfinder, keeping the pathfinder's blocks out of the cells the bot stands in
   goals/             curriculum and milestone checks, progress store
   viewer/            prismarine-viewer with 26.1 → 1.21.4 translation, chase camera
   log/               console logger, JSONL turn log
@@ -2511,10 +2527,21 @@ gives up; `makeFlintAndSteel()` checks it has one after the craft. The `unlit` c
 and never lights it, then calls `buildNetherPortal()` with no obsidian: on the code before it threw
 "needs 10 obsidian"; now it lights the frame (0.2 s). `dug` and `blast` still pass.
 
+Recording 82's bot built its frame 55 blocks down by the lava it had cast its obsidian from, and it
+did not light: two gravel had fallen onto the frame's inside bottom (read from the world's saved
+region files afterwards). `buildNetherPortal()` threw "A portal frame needs 10 obsidian (have 0)"
+272 times in the next 364 turns, in a second each, until the run was stopped 5 minutes later: a
+frame with anything but air inside was not one to light again. Gravel or sand fallen into a frame
+is now dug out before it is lit, lowest first, once nothing is falling over it any more, and a
+frame with up to 3 of them inside counts as one to light again (`relightPortal()` digs them out).
+The `gravel` case is `unlit` with two gravel on the frame's inside bottom (fixed: old 0 of 2, "needs
+10 obsidian" as in the recording, new 3 of 3, lit in 2.0 to 2.4 s; `unlit` and `dug` still pass).
+
 ```bash
 npm run test:portal-relight -- --case dug
 npm run test:portal-relight -- --case blast
 npm run test:portal-relight -- --case unlit
+npm run test:portal-relight -- --case gravel
 ```
 
 Recording 47 set off back through the portal for food with 11 raw chicken, a furnace and 7 coal in
@@ -4110,6 +4137,30 @@ not in the repository; on another world pass a spot like it with `--at=x,y,z`.
 npm run test:delta-stall -- --server-cmd server4/cmd.txt
 ```
 
+Towering straight up (see the pathfinder's blocks under Base skills): in the sky at x/z 8700,
+y 150, a stone floor 3 by 3 and a walk to the cell 8 blocks straight up over its middle, which only
+building gets to, with 32 dirt. Each round clears the pillar and gives the walk 25 s; it passes if
+every round gets to the top. It prints each round's time and how many times the pathfinder started
+over on a failed placement; `--trace` logs every placement with where the bot stood, and each new
+plan's first steps. It needs the console pipe.
+
+| Code | Rounds up | Failed placements a round |
+| --- | --- | --- |
+| before (858bfdd) | 1 of 6, in 24.8 s | 5 to 28 |
+| the tower block's wait and snapped look alone | 0 of 8 | 10 to 30 |
+| now | 5 of 5, in 3.8 to 8.2 s | 0 |
+
+The trace of the code before showed what was going on: every placement the server turned down was
+made with the jump key up, the bot standing in the cell its block went into, the plan's step aside
+dropped; the wait for the feet alone did not help, and keeping planned blocks out of the cells the
+bot starts in did. The checks that build or climb as they walk (`pit-out`, `far-up`, `step-shaft`,
+`climb-bare`, `corner-jump`, `corner-hole`) still pass, one run each.
+
+```bash
+npm run test:tower-place -- --server-cmd server3/cmd.txt
+npm run test:tower-place -- --rounds 5 --trace
+```
+
 ### Timelapse
 
 `npm run timelapse` records one run as a video: the viewer with the chase camera in headless
@@ -4300,6 +4351,7 @@ strongholds of the first ring.
 | 79 | 11/25, 0 deaths, 25 turns, 25 LLM calls, ended after 12 minutes when the machine it ran on restarted, making its water bucket; video made from its pictures afterwards, kept, not uploaded | A new world. Wood at 0:54, the crafting table at 0:56, the wooden pickaxe at 0:59, the stone pickaxe at 1:14, a weapon at 1:30, the furnace at 1:56, food at 3:15 (4 LLM calls), torches at 4:08, the bed at 5:28 (3 LLM calls), the iron pickaxe at 7:00 (3 LLM calls) and armour and shield at 9:55 (3 LLM calls); it was making its water bucket when it stopped at 12:01, too soon for any of recording 78's fixes to come into play. Its pictures, counted on the scene alone, turn one way and straight back at 15 of 1661 pairs (0.9%), with no more than 5 in any minute (the worst in the 3rd minute of pictures), 1 of them with the camera under a roof and 13 in a wood's canopy; recording 78 counted the same way turns back at 626 of its 12519 (5.0%) |
 | 80 | 18/25, 1 death, 290 turns, 237 LLM calls, stopped by hand after 187 minutes to start recording 81 with the fixes below; video kept, not uploaded | A new world. Wood at 0:47, the crafting table at 0:54, the wooden pickaxe at 0:56, the stone pickaxe at 1:19, a weapon at 1:35, the furnace at 2:05, food at 3:58 (4 LLM calls) and torches at 4:58 (2 LLM calls); with no sheep found, the bed was set aside at 7:57. The iron pickaxe at 11:35 (4 LLM calls) and armour and shield at 14:49 (2 LLM calls). Making its water bucket, from 19:52 it went by turns for two zombies in a cave beside its shaft, out of reach both ways, 8 fights in 3.5 minutes (fixed: the walkers by a fight that cannot get at its mob are left alone too; scenario `penned-pair`, old 0 of 2, new 3 of 3), and had the bucket at 23:28 (9 LLM calls). With no chickens or spiders found, the bow and arrows were set aside at 39:41. The diamond pickaxe at 42:55 (6 LLM calls), obsidian at 52:24 (13 LLM calls), the portal at 53:46 (3 LLM calls) and the gold helmet at 55:03 (2 LLM calls); the bow and arrows set aside earlier were counted made at 57:08 (8 LLM calls), climbing back up for food. Through the portal at 63:33 (14 LLM calls). It saw a fortress 105 blocks off at 68:58, was walled in on one-wide perches by blazes and tunnelled away from 3 blazes, a skeleton and a wither skeleton, and at 76:18, out of cooked food 504 blocks from its portal, it went back for food; the trip back and in again took 19 minutes, and on the way its first diamond pickaxe wore out (it made a second from the diamonds it carried). Back at the fortress, at 103:33 a wither skeleton killed it at (83, 53, −411): the fight and flee reflexes took turns against it, a magma cube and a blaze, fleeing from 10 health, withering, took it to 5, and walling in, to 3. It lost all it had: the diamond pickaxe, the iron armour and gold helmet, the iron sword, the bow, 21 arrows and 5 diamonds. Back to life in the Overworld it was still counted as withering 9 minutes later (fixed: effects are cleared at death; scenario `effects-death`, old 0 of 2, new 3 of 3), and its turns walked it 5 minutes down its mine to its portal before `recoverItems`, there, found that its things lay where it had fled 3 mobs, and left them: at death the place had been looked up in the Overworld (fixed: it is looked up where the bot died, and as things on the far side of a portal do not age while the bot is away, they are now kept for when it has a sword and two pieces of armour again, the prompt saying so; unit tests; not yet in a live run). It made its tools, food, an iron chestplate and shield, a bow, an iron sword, 10 arrows, the gold helmet and the bed (142:49, 5 LLM calls) again and went back through at 147:21. Its iron pickaxe wore out at 149:09; at the fortress from 154:41 it killed 2 blazes from walls, one dropping a rod 25 blocks off that it never got to, and at 164:44, with too few arrows left, it set off back for feathers and flint toward its portal, 378 blocks off at y 45. The walk climbed from y 55 to 111 in its first three calls (fixed: Nether walks climb no higher than they must; scenario `sea-stop` from that walk's start on fresh terrain, old 2 of 3 at the portal, up to y 96 to 115, new 3 of 3, never over y 69; not yet in a live run), the three stone pickaxes it made from the stone it kept back were worn out by 170:07 (6 were kept back in the Nether, two pickaxes' worth), and it dug on by hand at y 112, 5 to 13 blocks a call for 12 calls, until at 181:38 it gave the bow up and went back toward the fortress (fixed: 15 kept back, five pickaxes' worth; unit test; not yet in a live run). It was stopped by hand at 187:20. Its pictures, counted on the scene alone, turn one way and straight back at 848 of 23025 pairs (3.7%), with no more than 20 in any minute (the worst in the 169th minute of pictures), 521 of them with the camera under a roof and 132 in a wood's canopy; recording 78 counted the same way turns back at 626 of its 12519 (5.0%) |
 | 81 | 18/25, 1 death, 264 turns, 210 LLM calls, stopped by hand after 171 minutes, walled in by a spawner with no cooked food left; video kept, not uploaded | A new world. Wood at 0:31, the crafting table at 0:33, the wooden pickaxe at 0:36, the stone pickaxe at 0:59, a weapon at 1:14, the furnace at 1:35, food at 2:56 (4 LLM calls), torches at 3:27, the bed at 4:45 (3 LLM calls), the iron pickaxe at 6:30 (3 LLM calls), armour and shield at 8:25 (2 LLM calls) and the water bucket at 11:47 (5 LLM calls). With no chickens or spiders found in 20 turns, the bow and arrows were set aside at 26:48. The diamond pickaxe at 29:49 (5 LLM calls), iron leggings and boots at 32:30, obsidian at 43:35 (15 LLM calls), the portal at 44:31 (2 LLM calls) and the gold helmet at 48:13 (5 LLM calls); through the portal at 48:45. It found a fortress at 55:01 and had its first rod at 57:29. At 67:59, four wither skeletons on it, it went up a 5-block pillar with a blaze 15 blocks off, killed three of the skeletons from the top while burning, and at 68:28, 27 s after it was up, a blaze's fireball killed it there (fixed: up its own pillar with a blaze in sight, it walls in on top; scenario `pillar-blaze`, old 3 of 3 alive but at 7.7, 2.3 and 6.9 health at the lowest, new 3 of 3 never set alight and at 19 health throughout). It lost all it had: the diamond pickaxe, 9 diamonds, the iron sword, the iron armour and gold helmet, the shield, its bow and the rod. Back to life in the Overworld, its next four calls went back for them toward its portal at y −55, 90 blocks across and then a shaft dug straight down from y 112 to y −37, and in the fifth, at 73:33, `recoverItems` found that they lay where 6 wither skeletons and a blaze had been and left them; they were never fetched (this run's code was older than the fix in recording 80's row, which looks the place up where the bot died and keeps it for when it has a sword and armour again). It made its tools, food, an iron chestplate and shield and the gold helmet again; its walk back down to the portal from 108:51 went 24 blocks down, then 45 up, then 57 down in three calls, before it climbed up again for spiders before the night. An iron sword at 117:00, the bow and arrows at 123:46 (33 LLM calls) and 46 arrows, and through the portal again at 136:50, about 550 blocks from its fortress's spawner. From 145:05 the reflexes walled it in on a bridge one wide, 16 to 21 blocks from the spawner, and it fought from windows in the walls, each fight from 20 health to 11 or 12 for one or two blazes; three blazes dropped rods 22 to 34 blocks off from 145:28 to 146:56. At 146:23 it boxed a way out 1 step "from" the spawner, 22 blocks off, with 6 wither skeletons round its walls, marked a crowd of blazes left there, and let the three rods lie until each was gone after 300 s, 150:28 to 151:56 (fixed: it leaves from the spawner only with three or more blazes within 20 blocks and the spawner within 20, and keeps clear only of a crowd with three or more blazes in it; unit test; not yet in a live run). Two more rods, 31 and 19 blocks off, were gone at 158:38 and 159:30 while it was walled in with 8 to 14 blazes about. At 155:59, at full health in walls 16 blocks from the spawner with 14 blazes about, it opened a window and went from 20 health to 8 in 9 s for one blaze killed with 7 shots (fixed: the window is shut under 16 health while the bot burns, as the fire takes about 4 more after a hit; scenario `window-crowd`, old 0 of 3, new 3 of 3). It ate 22 things in the 13 minutes from 144:57, its last cooked chicken at 155:10, then beef and 3 rotten flesh, and from 156:56, about 550 blocks from its portal with only raw chicken left, every call went back for food (fixed: the food margin to go back with grows with the way back, 16 points and one more for each 16 blocks past 64, 48 at most; unit test; not yet in a live run); each of those 19 calls stayed 15 s in the reflexes' walls, 5 to 16 blazes about, with no rock to tunnel off through and too few blocks for a covered way. It was stopped by hand at 171:12. Its pictures, counted on the scene alone, turn one way and straight back at 752 of 21094 pairs (3.6%), with no more than 23 in any minute (the worst in the 130th minute of pictures), 438 of them with the camera under a roof and 128 in a wood's canopy; recording 80 counted the same way turns back at 848 of its 23025 (3.7%). |
+| 82 | 15/25, 2 deaths, 438 turns, 428 LLM calls, stopped by hand after 49 minutes, in a loop beside the portal frame it had built, which never lit; video encoded from its pictures afterwards (the stop cut the encode short), kept, not uploaded | A new world. Wood at 0:29, the crafting table at 0:31, the wooden pickaxe at 0:34, the stone pickaxe at 0:53, a weapon at 1:08, the furnace at 1:32, food at 3:16 (4 LLM calls) and torches at 4:05 (2 LLM calls). At 4:28, walking down a hillside to make a bed, it slid along a dirt bank's corner, crouched at the edge, into a hole 25 blocks deep at (−334, 98, 251) and died, losing all it had (fixed: scenario `corner-hole`, old 0 of 2, new 3 of 3; see the edge guard). Its walks back to its things, 50 blocks off, stood for 8 to 9 s at a time on a block that would not go down ("Stuck: placing for 8s ... and it does not take", 8 to 21 failed placements a walk, five walks from 5:00 to 9:04): the pathfinder had dropped the step aside its plan began with and put the block into the cell the bot stood in (fixed: no planned block in the cells the bot stands in when the search begins, but by a tower step; scenario `tower-place`, old 1 of 6 rounds up, new 5 of 5; not yet in a live run). Running from mobs at dusk on the way, it was shot dead by a skeleton at 8:25 at (−308, 86, 270), and at 9:30 its things were gone. It waited out the night in a covered hole (9:30 to 18:34), made its tools, food and a furnace again, and the bed at 22:56 (5 LLM calls). The iron pickaxe at 25:01 (3 LLM calls), armour and shield at 27:56 (4 LLM calls), the water bucket at 29:46 (2 LLM calls), a bow from spider string and the bow-and-arrows stage on 36 snowballs dug from snow blocks at 32:08 (5 LLM calls), the diamond pickaxe at 34:24 (4 LLM calls) after a shaft 66 blocks straight down, and obsidian at 42:31 (7 LLM calls), cast at a lava pool at y −55. It built its portal frame there at 43:57, at (−411, −55, 377), and it did not light: two gravel had fallen onto the frame's inside bottom. From then on `buildNetherPortal()` threw "A portal frame needs 10 obsidian (have 0)" 272 times in 364 turns, between tunnel calls that went 0 blocks for lava ahead (fixed: gravel or sand fallen into a frame is dug out before it is lit, and such a frame counts as one to light again; scenario `portal-relight --case gravel`, old 0 of 2, new 3 of 3; not yet in a live run). It was stopped by hand at 48:45. Its pictures, counted on the scene alone, turn one way and straight back at 120 of 6398 pairs (1.9%), with no more than 14 in any minute (the worst in the 22nd minute of pictures), 64 of them with the camera under a roof and 30 in a wood's canopy; recording 81 counted the same way turns back at 752 of its 21094 (3.6%). |
 
 ### Results (stage 2)
 

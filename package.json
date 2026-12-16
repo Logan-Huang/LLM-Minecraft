@@ -90,7 +90,8 @@
     "test:walk-pickaxe": "tsx test/integration/walk-pickaxe.ts",
     "test:stale-collect": "tsx test/integration/stale-collect.ts",
     "test:corner-hole": "tsx test/integration/corner-hole.ts",
-    "test:delta-stall": "tsx test/integration/delta-stall.ts"
+    "test:delta-stall": "tsx test/integration/delta-stall.ts",
+    "test:tower-place": "tsx test/integration/tower-place.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",
