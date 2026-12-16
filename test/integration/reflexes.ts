@@ -1481,6 +1481,68 @@ async function windowWalker(c: Ctx, walkers: [string, number, number, number][],
   };
 }
 
+/**
+ * At full health on a nether-brick floor in the sky with a bow, 64 arrows and netherrack, eight
+ * blazes (with their AI) round it 5 to 9 blocks off: it walls in from their fire, heals, and fights
+ * from a window in the walls for 150 s from the first window fight. Passes with no death, 6 blazes
+ * or more killed, and health never under 12 in those 150 s.
+ */
+async function windowCrowd(c: Ctx): Promise<Check> {
+  const y = P + 50;
+  const x = CX - 30;
+  const z = CZ - 30;
+  cmd(`fill ${x - 15} ${y - 6} ${z - 15} ${x + 15} ${y + 12} ${z + 15} air`);
+  cmd(`fill ${x - 15} ${y} ${z - 15} ${x + 15} ${y} ${z + 15} nether_bricks`);
+  for (const item of ['iron_sword', 'shield', 'cooked_beef 16', 'netherrack 64', 'bow', 'arrow 64']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await waitFor(() => countItem(c.bot, 'netherrack') === 64 && countItem(c.bot, 'arrow') === 64, 3000);
+  await tp(c, x + 0.5, y + 1, z + 0.5);
+  await sleep(500);
+  const deaths0 = c.host.deaths.length;
+  let kills = 0;
+  const onDead = (e: { name?: string; position: Vec3 }) => {
+    if (e.name === 'blaze' && e.position.distanceTo(c.bot.entity.position) < 40) kills++;
+  };
+  c.bot.on('entityDead', onDead as never);
+  for (const [dx, dy, dz] of [[6, 3, 2], [-6, 4, 3], [5, 3, -5], [-5, 5, -5], [2, 6, -8], [-8, 3, 1], [6, 5, 6], [0, 4, 8]] as const) {
+    cmd(`summon blaze ${x + dx + 0.5} ${y + dy} ${z + dz + 0.5}`);
+  }
+  const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 20_000);
+  const start = c.reflexes.history.length;
+  const fought = await waitFor(() => c.reflexes.busyWith === 'cover-fight' || c.reflexes.history.slice(start).some((h) => h.name === 'cover-fight'), 60_000);
+  const t0 = Date.now();
+  const kills0 = kills;
+  const beef0 = countItem(c.bot, 'cooked_beef');
+  const arrows0 = countItem(c.bot, 'arrow');
+  let low = c.bot.health;
+  let alight = 0;
+  let wasAlight = false;
+  while (fought && Date.now() - t0 < 150_000 && c.host.deaths.length === deaths0) {
+    low = Math.min(low, c.bot.health);
+    const a = isOnFire(c.bot);
+    if (a && !wasAlight) alight++;
+    wasAlight = a;
+    await sleep(200);
+  }
+  c.bot.removeListener('entityDead', onDead as never);
+  const died = c.host.deaths.length > deaths0;
+  const killed = kills - kills0;
+  const fights = c.reflexes.history.slice(start).filter((h) => h.name === 'cover-fight');
+  const notes = fights.map((h) => (h.note ?? h.error ?? '').replace(/^Fought blazes and ghasts from the walls at [^(]*through a window in them /, ''));
+  const left = Object.values(c.bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(c.bot.entity.position) < 30).length;
+  cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..60]`);
+  cmd(`kill @e[type=item,x=${x},y=${y},z=${z},distance=..60]`);
+  await waitFor(() => !c.reflexes.busy, 15_000);
+  await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+  cmd(`fill ${x - 15} ${y - 6} ${z - 15} ${x + 15} ${y + 12} ${z + 15} air`);
+  return {
+    ok: walled && fought && !died && killed >= 6 && low >= 12,
+    detail: `${notes.slice(-4).join(' / ')} | walled ${walled}; ${fought ? `${fights.length} window fights in 150 s` : 'no window fight in 60 s'}; ${killed} blazes killed, ${left} left; ${arrows0 - countItem(c.bot, 'arrow')} arrows; lowest health ${low.toFixed(1)}; set alight ${alight} times; ${beef0 - countItem(c.bot, 'cooked_beef')} beef eaten; ${died ? 'died' : `health ${c.bot.health.toFixed(1)}`}`,
+  };
+}
+
 const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   async 'zombie-fight'(c) {
     cmd(`give ${c.name} stone_sword`);
@@ -3549,6 +3611,14 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   async 'window-near-walker'(c) {
     // As window-far-walker, with the skeleton 6 blocks off: the window stays shut.
     return windowWalker(c, [['skeleton', 6, 0, 1]], false);
+  },
+
+  async 'window-crowd'(c) {
+    // Recording 81's bot, at full health in walls 16 blocks from a spawner with 14 blazes about,
+    // opened a window and went from 20 health to 8 in 9 s for one blaze killed with 7 shots. Here the
+    // code before killed all eight but shut its window at 10 or 11 and burned on down to 7.6 (see
+    // WINDOW_SHUT_BURNING). See windowCrowd.
+    return windowCrowd(c);
   },
 
   async 'mob-in-corner'(c) {

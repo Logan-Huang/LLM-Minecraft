@@ -3640,6 +3640,15 @@ export const PERCH_BLAZE_SHOT = 32;
  */
 export const WINDOW_WALKER = 8;
 
+/**
+ * The health a window fight shuts its window under: 12, or 16 while the bot burns, as a blaze's
+ * fireball sets it alight for 5 s and the fire takes about 4 more after the hit, and nothing puts it
+ * out in the walls. The window-crowd scenario's bot, eight blazes round its walls, shut its window at
+ * 10 and 11 and burned on down to 7.6.
+ */
+export const WINDOW_SHUT_HEALTH = 12;
+export const WINDOW_SHUT_BURNING = 16;
+
 /** A blaze within 24 blocks (PERCH_BLAZE_SHOT in perch walls) or a ghast within GHAST_SHOT: what fightFromCover shoots at. */
 export function coverTargets(bot: Bot, perch = false): Entity[] {
   const me = bot.entity.position;
@@ -3720,9 +3729,10 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
   let end = '';
   try {
     while (Date.now() - start < maxMs) {
-      if (bot.health < 12) {
+      const burning = isOnFire(bot);
+      if (bot.health < (burning ? WINDOW_SHUT_BURNING : WINDOW_SHUT_HEALTH)) {
         await shut();
-        end = `closed the window at ${hp(bot)}`;
+        end = `closed the window at ${hp(bot)}${burning ? ', burning' : ''}`;
         break;
       }
       const me = bot.entity.position;
