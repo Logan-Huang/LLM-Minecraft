@@ -3248,6 +3248,21 @@ in them it picked up 16 and none burnt; 3 lay where it had boxed covered ways ou
 blazes (once with wither skeletons) and were never fetched, and 3 still lay about when the third run ended.
 The second run got no rods: its walks to the fortress's spawners were cut short by reflexes and the
 spawners passed over (see above).
+Two benches of six runs since, each run of up to 20 turns from one of two spots far out in the test
+server's Nether (three runs from each), with a bow, 64 arrows and 128 netherrack. On the code of the
+railed bridges (320cbeb), 1 of 6 had its 7 rods, in 8 turns and 6 LLM calls; 24 rods dropped near the
+bots and 14 were picked up, 10 of them in that run. One run burned to death twice (fixed: see the
+tunnel-lavafall check) and one was stranded out of blocks past the loaded world (fixed: the
+`bridge-far` check); in another, 6 rods dropped and none were picked up: one burnt in lava, and three were
+not walked to, with 4 blazes within 16 blocks of them, and were out of sight once the bot had gone
+96 blocks on (see the `walkin` and `crowd` cases). On the code of the crowd-zone fix (9f2393c),
+1 of 6 had its 7 rods, in 13 turns and 7 LLM calls, and none of the six died; 9 rods dropped and 8 were picked up. The one left lay 4 blocks from
+walls that a small magma cube kept shut until the rod despawned (fixed: the `window-small-cube` scenario).
+Of the other misses, two found no fortress in time (one in sight only at its 16th turn), one came to
+its spawner with no time left, and one lost 4 calls running, 1 s each, to a fortress search with
+every way blocked by lava (fixed: the `delta-stall` check) and got 1 rod. So most of what stands
+between these runs and their rods is finding the fortress and getting to its spawner, not the
+fights or the pick-ups.
 
 The creeper-chase check walls in a stone platform 81 across in the sky at x/z 7300, puts the bot in
 its middle in daytime with nothing in its hands and only the reflexes running, and summons a creeper
