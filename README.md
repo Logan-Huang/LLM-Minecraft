@@ -1326,6 +1326,16 @@ section (all air above ground and in the End's void, all stone deep down) withou
 search in the End read about seven million blocks and froze the bot for 8 seconds, long enough for an
 enderman to kill it while no reflex ran (found with Node's CPU profiler). Uniform sections get a
 one-entry palette when the bot starts (`src/bot/fastSearch.ts`).
+Path searches: each step of the pathfinder's search (about 40 ms of a tick) reads the same cells many
+times over, its own moves and then the bot's cost hooks (lava beside, drops, water overhead, edges),
+and each `bot.blockAt` builds a new block object from the chunk. On the rod-walk ground (a blaze rod
+on a wall top 14 blocks from a floating netherrack perch; `npm run test:rod-walk` below) the search ran
+out its 10 s after 7103 nodes with no way found, and a CPU profile put about 18 of the walk's 27 s of
+searching in `blockAt` and the block objects it made. While a search step runs, `bot.blockAt` now
+answers from a cache that lives for that step only (nothing in the world changes in the middle of
+one), and the same search opened 10559 nodes in 4.9 s and found a 79-move way round
+(`src/bot/searchCache.ts`). Checked on tower-place (5 of 5 rounds), corner-hole (walk and keys),
+bridge-drop and hill-walk: all passed. The rod walk itself still failed: see the rod-walk check.
 `mineBlock` asks `findBlocks` for up to 64 more blocks than it has already given up on, not just 64.
 `findBlocks` returns the nearest first, so 64 stone blocks on a sea bed too deep to dive for filled
 the list every time, and the stone under the sand beside recording 45's bot was never seen. This fix
@@ -3132,6 +3142,23 @@ go for them: it walks over for the first (4 s) and leaves the one over the lava 
 
 ```bash
 npm run test:fetch-drops
+```
+
+The rod-walk check is a blaze bench bot's miss: it shot a blaze dead 21.6 blocks off in a fortress,
+and its rod lay on a netherrack wall top 14 blocks from the floating perch the bot stood on, a 5-block
+drop to soul sand between. Its walk over took 20 s to get 2 blocks nearer, a second one planned for
+10 s and found no step, and the rod was left. The check needs that bench's Nether region file
+(r.-313.175.mca, from the bench world, which is not in the repository) copied over the server's
+before it starts; it stands the bot where the second walk began, drops a rod where that one lay, and
+calls `fetchDrops` for it as `killBlazes` did. `--plan` logs a full 10 s search first, `--map` the
+ground in layers, `--events` each block change near the bot and each time the pathfinder starts over.
+On the code of 16 December 14:48 it failed 7 of 7 (20 s walks, 400 to 472 plans), and with the search
+cache above 3 of 3: the search finds its way, but the walk starts over at every block it digs or puts
+down itself.
+
+```bash
+npm run test:rod-walk -- --server-cmd server5/cmd.txt
+npm run test:rod-walk -- --server-cmd server5/cmd.txt --plan --events
 ```
 
 The crowd-gone check lays a floor of nether bricks 39 long at x -3300, z 3300 in the Nether, the bot

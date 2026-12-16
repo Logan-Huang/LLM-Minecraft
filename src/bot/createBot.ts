@@ -12,6 +12,7 @@ import { cloudCost } from './breath.js';
 import { dragonCost } from './dragon.js';
 import { cliffEdge, lavaDropEdge } from './combat.js';
 import { installFastBlockSearch } from './fastSearch.js';
+import { installSearchBlockCache } from './searchCache.js';
 import { installGazeGuard } from './gaze.js';
 import { installDigWatchdog } from './digWatch.js';
 import { log } from '../log/logger.js';
@@ -498,6 +499,8 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   bot.once('spawn', () => installToolEconomy(bot));
   // bot.attack too: a sword's sweep must not catch a zombified piglin beside the target.
   bot.once('spawn', () => installSweepGuard(bot));
+  // bot.blockAt too: a cache for it while the pathfinder searches (see searchCache.ts).
+  bot.once('spawn', () => installSearchBlockCache(bot));
   // And no hit on a mob behind a wall, which the server would take (see hitSight.ts).
   bot.once('spawn', () => installHitSightGuard(bot));
   // And bot.placeBlock: a tower block goes in once the feet are above its cell (see towerPlace.ts).

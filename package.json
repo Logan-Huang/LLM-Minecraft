@@ -51,6 +51,7 @@
     "test:respawn-walk": "tsx test/integration/respawn-walk.ts",
     "test:bare-walk": "tsx test/integration/bare-walk.ts",
     "test:fetch-drops": "tsx test/integration/fetch-drops.ts",
+    "test:rod-walk": "tsx test/integration/rod-walk.ts",
     "test:creeper-chase": "tsx test/integration/creeper-chase.ts",
     "test:viewer-shell": "tsx test/integration/viewer-shell.ts",
     "test:feathers": "tsx test/integration/feathers.ts",
