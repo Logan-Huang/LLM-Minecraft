@@ -186,6 +186,13 @@ test('the turn scan remembers water in plain sight, and the scripted provider go
   const again = JSON.parse(demoScript(req(`[milestone:water_bucket]\n# Recent actions (oldest first)\n${tries}\n${failed}\n${skills}`), 5));
   assert.doesNotMatch(again.code, /recall\(/, 'twice in ten turns at most');
   assert.match(again.code, /explore\(/);
+
+  // On its way, with an earlier walk that "took longer": on to the water, not off exploring.
+  const onWay =
+    "LAST ACTION FAILED: SkillError: On the way to the water at (-610, 29, 339), 9 blocks off (17 nearer in the last 15 s), when this action's time ran out: call fillBucket('water') again to go on (before that: (-625, 74, 321): Walking there took longer than 15s (pathfinder: 300 plans))";
+  const on = JSON.parse(demoScript(req(`[milestone:water_bucket]\n${onWay}\n${skills}`), 6));
+  assert.match(on.code, /makeWaterBucket\(\)/);
+  assert.doesNotMatch(on.code, /explore\(/);
 });
 
 test('the scripted provider fetches logs when a recipe needs a crafting table and there are no planks', () => {

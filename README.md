@@ -947,7 +947,11 @@ lists it with distances:
   and five minutes later, in the mountains, had no water within 48 blocks. Now
   `fillBucket` with none in range says to go back to it, and the scripted provider walks back to it
   (`travelTo`) when it is 40 to 400 blocks off, at most twice in ten turns, before exploring at
-  random (unit test; not yet in a live run).
+  random (unit test; not yet in a live run). The same bot, later 9 blocks from cave water when its
+  turn ran out ("call fillBucket('water') again to go on"), was sent exploring by the scripted
+  provider, which read "took longer" from an earlier walk in the same message, and climbed 54 blocks
+  out of the ground (fixed: a failure that says "again to go on" is never "nothing in range"; unit
+  test; not yet in a live run).
 - **Places and notes the model keeps**: `remember("base")` saves where the bot stands,
   `remember("iron", {x, y, z})` a position, `remember("plan", "text")` a note (up to 30 of each);
   `recall` and `forget` read and remove them.

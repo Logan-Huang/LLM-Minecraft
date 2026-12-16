@@ -373,8 +373,12 @@ const demoRules: Script = (req, callIndex) => {
   // player picks up where they left off. Run 17 went for its furnace three times after a death, cut
   // short by a zombie each time, and each next turn went back to cooking with no furnace.
   const lastFailure = /LAST ACTION FAILED: ([^\n]*)/.exec(req.prompt)?.[1] ?? failureBeforeInterruption(req.prompt);
-  // A plain model would move somewhere else when nothing is in range or mining keeps failing.
-  const nothingNearby = /No .+ (?:within|found)|gave up|took longer|timed out|could not be reached|explore to find more/i.test(lastFailure);
+  // A plain model would move somewhere else when nothing is in range or mining keeps failing; not
+  // when the skill says it is on its way and to call it again. Recording 83's bot, 9 blocks from cave
+  // water with "call fillBucket('water') again to go on" (a walk before it had "took longer"), explored
+  // instead and climbed 54 blocks out of the ground.
+  const nothingNearby =
+    /No .+ (?:within|found)|gave up|took longer|timed out|could not be reached|explore to find more/i.test(lastFailure) && !/\bagain to go on\b/.test(lastFailure);
   const S = SCRIPT_SKILLS;
 
   // A warden: no gear a player makes beats it, and its boom reaches through rock. Up out of the deep
