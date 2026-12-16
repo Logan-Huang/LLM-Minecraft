@@ -1710,7 +1710,14 @@ time after hundreds of plans) (fixed: walk to the resting place; eye-pickup chec
 the 6 eyes that dropped picked up, the rest "No path to the goal!"; new 3 of 3, 8 of 8). An eye still
 floating on water after that walk it swims out to at the surface, looking at it and holding forward
 and jump (not yet checked: in a stronghold run an eye that came down on a frozen lake was left there,
-the walk "Stopped walking: the route went down under water", and no check has lost one so).
+the walk "Stopped walking: the route went down under water", and no check has lost one so). One that
+sank it waits for over it, head up, while it keeps moving: an eye drops from a few blocks up, goes
+down to the bottom of a deep sea and floats up again at about half a block a second. Both late-chain
+bots of 16 December threw their first eye from the sea they came in on, swam out over it, 9 to 11
+blocks down, and left it there after 4 s with no headway, one eye short of their 12 from then on
+(fixed: wait over it while it moves; scenario `eye-pickup --deep`, old 0 of 2 runs, 0 of 4 eyes that
+dropped picked up; new 3 of 3 runs, 8 of 8 eyes; not yet in a live run). `findStronghold()` swims the same way for an
+eye lying in water within 24 blocks before it walks on (not yet checked on its own).
 `sleepInBed()` finds or places a bed and sleeps in it (the game allows that only at night, with no
 monsters close), and picks a bed it put down up again in the morning to carry on. A bed is two
 blocks long and its head goes the way the player faces, so it looks for a dry spot with room for
@@ -2276,12 +2283,17 @@ to the spot in the air); after, 8 of 8 (new 3 of 3). `--water` makes the floor's
 where the eyes come down, a pool 18 by 18 and 4 deep, and `--ice` ices it over but for a hole 5 by 5
 where they come down, as the frozen lake where a stronghold run's bot lost an eye: both pass on the
 code before the swim out as after (pool: old 3 of 3 eyes, new 3 of 3; ice: old 2 of 2, new 3 of 3),
-the walk getting there each time.
+the walk getting there each time. `--deep` makes the whole floor a sea 41 by 41 and 12 deep, with
+the bot afloat in its middle, as the late-chain bots threw their first eye: each eye sinks 10 to 11
+blocks and comes up again in about 20 s. The code before swam over it and gave up after 4 s with no
+headway (old 0 of 2 runs, 0 of 4 eyes); waiting over it while it moves, the bot picks up each one as
+it comes up (new 3 of 3 runs, 8 of 8 eyes). The plain floor and `--water` pass after the change as before (plain: 2 of 2 eyes; `--water`: 2 of 2).
 
 ```bash
 npm run test:eye-pickup
 npm run test:eye-pickup -- --water
 npm run test:eye-pickup -- --ice
+npm run test:eye-pickup -- --deep
 ```
 
 Recording 72's portal back from the Nether was under the sea: at y -53, over 100 blocks under the

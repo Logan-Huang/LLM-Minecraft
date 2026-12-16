@@ -12,10 +12,11 @@ import { angry, stareAt } from '../bot/gaze.js';
 import { countItem } from '../bot/inventory.js';
 import { bestWeapon } from '../bot/gear.js';
 import { dimensionOf } from '../goals/curriculum.js';
-import { throwEnderEye, triangulate, useItemOn, compass } from './advanced.js';
+import { swimToDrop, throwEnderEye, triangulate, useItemOn, compass } from './advanced.js';
 import { fightEntity, placeAt, segmentNear, undergroundIn, underRock } from './base.js';
 import { coverItem, ENDER_HOLDABLE, leaveWater } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
+import { isWaterBlock } from '../bot/water.js';
 import { findSafeSpots, netherCrowd } from '../reflex/senses.js';
 import { trailThisVisit, trailToward } from '../bot/trail.js';
 import { restUp } from './survival.js';
@@ -1385,6 +1386,9 @@ export async function lineLeg(ctx: SkillContext, dx: number, dz: number, blocks:
  * until the portal room is in sight; an eye that goes down means the stronghold is below. Every eye
  * that drops is picked up again. Long trips take several calls.
  */
+/** Swims out for an eye of ender lying in water, by its entity id: two at most for each. */
+const eyeSwims = new Map<number, number>();
+
 export async function findStronghold(ctx: SkillContext): Promise<string> {
   const { bot, mcData } = ctx;
   if (dimensionOf(bot) !== 'overworld') throw new SkillError('Strongholds are in the Overworld; go back through the nether portal first');
@@ -1392,7 +1396,7 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
   const frameInSight = () => bot.findBlocks({ matching: frameId, maxDistance: 128, count: 1 })[0];
   const log: string[] = [];
   const eyesLying = () =>
-    Object.values(bot.entities).some(
+    Object.values(bot.entities).filter(
       (e) =>
         e.name === 'item' &&
         e.position.distanceTo(bot.entity.position) < 24 &&
@@ -1426,9 +1430,19 @@ export async function findStronghold(ctx: SkillContext): Promise<string> {
     // An eye lying about (one that dropped where the walk could not get to it at once, or a throw a
     // reflex cut short): every eye is needed for the portal, so pick it up first. The chain run's bot
     // lost 2 of its 12 eyes that way, and found the portal 3 eyes short.
-    if (eyesLying()) {
+    if (eyesLying().length) {
       const had = countItem(bot, 'ender_eye');
       await pickUpNearby(ctx, 24, ['ender_eye']);
+      // One in the water (sunk, coming up again, or afloat out from the shore): swim out over it, as
+      // throwEnderEye does for one it saw go down there.
+      for (const e of eyesLying()) {
+        if (timeLeft(ctx) < 12_000 || !isWaterBlock(bot.blockAt(e.position.floored())) || (eyeSwims.get(e.id) ?? 0) >= 2) continue;
+        eyeSwims.set(e.id, (eyeSwims.get(e.id) ?? 0) + 1);
+        await swimToDrop(ctx, e, Math.min(40_000, timeLeft(ctx) - 8000)).catch((err: Error) => {
+          checkAbort(ctx);
+          log.push(`an eye in the water was not picked up (${err.message})`);
+        });
+      }
       if (countItem(bot, 'ender_eye') > had) log.push(`picked up ${countItem(bot, 'ender_eye') - had} eye${countItem(bot, 'ender_eye') - had > 1 ? 's' : ''} of ender lying about`);
     }
     let trail = trails.get(bot);

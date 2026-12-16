@@ -310,14 +310,20 @@ export function restingPlace(bot: Bot, p: Vec3): Vec3 {
 
 /**
  * Swim out to an item floating on water and pick it up: look at it, hold forward, and jump to keep
- * the head up (and to climb a step on the way). Gives up when it gets no closer for 4 s.
+ * the head up (and to climb a step on the way). Gives up when it gets no closer for 4 s. One that sank
+ * (an eye drops from a few blocks up and goes down to the bottom of a sea before it floats up again,
+ * half a block a second) is waited for over it, head up, for as long as it keeps moving up or down:
+ * both late-chain bots swam out over their first eye, sunk 9 blocks down, and left it there.
  */
-async function swimToDrop(ctx: SkillContext, drop: Entity, maxMs: number): Promise<void> {
+export async function swimToDrop(ctx: SkillContext, drop: Entity, maxMs: number): Promise<void> {
   const { bot } = ctx;
   const until = Date.now() + maxMs;
   const inWater = () => (bot.entity as unknown as { isInWater?: boolean }).isInWater === true;
   let best = Infinity;
   let bestAt = Date.now();
+  let lastY = drop.position.y;
+  let movedAt = Date.now();
+  let waited = false;
   stopMotion(ctx);
   try {
     while (Date.now() < until && bot.entities[drop.id]) {
@@ -325,11 +331,24 @@ async function swimToDrop(ctx: SkillContext, drop: Entity, maxMs: number): Promi
       const p = bot.entity.position;
       const d = drop.position;
       const flat = Math.hypot(d.x - p.x, d.z - p.z);
+      if (Math.abs(d.y - lastY) > 0.2) {
+        lastY = d.y;
+        movedAt = Date.now();
+      }
+      const sunk = flat < 1.5 && p.y - d.y > 0.8 && isWaterBlock(bot.blockAt(d.floored()));
       if (flat < best - 0.5) {
         best = flat;
         bestAt = Date.now();
+      } else if (sunk && Date.now() - movedAt < 5000) {
+        bestAt = Date.now();
+        if (!waited) log.debug(`swimToDrop: over the drop, ${(p.y - d.y).toFixed(1)} blocks down in the water: waiting for it to come up`);
+        waited = true;
       } else if (Date.now() - bestAt > 4000) {
-        throw new SkillError(`no headway swimming to the eye on the water (${flat.toFixed(1)} blocks off, at ${p.floored()})`);
+        throw new SkillError(
+          sunk
+            ? `the eye sank ${(p.y - d.y).toFixed(0)} blocks under the water and stopped there (at ${d.floored()})`
+            : `no headway swimming to the eye on the water (${flat.toFixed(1)} blocks off, at ${p.floored()})`,
+        );
       }
       await bot.lookAt(new Vec3(d.x, p.y + 1.62, d.z), true);
       bot.setControlState('forward', flat > 0.3);
@@ -337,6 +356,10 @@ async function swimToDrop(ctx: SkillContext, drop: Entity, maxMs: number): Promi
       const collided = (bot.entity as unknown as { isCollidedHorizontally?: boolean }).isCollidedHorizontally === true;
       bot.setControlState('jump', inWater() || headUnderWater(bot) || collided);
       await sleepCtx(ctx, 100);
+    }
+    if (bot.entities[drop.id] && waited) {
+      const d = drop.position;
+      throw new SkillError(`the eye sank under the water and was still coming up (${(bot.entity.position.y - d.y).toFixed(0)} blocks down, at ${d.floored()}) when the time ran out`);
     }
   } finally {
     stopMotion(ctx);
@@ -424,7 +447,7 @@ export async function throwEnderEye(ctx: SkillContext): Promise<Record<string, u
       // down to the bottom, or is turned down for it: in a stronghold run an eye that came down on a
       // lake was left there, "Stopped walking: the route went down under water".
       if (bot.entities[drop.id] && onWater() && timeLeft(ctx) > 5000) {
-        await swimToDrop(ctx, drop, Math.min(20_000, timeLeft(ctx) - 3000)).catch((e: Error) => {
+        await swimToDrop(ctx, drop, Math.min(40_000, timeLeft(ctx) - 3000)).catch((e: Error) => {
           checkAbort(ctx);
           walkErr = e;
         });
