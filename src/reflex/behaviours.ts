@@ -3741,9 +3741,13 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
       // its withering drove the bot out of the walls to die. Only what the reflexes count as a threat
       // when they say (a zombified piglin only once it has turned on the bot): one wandering 2 to 4
       // blocks off had a test bot's window shut 83 times in 18 minutes with blazes about, none shot at.
+      // Nor a tiny or small magma cube, hit with the sword if it comes to the window (see smallCube):
+      // the reflex starts the fight with one about, and bench job1254's bot, walled in by a spawner
+      // with 8 to 16 blazes round it and a small magma cube 7 to 8 blocks off, ended it at once 89
+      // times in 7 minutes (85 with no window opened), a rod lying 4 blocks off all the while.
       const hostileNow = threats ? new Set(threats()) : undefined;
       const walker = Object.values(bot.entities).find(
-        (e) => e !== bot.entity && (hostileNow ? hostileNow.has(e) : isHostile(e, mcData)) && !FIREBALLERS.has(e.name ?? '') && e.position.distanceTo(me) < WINDOW_WALKER,
+        (e) => e !== bot.entity && (hostileNow ? hostileNow.has(e) : isHostile(e, mcData)) && !FIREBALLERS.has(e.name ?? '') && !smallCube(e) && e.position.distanceTo(me) < WINDOW_WALKER,
       );
       if (walker) {
         await shut();
@@ -3768,7 +3772,8 @@ export async function fightFromCover(c: ReflexCtx, s: Shelter, maxMs = 60_000, t
         end = `no blaze or ghast in view from the window for ${blind / 1000} s`;
         break;
       }
-      const close = inView.filter((e) => reachTo(bot, e) <= 2.9)[0];
+      const cube = Object.values(bot.entities).find((e) => smallCube(e) && !isDying(e) && e.position.distanceTo(me) < 5 && reachTo(bot, e) <= 2.9 && canSee(bot, e));
+      const close = inView.filter((e) => reachTo(bot, e) <= 2.9)[0] ?? cube;
       if (close) {
         if (Date.now() - lastHit > 650) {
           const sword = bestWeapon(bot);

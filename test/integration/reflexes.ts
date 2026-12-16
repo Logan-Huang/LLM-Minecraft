@@ -1431,7 +1431,7 @@ async function ghastStrike(c: Ctx, guard: boolean): Promise<{ ok: boolean; detai
  * down at [name, dx, dy, dz] from the walls, each on a block of its own when below. `open`: a window
  * fight should start within 30 s; else none in 20 s.
  */
-async function windowWalker(c: Ctx, walkers: [string, number, number, number][], open: boolean): Promise<Check> {
+async function windowWalker(c: Ctx, walkers: [string, number, number, number, string?][], open: boolean): Promise<Check> {
   const y = P + 50;
   const x = CX - 30;
   const z = CZ - 30;
@@ -1449,12 +1449,12 @@ async function windowWalker(c: Ctx, walkers: [string, number, number, number][],
   await waitFor(() => !c.reflexes.busy, 8000);
   const start = c.reflexes.history.length;
   const o = c.reflexes.sheltered?.origin ?? new Vec3(x, y + 1, z);
-  for (const [name, dx, dy, dz] of walkers) {
+  for (const [name, dx, dy, dz, nbt] of walkers) {
     if (dy < 0) {
       cmd(`fill ${o.x + dx - 1} ${o.y + dy - 1} ${o.z + dz - 1} ${o.x + dx + 1} ${o.y + dy - 1} ${o.z + dz + 1} nether_bricks`);
       cmd(`fill ${o.x + dx - 1} ${o.y + dy} ${o.z + dz - 1} ${o.x + dx + 1} ${o.y - 1} ${o.z + dz + 1} air`);
     }
-    cmd(`summon ${name} ${o.x + dx + 0.5} ${o.y + dy} ${o.z + dz + 0.5} {NoAI:1b,PersistenceRequired:1b}`);
+    cmd(`summon ${name} ${o.x + dx + 0.5} ${o.y + dy} ${o.z + dz + 0.5} {NoAI:1b,PersistenceRequired:1b${nbt ? `,${nbt}` : ''}}`);
   }
   const seen = await waitFor(() => walkers.every(([name]) => Object.values(c.bot.entities).some((e) => e.name === name)), 4000);
   const t0 = Date.now();
@@ -3611,6 +3611,14 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
   async 'window-near-walker'(c) {
     // As window-far-walker, with the skeleton 6 blocks off: the window stays shut.
     return windowWalker(c, [['skeleton', 6, 0, 1]], false);
+  },
+
+  async 'window-small-cube'(c) {
+    // As window-far-walker, with a small magma cube (4 health) 5 blocks off instead: the reflex opens
+    // the window with one about (see smallCube), and the window fight shut it at once for it. Bench
+    // job1254's bot, walled in by a spawner with 8 to 16 blazes round it and a small magma cube 7 to
+    // 8 blocks off, did so 89 times in 7 minutes, 85 with no window opened. It should open one and shoot.
+    return windowWalker(c, [['magma_cube', 5, 0, 1, 'Size:1']], true);
   },
 
   async 'window-crowd'(c) {
