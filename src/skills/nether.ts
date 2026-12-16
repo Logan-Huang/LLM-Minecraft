@@ -2800,6 +2800,27 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           blind.push(Date.now());
           const sp = pickSpawner(16);
           if (blind.length >= 2 && sp && !spawnerInSight(bot, sp) && timeLeft(ctx) > 25_000) {
+            // Not in among a crowd it cannot see, bow or not: left for a few minutes as from seven (they
+            // despawn with the bot 32 blocks off), and walked in on beside fewer. Recording 85's bot,
+            // with a bow, fell back from 6 blazes round a spawner in its room and 81 s later, back by it
+            // (the crowd is fallen back from again only after a minute) and done with a second fight
+            // with one it could not see, walked in beside the cage among them: its walls were refused
+            // 6 s with blazes in their cells, it went from 18 health to 9 alight, found no way out and
+            // burned to death.
+            const n = crowdNow();
+            if (n >= 4) {
+              blind.length = 0;
+              blindFights.set(bot, []);
+              farSpawners.set(sp.toString(), { n: 2, at: Date.now() });
+              noteCrowdLeft(bot, sp);
+              ctx.log(`${n} blazes within 20 blocks: leaving the spawner at ${fmt(sp)} for a few minutes, not in beside it among them (out of sight in its room)`);
+              release();
+              if (fillerCount(ctx) < COVER_RESERVE && timeLeft(ctx) > 20_000) await restockFiller(ctx, COVER_RESERVE + 8).catch(() => fillerCount(ctx));
+              await backOff(ctx, 40);
+              release = claim(bot, 'mob:blaze');
+              note = `; left ${n} blazes round the spawner at ${fmt(sp)}, out of sight in its room (too many to wall in beside it among; they despawn with the bot 32 blocks off): another spawner 40 blocks or more from them, or this one in 5 minutes`;
+              break;
+            }
             ctx.log(`${blind.length} fights with blazes out of sight and reach, the spawner at ${fmt(sp)} out of sight: in beside it`);
             blind.length = 0;
             blindFights.set(bot, []);
