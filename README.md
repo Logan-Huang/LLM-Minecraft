@@ -3496,6 +3496,14 @@ dropped near it, and it picked up 4 of them, 4 to 22 s after they fell, and ende
 `rod-walk` check now covers, and the other 4.6 blocks off; both were 96 blocks behind it when they
 went out of sight, 239 s and 137 s after they fell. The third found no fortress in its 20 turns (14
 LLM calls).
+A fifth bench, on the code of 16 December 18:43 (0158911), the same three runs from the same spot
+with the same kit: 1 of 3 had its 7 rods, in 18 turns and 10 LLM calls, and none died. The first saw
+a fortress 77 blocks off in its first turn; 8 rods dropped near it and it picked up 7 of them, 2 to
+11 s after they fell; the eighth fell 14.5 blocks off and went out of sight 44 s later as it moved
+on. The second and third searched south from their spots: the second saw a fortress 98 blocks off
+in its 19th turn, after about 1,550 blocks south and 260 west (17 LLM calls), and the third found
+none in its 20 turns, after about 1,300 blocks south and 340 east (16 LLM calls). The first's
+fortress lay about 500 blocks north-west of the second's start and 300 east of the third's.
 
 The creeper-chase check walls in a stone platform 81 across in the sky at x/z 7300, puts the bot in
 its middle in daytime with nothing in its hands and only the reflexes running, and summons a creeper
