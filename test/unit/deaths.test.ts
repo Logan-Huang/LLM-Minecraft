@@ -118,12 +118,67 @@ test('deaths: killed in a Nether place marked dangerous, back in the Overworld: 
   assert.equal(spot?.dimension, 'the_nether');
   assert.match(spot?.danger ?? '', /wither skeleton/i);
   assert.match(notes.at(-1)!, /dangerous place \([^)]*\), in the Nether: the items there do not age while you are away\. Leave them until you have a sword and two pieces of armour again/);
-  // The same death in the Overworld (a place there marked dangerous): left, as before.
+  // The same death in the Overworld (a place there marked dangerous), 140 blocks from where it comes
+  // back to life, where the items go on ageing: left, as before.
   const bot2 = fakeBot();
   const tracker2 = new DeathTracker(bot2, { turn: () => 1, record: () => {}, note: () => {}, log: () => {} });
-  markDanger(bot2, new Vec3(300, 40, 300), 'swarmed by 3 skeletons');
+  markDanger(bot2, new Vec3(100, 40, 100), 'swarmed by 3 skeletons');
   bot2.bag = [{ name: 'diamond_pickaxe', count: 1 }];
   bot2.on('death', () => (bot2 as unknown as { _client: EventEmitter })._client.emit('death_combat_event', { playerId: 1, message: 'Bot was shot by Skeleton' }));
-  await die(bot2, tracker2, new Vec3(302, 40, 301));
+  await die(bot2, tracker2, new Vec3(102, 40, 101));
   assert.equal(deathSpot(bot2), undefined);
+});
+
+test('deaths: killed at a dangerous Overworld place, back to life out of the items\' tick range: kept for when it is geared (recording 85)', async () => {
+  const { markDanger } = await import('../../src/bot/danger.js');
+  const bot = fakeBot();
+  const notes: string[] = [];
+  const tracker = new DeathTracker(bot, { turn: () => 1, record: () => {}, note: (t) => notes.push(t), log: () => {} });
+  // Recording 85: slain by zombies from a spawner by its portal, back to life 666 blocks off.
+  markDanger(bot, new Vec3(-463, -36, 916), 'zombies from a spawner');
+  bot.bag = [{ name: 'iron_sword', count: 1 }, { name: 'iron_chestplate', count: 1 }, { name: 'bow', count: 1 }, { name: 'cobblestone', count: 56 }];
+  bot.on('death', () => (bot as unknown as { _client: EventEmitter })._client.emit('death_combat_event', { playerId: 1, message: 'Bot was slain by Zombie' }));
+  (bot.entity as unknown as { position: Vec3 }).position = new Vec3(-462.5, -36, 916.5);
+  tracker.sample();
+  tracker.sample();
+  bot.emit('death');
+  bot.bag = [];
+  (bot.entity as unknown as { position: Vec3 }).position = new Vec3(-234, 92, 291);
+  bot.emit('spawn');
+  await new Promise((r) => setTimeout(r, 1600));
+  const spot = deathSpot(bot);
+  assert.equal(spot?.dimension, 'overworld');
+  assert.match(spot?.danger ?? '', /zombie/i);
+  assert.match(notes.at(-1)!, /dangerous place \([^)]*\), 6\d\d blocks from where you came back to life: the items there do not age while you are more than about 160 blocks from them\. Leave them until you have a sword and two pieces of armour again, then go back for them/);
+});
+
+test('deaths: slain by zombies inside a spawner\'s keep-away ground, back to life far off: kept for later, no warden in the note (recording 85)', async () => {
+  const { markAvoid, markDanger, noGearHelps, dangerAt } = await import('../../src/bot/danger.js');
+  const bot = fakeBot();
+  const notes: string[] = [];
+  const tracker = new DeathTracker(bot, { turn: () => 1, record: () => {}, note: (t) => notes.push(t), log: () => {} });
+  // leaveSpawner marked the zombie spawner by its portal 5 minutes before (as spawners.ts does).
+  const zone = markAvoid(bot, new Vec3(-470, -40, 920), 'a zombie spawner, its mobs swarm whoever comes near', 24);
+  zone.spawner = true;
+  bot.bag = [{ name: 'iron_sword', count: 1 }, { name: 'iron_chestplate', count: 1 }, { name: 'golden_helmet', count: 1 }, { name: 'shield', count: 1 }];
+  bot.on('death', () => (bot as unknown as { _client: EventEmitter })._client.emit('death_combat_event', { playerId: 1, message: 'Bot was slain by Zombie' }));
+  (bot.entity as unknown as { position: Vec3 }).position = new Vec3(-462.5, -36, 916.5);
+  tracker.sample();
+  tracker.sample();
+  bot.emit('death');
+  bot.bag = [];
+  (bot.entity as unknown as { position: Vec3 }).position = new Vec3(-284, 123, 309);
+  bot.emit('spawn');
+  await new Promise((r) => setTimeout(r, 1600));
+  // The zone keeps its own reason, and is still not one gear cannot help with.
+  assert.match(dangerAt(bot, new Vec3(-463, -36, 916))!.why, /zombie spawner/);
+  assert.equal(noGearHelps(dangerAt(bot, new Vec3(-463, -36, 916))), false);
+  assert.match(deathSpot(bot)?.danger ?? '', /zombie spawner/);
+  assert.doesNotMatch(notes.at(-1)!, /warden/i);
+  assert.match(notes.at(-1)!, /dangerous place \(a zombie spawner[^)]*\), 65\d blocks from where you came back to life[^]*Leave them until you have a sword and two pieces of armour again, then go back for them/);
+  // A warden's ground stays one no gear helps with, and a mob marked there does not rename it.
+  const w = markAvoid(bot, new Vec3(0, -50, 0), 'a warden (the deep dark)');
+  markDanger(bot, new Vec3(2, -50, 1), 'swarmed by 2 zombies');
+  assert.equal(w.why, 'a warden (the deep dark)');
+  assert.equal(noGearHelps(w), true);
 });

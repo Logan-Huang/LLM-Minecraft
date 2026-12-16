@@ -89,6 +89,15 @@ export function itemsTicking(spot: Pick<DeathSpot, 'pos' | 'dimension'>, dimensi
   return Boolean(pos) && dimension === spot.dimension && chunks(spot.pos, pos!) <= TICK_CHUNKS;
 }
 
+/**
+ * Whether the items lying at the spot stand still now: the bot in another dimension, or out of their
+ * tick range (and the spot out of the spawn chunks). Then a dangerous place is one to come back to
+ * with a sword and armour, not one to give up on.
+ */
+export function itemsWaiting(bot: Bot, spot: Pick<DeathSpot, 'pos' | 'dimension'>): boolean {
+  return !itemsTicking(spot, dimensionName(bot), bot.entity?.position, (bot as { spawnPoint?: Vec3 }).spawnPoint);
+}
+
 /** Bring the age of the dropped items up to now; called on every reflex tick (the gap counts as now). */
 export function ageDeathSpot(bot: Bot, now = Date.now()): void {
   const spot = spots.get(bot);

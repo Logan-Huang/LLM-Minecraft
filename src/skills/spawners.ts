@@ -145,7 +145,8 @@ export async function leaveSpawner(ctx: SkillContext): Promise<string> {
   const sp = spawnersNear(bot, 32)[0];
   if (!sp) return 'No mob spawner within 32 blocks: nothing to leave';
   const what = describeSpawner(sp);
-  markAvoid(bot, sp.pos, `a ${sp.mob ? `${sp.mob} ` : ''}spawner, its mobs swarm whoever comes near`, 24);
+  const zone = markAvoid(bot, sp.pos, `a ${sp.mob ? `${sp.mob} ` : ''}spawner, its mobs swarm whoever comes near`, 24);
+  if (zone.count === 1) zone.spawner = true;
   const me = bot.entity.position;
   const dx = me.x - (sp.pos.x + 0.5);
   const dz = me.z - (sp.pos.z + 0.5);

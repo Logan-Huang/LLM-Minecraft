@@ -18,6 +18,11 @@ export interface DangerZone {
   count: number;
   /** Kept away from even with a sword and armour (a warden: no gear a player makes stands up to it). */
   always?: boolean;
+  /**
+   * A mob spawner's ground (kept away from too, while it spawns): gear dropped there is still worth a
+   * trip back with a sword and armour, as a warden's or a bastion's is not.
+   */
+  spawner?: boolean;
 }
 
 export const DANGER_MS = 15 * 60_000;
@@ -43,7 +48,9 @@ export function markDanger(bot: Bot, pos: Vec3, why: string, dimension = dimensi
   if (near) {
     near.at = now;
     near.count++;
-    near.why = why;
+    // Not over a keep-away zone's own reason: recording 85's zombie spawner became "slain by Zombie",
+    // and the death note then took it for a warden's ground.
+    if (!near.always) near.why = why;
     return near;
   }
   const z: DangerZone = { pos: pos.clone(), radius: RADIUS, dimension, at: now, why, count: 1 };
@@ -67,6 +74,11 @@ export function markAvoid(bot: Bot, pos: Vec3, why: string, radius = 48, dimensi
   const z: DangerZone = { pos: pos.clone(), radius, dimension, at: now, why, count: 1, always: true };
   list.push(z);
   return z;
+}
+
+/** Gear dropped in this zone is lost for good: no sword or armour a player makes gets it back (a warden, a bastion). */
+export function noGearHelps(z: DangerZone | undefined): boolean {
+  return Boolean(z?.always && !z.spawner);
 }
 
 /** Forget the zone round pos (a spawner that has been broken). */

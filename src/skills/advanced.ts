@@ -759,6 +759,10 @@ async function sleepInBed(ctx: SkillContext): Promise<string> {
     const b = bot.blockAt(bed!.position);
     if (!b?.name.endsWith('_bed')) return '';
     try {
+      // Room for it first: recording 85's bot, its bag full after a night at y -56, broke its bed and
+      // left it lying 0.4 blocks from its feet (62:54).
+      const { makeRoom } = await import('./progression.js');
+      await makeRoom(ctx, b.name);
       await abortableWithin(ctx, bot.dig(b, true), 5000, 'picking the bed up');
       const hasBed = () => bot.inventory.items().some((it) => it.name.endsWith('_bed'));
       for (let i = 0; i < 24 && !hasBed(); i++) {

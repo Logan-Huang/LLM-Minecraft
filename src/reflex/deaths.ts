@@ -5,8 +5,8 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import type { Vec3 } from 'vec3';
 import { inventoryCounts } from '../bot/inventory.js';
-import { clearDeathSpot, deathSpot, itemTimeLeft, junk, setDeathSpot, waterSurfaceAbove, underRock, worthFetching } from '../bot/deathSpot.js';
-import { dangerAt, markAvoid, noteMobDeath } from '../bot/danger.js';
+import { clearDeathSpot, deathSpot, itemsWaiting, itemTimeLeft, junk, setDeathSpot, TICK_RANGE, waterSurfaceAbove, underRock, worthFetching } from '../bot/deathSpot.js';
+import { dangerAt, markAvoid, noGearHelps, noteMobDeath } from '../bot/danger.js';
 import { dimensionOf } from '../goals/curriculum.js';
 import { isLava, swimRoute, touchingLava } from './senses.js';
 import type { DeathRecord } from '../goals/progress.js';
@@ -144,8 +144,14 @@ export class DeathTracker {
     const worth = Object.keys(p.inv).some((n) => (p.inv[n] ?? 0) > (after[n] ?? 0) && !junk(n));
     // Across a portal the items do not age while the bot is away: there a dangerous place is one to go
     // back to with a sword and armour (recording 80's diamond pickaxe and iron armour lay 25 blocks from
-    // the fortress it went back to 45 minutes later), not one to give up on.
-    const later = Boolean(den && !den.always && worth && dim !== dimensionOf(bot) && !p.keptEarlier && deathSpot(bot) && !deathSpot(bot)!.lostForGood);
+    // the fortress it went back to 45 minutes later), not one to give up on. So too in the same world
+    // when the bot came back to life out of their tick range: recording 85's bot, slain by zombies from
+    // a spawner by its portal with its iron sword, armour, shield, gold helmet and bow on it (206:16),
+    // came back to life about 650 blocks off, was told to leave them and made new ones; 44 minutes on,
+    // its walks were heading back down to that portal, 23 blocks from where they lay.
+    const away = dim !== dimensionOf(bot) || itemsWaiting(bot, { pos: p.pos, dimension: dim });
+    const hopeless = noGearHelps(den);
+    const later = Boolean(den && !hopeless && worth && away && !p.keptEarlier && deathSpot(bot) && !deathSpot(bot)!.lostForGood);
     if (later) deathSpot(bot)!.danger = den!.why;
     else if (lostParts.length && (den || !worth) && !p.keptEarlier) clearDeathSpot(bot);
     const earlier = p.keptEarlier ? deathSpot(bot) : undefined;
@@ -159,8 +165,13 @@ export class DeathTracker {
         (lostParts.length
           ? /lava/i.test(cause) || /in lava/.test(p.context)
             ? 'They burned in the lava: there is nothing to go back for.'
-            : den?.always
-              ? `A warden is there (${den.why}): no gear stands up to it. Leave the items; make new tools and work well away from it, out of the deep dark.`
+            : hopeless && /warden|deep dark/i.test(den!.why)
+              ? `A warden is there (${den!.why}): no gear stands up to it. Leave the items; make new tools and work well away from it, out of the deep dark.`
+              : hopeless
+              ? `That is a place to keep away from whatever the gear (${den!.why}). Leave the items; make new tools and work well away from it.`
+              : later && dim === dimensionOf(bot)
+              ? `That is a dangerous place (${den!.why}), ${Math.round(here.distanceTo(p.pos))} blocks from where you came back to life: the items there do not age while you are more than about ${TICK_RANGE} blocks from them. ` +
+                'Leave them until you have a sword and two pieces of armour again, then go back for them; recoverItems() fetches them.'
               : later
               ? `That is a dangerous place (${den!.why}), in the ${dim === 'the_nether' ? 'Nether' : dim}: the items there do not age while you are away. ` +
                 'Leave them until you have a sword and two pieces of armour again, then go back through the portal for them; recoverItems() fetches them.'

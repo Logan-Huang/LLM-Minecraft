@@ -3,7 +3,7 @@
 import type { Bot } from 'mineflayer';
 import type { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
-import { clearDeathSpot, deathSpot, itemTimeLeft, TICK_RANGE, worthFetching } from '../bot/deathSpot.js';
+import { clearDeathSpot, deathSpot, itemsWaiting, itemTimeLeft, TICK_RANGE, worthFetching } from '../bot/deathSpot.js';
 import { HOME_JOIN, routeBack, trailBefore } from '../bot/trail.js';
 import { countItem, inventoryCounts } from '../bot/inventory.js';
 import { log } from '../log/logger.js';
@@ -12,7 +12,7 @@ import { dimensionOf } from '../goals/curriculum.js';
 import { bestFood, eat } from './base.js';
 import { checkAbort, gotoGoal, sleepCtx, timeLeft } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
-import { dangerAt, geared } from '../bot/danger.js';
+import { dangerAt, geared, noGearHelps } from '../bot/danger.js';
 import { FOOD_ANIMALS, forgetSighting, nearestSighting } from '../bot/sightings.js';
 import { candidateSpots, shelterPlan } from '../reflex/behaviours.js';
 import { isOnFire } from '../reflex/senses.js';
@@ -163,9 +163,9 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   // killed by a piglin brute in a bastion, went back through the portal with no sword, armour or
   // pickaxe, found there that the items lay among the brutes, and then searched the Nether bare.
   const den = dangerAt(bot, spot.pos, spot.dimension);
-  if (den?.always) {
+  if (noGearHelps(den)) {
     clearDeathSpot(bot);
-    throw new SkillError(`The items lie where ${den.why}: no gear stands up to that, so they stay there. Make new tools.`);
+    throw new SkillError(`The items lie where ${den!.why}: no gear stands up to that, so they stay there. Make new tools.`);
   }
   const danger = den?.why ?? spot.danger;
   if (danger && !geared(bot)) {
@@ -173,6 +173,10 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
     // (recording 80's diamond pickaxe and iron armour, among wither skeletons by a fortress).
     if (spot.danger && dimensionOf(bot) !== spot.dimension) {
       throw new SkillError(`The items lie in a dangerous place (${danger}) on the other side of the portal, where they do not age: not going back there without a sword and armour. Back for them once you have those.`);
+    }
+    // Far off in this world, out of their tick range, they keep as well (recording 85's zombie spawner).
+    if (spot.danger && itemsWaiting(bot, spot)) {
+      throw new SkillError(`The items lie in a dangerous place (${danger}), ${Math.round(bot.entity.position.distanceTo(spot.pos))} blocks off, where they do not age while you are far from them: not going back there without a sword and armour. Back for them once you have those.`);
     }
     clearDeathSpot(bot);
     throw new SkillError(`The items lie in a dangerous place (${danger}): not going back there without a sword and armour. Left them.`);

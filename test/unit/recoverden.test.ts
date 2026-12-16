@@ -54,6 +54,19 @@ test('recoverItems: only common blocks the other side of the portal: let them go
   await assert.rejects(recoverItems(ctx(worth)), /looked for the portal/);
 });
 
+test('recoverItems: a dangerous place far off in this world, no gear: kept for later; near, left (recording 85)', async () => {
+  // 666 blocks off, out of the items' tick range: they keep.
+  const far = overworldBot();
+  setDeathSpot(far, { at: Date.now(), pos: new Vec3(-463, -36, 916), dimension: 'overworld', items: { iron_sword: 1 }, danger: 'zombies from a spawner' });
+  await assert.rejects(recoverItems(ctx(far)), /zombies from a spawner\), 1031 blocks off, where they do not age[^]*Back for them once you have those/);
+  assert.equal(deathSpot(far)?.danger, 'zombies from a spawner');
+  // 100 blocks off they age all the same: left, as before.
+  const near = overworldBot();
+  setDeathSpot(near, { at: Date.now(), pos: new Vec3(60, 40, 80), dimension: 'overworld', items: { iron_sword: 1 }, danger: 'zombies from a spawner' });
+  await assert.rejects(recoverItems(ctx(near)), /without a sword and armour\. Left them/);
+  assert.equal(deathSpot(near), undefined);
+});
+
 test('recoverItems: a dangerous place on the far side of the portal, no gear: kept for later, not given up (recording 80)', async () => {
   const pos = new Vec3(83, 53, -411);
   const bare = overworldBot();

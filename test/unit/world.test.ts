@@ -886,3 +886,26 @@ test('dropped items in a dangerous Nether place: left until geared, then back th
   assert.match(geared, /- At \(83, 53, -411\) in the Nether; you are in the Overworld, so they do not age/);
   clearDeathSpot(bot as never);
 });
+
+test('dropped items in a dangerous Overworld place far off: left until geared, then back for them (recording 85)', async () => {
+  const { setDeathSpot, clearDeathSpot } = await import('../../src/bot/deathSpot.js');
+  const { bot, world } = setup();
+  const bag: string[] = [];
+  bot.inventory = { items: () => bag.map((name) => ({ name, count: 1 })), slots: Array(46).fill(null) };
+  // Slain by zombies from a spawner by its portal; the bot is 900 blocks off, out of their tick range.
+  setDeathSpot(bot as never, { at: Date.now(), pos: new Vec3(-463, -36, 916), dimension: 'overworld', items: { iron_sword: 1, iron_chestplate: 1, bow: 1 }, danger: 'zombies from a spawner' });
+  const bare = world.describe();
+  assert.match(bare, /- At \(-463, -36, 916\), 9\d\d blocks off, a dangerous place \(zombies from a spawner\): they do not age while you are more than about 160 blocks from them[^\n]*Leave them until you have a sword and two pieces of armour/);
+  const dropped = (text: string) => /# Items you dropped when you died\n[^\n]*/.exec(text)![0];
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const p = (text: string, bagText: string) =>
+    `[milestone:blaze_rods]\nTime: day (6000/24000)\nPosition: x=100 y=64 z=200 (overworld)\nHealth: 20/20  Food: 20/20  Saturation: 4.2\nEquipped: hand=none, offhand=none, armor=\nInventory (2 kinds): ${bagText}\n\n${dropped(text)}\n\n# Your learned skills\nNone yet.`;
+  // No gear: not back to the zombies.
+  assert.notEqual(JSON.parse(demoScript(req(p(bare, 'stone_pickaxe x1, cooked_beef x8')), 8)).subgoal, 'recover items');
+  // A sword and two pieces of armour: the usual line, and back for them.
+  bag.push('iron_sword', 'iron_chestplate', 'golden_helmet');
+  const geared = world.describe();
+  assert.match(geared, /- At \(-463, -36, 916\), 9\d\d blocks away: about 5 min before they despawn/);
+  assert.equal(JSON.parse(demoScript(req(p(geared, 'iron_sword x1, iron_chestplate x1, golden_helmet x1, cooked_beef x8')), 8)).subgoal, 'recover items');
+  clearDeathSpot(bot as never);
+});

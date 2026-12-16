@@ -237,7 +237,9 @@ export class WorldMemory {
       const mins = Math.max(1, Math.floor(left / 60_000));
       parts.push(
         '# Items you dropped when you died\n' +
-          (spot.dimension === dim
+          (spot.dimension === dim && worthFetching(spot.items) && spot.danger && !geared(this.bot)
+            ? `- At ${fmt(spot.pos)}${here ? `, ${Math.round(here.distanceTo(spot.pos))} blocks off` : ''}, a dangerous place (${spot.danger}): they do not age while you are more than about ${TICK_RANGE} blocks from them (about ${mins} min left). Leave them until you have a sword and two pieces of armour again, then go back; recoverItems() fetches them.`
+            : spot.dimension === dim
             ? `- At ${fmt(spot.pos)}${here ? `, ${Math.round(here.distanceTo(spot.pos))} blocks away` : ''}: about ${mins} min before they despawn (they age only while you are within about ${TICK_RANGE} blocks of them). recoverItems() walks back for them.`
             : worthFetching(spot.items) && spot.danger && !geared(this.bot)
               ? `- At ${fmt(spot.pos)} in the ${pretty(spot.dimension)}, a dangerous place (${spot.danger}): they do not age until you are back near them (about ${mins} min left then). Leave them until you have a sword and two pieces of armour again, then go back through the portal; recoverItems() fetches them.`
