@@ -23,7 +23,7 @@ import { runSandboxed, type RunResult } from '../sandbox/runner.js';
 import type { SkillRegistry } from '../skills/registry.js';
 import { SkillLibrary } from '../skills/library.js';
 import { isNightTime } from '../skills/survival.js';
-import { describeSpawner, spawnerChoice, spawnersNear } from '../skills/spawners.js';
+import { describeSpawner, refundSpawnerTry, spawnerChoice, spawnersNear } from '../skills/spawners.js';
 import type { SkillContext } from '../skills/types.js';
 import { parseAction, type Action } from './parse.js';
 import { buildRetryPrompt, buildSystemPrompt, buildTurnPrompt } from './prompts.js';
@@ -729,6 +729,8 @@ export class Agent {
     const moved = startPos && bot.entity ? startPos.distanceTo(bot.entity.position) : 0;
     this.reflect(summary, moved, gainedWorth(delta).length > 0);
     const broke = result.interrupted && !this.diedSinceLastTurn ? /Interrupted by reflex: (.*)/.exec(result.error ?? '')?.[1] : undefined;
+    const tries = spawner && broke && this.spawnerTurn ? this.spawnerTries.get(this.spawnerTurn.key) : undefined;
+    if (tries && refundSpawnerTry(tries, this.spawnerTurn!.act)) log.debug(`spawner: the ${this.spawnerTurn!.act} turn was cut short by a reflex (${broke}); not counted`);
     const times = (again?.times ?? 0) + 1;
     if (action && broke && times <= RESUMES_IN_A_ROW) this.resume = { milestone: milestone.id, action, times, why: broke, dimension: again?.dimension ?? startDimension };
     library.flush();
@@ -926,7 +928,9 @@ export class Agent {
   }
 
   /** Mob spawners met, by position: how often each was gone for or left (see spawnerAction). */
-  private readonly spawnerTries = new Map<string, { breaks: number; leaves: number; at: number }>();
+  private readonly spawnerTries = new Map<string, { breaks: number; leaves: number; refunds?: number; at: number }>();
+  /** The spawner this turn's action went for, and how (see refundSpawnerTry). */
+  private spawnerTurn?: { key: string; act: 'break' | 'leave' };
 
   /**
    * A mob spawner within 20 blocks in the Overworld: break it before going on with the work, as a
@@ -936,6 +940,7 @@ export class Agent {
    */
   private spawnerAction(): Action | undefined {
     const { bot, mcData } = this.d;
+    this.spawnerTurn = undefined;
     if (!bot.entity) return undefined;
     const sp = spawnersNear(bot, 20)[0];
     if (!sp) return undefined;
@@ -949,6 +954,7 @@ export class Agent {
     const pickaxe = bot.inventory.items().some((i) => i.name.endsWith('_pickaxe'));
     const covered = Boolean(bot.inventory.slots[6]) || bot.inventory.items().some((i) => i.name === 'shield') || bot.inventory.slots[45]?.name === 'shield';
     const choice = spawnerChoice({ pickaxe, health: bot.health, crowd, mob: sp.mob, covered, breaks: t.breaks, leaves: t.leaves });
+    if (choice?.act) this.spawnerTurn = { key, act: choice.act };
     if (choice?.act === 'break') {
       t.breaks++;
       return {

@@ -1795,6 +1795,12 @@ hunted beside a cave spider spawner for two and a half minutes, killed ten cave 
 fights, and was then killed by seven at once. Side run 2's bot, back from a death with nothing on, went
 for a skeleton spawner 20 blocks off at full health with a stone sword, and its skeletons shot it down
 to 0.5 health; a player with no armour keeps away from one (`test/unit/spawner-choice.test.ts`).
+A spawner turn that a reflex breaks into (a mob from the cage, most often) is not counted as a try,
+four times at most per spawner: recording 85's bot, 5 blocks from a zombie spawner 14 blocks from its
+portal deep in a mine at 200:40, had both of its breaks cut short by zombies from the cage, killed
+them losing 1 health, and was then sent away from the spawner, 2 blocks off at full health, "could
+not break it": twice, climbing 33 and then 53 blocks back up, between walks back down to its portal
+past it (fixed: unit test; not yet in a live run).
 
 That death also showed a pathfinder freeze, now fixed: after it places a bridging block,
 mineflayer-pathfinder walks back to the middle of the block it stands on before anything else, and

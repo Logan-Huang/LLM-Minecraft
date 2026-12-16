@@ -66,6 +66,21 @@ export function spawnerChoice(o: { pickaxe: boolean; health: number; crowd: numb
   return undefined;
 }
 
+/**
+ * A spawner turn a reflex broke into (a mob from the cage, most often) was no try at breaking it or
+ * at keeping away: it is not counted, four times at most per spawner. Recording 85's bot, 5 blocks
+ * from a zombie spawner 14 blocks from its portal, had both of its breaks cut short by zombies from
+ * the cage, killed them at full health, and then was sent away from the spawner, 2 blocks off,
+ * "could not break it", and back down to its portal past it.
+ */
+export function refundSpawnerTry(t: { breaks: number; leaves: number; refunds?: number }, act: 'break' | 'leave'): boolean {
+  if ((t.refunds ?? 0) >= 4) return false;
+  t.refunds = (t.refunds ?? 0) + 1;
+  if (act === 'break') t.breaks = Math.max(0, t.breaks - 1);
+  else t.leaves = Math.max(0, t.leaves - 1);
+  return true;
+}
+
 export function describeSpawner(s: SpawnerSeen): string {
   return `${s.mob ? `${s.mob} ` : ''}spawner at ${fmt(s.pos)}`;
 }
