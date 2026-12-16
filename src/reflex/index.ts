@@ -15,6 +15,7 @@ import { Vec3 } from 'vec3';
 import type { ControlLock } from '../agent/control.js';
 import { breathAt } from '../bot/breath.js';
 import { claimed } from '../bot/claims.js';
+import { clearOfHead, dragonPhase, fountainTop, inPerchReach, LANDING, SITTING } from '../bot/dragon.js';
 import { bestFood, bestWeapon, mildBadFood } from '../bot/gear.js';
 import { ShieldGuard } from '../bot/combat.js';
 import { haltBot } from '../bot/halt.js';
@@ -66,6 +67,7 @@ import {
   inReachBelow,
   sleep,
   leaveBreath,
+  leavePerchReach,
   noStepOff,
   hotFloor,
   leaveFire,
@@ -1408,6 +1410,36 @@ export class Reflexes {
           return s.oxygen * 0.75 <= need * 1.5 + 1.5 ? `running low on air (${s.oxygen}/20), ${airSeen.moves} blocks of swimming from the nearest air` : undefined;
         },
         run: (c) => leaveWater(c, 'Was running out of air'),
+      },
+      {
+        // A dragon sitting on the fountain (or coming down onto it) hits whoever its head or neck
+        // touches, 3 health a hit through iron, twice a second, and turns to face a player near it:
+        // out of that reach before anything but lava and air. A late chain's bot, taken by the water
+        // reflex from under the perched dragon to a cell 5.7 blocks from its middle, stood there
+        // while the head took it from 20 health to dead in 3 s. Not while the dragon fight runs: it
+        // keeps under the middle or out of reach itself.
+        name: 'dragon-head',
+        priority: 78,
+        urgent: true,
+        maxMs: 9000,
+        check: (s) => {
+          if (s.inLava || claimed(bot, 'dragon-head')) return undefined;
+          if ((this.cooldown.get('dragon-head') ?? 0) > s.now) return undefined;
+          const d = Object.values(bot.entities).find((e) => e.name === 'ender_dragon');
+          const ph = d ? dragonPhase(d) : undefined;
+          if (!d || ph === undefined || !(SITTING.has(ph) || ph === LANDING)) return undefined;
+          if (Math.hypot(d.position.x - 0.5, d.position.z - 0.5) > 8) return undefined;
+          const top = fountainTop(bot);
+          const me = bot.entity.position;
+          // Right under where it sits now (the fight's spot) is clear, whichever seat it took.
+          if (top === undefined || !inPerchReach(me, top, 0.3) || clearOfHead(me, d.position, 0.05)) return undefined;
+          return `the dragon on the fountain, the bot ${Math.hypot(me.x - 0.5, me.z - 0.5).toFixed(1)} blocks from its middle, in reach of its head`;
+        },
+        run: async (c) => {
+          this.cooldown.set('dragon-head', Date.now() + 3000);
+          const top = fountainTop(bot);
+          return top === undefined ? undefined : leavePerchReach(c, top);
+        },
       },
       {
         // Angry endermen upon the bot with a water bucket carried: water at its feet, as a player

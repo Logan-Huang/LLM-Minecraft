@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
-import { aimPoint, clearOfHead, dragonCost, dragonParts, gap, headDir, touched } from '../../src/bot/dragon.js';
+import { aimPoint, atPerch, clearOfHead, dragonCost, dragonParts, fountainTop, gap, headDir, inPerchReach, touched } from '../../src/bot/dragon.js';
 import { EventEmitter } from 'node:events';
 import { dodgeSpot, FireballWatch, landingPlan, partInReach, perchSpot, REACH } from '../../src/skills/end.js';
 import { STRIKE_REACH } from '../../src/reflex/behaviours.js';
@@ -240,4 +240,21 @@ test('the fireball watch: after a sidestep, stands till the fireball is down, or
   } finally {
     watch.dispose();
   }
+});
+
+test('perch reach: a ring round the fountain out to about 9 blocks; not past it, not high above it', () => {
+  const end = { entity: { position: new Vec3(10, 65, 0) }, entities: {}, blockAt: podium(), game: { dimension: 'the_end' } } as unknown as Bot;
+  assert.equal(fountainTop(end), 67);
+  assert.equal(fountainTop({ ...end, game: { dimension: 'overworld' } } as unknown as Bot), undefined);
+  // A late chain's pour spot, 5.7 blocks from the middle on the ground round the pit: the head,
+  // turned to it, took the bot from 20 health to dead in 3 s.
+  assert.equal(inPerchReach(new Vec3(-3.5, 65, -4.5), 67), true);
+  assert.equal(inPerchReach(new Vec3(8.5, 65, 0.5), 67), true);
+  assert.equal(inPerchReach(new Vec3(10.5, 65, 0.5), 67), false);
+  assert.equal(inPerchReach(new Vec3(0.5, 65, -9.5), 67), false);
+  // Well up over it (a tower): over its neck.
+  assert.equal(inPerchReach(new Vec3(5.5, 72, 0.5), 67), false);
+  // Coming down, sitting, rising: on the perch; circling, strafing, charging: not.
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 10].filter((ph) => atPerch(ph)), [2, 3, 4, 5, 6, 7]);
+  assert.equal(atPerch(undefined), false);
 });

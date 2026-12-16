@@ -103,6 +103,41 @@ export function clearOfHead(feet: Vec3, d: Vec3, margin = 0.15): boolean {
   return Math.hypot(feet.x - d.x, feet.z - d.z) <= 5.5 - 2.8 * Math.SQRT2 - margin;
 }
 
+/** Its phases on the fountain, or coming down onto it (approach, landing) or just rising off it. */
+export function atPerch(phase: number | undefined): boolean {
+  return phase !== undefined && (phase === 2 || phase === LANDING || phase === TAKEOFF || SITTING.has(phase));
+}
+
+/**
+ * The top bedrock of the End's fountain, in the column at x 0, z 0 where the dragon perches, from
+ * the blocks the bot has: undefined out of the End, or with that column not loaded.
+ */
+export function fountainTop(bot: Bot): number | undefined {
+  if (String(bot.game?.dimension ?? '').replace(/^minecraft:/, '') !== 'the_end') return undefined;
+  for (let y = 120; y >= 1; y--) {
+    const b = bot.blockAt(new Vec3(0, y, 0));
+    if (!b) return undefined;
+    if (b.name === 'bedrock') return y;
+  }
+  return undefined;
+}
+
+/**
+ * Could the head or neck of a dragon sitting on the fountain (`top` the y of its top bedrock) touch
+ * a player standing at `feet`, whichever way it turns? It sits with its middle level with that top
+ * or a block over it (see fightDragon), and turns to face a player near it: its head comes 6.5
+ * blocks out, its box grown by a block, so a ring round the fountain out to about 9 blocks. Right
+ * under its middle, and well down below its head, are clear.
+ */
+export function inPerchReach(feet: Vec3, top: number, margin = 0.5): boolean {
+  for (const y of [top, top + 1]) {
+    const d = new Vec3(0.5, y, 0.5);
+    if (clearOfHead(feet, d, margin) || feet.y >= d.y + 3 + margin) continue;
+    if (Math.hypot(feet.x - d.x, feet.z - d.z) <= 6.5 + 1.5 * Math.SQRT2 + 0.3 + margin) return true;
+  }
+  return false;
+}
+
 /**
  * Where on a part to aim from an eye: the point of its box nearest the eye, a little inside it,
  * if nothing solid is in the way of that line (a player's look stops at the first block, even a

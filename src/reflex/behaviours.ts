@@ -11,6 +11,7 @@ import { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { placeSnapped, placeUnderFeet } from '../bot/aim.js';
 import { breathAt, breathOver, clearLine, outOfCloud } from '../bot/breath.js';
+import { atPerch, dragonPhase, fountainTop, inPerchReach } from '../bot/dragon.js';
 import { bestFood, bestWeapon, mildBadFood } from '../bot/gear.js';
 import { lowerShield } from '../bot/halt.js';
 import { eatHeld } from '../bot/eating.js';
@@ -23,7 +24,7 @@ import { countItem } from '../bot/inventory.js';
 import type { JunkHole } from '../bot/housekeeping.js';
 import { blockedByEntity, FALLS, gotoGoal, withDrops } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
-import { launcher, onArrivalPlatform, shootMoving } from '../skills/end.js';
+import { launcher, onArrivalPlatform, ringSpot, shootMoving } from '../skills/end.js';
 import { angry } from '../bot/gaze.js';
 import { angryPiglins, canSee, feetCell, findSafeSpots, headInWater, isDying, isLava, isOnFire, isPassable, isStandable, isWater, lavaAround, lavaComing, seals, smallCube, swimRoute, threatWeight, touchingLava, tridentThrower, type Threat } from './senses.js';
 import { noteBurn } from '../bot/burns.js';
@@ -497,14 +498,28 @@ export function waterSpreadsRound(bot: Bot, feet: Vec3): boolean {
 }
 
 /**
+ * In the End with the dragon about: is a cell one its head or neck could reach, should it sit on
+ * the fountain? It comes down there every few minutes and turns to face a player near it.
+ */
+export function perchReach(bot: Bot): (cell: Vec3) => boolean {
+  const alive = Object.values(bot.entities).some((e) => e.name === 'ender_dragon');
+  const top = alive ? fountainTop(bot) : undefined;
+  return (cell) => top !== undefined && inPerchReach(cell.offset(0.5, 0, 0.5), top);
+}
+
+/**
  * Where to pour against endermen: the bot's own cell if the water runs out all round it there, else
  * the nearest such cell within 5 blocks (on its level, or a step up or down) with room to stand and
- * no breath on it or on the way.
+ * no breath on it or on the way. Never one the dragon's head could reach from the fountain: a late
+ * chain's bot, under the perched dragon's middle (clear of its head), was taken by this reflex to a
+ * cell 5.7 blocks from it, and stood in its water while the head, turned to it, took it from 20
+ * health to dead in 3 s.
  */
 export function pourSpot(bot: Bot): Vec3 | undefined {
   const here = pourCell(bot);
   if (!here) return undefined;
-  if (waterSpreadsRound(bot, here)) return here;
+  const perch = perchReach(bot);
+  if (!perch(here) && waterSpreadsRound(bot, here)) return here;
   const near: Vec3[] = [];
   for (let dx = -5; dx <= 5; dx++)
     for (let dz = -5; dz <= 5; dz++)
@@ -514,10 +529,37 @@ export function pourSpot(bot: Bot): Vec3 | undefined {
   for (const p of near) {
     if (!pourableAt(bot, p) || bot.blockAt(p.offset(0, 1, 0))?.boundingBox === 'block') continue;
     const mid = p.offset(0.5, 0, 0.5);
-    if (breathOver(bot, mid, 1) || !clearLine(bot, me, mid, 1)) continue;
+    if (perch(p) || breathOver(bot, mid, 1) || !clearLine(bot, me, mid, 1)) continue;
     if (waterSpreadsRound(bot, p)) return p;
   }
   return undefined;
+}
+
+/**
+ * The dragon sitting on the fountain with the bot in reach of its head or neck, whichever way it
+ * turns: out to about 15 blocks from the fountain (a walk to a spot 17 out, which ends a block or
+ * two short of it), as near the bot's own bearing as is clear of its breath.
+ * A perched dragon turns to face a player within 20 blocks, and its head hits for 6 (3 through iron),
+ * twice a second: in the perch-head check, the code before this let a bot stand 6 blocks from its
+ * middle 5.6 s, and it went from 20 health to 2. Then it breathes where it faces, a cloud 5 blocks round centred 2.5 past its
+ * head, 6.5 out: 14 blocks from the middle at most. In the perch-head check a walk to a spot 15
+ * out ended 13 out, and the breath came down on the bot there; one to 16 ended 14 out, one to 17
+ * 14.9 out, out of the breath.
+ */
+export async function leavePerchReach(c: ReflexCtx, top: number): Promise<string | undefined> {
+  const { bot } = c;
+  const hp0 = Math.round(bot.health);
+  const spot = ringSpot(bot, new Vec3(0, top, 0), 17);
+  if (!spot) return undefined;
+  let why = '';
+  await gotoGoal(skillCtx(c, 7000), new goals.GoalNearXZ(Math.floor(spot.x) + 0.5, Math.floor(spot.z) + 0.5, 1), 6000).catch((err) => {
+    if (c.signal.aborted) throw err;
+    why = `: ${(err as Error).message}`;
+  });
+  const now = bot.entity.position;
+  const out = !inPerchReach(now, top, 0.3);
+  const off = Math.hypot(now.x - 0.5, now.z - 0.5).toFixed(1);
+  return `${out ? 'Stepped out of' : 'Tried to step out of'} reach of the dragon's head on the fountain, to ${at(now)}, ${off} blocks from its middle${why} (health ${hp0} → ${Math.round(bot.health)}/20).`;
 }
 
 /**
@@ -581,6 +623,13 @@ export async function waterAgainstEndermen(c: ReflexCtx): Promise<string | undef
       await sleep(250, c.signal);
       if (breathAt(bot, 0.6)) {
         why = "the dragon's breath came";
+        break;
+      }
+      // The dragon down on the fountain with its head in reach of the cell (poured before the
+      // fountain was in sight): out, or the head takes 3 health a hit through iron, two a second.
+      const dragon = Object.values(bot.entities).find((e) => e.name === 'ender_dragon');
+      if (dragon && atPerch(dragonPhase(dragon)) && perchReach(bot)(cell)) {
+        why = 'the dragon came down on the fountain, its head in reach';
         break;
       }
       if (!bot.blockAt(cell)?.name.includes('water')) {

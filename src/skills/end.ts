@@ -1068,8 +1068,10 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   const watch = new FireballWatch(bot);
   let dodges = 0;
   let flameLogged: number | undefined;
-  // This loop steps out of the breath itself; the reflex only steps in if it doesn't.
+  // This loop steps out of the breath itself; the reflex only steps in if it doesn't. And it keeps
+  // under the perched dragon's middle or out of reach of its head itself (the dragon-head reflex).
   const release = claim(bot, 'breath');
+  const releaseHead = claim(bot, 'dragon-head');
   // Walking somewhere else: stop at the edge of a cloud rather than walk through it. Not at once
   // for a walk that sets off within that margin of one (it would stop before its first step, and
   // the step out of the breath below only takes the bot to 0.8 from it).
@@ -1353,6 +1355,7 @@ export async function fightDragon(ctx: SkillContext): Promise<string> {
   } finally {
     watch.dispose();
     release();
+    releaseHead();
   }
   const left = entities(ctx, 'ender_dragon')[0];
   const hp = left ? dragonHealth(left) : undefined;

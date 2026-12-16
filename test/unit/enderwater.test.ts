@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { angryEndermen, outOfWaterCell, pourCell, pourSpot, waterForEndermen, waterSpreadsRound } from '../../src/reflex/behaviours.js';
+import { inPerchReach } from '../../src/bot/dragon.js';
 
 const KEYS = ['shared_flags', 'air_supply', 'custom_name', 'custom_name_visible', 'silent', 'no_gravity', 'pose', 'ticks_frozen', 'health', 'mob_flags', 'carry_state', 'creepy', 'stared_at'];
 const CREEPY = KEYS.indexOf('creepy');
@@ -13,9 +14,9 @@ function enderman(id: number, x: number, z: number, angry: boolean) {
   return { id, name: 'enderman', position: new Vec3(x, 64, z), metadata, isValid: true };
 }
 
-function fakeBot(o: { blocks?: (p: Vec3) => { name: string; boundingBox: string } | null; dimension?: string; entities?: Record<number, unknown> }): Bot {
+function fakeBot(o: { blocks?: (p: Vec3) => { name: string; boundingBox: string } | null; dimension?: string; entities?: Record<number, unknown>; at?: Vec3 }): Bot {
   return {
-    entity: { position: new Vec3(0.5, 64, 0.5) },
+    entity: { position: o.at ?? new Vec3(0.5, 64, 0.5) },
     game: { dimension: o.dimension ?? 'the_end' },
     registry: { entitiesByName: { enderman: { metadataKeys: KEYS } } },
     entities: o.entities ?? {},
@@ -94,4 +95,26 @@ test('outOfWaterCell: off it across or below it is out; up in the air over it (a
   assert.equal(outOfWaterCell(cell, new Vec3(8.2, 65, 10.5), true), true); // knocked off across, in the air
   assert.equal(outOfWaterCell(cell, new Vec3(6.5, 62.5, 10.5), true), true); // fell below it
   assert.equal(outOfWaterCell(cell, new Vec3(7.4, 64, 11.2), false), false); // 1.1 off: walks back in
+});
+
+test('pourSpot: with the dragon alive, never a cell its head could reach from the fountain', () => {
+  // The fountain's pillar at x 0, z 0 up to 67, level end stone round it (feet at 64).
+  const island = (p: Vec3) => (p.x === 0 && p.z === 0 && p.y <= 67 ? { name: 'bedrock', boundingBox: 'block' } : p.y < 64 ? STONE : AIR);
+  const at = new Vec3(5.5, 64, 0.5);
+  // No dragon (killed): its own cell, 5 blocks from the fountain.
+  assert.deepEqual(pourSpot(fakeBot({ blocks: island, at })), new Vec3(5, 64, 0));
+  // The dragon alive (out circling): not there, nor anywhere in the ring its head sweeps (beside the
+  // pillar, right under where its middle sits, is out of it).
+  const dragon = { id: 9, name: 'ender_dragon', position: new Vec3(40, 80, 40), metadata: [] };
+  const clear = (p: Vec3) => !inPerchReach(p.offset(0.5, 0, 0.5), 67);
+  assert.equal(clear(new Vec3(5, 64, 0)), false);
+  const spot = pourSpot(fakeBot({ blocks: island, at, entities: { 9: dragon } }));
+  assert.ok(spot && clear(spot), `${spot} is out of the head's reach`);
+  assert.ok(spot!.distanceTo(new Vec3(5, 64, 0)) <= 5);
+  // A late chain's pour spot, 5.7 from the middle: not even as the bot's own cell.
+  assert.equal(clear(new Vec3(-4, 64, -5)), false);
+  const there = pourSpot(fakeBot({ blocks: island, at: new Vec3(-3.5, 64, -4.5), entities: { 9: dragon } }));
+  assert.ok(!there || clear(there), `${there}`);
+  // Out of the End no fountain: its own cell.
+  assert.deepEqual(pourSpot(fakeBot({ blocks: island, at, entities: { 9: dragon }, dimension: 'overworld' })), new Vec3(5, 64, 0));
 });

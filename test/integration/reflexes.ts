@@ -30,6 +30,8 @@ import { fireAround, hotFloor } from '../../src/reflex/behaviours.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
 import { headUnderWater, isWaterBlock, readAir } from '../../src/bot/water.js';
 import { breathAt } from '../../src/bot/breath.js';
+import { claim } from '../../src/bot/claims.js';
+import { clearOfHead, inPerchReach } from '../../src/bot/dragon.js';
 import { angry, safeInNook, travelTo } from '../../src/skills/endgame.js';
 import { explore } from '../../src/skills/base.js';
 import { gotoGoal } from '../../src/skills/helpers.js';
@@ -203,6 +205,103 @@ async function endermenWater(c: Ctx, food = false, slope = false, lift = false):
   return {
     ok: angered && alive && bucket && low >= h0 - 4.5 && (!food || ate > 0) && (!lift || (lifted && !carried)),
     detail: `${notes.join(' / ')} | ${angered ? 'both endermen angry' : 'the endermen were not both angry'} | health ${h0}→${died ? 'dead' : c.bot.health} (lowest ${low.toFixed(1)}) | water bucket ${bucket ? 'carried' : 'not carried'}${food ? ` | ate ${ate}` : ''}${lift ? ` | ${lifted ? `lifted ${(liftTop - liftFrom).toFixed(1)} over its water` : 'never stood in its water'}${carried ? '; took the lift for being carried out' : ''}` : ''} | at ${c.bot.entity.position.floored()}`,
+  };
+}
+
+/**
+ * In the End: a dragon sitting on a fountain (a bedrock pillar at x 0, z 0 up to 67 in level end
+ * stone, feet at 65, as on the island), the bot 6 blocks from its middle at full health in iron with
+ * a sword and a water bucket.
+ *
+ * Water (`live` false): the dragon summoned with no AI, so its head hurts nothing, two angry
+ * endermen beside the bot, and the dragon-head reflex held off as the dragon fight holds it off, for
+ * 30 s: where the bot pours its water, and how long it stands in it within reach of the head. Passes
+ * when it pours, never stands in its water in that reach, and lives.
+ *
+ * Head (`live` true): a live dragon, nothing else, for 10 s: how long the bot stays in reach of its
+ * head, and what that costs. Passes when it lives, loses 6.5 health at most (two hits through iron),
+ * and is out of reach at the end.
+ */
+async function perchWater(c: Ctx, live = false): Promise<Check> {
+  const end = (s: string) => cmd(`execute in minecraft:the_end run ${s}`);
+  end('forceload add -24 -24 24 24');
+  end('kill @e[type=!player,x=0,y=64,z=0,distance=..80]');
+  end('fill -20 50 -20 20 63 20 end_stone');
+  end('fill -20 64 -20 20 64 20 end_stone');
+  end('fill -20 65 -20 20 80 20 air');
+  end('fill 0 65 0 0 67 0 bedrock');
+  for (const item of ['iron_sword', 'water_bucket']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await waitFor(() => countItem(c.bot, 'water_bucket') === 1, 3000);
+  const inEnd = () => String(c.bot.game?.dimension ?? '').includes('the_end');
+  const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  end(`tp ${c.name} 6.5 65 0.5`);
+  await Promise.race([moved, sleep(8000)]);
+  const there = await waitFor(() => inEnd() && c.bot.blockAt(new Vec3(0, 67, 0))?.name === 'bedrock' && c.bot.entity.onGround, 15_000);
+  await sleep(1000);
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  const release = live ? () => {} : claim(c.bot, 'dragon-head');
+  const dragon = () => Object.values(c.bot.entities).find((e) => e.name === 'ender_dragon');
+  end(`summon ender_dragon 0.5 68 0.5 {DragonPhase:6,${live ? '' : 'NoAI:1b,'}Tags:["pw0"]}`);
+  const sitting = await waitFor(() => Boolean(dragon()), 5000);
+  let angered = true;
+  if (!live) {
+    end('summon enderman 8.1 65 0.5 {Tags:["pw1"]}');
+    end('summon enderman 6.5 65 2.1 {Tags:["pw2"]}');
+    await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'enderman').length >= 2, 5000);
+    for (const tag of ['pw1', 'pw2']) cmd(`damage @e[type=enderman,tag=${tag},limit=1] 1 minecraft:player_attack by ${c.name}`);
+    angered = await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'enderman' && angry(c.bot, e)).length >= 2, 5000);
+  }
+  const h0 = c.bot.health;
+  let low = h0;
+  let poured: Vec3 | undefined;
+  let inReach = 0;
+  let inBreath = 0;
+  const until = Date.now() + (live ? 10_000 : 30_000);
+  while (Date.now() < until && !died) {
+    low = Math.min(low, c.bot.health);
+    const me = c.bot.entity.position;
+    if (live) {
+      const d = dragon();
+      if (d && inPerchReach(me, 67) && !clearOfHead(me, d.position, 0.05)) inReach += 100;
+      if (breathAt(c.bot, 0)) inBreath += 100;
+    } else if (c.reflexes.busyWith === 'enderman-water' && c.bot.blockAt(me.floored())?.name === 'water') {
+      poured ??= me.floored();
+      if (inPerchReach(me, 67)) inReach += 100;
+    }
+    await sleep(100);
+  }
+  const last = c.bot.entity.position.clone();
+  const out = !inPerchReach(last, 67);
+  release();
+  const d = dragon();
+  const dragonAt = d ? `${d.position.floored()}` : 'gone';
+  end('kill @e[type=ender_dragon]');
+  for (const tag of ['pw1', 'pw2']) cmd(`kill @e[type=enderman,tag=${tag}]`);
+  end('kill @e[type=area_effect_cloud]');
+  await waitFor(() => died || !c.reflexes.busy, 15_000);
+  c.bot.removeListener('death', onDeath);
+  if (!died) await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+  end('forceload remove -24 -24 24 24');
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+  const off = (p: Vec3, mid = 0.5) => Math.hypot(p.x + mid - 0.5, p.z + mid - 0.5).toFixed(1);
+  const head = `${there ? '' : 'NOT IN THE END (set-up failed) | '}${notes.join(' / ')} | `;
+  const health = `health ${h0}→${died ? 'dead' : c.bot.health} (lowest ${low.toFixed(1)})`;
+  if (live) {
+    return {
+      ok: there && sitting && !died && low >= h0 - 6.5 && out,
+      detail: `${head}dragon ${sitting ? `on the fountain, at ${dragonAt} at the end` : 'not seen'}; ${(inReach / 1000).toFixed(1)} s in reach of its head, ${(inBreath / 1000).toFixed(1)} s in its breath; ${out ? 'out of reach' : 'still in reach'} at the end, ${off(last, 0)} from the middle | ${health}`,
+    };
+  }
+  return {
+    ok: there && sitting && angered && !died && poured !== undefined && inReach === 0,
+    detail: `${head}${angered ? 'both endermen angry' : 'the endermen were not both angry'}; dragon ${sitting ? `on the fountain, at ${dragonAt} at the end` : 'not seen'} | ${poured ? `poured at ${poured}, ${off(poured)} from the fountain's middle` : 'never stood in its water'}; ${(inReach / 1000).toFixed(1)} s in it within the head's reach | ${health}`,
   };
 }
 
@@ -3638,6 +3737,24 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // the bot stayed dry, and its pull carried a dragon bench bot down out of it (two endermen took
     // it from 15 health to dead in 30 s). Water on level ground, stepped to first if need be.
     return endermenWater(c, false, true);
+  },
+
+  async 'perch-water'(c) {
+    // Two angry endermen beside a bot 6 blocks from a dragon sitting on the fountain. A late chain's
+    // bot, under the perched dragon's middle, was taken by the water reflex to a cell 5.7 blocks from
+    // it, and stood in its water while the dragon's head, turned to it, took it from 20 health to
+    // dead in 3 s. Water only where the head cannot reach, from the fountain whichever way it turns.
+    // The dragon has no AI here (its head hurts nothing), and the dragon-head reflex is held off, as
+    // the dragon fight holds it off: the pour spot alone.
+    return perchWater(c);
+  },
+
+  async 'perch-head'(c) {
+    // A live dragon sitting on the fountain, the bot idle 6 blocks from its middle at full health in
+    // iron: it turns to the bot and its head hits twice a second (in the first perch-water check,
+    // before the dragon there lost its AI, a bot standing so went from 20 health to 4 in 3 s). Out of
+    // the head's reach, whichever way it turns, and of the breath it aims there next.
+    return perchWater(c, true);
   },
 
   async 'junk-in-tunnel'(c) {

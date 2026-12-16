@@ -11,6 +11,7 @@ import { placeAt } from './base.js';
 import { abortable, abortableWithin, checkAbort, findPlacementSpots, goNear, gotoGoal, isPlaceableAt, isSolid, isUnreachable, markUnreachable, resolveItemName, sleepCtx, stopMotion, timeLeft, toVec3 } from './helpers.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 import { headUnderWater, isWaterBlock, readAir } from '../bot/water.js';
+import { countItem } from '../bot/inventory.js';
 import { log } from '../log/logger.js';
 
 const { goals } = pathfinderPkg;
@@ -314,20 +315,56 @@ export function restingPlace(bot: Bot, p: Vec3): Vec3 {
  * (an eye drops from a few blocks up and goes down to the bottom of a sea before it floats up again,
  * half a block a second) is waited for over it, head up, for as long as it keeps moving up or down:
  * both late-chain bots swam out over their first eye, sunk 9 blocks down, and left it there.
+ * One a mob takes (a dolphin picks up an item in the water and tosses it out again a moment later, a
+ * new item where it lands) is gone from where it lay but not in the bag: the swim goes on to where it
+ * was tossed, up to 4 times. A late-chain bot waited over its sunk eye with dolphins about, the eye
+ * went, and the throw counted it picked up with one eye fewer in the bag.
  */
 export async function swimToDrop(ctx: SkillContext, drop: Entity, maxMs: number): Promise<void> {
   const { bot } = ctx;
   const until = Date.now() + maxMs;
   const inWater = () => (bot.entity as unknown as { isInWater?: boolean }).isInWater === true;
+  const itemName = droppedName(drop);
+  const had = itemName ? countItem(bot, itemName) : 0;
   let best = Infinity;
   let bestAt = Date.now();
   let lastY = drop.position.y;
   let movedAt = Date.now();
   let waited = false;
+  let takenBy: string | undefined;
+  let handoffs = 0;
+  const onCollect = (collector: Entity | undefined, collected: Entity | undefined) => {
+    if (collected?.id === drop.id && collector && collector.id !== bot.entity.id) takenBy = collector.name ?? 'a mob';
+  };
+  bot.on('playerCollect', onCollect);
   stopMotion(ctx);
   try {
-    while (Date.now() < until && bot.entities[drop.id]) {
+    while (Date.now() < until) {
       checkAbort(ctx);
+      if (!bot.entities[drop.id]) {
+        if (!itemName || handoffs >= 4) break;
+        // The bag's count comes a moment after the item goes.
+        await sleepCtx(ctx, 300);
+        if (countItem(bot, itemName) > had) break;
+        // Gone, not into the bag: taken by a mob. Watch for it tossed out again close by (a dolphin
+        // lets go of it within a few seconds), and swim on to that one. Not every take is seen (a
+        // dolphin took a tossed eye again with no word of it), so a short look even then.
+        const taker = takenBy;
+        const next = await tossedAgain(ctx, itemName, drop.position.clone(), Math.min(taker ? 10_000 : 5000, until - Date.now()));
+        if (!next) {
+          if (taker) throw new SkillError(`a ${taker} took the ${itemName.replace(/_/g, ' ')} and did not let it go close by`);
+          break;
+        }
+        log.debug(`swimToDrop: ${taker ? `a ${taker}` : 'something'} took the drop; it was let go ${next.position.distanceTo(bot.entity.position).toFixed(1)} blocks off: swimming on to it`);
+        drop = next;
+        takenBy = undefined;
+        handoffs++;
+        best = Infinity;
+        bestAt = Date.now();
+        lastY = drop.position.y;
+        movedAt = Date.now();
+        continue;
+      }
       const p = bot.entity.position;
       const d = drop.position;
       const flat = Math.hypot(d.x - p.x, d.z - p.z);
@@ -361,8 +398,31 @@ export async function swimToDrop(ctx: SkillContext, drop: Entity, maxMs: number)
       const d = drop.position;
       throw new SkillError(`the eye sank under the water and was still coming up (${(bot.entity.position.y - d.y).toFixed(0)} blocks down, at ${d.floored()}) when the time ran out`);
     }
+    if (takenBy && itemName && countItem(bot, itemName) <= had) throw new SkillError(`a ${takenBy} took the ${itemName.replace(/_/g, ' ')}`);
   } finally {
+    bot.removeListener('playerCollect', onCollect);
     stopMotion(ctx);
+  }
+}
+
+function droppedName(e: Entity): string | undefined {
+  return (e as Entity & { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name;
+}
+
+/**
+ * An item a mob took, let go again: a dolphin holds one a few seconds before it tosses it out (a
+ * new item), sometimes longer while it swims about. Looks within 24 blocks of where it was taken
+ * and of the bot.
+ */
+async function tossedAgain(ctx: SkillContext, name: string, from: Vec3, ms: number): Promise<Entity | undefined> {
+  const { bot } = ctx;
+  const until = Date.now() + ms;
+  for (;;) {
+    const e = Object.values(bot.entities).find(
+      (x) => x.name === 'item' && droppedName(x) === name && (x.position.distanceTo(from) < 24 || x.position.distanceTo(bot.entity.position) < 24),
+    );
+    if (e || Date.now() >= until) return e;
+    await sleepCtx(ctx, 250);
   }
 }
 
@@ -427,11 +487,18 @@ export async function throwEnderEye(ctx: SkillContext): Promise<Record<string, u
   // the air finds no way there: in the stronghold runs 6 of the 8 eyes that dropped were left lying,
   // the walk giving up ("Took to long to decide path to goal!", or out of time after hundreds of plans).
   await sleepCtx(ctx, 400);
-  const drop = Object.values(bot.entities).find(
-    (e) => e.name === 'item' && e.position.distanceTo(last) < 5 && (e as Entity & { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.()?.name === 'ender_eye',
-  );
-  result.eyeDropped = Boolean(drop);
-  if (drop && timeLeft(ctx) > 8000) {
+  const seen = Object.values(bot.entities).find((e) => e.name === 'item' && e.position.distanceTo(last) < 5 && droppedName(e) === 'ender_eye');
+  result.eyeDropped = Boolean(seen);
+  if (seen && timeLeft(ctx) > 8000) {
+    let drop: Entity = seen;
+    // Back in the bag, not just gone from where it lay: a mob can take it (a dolphin in the sea).
+    const had = countItem(bot, 'ender_eye');
+    const back = () => countItem(bot, 'ender_eye') > had;
+    let takenBy: string | undefined;
+    const onCollect = (collector: Entity | undefined, collected: Entity | undefined) => {
+      if (collected?.id === drop.id && collector && collector.id !== bot.entity.id) takenBy = collector.name ?? 'a mob';
+    };
+    bot.on('playerCollect', onCollect);
     try {
       const rest = restingPlace(bot, drop.position);
       const onWater = () => isWaterBlock(bot.blockAt(restingPlace(bot, drop.position).offset(0, -1, 0)));
@@ -443,6 +510,16 @@ export async function throwEnderEye(ctx: SkillContext): Promise<Record<string, u
         walkErr = e;
       });
       for (let i = 0; i < 6 && bot.entities[drop.id]; i++) await sleepCtx(ctx, 250);
+      // Taken from the water on the way (a dolphin plays with an item there and tosses it out again
+      // a moment later): out to where it was tossed.
+      if (!bot.entities[drop.id] && !back() && takenBy) {
+        const again = await tossedAgain(ctx, 'ender_eye', drop.position.clone(), Math.min(10_000, timeLeft(ctx) - 8000));
+        if (again) {
+          log.debug(`throwEnderEye: a ${takenBy} took the eye; it let it go ${again.position.distanceTo(bot.entity.position).toFixed(1)} blocks off`);
+          drop = again;
+          takenBy = undefined;
+        }
+      }
       // Floating on a lake: out to it at the surface, as a player swims for it. The walk there goes
       // down to the bottom, or is turned down for it: in a stronghold run an eye that came down on a
       // lake was left there, "Stopped walking: the route went down under water".
@@ -460,13 +537,16 @@ export async function throwEnderEye(ctx: SkillContext): Promise<Record<string, u
         await gotoGoal(ctx, new goals.GoalNear(now.x, now.y, now.z, 0), Math.min(8000, timeLeft(ctx) - 3000)).catch(() => checkAbort(ctx));
         for (let i = 0; i < 6 && bot.entities[drop.id]; i++) await sleepCtx(ctx, 250);
       }
-      if (bot.entities[drop.id] && walkErr) throw walkErr;
-      result.pickedUp = !bot.entities[drop.id];
+      if (!back() && takenBy) throw new SkillError(`a ${takenBy} took it`);
+      if (!back() && walkErr) throw walkErr;
+      result.pickedUp = back() || (bot.entities[drop.id] ? 'no: it still lay where it dropped' : 'no: it went from where it lay, but not into the bag');
     } catch (err) {
       checkAbort(ctx);
       result.pickedUp = `no: ${(err as Error).message}`;
+    } finally {
+      bot.removeListener('playerCollect', onCollect);
     }
-  } else if (!drop) {
+  } else if (!seen) {
     result.note = `${result.note ? `${result.note} ` : ''}The eye broke.`;
   }
   return result;
