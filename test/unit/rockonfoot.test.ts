@@ -4,11 +4,12 @@ import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { rockOnFoot } from '../../src/skills/nether.js';
 
-/** A bot at `at` in a world of air but for the given blocks. */
-function worldBot(at: Vec3, blocks: Map<string, string>) {
+/** A bot at `at` in a world of air but for the given blocks; nothing loaded at x over `loadedTo`. */
+function worldBot(at: Vec3, blocks: Map<string, string>, loadedTo = Infinity) {
   const key = (p: Vec3) => `${p.x},${p.y},${p.z}`;
   const blockAt = (q: Vec3) => {
     const p = q.floored();
+    if (p.x > loadedTo) return null;
     const name = blocks.get(key(p)) ?? 'air';
     return { name, boundingBox: name === 'air' ? 'empty' : 'block', position: p };
   };
@@ -72,6 +73,37 @@ test('rockOnFoot: no drop of more than 3, and a step up needs head room', () => 
 
 test('one list of bridging blocks: basalt counts and is laid (recording 50 stuck on its bridge with 8 basalt)', async () => {
   const { FILLER_BLOCKS } = await import('../../src/skills/progression.js');
-  for (const n of ['netherrack', 'cobblestone', 'cobbled_deepslate', 'basalt', 'blackstone', 'dirt', 'nether_wart_block']) assert.ok(FILLER_BLOCKS.test(n), n);
-  for (const n of ['obsidian', 'crafting_table', 'gravel', 'sand', 'oak_planks']) assert.equal(FILLER_BLOCKS.test(n), false, n);
+  for (const n of ['netherrack', 'cobblestone', 'cobbled_deepslate', 'basalt', 'blackstone', 'dirt', 'nether_wart_block', 'soul_soil']) assert.ok(FILLER_BLOCKS.test(n), n);
+  for (const n of ['obsidian', 'crafting_table', 'gravel', 'sand', 'oak_planks', 'soul_sand']) assert.equal(FILLER_BLOCKS.test(n), false, n);
+});
+
+/**
+ * The blaze bench's soul sand valley: the bot at the end of its own bridge (y 49, x 0 to 200) out over
+ * open air, the rock it set out from at the far end, and the world loaded only to x 140 (the server
+ * sends chunks up to its view distance).
+ */
+function longBridge(loadedTo: number, rock = 'netherrack') {
+  const blocks = new Map<string, string>();
+  put(blocks, 'netherrack', 0, 200, 49, 49, 0, 0);
+  put(blocks, rock, 196, 205, 49, 54, 1, 4);
+  return worldBot(new Vec3(0.5, 50, 0.5), blocks, loadedTo);
+}
+
+test('rockOnFoot: no rock in the world loaded; with toEdge, the way back along the bridge to its edge', () => {
+  assert.equal(rockOnFoot(longBridge(140)), undefined);
+  const way = rockOnFoot(longBridge(140), 3000, 6, true);
+  assert.ok(way, 'a way to the edge');
+  assert.equal(way.beyond, true);
+  assert.ok(way.at(-1)!.equals(new Vec3(140, 50, 0)), `ends at the edge of what is loaded, got ${way.at(-1)}`);
+  // Loaded on to the rock: the way to it, not marked.
+  const all = rockOnFoot(longBridge(Infinity), 3000, 6, true);
+  assert.ok(all && !all.beyond && all.at(-1)!.x >= 192, `to the rock, got ${all?.at(-1)}`);
+  // Soul soil is rock to dig too.
+  const soil = rockOnFoot(longBridge(Infinity, 'soul_soil'));
+  assert.ok(soil && soil.at(-1)!.x >= 192, `to the soul soil, got ${soil?.at(-1)}`);
+});
+
+test('rockOnFoot: toEdge gives no edge way a few steps off, nor one past a search cut short', () => {
+  assert.equal(rockOnFoot(longBridge(5), 3000, 6, true), undefined, 'edge 5 steps off');
+  assert.equal(rockOnFoot(longBridge(140), 50, 6, true), undefined, 'search cut at 50 cells');
 });

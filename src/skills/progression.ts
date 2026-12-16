@@ -695,7 +695,7 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
  * lava sea with 8 basalt: the Nether search counted them as blocks (so never walked back to rock for
  * more) and the tunnel would not lay them, so it turned back and forth there for six minutes.
  */
-export const FILLER_BLOCKS = /^(netherrack|cobblestone|cobbled_deepslate|dirt|blackstone|basalt|nether_bricks|andesite|diorite|granite|tuff|nether_wart_block|warped_wart_block)$/;
+export const FILLER_BLOCKS = /^(netherrack|cobblestone|cobbled_deepslate|dirt|blackstone|basalt|nether_bricks|andesite|diorite|granite|tuff|nether_wart_block|warped_wart_block|soul_soil)$/;
 /** Blocks to stand on that a mine gives back as it is dug (stone gives cobblestone, and so on). */
 const STEP_BLOCKS = FILLER_BLOCKS;
 

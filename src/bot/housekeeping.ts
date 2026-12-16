@@ -105,9 +105,11 @@ const KEEP: Record<string, number> = {
   // at "a gap ahead" every way, call after call, 7 blocks over a fortress's floors.
   nether_wart_block: 32,
   warped_wart_block: 32,
+  // And soul soil (a blaze bench bot dropped 19 on the way across a soul sand valley and ran out of
+  // blocks on its bridge there). Not soul sand: it slows whoever walks on it.
+  soul_soil: 32,
   smooth_basalt: 0,
   soul_sand: 0,
-  soul_soil: 0,
   // Dug out of a bastion's walls on the way through, and the Nether's ores a player leaves be.
   polished_blackstone_bricks: 0,
   cracked_polished_blackstone_bricks: 0,

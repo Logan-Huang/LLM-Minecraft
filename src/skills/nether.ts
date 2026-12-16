@@ -59,8 +59,12 @@ export function fillerCount(ctx: SkillContext): number {
   return buildBlockCount(ctx.bot);
 }
 
-/** The Nether's rock that gives back a block to build with when dug (see FILLER_BLOCKS). */
-const NETHER_ROCK = ['netherrack', 'basalt', 'blackstone'];
+/**
+ * The Nether's rock that gives back a block to build with when dug (see FILLER_BLOCKS). Soul soil too:
+ * the bench run 3 bot that ran out of blocks on its bridge across a soul sand valley (see rockOnFoot)
+ * had dug 19 soul soil on its way there and dropped them as junk.
+ */
+const NETHER_ROCK = ['netherrack', 'basalt', 'blackstone', 'soul_soil'];
 /**
  * What restockFiller digs: that rock, and a fortress's bricks, which give back a nether brick block
  * each (with a pickaxe), as a player out of blocks in a fortress takes them from its walls. Recording
@@ -244,8 +248,15 @@ const noRock = new WeakMap<object, { pos: Vec3; at: number }>();
  * `maxCells`. Recording 41's bot, out of blocks on a perch 2 over the end of its own bridge across a
  * soul sand valley (111 blocks back to the rock), stood there 7½ minutes: the rock it could see was
  * across the air, and every way it tried meant bridging at its own height.
+ *
+ * With `toEdge`, where the search ends at the edge of the world the bot has loaded (chunks further
+ * off than the server's view distance are not sent) with no rock found, the way to the furthest cell
+ * on that edge instead, marked `beyond`: the rock may be further on. A blaze bench bot (run 3 of the
+ * bench on the rails commit), out of blocks at the end of its own bridge 200 blocks out across a soul
+ * sand valley, found no rock in the 149 cells back along the bridge to the edge of what it had
+ * loaded, 148 blocks back, and stood there 15 turns, each search travelling 0 blocks.
  */
-export function rockOnFoot(bot: Bot, maxCells = 3000, minRock = 6): Vec3[] | undefined {
+export function rockOnFoot(bot: Bot, maxCells = 3000, minRock = 6, toEdge = false): RockWay | undefined {
   const start = feetCell(bot);
   const key = (p: Vec3) => `${p.x},${p.y},${p.z}`;
   const air = (p: Vec3) => passable(bot.blockAt(p));
@@ -259,14 +270,19 @@ export function rockOnFoot(bot: Bot, maxCells = 3000, minRock = 6): Vec3[] | und
   };
   const prev = new Map<string, Vec3 | undefined>([[key(start), undefined]]);
   const queue: Vec3[] = [start];
+  const wayTo = (c: Vec3): RockWay => {
+    const way: Vec3[] = [];
+    for (let p: Vec3 | undefined = c; p; p = prev.get(key(p))) way.unshift(p);
+    return way;
+  };
+  // The last cell found beside a column the bot has not loaded (the furthest on foot: cells come in
+  // the order of their way's length).
+  let edge: Vec3 | undefined;
   for (let i = 0; i < queue.length && i < maxCells; i++) {
     const c = queue[i]!;
-    if (i > 0 && rockNear(c)) {
-      const way: Vec3[] = [];
-      for (let p: Vec3 | undefined = c; p; p = prev.get(key(p))) way.unshift(p);
-      return way;
-    }
+    if (i > 0 && rockNear(c)) return wayTo(c);
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      if (!bot.blockAt(c.offset(dx, 0, dz))) edge = c;
       for (const dy of [0, 1, -1, -2, -3]) {
         const n = c.offset(dx, dy, dz);
         if (dy === 1 && !air(c.offset(0, 2, 0))) continue;
@@ -282,29 +298,69 @@ export function rockOnFoot(bot: Bot, maxCells = 3000, minRock = 6): Vec3[] | und
     }
   }
   const far = queue.reduce((a, b) => (b.distanceTo(start) > a.distanceTo(start) ? b : a), start);
-  log.debug(`rockOnFoot: no rock on foot from ${fmt(start)}: ${Math.min(queue.length, maxCells)} cells, the furthest ${fmt(far)}`);
+  log.debug(`rockOnFoot: no rock on foot from ${fmt(start)}: ${Math.min(queue.length, maxCells)} cells, the furthest ${fmt(far)}${edge ? `, the edge of what it has loaded at ${fmt(edge)}` : ''}`);
+  if (toEdge && edge && queue.length < maxCells && edge.distanceTo(start) >= 8) {
+    const way = wayTo(edge);
+    way.beyond = true;
+    return way;
+  }
   return undefined;
 }
+
+/** A way found cell by cell (rockOnFoot's); `beyond`: to the edge of the world loaded, not to rock. */
+export type RockWay = Vec3[] & { beyond?: boolean };
 
 /**
  * Out of blocks with no rock in reach: walk to the nearest rock on foot (rockOnFoot) and dig blocks
  * there, as a player out of blocks at the end of a bridge walks back along it to the shore, up to
  * `want` blocks in up to `ms` ms there. Returns what it did for the call's report, or undefined if
- * there was nowhere to go.
+ * there was nowhere to go. With no rock in the world it has loaded, on to the edge of that and on
+ * from there (see rockOnFoot's `toEdge`), up to four times; a call that runs out of time on the way
+ * leaves the rest for the next (rockTrip).
  */
 export async function backToRock(ctx: SkillContext, want = 48, ms = 25_000): Promise<string | undefined> {
   const { bot } = ctx;
-  const way = rockOnFoot(bot);
+  let way = rockOnFoot(bot, 3000, 6, true);
   if (!way || way.length < 2) return undefined;
   const from = bot.entity.position.clone();
-  const reached = await walkWay(ctx, way, 15_000);
+  const all = [...way];
+  let reached = false;
+  for (let hop = 1; ; hop++) {
+    const got = await walkWay(ctx, way, 15_000);
+    reached = got && !way.beyond;
+    if (!got || !way.beyond || hop >= 4) break;
+    // At the edge of what it had loaded: the world on from there comes in as it walks.
+    let next = rockOnFoot(bot, 3000, 6, true);
+    if (!next || next.length < 2) {
+      await sleepCtx(ctx, 1500);
+      next = rockOnFoot(bot, 3000, 6, true);
+    }
+    if (!next || next.length < 2) break;
+    log.debug(`backToRock: at the edge of what it had loaded, ${fmt(feetCell(bot))}: on ${next.length - 1} steps${next.beyond ? ' to the next edge' : ' to rock'}`);
+    all.push(...next.slice(1));
+    way = next;
+  }
   const walked = Math.round(bot.entity.position.distanceTo(from));
   noRock.delete(bot);
   const had = fillerCount(ctx);
-  const now = await restockFiller(ctx, want, ms);
+  const now = reached || !way.beyond ? await restockFiller(ctx, want, ms) : had;
   // The way back out to the end of the bridge, for the search to go on from there (see findFortress).
-  if (reached && walked >= 8 && now - had >= 16) bridgeBack.set(bot, { way: [...way].reverse(), at: Date.now() });
-  return `out of blocks, walked ${walked} blocks back ${reached ? 'to rock' : `toward rock (${way.length - 1} steps away)`} and dug ${now - had} (now ${now})`;
+  if (reached && walked >= 8 && now - had >= 16) bridgeBack.set(bot, { way: [...all].reverse(), at: Date.now() });
+  // Short of the rock with blocks still to get: the next call goes on back first.
+  if (!reached && walked >= 8 && now - had < 16) rockTrip.set(bot, Date.now());
+  else rockTrip.delete(bot);
+  const left = way.length - 1 - Math.max(0, way.findIndex((c) => c.equals(feetCell(bot))));
+  const toward = way.beyond ? `toward rock past what it could see (${left} steps on to the edge of that)` : `toward rock (${left} steps away)`;
+  return `out of blocks, walked ${walked} blocks back ${reached ? 'to rock' : toward} and dug ${now - had} (now ${now})`;
+}
+
+/** When backToRock last walked back toward rock and stopped short of it, by bot. */
+const rockTrip = new WeakMap<object, number>();
+
+/** Out of blocks partway back to rock (backToRock) in the last 5 minutes: on back before going on. */
+export function rockTripPending(bot: Bot): boolean {
+  const at = rockTrip.get(bot);
+  return at !== undefined && Date.now() - at < 5 * 60_000;
 }
 
 /** The way back out along its own bridge after backToRock, by bot (rock end first). */
@@ -835,6 +891,21 @@ export async function approach(ctx: SkillContext, target: Vec3, opts: { stand?: 
       }
       log.debug(`approach: not back out along its bridge to ${fmt(out)}: ${Math.round((Date.now() - ret.at) / 1000)} s since, ${Math.round(ret.way[0]!.distanceTo(here))} blocks from its rock end, ${Math.round(out.distanceTo(target))} vs ${Math.round(here.distanceTo(target))} to ${fmt(target)}`);
     }
+    // Partway back to rock when the last call ran out of time (see backToRock): on back first. A leg
+    // on would only walk back out along the bridge to its end.
+    if (!wentBack && rockTripPending(bot) && fillerCount(ctx) < 8 && timeLeft(ctx) > 25_000) {
+      wentBack = true;
+      const back = await backToRock(ctx).catch((e: Error) => {
+        checkAbort(ctx);
+        log.debug(`approach: on back to rock: ${e.message}`);
+        return undefined;
+      });
+      if (back) {
+        ctx.log(back);
+        stuck = 0;
+        continue;
+      }
+    }
     if (fillerCount(ctx) < 16) await restockFiller(ctx);
     const dirs = towards(me, target);
     const left = Math.max(Math.abs(target.x - me.x), Math.abs(target.z - me.z));
@@ -983,6 +1054,16 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
       dirName = next;
       turns.push(dirName);
       continue;
+    }
+    // Partway back to rock when the last call ran out of time (see backToRock): on back first, once a
+    // call. A leg on would only walk back out along the bridge to its end.
+    if (wentBack === undefined && rockTripPending(bot) && fillerCount(ctx) < WALL_KEEP + 8 && timeLeft(ctx) > 25_000) {
+      wentBack = (await backToRock(ctx).catch((e: Error) => (checkAbort(ctx), log.debug(`findFortress: on back to rock: ${e.message}`), undefined))) ?? '';
+      if (wentBack) {
+        blockedHere.clear();
+        seen = fortressInSight(ctx);
+        continue;
+      }
     }
     heading.set(bot, dirName);
     const made = await keepPickaxe(ctx);

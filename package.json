@@ -56,6 +56,7 @@
     "test:bridge-end": "tsx test/integration/bridge-end.ts",
     "test:bridge-drop": "tsx test/integration/bridge-drop.ts",
     "test:bridge-out": "tsx test/integration/bridge-out.ts",
+    "test:bridge-far": "tsx test/integration/bridge-far.ts",
     "test:end-arrival": "tsx test/integration/end-arrival.ts",
     "test:cage-tower": "tsx test/integration/cage-tower.ts",
     "test:hunt-cook": "tsx test/integration/hunt-cook.ts",

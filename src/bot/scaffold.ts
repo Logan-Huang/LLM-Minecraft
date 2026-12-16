@@ -4,8 +4,9 @@ import type { IndexedData } from 'minecraft-data';
 
 // Basalt, blackstone and nether bricks too: recording 56's bot, out of netherrack at the edge of a
 // drop in the Nether with 63 nether bricks in its bag, stood still for minutes. And the wart blocks
-// of a crimson or warped forest (see FILLER_BLOCKS in progression.ts).
-const THROWAWAY = ['dirt', 'netherrack', 'andesite', 'diorite', 'granite', 'tuff', 'basalt', 'blackstone', 'nether_bricks', 'nether_wart_block', 'warped_wart_block'];
+// of a crimson or warped forest, and the soul soil of a soul sand valley (see FILLER_BLOCKS in
+// progression.ts).
+const THROWAWAY = ['dirt', 'netherrack', 'andesite', 'diorite', 'granite', 'tuff', 'basalt', 'blackstone', 'nether_bricks', 'nether_wart_block', 'warped_wart_block', 'soul_soil'];
 /** Cobblestone kept back for a pickaxe, a furnace and some to spare; more than this is fair to build with. */
 const STONE_KEPT = 24;
 
