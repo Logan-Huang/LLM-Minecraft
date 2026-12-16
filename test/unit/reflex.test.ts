@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { Bot } from 'mineflayer';
 import { ControlLock } from '../../src/agent/control.js';
 import { buildSystemPrompt, buildTurnPrompt } from '../../src/agent/prompts.js';
 import { loadConfig } from '../../src/config.js';
@@ -427,4 +428,36 @@ test('the code digging out of its walls is seen after mineflayer-pathfinder drop
   bot.targetDigBlock = null;
   bot.emit('diggingCompleted', { position: new Vec3(-1, 65, 0) });
   assert.equal(r.shelter, undefined, 'the dig listener works again');
+});
+
+test('perchDrop: no perch walls for a fall onto firm ground it lands from, with only blazes shooting', async () => {
+  const { perchDrop, safePerchFall } = await import('../../src/reflex/index.js');
+  // A bridge one wide along x at y 66 (the bot's feet at 67), open on both sides (z 1 and -1), the
+  // floor's top `depth` blocks under the bridge's top (of `floor`), lava from `lavaAt` down to it.
+  const perch = (depth: number, floor = 'netherrack', lavaAt?: number, oneSide = false) => {
+    const top = 66 - depth;
+    const blockAt = (p: Vec3) => {
+      if (p.y === 66 && p.z === 0) return { name: 'netherrack', boundingBox: 'block' };
+      if (oneSide && p.z === -1 && p.y >= 66) return { name: 'netherrack', boundingBox: 'block' };
+      if (p.y === top) return { name: floor, boundingBox: 'block' };
+      if (p.y < top) return { name: 'netherrack', boundingBox: 'block' };
+      if (lavaAt !== undefined && p.y <= lavaAt) return { name: 'lava', boundingBox: 'empty' };
+      return { name: 'air', boundingBox: 'empty' };
+    };
+    return { entity: { position: new Vec3(0.5, 67, 0.5) }, blockAt } as unknown as Bot;
+  };
+  // The stage bot's bridge: 7 to 9 blocks over a fortress floor.
+  assert.equal(perchDrop(perch(7)), 7, 'a perch all the same');
+  assert.equal(perchDrop(perch(7), safePerchFall(20)), 0, 'at full health, a 7-block fall onto netherrack is none');
+  assert.equal(perchDrop(perch(9), safePerchFall(20)), 0, '9 blocks at full health');
+  assert.equal(perchDrop(perch(7), safePerchFall(13)), 7, 'at 13 health it would leave under 10');
+  assert.equal(perchDrop(perch(7), safePerchFall(11)), 7, 'nor at 11');
+  assert.equal(perchDrop(perch(13), safePerchFall(20)), 13, 'a 13-block fall is too far at any health');
+  assert.equal(perchDrop(perch(7, 'magma_block'), safePerchFall(20)), 7, 'onto magma');
+  assert.equal(perchDrop(perch(7, 'netherrack', 61), safePerchFall(20)), 7, 'lava on the floor: the fall goes into it');
+  assert.equal(perchDrop(perch(7, 'netherrack', undefined, true), safePerchFall(20)), 0, 'one side open is a ledge, not a perch');
+  assert.equal(perchDrop(perch(7, 'netherrack', undefined, true)), 0, 'nor without safeFall');
+  assert.equal(safePerchFall(20), 10);
+  assert.equal(safePerchFall(9), 2);
+  assert.equal(safePerchFall(3), 0);
 });

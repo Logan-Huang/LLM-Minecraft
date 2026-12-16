@@ -163,6 +163,57 @@ export function shelterOf(bot: Bot): Shelter | undefined {
   return over && inside ? sh : undefined;
 }
 
+/**
+ * The drop under a perch one block wide that the bot stands on (its own bridge or stair, a tower's
+ * top): two sides or more where nothing at foot level stops a knock and nothing within 4 blocks below
+ * catches it, the deepest of them, up to 32; 0 when it stands on no such perch. A fortress bridge's
+ * fences and walls count as stopping a knock.
+ *
+ * With safeFall, 0 as well when every such side is a fall of that many blocks or fewer onto firm
+ * ground, with no lava, fire or magma on the way down or at the bottom: one it lands from, a few
+ * points down (a fall of n blocks costs n - 3), as a player on a bridge over a fortress floor does
+ * not wall in for it. A blaze stage bot on its own bridge 7 to 9 blocks over a fortress floor, a
+ * spawner 4 blocks below it, was walled in there each time a blaze came into sight: 15 blazes shot
+ * from those walls, their rods on the floor below, and each walk down for them cut short by the
+ * walls going up again within 2 to 6 s; no rods.
+ */
+export function perchDrop(bot: Bot, safeFall = 0): number {
+  if (!bot.entity?.position || typeof bot.blockAt !== 'function') return 0;
+  const feet = feetCell(bot);
+  let open = 0;
+  let drop = 0;
+  let unsafe = false;
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    const side = feet.offset(dx, 0, dz);
+    const at = bot.blockAt(side);
+    if (!at || at.boundingBox !== 'empty' || bot.blockAt(side.offset(0, 1, 0))?.boundingBox !== 'empty') continue;
+    let d = 0;
+    let hot = false;
+    for (;;) {
+      if (d >= 32) break;
+      const b = bot.blockAt(side.offset(0, -1 - d, 0));
+      if (b?.boundingBox !== 'empty') break;
+      // Lava and fire have no collision box: the fall goes on through them.
+      if (/lava|fire/.test(b.name)) hot = true;
+      d++;
+    }
+    if (d < 5) continue;
+    open++;
+    drop = Math.max(drop, d);
+    const floor = d < 32 ? bot.blockAt(side.offset(0, -1 - d, 0)) : null;
+    if (d > safeFall || hot || !floor || floor.boundingBox !== 'block' || /magma|lava|fire|cactus/.test(floor.name)) unsafe = true;
+  }
+  return open >= 2 && unsafe ? drop : 0;
+}
+
+/**
+ * The fall off a perch that is no reason to wall in at this health with only blazes shooting (see
+ * perchDrop): one that leaves 10 health or more, of 10 blocks at most. A ghast's blast throws further.
+ */
+export function safePerchFall(health: number): number {
+  return Math.max(0, Math.min(10, Math.floor(health) - 7));
+}
+
 /** Each bot's reflex layer, for the agent's code to ask it for camp walls (see campWalls). */
 const reflexesOf = new WeakMap<Bot, Reflexes>();
 
@@ -1039,31 +1090,22 @@ export class Reflexes {
   /**
    * A blaze (32 blocks) or ghast (64) in sight of a bot standing on a perch one block wide over a drop
    * of 5 or more: two sides or more where nothing at foot level stops a knock and nothing within 4
-   * blocks below catches it. A fortress bridge's fences and walls count as stopping it.
+   * blocks below catches it. A fortress bridge's fences and walls count as stopping it. With blazes
+   * only in sight, not over a fall onto firm ground it lands from (see safePerchFall).
    */
   private perchShooter(): { name: string; dist: number; drop: number } | undefined {
     const bot = this.bot;
-    if (!bot.entity?.position || typeof bot.blockAt !== 'function') return undefined;
-    const feet = feetCell(bot);
-    let open = 0;
-    let drop = 0;
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-      const side = feet.offset(dx, 0, dz);
-      const at = bot.blockAt(side);
-      if (!at || at.boundingBox !== 'empty' || bot.blockAt(side.offset(0, 1, 0))?.boundingBox !== 'empty') continue;
-      let d = 0;
-      while (d < 32 && bot.blockAt(side.offset(0, -1 - d, 0))?.boundingBox === 'empty') d++;
-      if (d < 5) continue;
-      open++;
-      drop = Math.max(drop, d);
-    }
-    if (open < 2) return undefined;
+    if (!perchDrop(bot)) return undefined;
     const me = bot.entity.position;
-    const shooter = Object.values(bot.entities)
+    const near = Object.values(bot.entities)
       .filter((e) => (e.name === 'ghast' && e.position.distanceTo(me) <= 64) || (e.name === 'blaze' && e.position.distanceTo(me) <= 32))
-      .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))
-      .find((e) => canSee(bot, e));
-    return shooter ? { name: shooter.name!, dist: Math.round(shooter.position.distanceTo(me)), drop: drop >= 32 ? 32 : drop } : undefined;
+      .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
+    const shooter = near.find((e) => canSee(bot, e));
+    if (!shooter) return undefined;
+    // Blazes only: not for a fall onto firm ground it lands from (see safePerchFall).
+    const ghast = shooter.name === 'ghast' || near.some((e) => e.name === 'ghast' && canSee(bot, e));
+    const drop = ghast ? perchDrop(bot) : perchDrop(bot, safePerchFall(bot.health));
+    return drop ? { name: shooter.name!, dist: Math.round(shooter.position.distanceTo(me)), drop } : undefined;
   }
 
   /**

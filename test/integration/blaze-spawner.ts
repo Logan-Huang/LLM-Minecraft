@@ -1,7 +1,7 @@
 // killBlazes at a blaze spawner against a real server, no LLM: how many rods a bot in iron gear with
 // a sword, a shield and a bow gets per turn, and what it costs in health.
 //
-//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar|bridge|walled|ledge] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N]
+//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar|bridge|walled|ledge|perch] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N]
 //
 // Builds, in the Nether at x/z 7000 (y 70), a nether-brick floor 31 x 31 with a spawner of blazes on
 // a pedestal in the middle, as in a fortress, open to the sky (the Nether's) on every side. The bot
@@ -34,6 +34,15 @@
 // thought, went from 20 health to 12, was sent on and back and was walled in by the reflexes at 9.
 // Two blazes summoned and the spawner's first a minute on, wither skeletons killed as they come.
 // Passes with no death and health never under 12 in its turns.
+//
+// The `perch` case is a stage bot's (bench job1147, run 3), at x/z -7000, far from any fortress, in a
+// room of netherrack 49 x 49 and 30 high: the spawner on a floating platform of nether bricks 7 x 7,
+// and the bot, with its bow, on a bridge one wide of its own 3 blocks over the platform and 10 blocks
+// from the spawner, the bridge's end a step and a drop of 3 from the platform's edge, and the room's
+// floor 4 blocks under the platform's top (a fall from the bridge is 7 blocks). Two blazes about, the spawner's one at a time every 20 to 30 s. That bot, at full health
+// with a blaze 9 to 14 blocks off, was walled in on its perch over a 7 to 9 block drop each time it
+// set off for the spawner or for the rods lying on the floor below, 6 turns in a row, and got none.
+// Passes with 3 rods or more and no death.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -77,13 +86,18 @@ if (!fs.existsSync(cmdFile)) {
 const inNether = (c: string) => fs.appendFileSync(cmdFile, `execute in minecraft:the_nether run ${c}\n`);
 const cmd = (c: string) => fs.appendFileSync(cmdFile, `${c}\n`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const C = 7000, F = 70, R = 15; // centre, floor top, half-width of the floor
+// Centre, floor top, half-width of the floor. The `perch` case's arena far from x/z 7000, whose
+// fortress (its spawner 70 blocks off) sent its own blazes over and spawned more in the arena (8 or 9
+// in view where its spawner keeps 2), and whose lava ran in at the open sides: at -7000 the nearest
+// fortress is 995 blocks off.
+const C = values.case === 'perch' ? -7000 : 7000, F = 70, R = 15;
 const TURNS = Math.max(1, Number(values.turns) || 10);
 const ROOM = values.case === 'room';
 const BELOW = values.case === 'below';
 const PILLAR = values.case === 'pillar';
 const BRIDGE = values.case === 'bridge';
 const LEDGE = values.case === 'ledge';
+const PERCH = values.case === 'perch';
 // walled: the spawner's room walled round 5 high with fences on top and no door, the bot outside it
 // with a bow. Recording 69's bot stood so 6 blocks from a spawner for 10 minutes, the blazes inside.
 const WALLED = values.case === 'walled' || values.case === 'roofed';
@@ -111,6 +125,25 @@ function build(): void {
     inNether(`fill ${C - 1} ${F + 1} ${C - 1} ${C + 1} ${F + 1} ${C + 1} nether_bricks`);
     inNether(`setblock ${C} ${F + 2} ${C} spawner{SpawnData:{entity:{id:"minecraft:blaze"}}}`);
     inNether(`fill ${C - 10} ${F - 7} ${C - 12} ${C - 10} ${F - 7} ${C - 3} netherrack`);
+    inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
+    return;
+  }
+  if (PERCH) {
+    // Air from the floor below up to the roof, the platform with the spawner, and the bot's bridge
+    // one wide from 4 blocks west of the spawner on 14 blocks west, 3 blocks over the platform.
+    // Walled round, floored and roofed with netherrack: no lava or mobs in from outside.
+    for (let y = F - 3; y <= F + 26; y += 4) inNether(`fill ${C - 24} ${y} ${C - 24} ${C + 24} ${Math.min(y + 3, F + 26)} ${C + 24} air`);
+    inNether(`fill ${C - 24} ${F - 9} ${C - 24} ${C + 24} ${F - 4} ${C + 24} netherrack`);
+    inNether(`fill ${C - 24} ${F + 27} ${C - 24} ${C + 24} ${F + 27} ${C + 24} netherrack`);
+    for (const [x1, z1, x2, z2] of [[C - 25, C - 25, C + 25, C - 25], [C - 25, C + 25, C + 25, C + 25], [C - 25, C - 25, C - 25, C + 25], [C + 25, C - 25, C + 25, C + 25]])
+      inNether(`fill ${x1} ${F - 9} ${z1} ${x2} ${F + 27} ${z2} netherrack`);
+    inNether(`fill ${C - 3} ${F - 1} ${C - 3} ${C + 3} ${F} ${C + 3} nether_bricks`);
+    inNether(`fill ${C - 1} ${F + 1} ${C - 1} ${C + 1} ${F + 1} ${C + 1} nether_bricks`);
+    // One blaze at a time, every 20 to 30 s: a fortress's walls keep most of a real spawner's blazes
+    // out of sight, and the stage bot had one or two in view (in the open, this spawner had 6 out
+    // in the first seconds, and the hide walled the bot in for them at once, perch or not).
+    inNether(`setblock ${C} ${F + 2} ${C} spawner{SpawnData:{entity:{id:"minecraft:blaze"}},SpawnCount:1,MaxNearbyEntities:2,MinSpawnDelay:400,MaxSpawnDelay:600,Delay:400}`);
+    inNether(`fill ${C - 18} ${F + 3} ${C} ${C - 4} ${F + 3} ${C} netherrack`);
     inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
     return;
   }
@@ -196,6 +229,11 @@ async function main() {
   const { bot, mcData } = await createAgentBot(config);
   const name = bot.username;
   cmd(`gamemode survival ${name}`);
+  if (PERCH) {
+    // Its chunks never made before: made and loaded before the fills.
+    inNether(`forceload add ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
+    await sleep(15000);
+  }
   build();
   await sleep(1500);
   cmd(`clear ${name}`);
@@ -206,7 +244,7 @@ async function main() {
     'cooked_beef 24', ...(BRIDGE ? ['netherrack 24'] : BLOCKS === undefined ? ['cobblestone 64', 'netherrack 64'] : BLOCKS ? [`netherrack ${BLOCKS}`] : []), 'iron_pickaxe',
   ]) cmd(`give ${name} ${item}`);
   const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
-  inNether(BELOW ? `tp ${name} ${C + 21.5} ${F - 11} ${C + 0.5}` : BRIDGE ? `tp ${name} ${C - 9.5} ${F - 6} ${C - 2.5}` : PILLAR ? `tp ${name} ${C - 3.5} ${F + 2} ${C - 3.5}` : LEDGE ? `tp ${name} ${C + 9.5} ${F + 7} ${C + 0.5}` : `tp ${name} ${C + 10.5} ${F + 1} ${C + 0.5}`);
+  inNether(BELOW ? `tp ${name} ${C + 21.5} ${F - 11} ${C + 0.5}` : PERCH ? `tp ${name} ${C - 9.5} ${F + 4} ${C + 0.5}` : BRIDGE ? `tp ${name} ${C - 9.5} ${F - 6} ${C - 2.5}` : PILLAR ? `tp ${name} ${C - 3.5} ${F + 2} ${C - 3.5}` : LEDGE ? `tp ${name} ${C + 9.5} ${F + 7} ${C + 0.5}` : `tp ${name} ${C + 10.5} ${F + 1} ${C + 0.5}`);
   await Promise.race([moved, sleep(8000)]);
   await bot.waitForChunksToLoad();
   cmd(`effect give ${name} instant_health 1 10`);
@@ -226,6 +264,11 @@ async function main() {
   bot.on('death', () => {
     deaths++;
   });
+  if (PERCH) {
+    // Two over the platform, in sight of the bot: the hide walls in on the perch.
+    for (const [dx, dy, dz] of [[2, 3, 2], [-1, 4, -3]]) inNether(`summon blaze ${C + dx} ${F + dy} ${C + dz}`);
+    await sleep(4000);
+  }
   if (PILLAR || LEDGE) {
     // Three blazes about the room, as when the bot came up: the hide walls in on the perch.
     for (const [dx, dy, dz] of [[2, 4, 3], [-2, 5, 4], [4, 3, -2]].slice(0, LEDGE ? 2 : 3)) inNether(`summon blaze ${C + dx} ${F + dy} ${C + dz}`);
@@ -298,7 +341,7 @@ async function main() {
   const rods = countItem(bot, 'blaze_rod');
   const secs = Math.round((Date.now() - t0) / 1000);
   const away = spawnerAt();
-  const ok = LEDGE ? deaths === 0 && lowest >= 12 : PILLAR || BRIDGE || LEAVE ? deaths === 0 && away >= 16 : rods >= 7 && deaths === 0;
+  const ok = LEDGE ? deaths === 0 && lowest >= 12 : PERCH ? deaths === 0 && rods >= 3 : PILLAR || BRIDGE || LEAVE ? deaths === 0 && away >= 16 : rods >= 7 && deaths === 0;
   log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : SNOW ? ' (snowballs, no bow)' : ''}${LEAVE ? `, leaving from turn ${LEAVE}` : ''}${BLOCKS !== undefined ? `, ${BLOCKS} blocks` : ''}: ${rods} rods in ${turns.length} turns (${secs} s${timeUp ? `, stopped at ${MINUTES} minutes` : ''}), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view, ${countItem(bot, 'netherrack') + countItem(bot, 'cobblestone')} blocks left`);
   for (const n of host.interrupts) log.info(`  interrupt: ${n}`);
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
