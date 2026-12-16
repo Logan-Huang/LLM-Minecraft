@@ -21,6 +21,7 @@
  */
 import type { Bot } from 'mineflayer';
 import type { Vec3 } from 'vec3';
+import { log } from '../log/logger.js';
 
 /** A player's box: 0.6 wide, 1.8 high, feet at `pos`. */
 const HALF_WIDTH = 0.3;
@@ -69,6 +70,8 @@ type PlaceBot = {
   removeListener(event: 'physicsTick', f: () => void): unknown;
   placeBlock(ref: unknown, face: Vec3): Promise<void>;
   _placeBlockWithOptions?: (ref: unknown, face: Vec3, o: object) => Promise<void>;
+  heldItem?: { name: string } | null;
+  blockAt?: (p: Vec3) => { name: string } | null;
 };
 
 /** The next physics tick, resumed after mineflayer has sent that tick's position. */
@@ -86,7 +89,7 @@ function nextTick(bot: PlaceBot): Promise<void> {
 export function installTowerPlace(bot: Bot | PlaceBot): void {
   const b = bot as PlaceBot;
   const original = b.placeBlock.bind(b);
-  b.placeBlock = async (ref: unknown, face: Vec3) => {
+  const place = async (ref: unknown, face: Vec3) => {
     const cell = (ref as { position: Vec3 }).position.plus(face);
     if (!boxInCell(b.entity.position, cell)) return original(ref, face);
     if (!b.getControlState('jump')) {
@@ -101,5 +104,28 @@ export function installTowerPlace(bot: Bot | PlaceBot): void {
       await nextTick(b);
     }
     return b._placeBlockWithOptions(ref, face, { swingArm: 'right', forceLook: true });
+  };
+  // Why placements fail, for the logs: the pathfinder drops the error and only plans again, and
+  // recording 84's walks in a mine started over 57 to 164 times a walk on "place error" with nothing
+  // to say what the error was. One line in 3 s at most, with the count of the rest.
+  const failed = { n: 0, at: 0 };
+  b.placeBlock = async (ref: unknown, face: Vec3) => {
+    try {
+      return await place(ref, face);
+    } catch (err) {
+      failed.n++;
+      if (Date.now() - failed.at > 3000) {
+        const cell = (ref as { position: Vec3 }).position.plus(face);
+        const p = b.entity.position;
+        const there = b.blockAt?.(cell)?.name ?? '?';
+        const more = failed.n > 1 ? ` (and ${failed.n - 1} more since the last such line)` : '';
+        log.debug(
+          `placeBlock: ${b.heldItem?.name ?? 'nothing'} into ${cell} (${there}) from (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) failed: ${String((err as Error)?.message ?? err).slice(0, 120)}${more}`,
+        );
+        failed.at = Date.now();
+        failed.n = 0;
+      }
+      throw err;
+    }
   };
 }

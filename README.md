@@ -1594,7 +1594,12 @@ still comes fails at once, with no packet the server would turn down, and a towe
 once the server has the bot's feet above its cell, the look snapped to the block's top rather than
 turned (mineflayer turns the head at most 0.15 rad a tick before it sends, half a jump from straight
 ahead to straight down) (fixed: scenario `tower-place`, see Testing; old 1 of 6 rounds up, 5 to 28
-failed placements a round, new 5 of 5, none failed; not yet in a live run).
+failed placements a round, new 5 of 5, none failed; not yet in a live run). Recording 84's bot, on
+that code, still started walks over on failed placements: 57 times on one walk to water and 119,
+160 and 164 on three walks to ore in a mine, none of the four getting there. The pathfinder drops
+the error and plans again, so what failed was not in the log; a failed placement is now logged with
+the block held, the cell, what is in it, the bot's position and the error, one line in 3 s at most
+with the count of the rest.
 No walk digs a block with lava over it or beside it: the pathfinder has a check for that, but
 collectBlock turns it off for good on the first block it mines.
 Nor one with water under rock over it (a flooded cave or tunnel: going up from that water it ends at
