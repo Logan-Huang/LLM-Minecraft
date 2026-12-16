@@ -18,7 +18,7 @@ import { coverItem, ENDER_HOLDABLE, leaveWater } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { isWaterBlock } from '../bot/water.js';
 import { findSafeSpots, netherCrowd } from '../reflex/senses.js';
-import { trailThisVisit, trailToward } from '../bot/trail.js';
+import { trailHome, trailThisVisit, trailToward } from '../bot/trail.js';
 import { inPlainSight } from '../bot/sightings.js';
 import { restUp } from './survival.js';
 import { approach, backToRock, fetchDrops, fillerCount, keepPickaxe, lavaOverhead, netherLeg, outFromUnderLava, pickaxeMakings, pickaxeUsesLeft, restockFiller, towerUp } from './nether.js';
@@ -1732,9 +1732,9 @@ const alongTrail = new WeakMap<object, { target: Vec3; at: number }>();
  * blocks to go on turns round and goes back the way they came. Returns the waypoints reached and
  * how many there were, or undefined if the trail comes no nearer the place.
  */
-async function backAlongTrail(ctx: SkillContext, target: Vec3): Promise<{ done: number; of: number } | undefined> {
+async function backAlongTrail(ctx: SkillContext, target: Vec3, given?: Vec3[]): Promise<{ done: number; of: number } | undefined> {
   const { bot } = ctx;
-  const route = trailToward(trailThisVisit(bot), bot.entity.position, target);
+  const route = given ?? trailToward(trailThisVisit(bot), bot.entity.position, target);
   if (!route) return undefined;
   alongTrail.set(bot, { target: target.clone(), at: Date.now() });
   let done = 0;
@@ -1743,7 +1743,9 @@ async function backAlongTrail(ctx: SkillContext, target: Vec3): Promise<{ done: 
     if (timeLeft(ctx) < 12_000) break;
     if (bot.entity.position.distanceTo(w) <= 2) continue;
     try {
-      await gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1.5), Math.min(15_000, timeLeft(ctx) - 10_000));
+      // The first a way off the trail to join it (see trailHome), through the rock maybe: more time.
+      const far = bot.entity.position.distanceTo(w) > 8;
+      await gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1.5), Math.min(far ? 25_000 : 15_000, timeLeft(ctx) - 10_000));
       done++;
       missed = 0;
     } catch (err) {
@@ -1752,8 +1754,9 @@ async function backAlongTrail(ctx: SkillContext, target: Vec3): Promise<{ done: 
       if (++missed >= 3) break;
     }
   }
-  // At the trail's nearest point to the place: on from here as usual.
-  if (bot.entity.position.distanceTo(route.at(-1)!) <= 6) alongTrail.delete(bot);
+  // At the trail's nearest point to the place: on from here as usual. Nor kept to in the next calls
+  // when not one waypoint was reached: the straight way first then.
+  if (bot.entity.position.distanceTo(route.at(-1)!) <= 6 || done === 0) alongTrail.delete(bot);
   return { done, of: route.length };
 }
 
@@ -1764,7 +1767,7 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   const tz = Number(z);
   if (![tx, ty, tz].every(Number.isFinite)) throw new SkillError('travelTo needs three numbers: x, y, z');
   // From the reflexes' walls or hole with a crowd of blazes about: away from them under cover first.
-  const { leaveCrowdUnderCover } = await import('./nether.js');
+  const { leaveCrowdUnderCover, crowdsLeftOf, CROWD_ZONE } = await import('./nether.js');
   const left0 = await leaveCrowdUnderCover(ctx);
   if (left0?.stayed) return `${left0.note}; call travelTo again to go on`;
   const pre = left0 ? `${left0.note}. ` : '';
@@ -1792,6 +1795,21 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   if (!overworld && sticky && sticky.target.distanceTo(target) < 4 && Date.now() - sticky.at < 10 * 60_000 && timeLeft(ctx) > 20_000) {
     tracedTried = true;
     traced = await backAlongTrail(ctx, target);
+  }
+  // Home the way it came (see trailHome): in the Nether, to a place its trail since it came in passed
+  // by (its portal), along that trail when it is not much the longer way, joined within a few blocks,
+  // and not back past a crowd of blazes it left. Its own tunnels and bridges cost no pickaxe and no
+  // blocks, and it walks them three times as fast as it digs a new tunnel.
+  if (!overworld && !tracedTried && timeLeft(ctx) > 20_000) {
+    const from = bot.entity.position.clone();
+    const zones = crowdsLeftOf(bot);
+    const avoid = (p: Vec3) => zones.some((z) => z.p.distanceTo(p) < Math.min(CROWD_ZONE, z.p.distanceTo(from) - 4));
+    const home = trailHome(trailThisVisit(bot), from, target, avoid);
+    if (home) {
+      tracedTried = true;
+      traced = await backAlongTrail(ctx, target, home);
+      log.debug(`travelTo: home to (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}) along its own trail: ${traced ? `${traced.done} of ${traced.of} waypoints` : 'none'}, ${Math.round(bot.entity.position.distanceTo(from))} blocks from where it set off`);
+    }
   }
   while (timeLeft(ctx) > 12_000) {
     checkAbort(ctx);

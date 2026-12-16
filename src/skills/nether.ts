@@ -1880,7 +1880,7 @@ export const CROWD_ZONE = 40;
  * reason to keep away. Recording 71's bot shot 5 blazes dead from walls by a spawner, one left, then
  * held back from where they died, 18 to 24 blocks off, as it had left a crowd of 8 there 99 s before.
  */
-function crowdsLeftOf(bot: Bot): Array<{ p: Vec3; at: number }> {
+export function crowdsLeftOf(bot: Bot): Array<{ p: Vec3; at: number }> {
   const now = Date.now();
   const me = bot.entity?.position;
   const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze').map((e) => e.position);

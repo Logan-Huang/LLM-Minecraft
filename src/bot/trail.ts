@@ -68,6 +68,68 @@ export function routeBack(trail: Vec3[], from: Vec3, spacing = 6): Vec3[] {
   return followTrail(trail, start, spacing);
 }
 
+/** A trail point this near the place counts as being at it (see trailHome). */
+export const HOME_NEAR = 12;
+/** How far off the trail the walk to join it may be, the height between counted twice (see trailHome). */
+export const HOME_JOIN = 40;
+
+/**
+ * The way home along a trail: from the bot, far from a place its trail passed by (in the Nether, its
+ * portal), back along the trail to its latest point by the place, joined where the way off the trail
+ * to it (counted three times over: dug, not walked) and the trail from there is shortest, its loops
+ * cut, a waypoint every `spacing` blocks. Not through a point `avoid` marks (a crowd of blazes left
+ * there), from the join on. Only when the place is 32 blocks or more off, and the way along the
+ * trail no more than 1.75 times the straight line and 32 blocks more: walking its own tunnels and
+ * bridges, a player goes back the way they came rather than dig a new tunnel. Recording 83's bot,
+ * sent back for arrows 650 blocks from its portal, went straight there in 10 calls, digging some 600
+ * netherrack, and used up every pickaxe it had or made on the way, stone ones from the cobbled
+ * deepslate it carried and then a wooden one from its last logs (it came out at its portal at y -54
+ * with no pickaxe and no wood). For its last 250 blocks it went 3 to 8 blocks beside and 12 to 18
+ * under its own railed bridge from the way out, and built a second bridge under it over the lava sea. Undefined when there is no such way.
+ */
+export function trailHome(trail: Vec3[], from: Vec3, place: Vec3, avoid: (p: Vec3) => boolean = () => false, spacing = 6): Vec3[] | undefined {
+  const straight = from.distanceTo(place);
+  if (straight < 32) return undefined;
+  let e = -1;
+  for (let i = trail.length - 1; i >= 0; i--) {
+    if (trail[i]!.distanceTo(place) <= HOME_NEAR) {
+      e = i;
+      break;
+    }
+  }
+  if (e < 0) return undefined;
+  // From the newest point back to the one by the place.
+  const rev = trail.slice(e).reverse();
+  const n = rev.length;
+  if (n < 2) return undefined;
+  // Trail length from each point on to the place, and whether the way on from it is clear.
+  const rest = new Array<number>(n).fill(0);
+  const clear = new Array<boolean>(n).fill(true);
+  clear[n - 1] = !avoid(rev[n - 1]!);
+  for (let i = n - 2; i >= 0; i--) {
+    rest[i] = rest[i + 1]! + rev[i]!.distanceTo(rev[i + 1]!);
+    clear[i] = clear[i + 1]! && !avoid(rev[i]!);
+  }
+  let start = -1;
+  let best = Infinity;
+  for (let i = 0; i < n; i++) {
+    if (!clear[i]) continue;
+    const p = rev[i]!;
+    const off = Math.hypot(p.x - from.x, p.z - from.z) + 2 * Math.abs(p.y - from.y);
+    if (off > HOME_JOIN) continue;
+    const c = 3 * off + rest[i]!;
+    if (c < best) {
+      best = c;
+      start = i;
+    }
+  }
+  if (start < 0) return undefined;
+  const along = from.distanceTo(rev[start]!) + rest[start]! + rev[n - 1]!.distanceTo(place);
+  if (along > 1.75 * straight + 32) return undefined;
+  const route = followTrail(rev, start, spacing);
+  return route.length >= 2 ? route : undefined;
+}
+
 /** Waypoints along a trail from point `start` to its end, at most `spacing` apart, its loops cut. */
 function followTrail(trail: Vec3[], start: number, spacing: number): Vec3[] {
   const n = trail.length;

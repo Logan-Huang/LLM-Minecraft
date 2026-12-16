@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
-import { recordTrail, routeBack, trailThisVisit, trailToward } from '../../src/bot/trail.js';
+import { recordTrail, routeBack, trailHome, trailThisVisit, trailToward } from '../../src/bot/trail.js';
 import { CROWD_ZONE, crowdGone, crowdToLeave, nearCrowdLeft } from '../../src/skills/nether.js';
 
 /** Points every 3 blocks along straight legs through the given corners. */
@@ -62,6 +62,54 @@ test('trailToward: back the way it came to its portal, not across the lava sea (
   for (let i = 1; i < route.length; i++) assert.ok(route[i]!.distanceTo(route[i - 1]!) <= 6.01, `waypoint ${i} within 6 of the last`);
   // Through the tunnel along z 24.
   assert.ok(route.some((w) => Math.abs(w.x + 200) < 4 && Math.abs(w.z - 24) < 1), 'by way of its tunnel');
+});
+
+test('trailHome: back to the portal along its own tunnels, not a new one dug straight (recording 83)', () => {
+  // Out of the portal north 120, west 60 and north 200 to a fortress; then east 40 to a spawner.
+  const portal = new Vec3(0, 44, 0);
+  const trail = path(new Vec3(1, 44, 1), new Vec3(1, 50, -120), new Vec3(-60, 50, -120), new Vec3(-60, 55, -320), new Vec3(-20, 60, -320));
+  const here = trail.at(-1)!;
+  const route = trailHome(trail, here, portal)!;
+  assert.ok(route, 'a way home along the trail');
+  assert.ok(route[0]!.distanceTo(here) <= 6, `starts by the bot: ${route[0]}`);
+  assert.ok(route.at(-1)!.distanceTo(portal) <= 12, `ends by the portal: ${route.at(-1)}`);
+  for (let i = 1; i < route.length; i++) assert.ok(route[i]!.distanceTo(route[i - 1]!) <= 6.01, `waypoint ${i} within 6 of the last`);
+  // A few blocks off the trail, it joins it there; and from 12 under its bridge, 6 beside it.
+  const off = trailHome(trail, new Vec3(-40, 60, -330), portal)!;
+  assert.ok(off && off[0]!.distanceTo(new Vec3(-40, 60, -330)) <= 16, `joined near: ${off?.[0]}`);
+  const under = trailHome(trail, new Vec3(-54, 43, -200), portal)!;
+  assert.ok(under && under[0]!.distanceTo(new Vec3(-60, 55, -200)) <= 8, `joined above: ${under?.[0]}`);
+});
+
+test('trailHome: not when the trail is the long way round, nor from far off it, nor near the place', () => {
+  const portal = new Vec3(0, 44, 0);
+  // Out 200 north, 100 east and 190 back south: 290 blocks along it, 100 in a straight line.
+  const hook = path(new Vec3(1, 44, 1), new Vec3(1, 50, -200), new Vec3(100, 50, -200), new Vec3(100, 50, -10));
+  assert.equal(trailHome(hook, hook.at(-1)!, portal), undefined, 'the long way round');
+  const line = path(new Vec3(1, 44, 1), new Vec3(1, 50, -200));
+  assert.equal(trailHome(line, new Vec3(60, 50, -200), portal), undefined, '60 blocks off the trail');
+  assert.equal(trailHome(line, new Vec3(1, 50, -20), portal), undefined, 'within 32 blocks of the place');
+  assert.ok(trailHome(line, new Vec3(1, 50, -200), portal), 'on the trail, far from the place');
+  // The trail never by the place: none.
+  assert.equal(trailHome(path(new Vec3(40, 50, -10), new Vec3(40, 50, -200)), new Vec3(40, 50, -200), portal), undefined);
+});
+
+test('trailHome: not back through a crowd of blazes it left; joined past it when that is near', () => {
+  const portal = new Vec3(0, 44, 0);
+  // North 300 to a spawner, the crowd left there, then 40 east of it along a covered way.
+  const trail = path(new Vec3(1, 44, 1), new Vec3(1, 50, -300), new Vec3(41, 50, -300));
+  const spawner = new Vec3(1, 50, -300);
+  const here = new Vec3(41, 50, -300);
+  const avoid = (p: Vec3) => p.distanceTo(spawner) < Math.min(40, spawner.distanceTo(here) - 4);
+  // The trail back runs past the spawner: the nearest clear point to join is over 40 blocks off.
+  assert.equal(trailHome(trail, here, portal, avoid), undefined, 'not back past the crowd');
+  // From 20 blocks south-east of it, the trail south of the crowd is near enough to join.
+  const near = new Vec3(20, 50, -270);
+  const avoidNear = (p: Vec3) => p.distanceTo(spawner) < Math.min(40, spawner.distanceTo(near) - 4);
+  const route = trailHome(trail, near, portal, avoidNear)!;
+  assert.ok(route, 'joined south of the crowd');
+  assert.ok(route.every((w) => !avoidNear(w)), `no waypoint by the spawner: ${route.slice(0, 3).join(' ')}`);
+  assert.ok(route[0]!.z > -280, `joined at ${route[0]}`);
 });
 
 test('trailToward: no way when the trail comes no nearer the place', () => {
