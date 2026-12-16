@@ -228,6 +228,16 @@ function beforeTheNether(c: CheckContext): boolean {
   return ['blaze_rod', 'blaze_powder', 'ender_pearl', 'ender_eye'].every((n) => c.count(n) === 0);
 }
 
+/**
+ * The obsidian for the portal is still at hand: 10 carried, or a lit portal near. Until then a bot
+ * that lost its obsidian in a death makes it again, with the pickaxes that takes. Recording 78's bot
+ * fell down its own shaft 21 s after its 10th obsidian, lost all of it, made its gear again and then
+ * failed 276 turns in 46 minutes on "A portal frame needs 10 obsidian (have 0)".
+ */
+function portalObsidian(c: CheckContext): boolean {
+  return c.count('obsidian') >= 10 || c.blockNearby('nether_portal', 16);
+}
+
 const START = ['wood', 'crafting_table', 'wooden_pickaxe'];
 const EYES = ['blaze_rods', 'ender_pearls', 'eyes_of_ender'];
 
@@ -336,9 +346,10 @@ export const CURRICULUM: Milestone[] = [
       'smelt the raw iron into ingots and craft an iron pickaxe. Get extra iron while you are there: the next milestones need 12 more.',
     doneWhen: 'inventory has an iron or better pickaxe',
     check: (c) => hasPickaxe(c, 'iron'),
-    // Worn out (250 uses) or lost before the diamonds: diamond ore needs one. After that it isn't.
-    keep: (c) => hasPickaxe(c, 'iron'),
-    keepUntil: 'diamond_pickaxe',
+    // Worn out (250 uses) or lost before the diamonds: diamond ore needs one. After that only while
+    // the diamonds for a pickaxe to mine obsidian with may be needed again (see portalObsidian).
+    keep: (c) => hasPickaxe(c, 'iron') || portalObsidian(c),
+    keepUntil: 'nether_portal',
   },
   {
     id: 'iron_armor',
@@ -440,9 +451,9 @@ export const CURRICULUM: Milestone[] = [
     check: (c) => hasPickaxe(c, 'diamond'),
     // Obsidian needs it: recording 63's bot lost its diamond pickaxe in a death at the obsidian stage,
     // and every obsidian turn after that failed at once ("Obsidian can only be mined with a diamond
-    // pickaxe"), hundreds in a row.
-    keep: (c) => hasPickaxe(c, 'diamond'),
-    keepUntil: 'obsidian',
+    // pickaxe"), hundreds in a row. Until the portal is lit, unless its obsidian is at hand.
+    keep: (c) => hasPickaxe(c, 'diamond') || portalObsidian(c),
+    keepUntil: 'nether_portal',
   },
   {
     id: 'obsidian',
@@ -453,6 +464,11 @@ export const CURRICULUM: Milestone[] = [
       'Mining obsidian takes about 9 seconds per block.',
     doneWhen: 'inventory has 10 or more obsidian (or a lit nether portal is within 16 blocks)',
     check: (c) => c.count('obsidian') >= 10 || c.blockNearby('nether_portal', 16),
+    // Lost before the portal is lit (see portalObsidian). Obsidian close by may be a frame already
+    // up and out, or part built (recording 61's bot built one and had no flint and steel to light
+    // it): buildNetherPortal lights such a frame, so it is not made again then.
+    keep: (c) => portalObsidian(c) || c.blockNearby('obsidian', 12),
+    keepUntil: 'nether_portal',
     implies: ['diamond_pickaxe'],
   },
   {

@@ -1549,8 +1549,8 @@ nothing. (The test harnesses start a player at a random spot, so they make that 
 point, and the timelapse also the world spawn, as in a new world; before that a death respawned
 the bot thousands of blocks from everything it had.) Some milestones say what
 must still hold once they are done (a stone or better pickaxe, a sword or axe, food worth 8 hunger
-points, an iron or better chestplate and a shield, and a diamond pickaxe while the obsidian is still
-to come), and when one of those no longer holds in the Overworld, the agent works on that milestone
+points, an iron or better chestplate and a shield, a diamond pickaxe while the obsidian is still
+to come, and 10 obsidian until the portal is lit), and when one of those no longer holds in the Overworld, the agent works on that milestone
 again, worded as "(again)", before going on with the current one, as a player makes a pickaxe and
 a sword and finds food before anything else. The scripted plans start the pickaxe from wood when
 there is none, and a plan for the Nether with no portal on this side (none saved, as when a test
@@ -1559,7 +1559,12 @@ Recording 63's bot lost its diamond pickaxe in lava at the obsidian stage and ma
 iron sword and armour again; then, from 68:21 until it was stopped 8 minutes later, every turn failed
 at once: 436 obsidian turns ("Obsidian can only be mined with a diamond pickaxe") and, after every
 third, a tunnel turn that went nowhere. It now goes for the diamond pickaxe again first (a unit test;
-not yet seen in a run). Until the blaze rods, a bow with 8 or more arrows (or 8 snowballs) must
+not yet seen in a run). Until the portal is lit, 10 obsidian must still be carried (or a lit portal
+be within 16 blocks, or obsidian within 12, a frame up and out that `buildNetherPortal` lights), and
+short of that, the iron and diamond pickaxes to cast and mine more with: recording 78's bot fell down
+its own shaft 21 s after its 10th obsidian and lost all of it, made its pickaxe, weapon, food, armour
+and shield again, and from 48:07, around the bed and the bow it had set aside earlier, failed turn
+after turn on "A portal frame needs 10 obsidian (have 0)", 276 of them by 94:35 (fixed: unit test; not yet in a live run). Until the blaze rods, a bow with 8 or more arrows (or 8 snowballs) must
 still hold too, as a player does not go back to a spawner with only a sword: recording 73's bot lost
 its 32 snowballs in lava, came back with a bow it made but no arrows, and sat walled in by a spawner
 for an hour with 7 to 13 blazes about, killing none. Until the blaze rods, a gold helmet must be worn

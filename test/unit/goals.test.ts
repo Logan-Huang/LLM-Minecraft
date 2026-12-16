@@ -217,10 +217,29 @@ test('after losing everything in the Overworld, the basics come back before the 
   const diamonds = CURRICULUM.findIndex((m) => m.id === 'diamond_pickaxe');
   assert.equal(regearTarget(CURRICULUM, diamonds, 'overworld', noIron)!.id, 'iron_pickaxe');
   assert.equal(regearTarget(CURRICULUM, at, 'overworld', noIron), undefined);
-  // The diamond pickaxe is made again while obsidian is still to come (recording 63), not later.
+  // The diamond pickaxe is made again while obsidian is still to come (recording 63), not later;
+  // the iron pickaxe first, which diamond ore needs.
   const obsidian = CURRICULUM.findIndex((m) => m.id === 'obsidian');
-  assert.equal(regearTarget(CURRICULUM, obsidian, 'overworld', noIron)!.id, 'diamond_pickaxe');
-  assert.equal(regearTarget(CURRICULUM, obsidian + 1, 'overworld', noIron), undefined);
+  const noDiamond = holds(ctx({ iron_pickaxe: 1, iron_sword: 1, cooked_beef: 4, shield: 1, bow: 1, arrow: 32 }, [], { worn: { chest: 'iron_chestplate' } }));
+  assert.equal(regearTarget(CURRICULUM, obsidian, 'overworld', noDiamond)!.id, 'diamond_pickaxe');
+  assert.equal(regearTarget(CURRICULUM, obsidian, 'overworld', noIron)!.id, 'iron_pickaxe');
+  // The obsidian lost before the portal is lit (recording 78): made again, with the pickaxes for it.
+  const portal = CURRICULUM.findIndex((m) => m.id === 'nether_portal');
+  assert.equal(portal, obsidian + 1);
+  const kit = { diamond_pickaxe: 1, iron_sword: 1, cooked_beef: 4, shield: 1, bow: 1, arrow: 32, flint_and_steel: 1 };
+  const chest = { worn: { chest: 'iron_chestplate' } };
+  assert.equal(regearTarget(CURRICULUM, portal, 'overworld', holds(ctx(kit, [], chest)))!.id, 'obsidian');
+  assert.match(regearTarget(CURRICULUM, portal, 'overworld', holds(ctx(kit, [], chest)))!.goal, /Nether portal/);
+  assert.equal(regearTarget(CURRICULUM, portal, 'overworld', noDiamond)!.id, 'diamond_pickaxe');
+  assert.equal(regearTarget(CURRICULUM, portal, 'overworld', noIron)!.id, 'iron_pickaxe');
+  // Not with the obsidian carried, a lit portal near, or a frame (obsidian) close by to light; nor
+  // for the pickaxes then, nor once the portal is done.
+  assert.equal(regearTarget(CURRICULUM, portal, 'overworld', holds(ctx({ ...kit, obsidian: 10 }, [], chest))), undefined);
+  assert.equal(regearTarget(CURRICULUM, portal, 'overworld', holds(ctx({ stone_pickaxe: 1, iron_sword: 1, cooked_beef: 4, shield: 1, bow: 1, arrow: 32, obsidian: 10 }, [], chest))), undefined);
+  assert.equal(regearTarget(CURRICULUM, portal, 'overworld', holds(ctx(kit, ['nether_portal'], chest))), undefined);
+  assert.equal(regearTarget(CURRICULUM, portal, 'overworld', holds(ctx(kit, ['obsidian'], chest))), undefined);
+  assert.equal(regearTarget(CURRICULUM, portal + 1, 'overworld', holds(ctx(kit, [], chest))), undefined);
+  assert.equal(regearTarget(CURRICULUM, portal + 1, 'overworld', noIron), undefined);
   assert.equal(regearTarget(CURRICULUM, obsidian, 'overworld', holds(ctx({ diamond_pickaxe: 1, iron_sword: 1, cooked_beef: 4, shield: 1, snowball: 32 }, [], { worn: { chest: 'iron_chestplate' } }))), undefined);
   // The bow and its arrows (or snowballs) before going back for the blazes, not for the pearls.
   const blazes = CURRICULUM.findIndex((m) => m.id === 'blaze_rods');
