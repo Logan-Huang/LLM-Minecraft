@@ -1648,8 +1648,10 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
     log.debug(`leaveCrowdUnderCover: slipAway: ${(err as Error).message}`);
     return 0;
   });
+  // The crowd marked where it is (see crowdToLeave), not where the bot came out: bench job1239's bot
+  // tunnelled 24 blocks off from 7 blazes, and its 40 blocks off them were reckoned from its tunnel's end.
   if (went >= 8) {
-    if (left.blazes) noteCrowdLeft(bot, bot.entity.position);
+    if (left.blazes) noteCrowdLeft(bot, left.from);
     return { note: `Tunnelled ${went} blocks off through the rock from ${them} round the reflexes' ${where}`, stayed: false };
   }
   let tried = '';
@@ -1675,7 +1677,7 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
       return { went: 0, note: `the way down out of the walls failed (${err.message})` };
     });
     if (down) {
-      if (down.went >= 8 && left.blazes) noteCrowdLeft(bot, bot.entity.position);
+      if (down.went >= 8 && left.blazes) noteCrowdLeft(bot, left.from);
       return { note: `${down.note[0]!.toUpperCase()}${down.note.slice(1)}, from ${them}`, stayed: down.went < 8 };
     }
   }
@@ -2135,6 +2137,22 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
    * off), only one in view: go on up to the spawner for the rest, where they can be seen and shot or
    * reached.
    */
+  /**
+   * Off to 40 blocks from a crowd of blazes left (see crowdsLeftOf) and wait there for them to despawn
+   * (they do with the bot 32 blocks or more off), as a player does. Returns undefined to go on: a
+   * blaze came after it, the crowd is gone, or its 5 minutes are up; else the note to end the call on.
+   */
+  async function waitOffCrowd(z: { p: Vec3; at: number }): Promise<string | undefined> {
+    if (bot.entity.position.distanceTo(z.p) < CROWD_ZONE) {
+      ctx.log(`no other spawner: off to 40 blocks from the blazes left at ${fmt(z.p)}`);
+      await gotoGoal(ctx, new goals.GoalInvert(new goals.GoalNear(z.p.x, z.p.y, z.p.z, CROWD_ZONE)), Math.min(25_000, timeLeft(ctx) - 8000)).catch(() => {});
+    }
+    const until = z.at + SPAWNER_MISS_MS;
+    const held = () => crowdsLeftOf(bot).includes(z);
+    while (Date.now() < until && held() && timeLeft(ctx) > 10_000 && !pickBlaze()) await sleepCtx(ctx, 500);
+    if (pickBlaze() || Date.now() >= until || !held()) return undefined;
+    return `; waiting ${Math.round(bot.entity.position.distanceTo(z.p))} blocks from the blazes left at ${fmt(z.p)} for them to despawn (${Math.round((until - Date.now()) / 1000)} s to go): call again`;
+  }
   function pickBlaze(): Entity | undefined {
     // Snowballs as no bow (see hasBow): the walls by the spawner, not shots from the open.
     const shooter = hasBow();
@@ -2748,20 +2766,36 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         const offFloors = stuckAt !== undefined && me.distanceTo(stuckAt) < 1.5 && !fortressIds.includes(bot.blockAt(feetCell(bot).offset(0, -1, 0))?.type ?? -1);
         stuckAt = undefined;
         if (nearestFloor && (nearestFloor.distanceTo(me) > OFF_FORTRESS || offFloors)) {
+          // Not back over to floors by a crowd of blazes it left less than 5 minutes ago (see
+          // crowdsLeftOf): another of the fortress's floors, or wait off them for the blazes to
+          // despawn. Bench job1239's bot left 8 to 11 blazes by a spawner, and each call after came
+          // back over to the same floor, "not at the fortress yet", saw them and left again: 6 calls
+          // in a row, the crowd never out of its 32 blocks long enough to despawn, and no blaze killed.
+          const zones = crowdsLeftOf(bot);
+          const zone = zones.find((z) => z.p.distanceTo(nearestFloor) < CROWD_ZONE);
+          const target = zone
+            ? bot.findBlocks({ matching: blockIds(ctx, ['nether_bricks']), maxDistance: 96, count: 1, useExtraInfo: (b: { position: Vec3 }) => isFloor(b) && !nearCrowdLeft(zones, b.position) })[0]
+            : nearestFloor;
+          if (zone && !target) {
+            const waited = await waitOffCrowd(zone);
+            if (!waited) continue;
+            note = waited;
+            break;
+          }
           // A walk a blaze broke off is taken up again after the fight, up to three times a floor; never
           // the walk on through the fortress from out here.
-          const key = nearestFloor.toString();
+          const key = target!.toString();
           const tries = offFortressTries.get(key) ?? 0;
           if (tries < 3) {
             offFortressTries.set(key, tries + 1);
-            ctx.log(`not at the fortress yet: over to its nearest floor at ${fmt(nearestFloor)}, ${Math.round(nearestFloor.distanceTo(me))} blocks off`);
+            ctx.log(`not at the fortress yet: over to its nearest floor${zone ? ' away from the blazes left at ' + fmt(zone.p) : ''} at ${fmt(target!)}, ${Math.round(target!.distanceTo(me))} blocks off`);
             let reached = false;
             await walkUntil(ctx, () => blazeToStopFor(), async (c) => {
-              reached = await approach(c, nearestFloor, { stand: true });
+              reached = await approach(c, target!, { stand: true });
             }).catch(() => {});
             if (reached || blazeToStopFor()) continue;
           }
-          note = `; not at the fortress yet and could not get over to its nearest floor at ${fmt(nearestFloor)} (${Math.round(nearestFloor.distanceTo(bot.entity.position))} blocks off): findFortress() to go on toward it`;
+          note = `; not at the fortress yet and could not get over to its nearest floor at ${fmt(target!)} (${Math.round(target!.distanceTo(bot.entity.position))} blocks off): findFortress() to go on toward it`;
           break;
         }
         // Onward: the farthest floor at its level that it hasn't been within 12 blocks of.
@@ -2783,16 +2817,9 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           if (!other && zones.length) {
             // Nowhere else to go but back to the crowd it left: wait for them to despawn, out of their
             // reach, as a player does.
-            const z = zones.at(-1)!;
-            if (me.distanceTo(z.p) < CROWD_ZONE) {
-              ctx.log(`no other spawner: off to 40 blocks from the blazes left at ${fmt(z.p)}`);
-              await gotoGoal(ctx, new goals.GoalInvert(new goals.GoalNear(z.p.x, z.p.y, z.p.z, CROWD_ZONE)), Math.min(25_000, timeLeft(ctx) - 8000)).catch(() => {});
-            }
-            const until = z.at + SPAWNER_MISS_MS;
-            while (Date.now() < until && timeLeft(ctx) > 10_000 && !pickBlaze()) await sleepCtx(ctx, 500);
-            // A blaze that came after it, or the 5 minutes up: back to the fight, or that spawner.
-            if (pickBlaze() || Date.now() >= until) continue;
-            note = `; waiting ${Math.round(bot.entity.position.distanceTo(z.p))} blocks from the blazes left at ${fmt(z.p)} for them to despawn (${Math.round((until - Date.now()) / 1000)} s to go): call again`;
+            const waited = await waitOffCrowd(zones.at(-1)!);
+            if (!waited) continue;
+            note = waited;
             break;
           }
           if (!other) {
