@@ -1559,28 +1559,27 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
   if (crowd < crowdToLeaveUnderCover(bot.health)) return undefined;
   const where = kind === 'hole' ? 'hole' : 'walls';
   const them = describeCrowd(bot);
+  // Taken before the bot moves: what it leaves, and whether that is a crowd of blazes (see crowdToLeave).
+  const spawner = bot.findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: 24, count: 1 })[0];
+  const left = crowdToLeave(bot.entity.position, spawner, crowdEntities(bot, 24));
   const went = await slipAway(ctx).catch((err) => {
     checkAbort(ctx);
     log.debug(`leaveCrowdUnderCover: slipAway: ${(err as Error).message}`);
     return 0;
   });
   if (went >= 8) {
-    noteCrowdLeft(bot, bot.entity.position);
+    if (left.blazes) noteCrowdLeft(bot, bot.entity.position);
     return { note: `Tunnelled ${went} blocks off through the rock from ${them} round the reflexes' ${where}`, stayed: false };
   }
   let tried = '';
   const inNow = shelterOf(bot)?.type;
   if ((inNow === 'box' || inNow === 'hole') && fillerCount(ctx) >= 20 && timeLeft(ctx) > 20_000) {
-    const me = bot.entity.position;
-    const spawner = bot.findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: 24, count: 1 })[0];
-    const mobs = crowdEntities(bot, 24);
-    const from = spawner ?? mobs.reduce((v, e) => v.plus(e.position.scaled(1 / Math.max(1, mobs.length))), new Vec3(0, 0, 0)).floored();
-    const way = await coveredWay(ctx, from).catch((err: Error) => {
+    const way = await coveredWay(ctx, left.from).catch((err: Error) => {
       checkAbort(ctx);
       return { steps: 0, why: err.message };
     });
     if (way.steps > 0) {
-      noteCrowdLeft(bot, from);
+      if (left.blazes) noteCrowdLeft(bot, left.from);
       return {
         note: `Boxed a way out ${way.steps} steps from ${them} round the reflexes' ${where}, walled in as it went (${way.why})`,
         stayed: way.why === 'the time limit',
@@ -1595,7 +1594,7 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
       return { went: 0, note: `the way down out of the walls failed (${err.message})` };
     });
     if (down) {
-      if (down.went >= 8) noteCrowdLeft(bot, bot.entity.position);
+      if (down.went >= 8 && left.blazes) noteCrowdLeft(bot, bot.entity.position);
       return { note: `${down.note[0]!.toUpperCase()}${down.note.slice(1)}, from ${them}`, stayed: down.went < 8 };
     }
   }
@@ -1782,6 +1781,26 @@ export function noteCrowdLeft(bot: Bot, p: Vec3): void {
  */
 export function crowdGone(zone: { p: Vec3 }, me: Vec3, blazes: readonly Vec3[]): boolean {
   return zone.p.distanceTo(me) < 48 && blazes.filter((b) => b.distanceTo(zone.p) < 32).length <= 1;
+}
+/**
+ * What a way out of the reflexes' walls or hole leaves (see coveredWay): the spawner, when there are
+ * 3 or more blazes within 20 blocks and the bot is within 20 blocks of it, else the middle of the
+ * crowd round it. And whether that is a crowd of blazes to keep away from for a while (see
+ * noteCrowdLeft): 3 or more blazes within 20 blocks, not wither skeletons and the like alone, which
+ * neither a spawner makes more of nor drop rods. Recording 81's bot, walled in on a bridge 22 blocks
+ * from a spawner with 6 wither skeletons about and no blaze within 20, boxed a way out 1 step "from"
+ * the spawner (it was already 22 off), marked a crowd left there, and then let every rod shot down by
+ * that spawner lie: 3 rods, 18 to 31 blocks off, gone after 300 s.
+ */
+export function crowdToLeave(
+  me: Vec3,
+  spawner: Vec3 | undefined,
+  mobs: ReadonlyArray<{ name?: string; position: Vec3 }>,
+): { from: Vec3; spawner?: Vec3; blazes: boolean } {
+  const blazes = mobs.filter((e) => e.name === 'blaze' && e.position.distanceTo(me) < 20).length >= 3;
+  if (spawner && blazes && spawner.offset(0.5, 0.5, 0.5).distanceTo(me) < 20) return { from: spawner, spawner, blazes };
+  const middle = mobs.length ? mobs.reduce((v, e) => v.plus(e.position.scaled(1 / mobs.length)), new Vec3(0, 0, 0)).floored() : me.floored();
+  return { from: middle, blazes };
 }
 /** Within 40 blocks of a crowd of blazes left less than 5 minutes ago. */
 export function nearCrowdLeft(zones: ReadonlyArray<{ p: Vec3; at: number }>, p: Vec3, now = Date.now()): boolean {
@@ -2244,16 +2263,15 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       checkAbort(ctx);
       return { got: 0, steps: 0, why: err.message };
     });
-    const home = pickSpawner(32);
     const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && e.position.distanceTo(bot.entity.position) < 24);
-    const from = home ?? blazes.reduce((v, e) => v.plus(e.position.scaled(1 / Math.max(1, blazes.length))), new Vec3(0, 0, 0)).floored();
+    const left = crowdToLeave(bot.entity.position, pickSpawner(32), blazes);
     let out = { steps: 0, why: 'no blocks or time left for it' };
-    if (fillerCount(ctx) >= 10 && timeLeft(ctx) > 8000 && (home || blazes.length)) {
-      out = await coveredWay(ctx, from).catch((err: Error) => {
+    if (fillerCount(ctx) >= 10 && timeLeft(ctx) > 8000 && blazes.length) {
+      out = await coveredWay(ctx, left.from).catch((err: Error) => {
         checkAbort(ctx);
         return { steps: 0, why: err.message };
       });
-      if (out.steps > 0) noteCrowdLeft(bot, from);
+      if (out.steps > 0 && left.blazes) noteCrowdLeft(bot, left.from);
     }
     release = claim(bot, 'mob:blaze');
     return (
@@ -2401,6 +2419,14 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           break;
         }
         release();
+        // Taken before the bot moves: what it leaves, and whether that is a crowd of blazes to keep
+        // away from for a while (see crowdToLeave), or walkers alone.
+        const left = crowdToLeave(bot.entity.position, pickSpawner(32), crowdEntities(bot, 24));
+        const keepAway = left.blazes ? ' (too many at once; they despawn with the bot 32 blocks off): another spawner 40 blocks or more from them, or this one in 5 minutes' : ': call again to go on';
+        const leaving = () => {
+          if (left.spawner) farSpawners.set(left.spawner.toString(), { n: 2, at: Date.now() });
+          if (left.blazes) noteCrowdLeft(bot, left.from);
+        };
         const went = await slipAway(ctx).catch((err) => {
           checkAbort(ctx);
           log.debug(`slipAway: ${(err as Error).message}`);
@@ -2411,18 +2437,15 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // crowd: recording 53's bot stayed 10 minutes on its pillar while 2 blazes became 19.
         const coverNow = shelterOf(bot)?.type;
         if (went < 8 && (coverNow === 'box' || coverNow === 'hole') && fillerCount(ctx) >= 20) {
-          const home = pickSpawner(32);
-          const blazes = crowdEntities(bot, 24);
-          const from = home ?? blazes.reduce((v, e) => v.plus(e.position.scaled(1 / Math.max(1, blazes.length))), new Vec3(0, 0, 0)).floored();
-          const way = await coveredWay(ctx, from).catch((err) => {
+          const way = await coveredWay(ctx, left.from).catch((err) => {
             checkAbort(ctx);
             return { steps: 0, why: (err as Error).message };
           });
           release = claim(bot, 'mob:blaze');
           if (way.steps > 0) {
-            if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
-            noteCrowdLeft(bot, from);
-            note = `; boxed a way out ${way.steps} steps from ${them} round the reflexes' ${coverNow === 'hole' ? 'hole' : 'walls'}${home ? ` by the spawner at ${fmt(home)}` : ''}, walled in as it went (${way.why}; too many at once, and they despawn with the bot 32 blocks off)${way.why === 'the time limit' ? ': call again to go on along it' : ': another spawner 40 blocks or more from them, or this one in 5 minutes'}`;
+            leaving();
+            const onAlong = way.why === 'the time limit' ? ': call again to go on along it' : left.blazes ? ': another spawner 40 blocks or more from them, or this one in 5 minutes' : ': call again to go on';
+            note = `; boxed a way out ${way.steps} steps from ${them} round the reflexes' ${coverNow === 'hole' ? 'hole' : 'walls'}${left.spawner ? ` by the spawner at ${fmt(left.spawner)}` : ''}, walled in as it went (${way.why}${left.blazes ? '; too many at once, and they despawn with the bot 32 blocks off' : ''})${onAlong}`;
             break;
           }
           release();
@@ -2435,21 +2458,15 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           });
           if (down) {
             release = claim(bot, 'mob:blaze');
-            if (down.went >= 8) {
-              const home = pickSpawner(32);
-              if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
-              noteCrowdLeft(bot, home ?? bot.entity.position);
-            }
-            note = `; ${down.note}${down.went >= 8 ? ` from ${them} (too many at once; they despawn with the bot 32 blocks off): another spawner 40 blocks or more from them, or this one in 5 minutes` : ': call again to go on'}`;
+            if (down.went >= 8) leaving();
+            note = `; ${down.note}${down.went >= 8 ? ` from ${them}${keepAway}` : ': call again to go on'}`;
             break;
           }
         }
         release = claim(bot, 'mob:blaze');
         if (went >= 8) {
-          const home = pickSpawner(32);
-          if (home) farSpawners.set(home.toString(), { n: 2, at: Date.now() });
-          noteCrowdLeft(bot, home ?? bot.entity.position);
-          note = `; tunnelled ${went} blocks away from ${them} round the reflexes' ${hidIn === 'hole' ? 'hole' : 'walls'}${home ? ` by the spawner at ${fmt(home)}` : ''} (too many at once; they despawn with the bot 32 blocks off): another spawner 40 blocks or more from them, or this one in 5 minutes`;
+          leaving();
+          note = `; tunnelled ${went} blocks away from ${them} round the reflexes' ${hidIn === 'hole' ? 'hole' : 'walls'}${left.spawner ? ` by the spawner at ${fmt(left.spawner)}` : ''}${keepAway}`;
           break;
         }
         if (!shelterOf(bot)) continue;

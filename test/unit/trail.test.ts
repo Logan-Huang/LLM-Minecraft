@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import { recordTrail, routeBack, trailThisVisit, trailToward } from '../../src/bot/trail.js';
-import { CROWD_ZONE, crowdGone, nearCrowdLeft } from '../../src/skills/nether.js';
+import { CROWD_ZONE, crowdGone, crowdToLeave, nearCrowdLeft } from '../../src/skills/nether.js';
 
 /** Points every 3 blocks along straight legs through the given corners. */
 function path(...corners: Vec3[]): Vec3[] {
@@ -167,4 +167,28 @@ test('crowdGone: the bot near enough to know, and at most one blaze left there',
   assert.equal(crowdGone(zone, me, [last, new Vec3(787567 + 40, 75, -675281)]), true);
   // Too far off to know what is still there: kept.
   assert.equal(crowdGone(zone, new Vec3(787567 + 50, 75, -675281), []), false);
+});
+
+test('crowdToLeave: a crowd of blazes by a spawner is left from it; walkers alone mark no crowd of blazes', () => {
+  // Recording 81: walled in on a bridge at (70, 59, -486), 22 blocks from the spawner at (85, 56, -501),
+  // with 6 wither skeletons about and no blaze within 20 blocks.
+  const me = new Vec3(70.5, 59, -485.5);
+  const spawner = new Vec3(85, 56, -501);
+  const withers = [0, 1, 2, 3, 4, 5].map((i) => ({ name: 'wither_skeleton', position: new Vec3(62 + i, 50, -480 - i) }));
+  const walkers = crowdToLeave(me, spawner, withers);
+  assert.equal(walkers.blazes, false, 'no crowd of blazes to keep away from');
+  assert.equal(walkers.spawner, undefined, 'the spawner is not what it leaves');
+  assert.ok(walkers.from.distanceTo(new Vec3(64, 50, -483)) < 2, `away from the walkers' middle, not the spawner (${walkers.from})`);
+  // Three blazes round it, the bot 22 blocks from the spawner: a crowd of blazes, left from their middle.
+  const blazes = [0, 1, 2].map((i) => ({ name: 'blaze', position: new Vec3(78 + i, 62, -490) }));
+  const far = crowdToLeave(me, spawner, [...withers, ...blazes]);
+  assert.equal(far.blazes, true);
+  assert.equal(far.spawner, undefined, 'already out of the spawner\'s range: not left from it');
+  // Within 20 blocks of the spawner with three blazes about: left from the spawner.
+  const near = crowdToLeave(new Vec3(75.5, 59, -495.5), spawner, blazes);
+  assert.equal(near.blazes, true);
+  assert.ok(near.spawner?.equals(spawner) && near.from.equals(spawner));
+  // Two blazes are not a crowd of them; nobody about at all: from where the bot is.
+  assert.equal(crowdToLeave(me, spawner, blazes.slice(0, 2)).blazes, false);
+  assert.ok(crowdToLeave(me, undefined, []).from.equals(me.floored()));
 });
