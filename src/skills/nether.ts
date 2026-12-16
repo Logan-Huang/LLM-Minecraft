@@ -1719,7 +1719,7 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
   // The crowd marked where it is (see crowdToLeave), not where the bot came out: bench job1239's bot
   // tunnelled 24 blocks off from 7 blazes, and its 40 blocks off them were reckoned from its tunnel's end.
   if (went >= 8) {
-    if (left.blazes) noteCrowdLeft(bot, left.from);
+    noteLeft(bot, left);
     return { note: `Tunnelled ${went} blocks off through the rock from ${them} round the reflexes' ${where}`, stayed: false };
   }
   let tried = '';
@@ -1730,7 +1730,7 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
       return { steps: 0, why: err.message };
     });
     if (way.steps > 0) {
-      if (left.blazes) noteCrowdLeft(bot, left.from);
+      noteLeft(bot, left);
       return {
         note: `Boxed a way out ${way.steps} steps from ${them} round the reflexes' ${where}, walled in as it went (${way.why})`,
         stayed: way.why === 'the time limit',
@@ -1745,11 +1745,14 @@ export async function leaveCrowdUnderCover(ctx: SkillContext): Promise<{ note: s
       return { went: 0, note: `the way down out of the walls failed (${err.message})` };
     });
     if (down) {
-      if (down.went >= 8 && left.blazes) noteCrowdLeft(bot, left.from);
+      if (down.went >= 8 || !left.blazes) noteLeft(bot, left);
       return { note: `${down.note[0]!.toUpperCase()}${down.note.slice(1)}, from ${them}`, stayed: down.went < 8 };
     }
   }
-  if (went > 0) return { note: `Tunnelled ${went} blocks off through the rock from ${them} round the reflexes' ${where}`, stayed: false };
+  if (went > 0) {
+    if (!left.blazes) noteLeft(bot, left);
+    return { note: `Tunnelled ${went} blocks off through the rock from ${them} round the reflexes' ${where}`, stayed: false };
+  }
   await sleepCtx(ctx, Math.min(15_000, Math.max(0, timeLeft(ctx) - 3000)));
   const why = tried || (fillerCount(ctx) < 20 ? ' or blocks for a covered way' : '');
   return { note: `Stayed in the reflexes' ${where}: ${describeCrowd(bot)} about, and no rock to tunnel off through${why}`, stayed: true };
@@ -1952,6 +1955,27 @@ export function crowdToLeave(
   if (spawner && blazes && spawner.offset(0.5, 0.5, 0.5).distanceTo(me) < 20) return { from: spawner, spawner, blazes };
   const middle = mobs.length ? mobs.reduce((v, e) => v.plus(e.position.scaled(1 / mobs.length)), new Vec3(0, 0, 0)).floored() : me.floored();
   return { from: middle, blazes };
+}
+/**
+ * Where the bot left a crowd under cover that is not one of blazes (wither skeletons and the like, see
+ * crowdToLeave), kept for 5 minutes: travelTo's way on goes round it (see roundCrowd), as a player
+ * who has just got away from them goes round, not back through. Recording 86's bot, out of food in
+ * walls in a fortress with 7 wither skeletons about, was sent back to its portal 510 blocks north: it
+ * boxed a covered way 9 blocks south from them, then walked back north along it and on past its end,
+ * met one of them 3 blocks off 6 blocks from where they had been, and was dead 15 s later among 6.
+ * Kept apart from the crowds of blazes, which keep the bot from rods there too (see crowdToLeave).
+ */
+const walkersLeft = new WeakMap<object, Array<{ p: Vec3; at: number }>>();
+export function walkersLeftOf(bot: object): Array<{ p: Vec3; at: number }> {
+  const now = Date.now();
+  const list = (walkersLeft.get(bot) ?? []).filter((z) => now - z.at < SPAWNER_MISS_MS);
+  walkersLeft.set(bot, list);
+  return list;
+}
+/** A crowd left under cover (see leaveCrowdUnderCover): one of blazes (see noteCrowdLeft), else of walkers. */
+function noteLeft(bot: Bot, left: { from: Vec3; blazes: boolean }): void {
+  if (left.blazes) noteCrowdLeft(bot, left.from);
+  else walkersLeftOf(bot).push({ p: left.from.clone(), at: Date.now() });
 }
 /** Within 40 blocks of a crowd of blazes left less than 5 minutes ago. */
 export function nearCrowdLeft(zones: ReadonlyArray<{ p: Vec3; at: number }>, p: Vec3, now = Date.now()): boolean {

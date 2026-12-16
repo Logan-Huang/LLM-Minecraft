@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import { noteTrailMiss, recordTrail, routeBack, trailBefore, trailEarlier, trailEarlierVisits, trailHome, trailMissHere, trailThisVisit, trailToward } from '../../src/bot/trail.js';
 import { CROWD_ZONE, crowdGone, crowdToLeave, nearCrowdLeft } from '../../src/skills/nether.js';
+import { roundCrowd } from '../../src/skills/endgame.js';
 
 /** Points every 3 blocks along straight legs through the given corners. */
 function path(...corners: Vec3[]): Vec3[] {
@@ -337,4 +338,28 @@ test('crowdToLeave: a crowd of blazes by a spawner is left from it; walkers alon
   // Two blazes are not a crowd of them; nobody about at all: from where the bot is.
   assert.equal(crowdToLeave(me, spawner, blazes.slice(0, 2)).blazes, false);
   assert.ok(crowdToLeave(me, undefined, []).from.equals(me.floored()));
+});
+
+test('roundCrowd: aside from a crowd left on the way on, then straight on past it', () => {
+  // Recording 86: at the end of a covered way 9 blocks south of 7 wither skeletons (their middle at
+  // (76, -453)), sent back to its portal at (-35, 36), 519 blocks north-north-west: the straight way
+  // passes 10 blocks from them.
+  const crowd = { p: { x: 76, z: -453 } };
+  const me = { x: 69.5, z: -472.4 };
+  const a = roundCrowd(me, -35, 36, [crowd]);
+  assert.ok(a, 'a leg aside first');
+  assert.ok(a.dx < -0.9, `west, the side of them the bot is on (${a.dx.toFixed(2)}, ${a.dz.toFixed(2)})`);
+  assert.ok(a.blocks >= 14 && a.blocks <= 18, `${a.blocks} blocks`);
+  // From the end of that leg the way on passes 24 or more off them: straight on.
+  const there = { x: me.x + a.dx * a.blocks, z: me.z + a.dz * a.blocks };
+  assert.equal(roundCrowd(there, -35, 36, [crowd]), undefined);
+  // The same crowd behind the bot (sent south, away from them): no leg aside.
+  assert.equal(roundCrowd(me, 69.5, -900, [crowd]), undefined);
+  // A crowd off to the side of the way, 30 blocks from it: none either.
+  assert.equal(roundCrowd(me, 69.5, 36, [{ p: { x: 100, z: -300 } }]), undefined);
+  // Going to a place by them (within 24 blocks): no way round that.
+  assert.equal(roundCrowd(me, 80, -440, [crowd]), undefined);
+  // On the other side of them, east of the way: aside east.
+  const east = roundCrowd({ x: 85, z: -472 }, 85, 36, [crowd]);
+  assert.ok(east && east.dx > 0.9, `east (${east?.dx.toFixed(2)})`);
 });

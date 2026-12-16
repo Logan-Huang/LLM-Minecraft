@@ -1763,6 +1763,37 @@ async function backAlongTrail(ctx: SkillContext, target: Vec3, given?: Vec3[]): 
   return { done, of: route.length };
 }
 
+/**
+ * Which way to step aside first from the straight way on to (tx, tz) when it passes within r blocks of
+ * a crowd ahead that the bot left under cover lately (see walkersLeftOf, crowdsLeftOf): square to the
+ * way, on the side of the crowd the bot is already on, far enough that the way on from there passes r
+ * blocks off it, as a player goes round a fortress full of wither skeletons rather than back through
+ * it. Nothing when the way is clear of them, the crowd is behind the bot, or the place is by them.
+ */
+export function roundCrowd(
+  me: { x: number; z: number },
+  tx: number,
+  tz: number,
+  crowds: ReadonlyArray<{ p: { x: number; z: number } }>,
+  r = 24,
+): { dx: number; dz: number; blocks: number; at: { x: number; z: number } } | undefined {
+  const d = Math.hypot(tx - me.x, tz - me.z);
+  if (d < 1) return undefined;
+  const ux = (tx - me.x) / d;
+  const uz = (tz - me.z) / d;
+  for (const c of crowds) {
+    if (Math.hypot(tx - c.p.x, tz - c.p.z) < r) continue;
+    const along = (c.p.x - me.x) * ux + (c.p.z - me.z) * uz;
+    if (along <= 0) continue;
+    const t = Math.min(d, along);
+    if (Math.hypot(me.x + ux * t - c.p.x, me.z + uz * t - c.p.z) >= r) continue;
+    const side = -uz * (me.x - c.p.x) + ux * (me.z - c.p.z);
+    const s = side >= 0 ? 1 : -1;
+    return { dx: -uz * s, dz: ux * s, blocks: Math.max(8, Math.min(32, Math.ceil(r - Math.abs(side)) + 2)), at: c.p };
+  }
+  return undefined;
+}
+
 export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unknown): Promise<string> {
   const { bot } = ctx;
   const tx = Number(x);
@@ -1770,7 +1801,7 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   const tz = Number(z);
   if (![tx, ty, tz].every(Number.isFinite)) throw new SkillError('travelTo needs three numbers: x, y, z');
   // From the reflexes' walls or hole with a crowd of blazes about: away from them under cover first.
-  const { leaveCrowdUnderCover, crowdsLeftOf, CROWD_ZONE } = await import('./nether.js');
+  const { leaveCrowdUnderCover, crowdsLeftOf, walkersLeftOf, CROWD_ZONE } = await import('./nether.js');
   const left0 = await leaveCrowdUnderCover(ctx);
   if (left0?.stayed) return `${left0.note}; call travelTo again to go on`;
   const pre = left0 ? `${left0.note}. ` : '';
@@ -1794,6 +1825,9 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   // its own tunnel 30 blocks south.
   let traced: { done: number; of: number } | undefined;
   let tracedTried = false;
+  // Legs aside round a crowd left lately that got nowhere (see roundCrowd): the second one the other way.
+  let asideMissed = 0;
+  const nether = /nether/.test(String(bot.game?.dimension ?? ''));
   const sticky = alongTrail.get(bot);
   if (!overworld && sticky && sticky.target.distanceTo(target) < 4 && Date.now() - sticky.at < 10 * 60_000 && timeLeft(ctx) > 20_000) {
     traced = await backAlongTrail(ctx, target);
@@ -1807,7 +1841,7 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   // blocks, and it walks them three times as fast as it digs a new tunnel.
   if (!overworld && !tracedTried && !trailMissHere(bot, target) && timeLeft(ctx) > 20_000) {
     const from = bot.entity.position.clone();
-    const zones = crowdsLeftOf(bot);
+    const zones = [...crowdsLeftOf(bot), ...walkersLeftOf(bot)];
     const avoid = (p: Vec3) => zones.some((z) => z.p.distanceTo(p) < Math.min(CROWD_ZONE, z.p.distanceTo(from) - 4));
     // Else along the trail of an earlier visit, either way (see trailEarlier): back to a fortress it
     // found before going through the portal for food, along the tunnels it dug the first time.
@@ -1912,6 +1946,20 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
     const span = uses > 0 && uses < 128 ? Math.max(8, Math.floor(uses / 2) - 12) : 64;
     leg.wet = false;
     leg.restocked = false;
+    // A crowd left under cover lately on the straight way on: a leg aside first (see roundCrowd), the
+    // other way when that one gets nowhere, and with no way round either side, not on through them.
+    const aside = nether ? roundCrowd(me, tx, tz, [...crowdsLeftOf(bot), ...walkersLeftOf(bot)]) : undefined;
+    if (aside && asideMissed < 2) {
+      const s = asideMissed === 0 ? 1 : -1;
+      const went = await travel(ctx, aside.dx * s, aside.dz * s, aside.blocks, ty, leg);
+      log.debug(`travelTo: round the crowd left at (${Math.round(aside.at.x)}, ${Math.round(aside.at.z)}): ${Math.round(went)} blocks aside, ${s > 0 ? 'its side' : 'the other side'}`);
+      if (went < 4) asideMissed++;
+      continue;
+    }
+    if (aside) {
+      const p = bot.entity.position;
+      return `${pre}Travelled ${Math.round(Math.hypot(p.x - start.x, p.z - start.z))} blocks; the way on to (${Math.round(tx)}, ${Math.round(ty)}, ${Math.round(tz)}) goes by a crowd it got away from at (${Math.round(aside.at.x)}, ${Math.round(aside.at.z)}) a few minutes ago, and no way round it was found either side: wait somewhere safe for a few minutes (mobs more than 32 blocks from a player despawn), then call travelTo again`;
+    }
     const moved = await travel(ctx, (tx - me.x) / d, (tz - me.z) / d, Math.min(span, d - 16), ty, leg);
     // A leg turned back by water is no stall while a way over it is still to be tried, nor one that
     // went back along its bridge over the lava sea for blocks.

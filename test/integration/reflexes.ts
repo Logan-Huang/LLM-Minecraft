@@ -1351,6 +1351,89 @@ async function lowCrowdTravel(c: Ctx): Promise<Check> {
 }
 
 /**
+ * Recording 86's walls in a fortress: walled in by the reflexes on a floor of nether bricks with air
+ * under it (no rock to tunnel off through), a crowd about to the north (four wither skeletons and a
+ * blaze, no AI), netherrack to build with, and then sent back to its portal, far off to the north
+ * past them. It boxes a covered way off south from them, and the way on must then go round them, not
+ * back along that covered way and through them: recording 86's bot did, met one 3 blocks off 6 blocks
+ * from where they had been, and was dead 15 s later among six. Measured: how near the bot came to the
+ * crowd's middle during travelTo once it had got 18 blocks off it (it must stay 14 or more off).
+ */
+async function crowdRound(c: Ctx): Promise<Check> {
+  const x = 7600;
+  const y = 100;
+  const z = 7200;
+  const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+  nether(`forceload add ${x - 48} ${z - 32} ${x + 48} ${z + 90}`);
+  // A shell of netherrack round a hall 79 wide, 20 high and 103 long, lit, with a floor of nether
+  // bricks one thick across it 9 blocks over its bottom (in slabs: one fill may change at most 32768).
+  // Wide enough for a way round the crowd inside it.
+  for (let z0 = z - 22; z0 <= z + 82; z0 += 15) nether(`fill ${x - 40} ${y - 10} ${z0} ${x + 40} ${y + 12} ${Math.min(z0 + 14, z + 82)} netherrack`);
+  for (let z0 = z - 21; z0 <= z + 81; z0 += 19) nether(`fill ${x - 39} ${y - 9} ${z0} ${x + 39} ${y + 11} ${Math.min(z0 + 18, z + 81)} air`);
+  nether(`fill ${x - 39} ${y + 11} ${z - 21} ${x + 39} ${y + 11} ${z + 81} light[level=15]`);
+  nether(`fill ${x - 39} ${y - 9} ${z - 21} ${x + 39} ${y - 9} ${z + 81} light[level=15]`);
+  nether(`fill ${x - 38} ${y} ${z - 20} ${x + 38} ${y} ${z + 80} nether_bricks`);
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z + 30},distance=..90]`);
+  for (const item of ['iron_sword', 'shield', 'netherrack 64', 'cobbled_deepslate 32', 'diamond_pickaxe', 'cooked_beef 8']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await waitFor(() => countItem(c.bot, 'netherrack') === 64 && countItem(c.bot, 'cobbled_deepslate') === 32, 3000);
+  const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  nether(`tp ${c.name} ${x + 0.5} ${y + 1} ${z + 0.5}`);
+  await Promise.race([moved, sleep(5000)]);
+  await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+  await c.bot.waitForChunksToLoad();
+  await sleep(1500);
+  const mobs = () => Object.values(c.bot.entities).filter((e) => e.name === 'wither_skeleton' || e.name === 'blaze');
+  // Three blazes first, for the reflexes to wall in (walkers on it would have them build up out of
+  // reach; fewer blazes at full health, and they stand). Then the walkers, and two of the blazes go:
+  // a crowd of walkers and one blaze, as recording 86's was of wither skeletons and a magma cube.
+  for (const [dx, dy, dz, tag] of [[-3, 5, 8, 'cr_go'], [3, 6, 9, 'cr_stay'], [0, 7, 7, 'cr_go']] as const) {
+    nether(`summon blaze ${x + dx + 0.5} ${y + dy} ${z + dz + 0.5} {NoAI:1b,Tags:["${tag}"]}`);
+  }
+  const walled = await waitFor(() => ['box', 'hole'].includes(c.reflexes.sheltered?.type ?? ''), 20_000);
+  await waitFor(() => !c.reflexes.busy, 8000);
+  for (const [dx, dz] of [[-2, 10], [2, 10], [0, 12], [-1, 13]]) nether(`summon wither_skeleton ${x + dx + 0.5} ${y + 1} ${z + dz + 0.5} {NoAI:1b}`);
+  nether(`kill @e[tag=cr_go]`);
+  const seen = await waitFor(() => mobs().length === 5, 5000);
+  const crowd = new Vec3(x + 0.5, y + 2, z + 10.5);
+  await sleep(1000);
+  await waitFor(() => !c.reflexes.busy, 8000);
+  const start = c.bot.entity.position.clone();
+  let near = Infinity;
+  let out = false;
+  const action = await c.host.startAction();
+  const ac = new AbortController();
+  void action.interrupted.then(() => ac.abort());
+  const watch = setInterval(() => {
+    // Once away from the crowd (18 blocks or more from it, out of the walls and along its way out).
+    if (!out && c.bot.entity.position.distanceTo(crowd) >= 18) out = true;
+    if (out) near = Math.min(near, c.bot.entity.position.distanceTo(crowd));
+  }, 200);
+  let note = '';
+  try {
+    const ctx: SkillContext = { bot: c.bot, mcData: c.mcData, signal: ac.signal, deadline: Date.now() + 150_000, log: (m) => log.info(`  ${m}`) };
+    note = await travelTo(ctx, x + 0.5, y + 1, z + 72.5);
+  } catch (e) {
+    note = `error "${(e as Error).message}"`;
+  } finally {
+    clearInterval(watch);
+    action.stop();
+  }
+  const reason = c.host.interrupts.at(-1) ?? '';
+  const p = c.bot.entity.position.clone();
+  const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 80)}`);
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z + 30},distance=..90]`);
+  nether(`forceload remove ${x - 48} ${z - 32} ${x + 48} ${z + 90}`);
+  return {
+    ok: seen && walled && alive && out && near >= 14,
+    detail: `${notes.slice(-6).join(' / ')} | walled ${walled}; travelTo: "${note.slice(0, 200)}" | nearest the crowd once 18 off ${near.toFixed(1)}, from ${start.floored()} to ${p.floored()} (${Math.round(p.z - z)} of 72 north); interrupt "${reason}" | health ${c.bot.health.toFixed(1)}`,
+  };
+}
+
+/**
  * Recording 66's hole: dug in 3 deep, by the reflexes, into a block of nether bricks under a blaze
  * spawner at the end of a fortress bridge (open air under it and to every side but along the bridge,
  * so no rock to tunnel off into), a crowd of blazes (no AI) about, 126 blocks in the bag. Then the
@@ -4649,6 +4732,10 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
 
   async 'slip-away-travel-low'(c) {
     return lowCrowdTravel(c);
+  },
+
+  async 'crowd-round'(c) {
+    return crowdRound(c);
   },
 
   async 'slip-away-explore'(c) {
