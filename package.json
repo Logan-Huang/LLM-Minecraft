@@ -37,6 +37,8 @@
     "test:trail-home": "tsx test/integration/trail-home.ts",
     "test:deep-climb": "tsx test/integration/deep-climb.ts",
     "test:obsidian-cast": "tsx test/integration/obsidian-cast.ts",
+    "test:lava-far": "tsx test/integration/lava-far.ts",
+    "test:water-deep": "tsx test/integration/water-deep.ts",
     "test:recover": "tsx test/integration/recover.ts",
     "test:endermen": "tsx test/integration/endermen.ts",
     "test:deep-ore": "tsx test/integration/deep-ore.ts",

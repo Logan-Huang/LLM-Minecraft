@@ -2228,7 +2228,10 @@ export async function fetchLava(ctx: SkillContext, range = 64): Promise<string> 
       } catch (err) {
         checkAbort(ctx);
         const msg = (err as Error).message;
-        const walkFailed = err instanceof SkillError && /took longer than|^Stuck|Found no way|No time left/.test(msg);
+        // A search that ran out of time is the pathfinder's own error, not a SkillError ("Took to long
+        // to decide path to goal!"): recording 85's bot, at y -54 with lava 20 to 40 blocks off across
+        // the deepslate, had every walk end so, gave up on the lava each call, and tunnelled on.
+        const walkFailed = (err instanceof SkillError && /took longer than|^Stuck|Found no way|No time left/.test(msg)) || (err as Error).name === 'Timeout' || /took to+ long to decide/i.test(msg);
         // A walk through rock that ran out of time or found no way: dig the rest of the way, once.
         if (attempt === 0 && !dugFor.has(p.toString()) && walkFailed && stand.distanceTo(bot.entity.position) <= 40 && timeLeft(ctx) > 20_000) continue;
         // Dug a good way towards it and the last of the walk did not take: that is progress, to go on

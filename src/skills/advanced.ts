@@ -164,13 +164,52 @@ export async function fillBucket(ctx: SkillContext, liquid = 'water'): Promise<s
   // blocks from the start"), marked that pool out of reach, explored, and set off for the next:
   // 28 turns and 10 minutes for one bucket of water.
   let onWay: string | undefined;
+  // A search that ran out of time is the pathfinder's own error, not a SkillError ("Took to long to
+  // decide path to goal!"): the way is too long or tangled to plan in one go, which says nothing of
+  // whether the water can be got to. Recording 85's bot, on the surface at y 94 to 103 with the
+  // nearest water 40 to 50 blocks down in caves, had six walks in three calls end so, marked each
+  // pool out of reach and went on to the next. It now goes on in short walks of 8 blocks along the
+  // straight line to the water, each cheap to plan (as explore does), and plans the whole way again
+  // from nearer.
+  const searchOut = (err: unknown) => (err as Error)?.name === 'Timeout' || /to+ long to decide path/i.test((err as Error)?.message ?? '');
+  const legsTo = async (p: Vec3): Promise<number> => {
+    const start = bot.entity.position.distanceTo(p);
+    for (let i = 0; i < 6 && timeLeft(ctx) > 15_000; i++) {
+      const me = bot.entity.position.clone();
+      const v = p.offset(0.5, 0.5, 0.5).minus(me);
+      const d = v.norm();
+      if (d <= 7 || scoopAim(blockAt, eye(), p)) break;
+      const t = me.plus(v.scaled(Math.min(8, d - 4) / d));
+      try {
+        await gotoGoal(ctx, new goals.GoalNear(t.x, t.y, t.z, 2), 12_000, { stopIf: lowAir });
+      } catch (err) {
+        checkAbort(ctx);
+        if (/ran low on air/.test((err as Error).message)) throw err;
+      }
+      if (bot.entity.position.distanceTo(me) < 2) break;
+    }
+    return start - bot.entity.position.distanceTo(p);
+  };
   const walkOn = async (p: Vec3): Promise<void> => {
+    let searched = 0;
     for (let leg = 1; ; leg++) {
       const before = bot.entity.position.distanceTo(p);
       try {
         return await gotoGoal(ctx, new GoalScoop(bot, p), 15_000, { stopIf: lowAir });
       } catch (err) {
         checkAbort(ctx);
+        if (searchOut(err) && searched < 2 && timeLeft(ctx) > 15_000) {
+          searched++;
+          const got = await legsTo(p);
+          const off = bot.entity.position.distanceTo(p);
+          log.debug(`fillBucket: no way to the ${kind} at ${fmt(p)} planned in time; ${Math.round(got)} blocks nearer in short walks, ${Math.round(off)} off`);
+          if (scoopAim(blockAt, eye(), p)) return;
+          if (got >= 4 && searched < 2 && timeLeft(ctx) >= 20_000) continue;
+          if (got >= 4) {
+            throw Object.assign(new SkillError(`On the way to the ${kind} at ${fmt(p)}, ${Math.round(off)} blocks off (${Math.round(got)} nearer in short walks, the whole way too long to plan at once), when this action's time ran out: call fillBucket('${kind}') again to go on`), { onWay: true });
+          }
+          throw err;
+        }
         const left = bot.entity.position.distanceTo(p);
         if (!(err instanceof SkillError) || !/took longer than/.test(err.message) || before - left < 4) throw err;
         if (scoopAim(blockAt, eye(), p)) return;
