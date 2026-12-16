@@ -2286,7 +2286,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       }
       ctx.log(`${had} blocks: too few to camp by the spawner at ${fmt(sp)}; more from the rock first, away from the blazes`);
       if (nearestBlaze(ctx, 24)) await backOff(ctx, 40);
-      if (!nearestBlaze(ctx, 16)) await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 12)), (c) => restockFiller(c, COVER_RESERVE + 16)).catch(() => {});
+      if (!nearestBlaze(ctx, 16)) await walkUntil(ctx, () => Boolean(nearestBlaze(ctx, 12)), (c) => restockFiller(c, COVER_RESERVE + 16)).catch(() => checkAbort(ctx));
       if (fillerCount(ctx) < COVER_RESERVE) {
         return `; ${fillerCount(ctx)} blocks, too few to wall in by the spawner at ${fmt(sp)} (the walls take 10 to 13, and windows, mends and a covered way out more): more from the rock away from the blazes first`;
       }
@@ -2443,7 +2443,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       if (!rod) return;
       dashed.add(rod.id);
       ctx.log(`a blaze rod lies ${Math.round(rod.position.distanceTo(here))} blocks off: grabbing it before falling back`);
-      await walkUntil(ctx, hurt, (c) => fetchDrops(c, rod.position.clone(), ['blaze_rod'], 1.5)).catch(() => {});
+      await walkUntil(ctx, hurt, (c) => fetchDrops(c, rod.position.clone(), ['blaze_rod'], 1.5)).catch(() => checkAbort(ctx));
     }
   }
 
@@ -2466,7 +2466,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       // Blocks for walling in (10 to 13 a time) and bridging: from the rock, while no blaze is about.
       if (fillerCount(ctx) < 16 && Date.now() - restocked > 60_000 && !nearestBlaze(ctx, 24)) {
         restocked = Date.now();
-        await walkUntil(ctx, () => blazeToStopFor(), (c) => restockFiller(c, 40)).catch(() => {});
+        await walkUntil(ctx, () => blazeToStopFor(), (c) => restockFiller(c, 40)).catch(() => checkAbort(ctx));
       }
       // Walled in or down a covered hole by the reflexes and still hurt: heal there, as a player
       // does, rather than walk out (a bot at 6 health walked out of its walls into 16 blazes, dead).
@@ -2714,7 +2714,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         ctx.log(`a blaze rod lies ${Math.round(rod.position.distanceTo(bot.entity.position))} blocks off: running over for it`);
         // Back to the fight (or the hide reflex) at the first fireball: alight, or 3 health down.
         const from = bot.health;
-        await walkUntil(ctx, () => bot.health < Math.max(12, from - 3) || isOnFire(bot), (c) => fetchDrops(c, rod.position.clone(), ['blaze_rod'], 1.5)).catch(() => {});
+        await walkUntil(ctx, () => bot.health < Math.max(12, from - 3) || isOnFire(bot), (c) => fetchDrops(c, rod.position.clone(), ['blaze_rod'], 1.5)).catch(() => checkAbort(ctx));
         continue;
       }
       // Rods lying where a crowd is (round the spawner): boxed over to under cover, not walked out to.
@@ -2746,7 +2746,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           heldDeaths.push(at);
           continue;
         }
-        await walkUntil(ctx, () => Boolean(pickBlaze()), (c) => fetchDrops(c, at, ['blaze_rod'])).catch(() => {});
+        await walkUntil(ctx, () => Boolean(pickBlaze()), (c) => fetchDrops(c, at, ['blaze_rod'])).catch(() => checkAbort(ctx));
       }
       // With a bow, any one in sight up to 32 blocks off: fightEntity shoots it. With only a sword (or
       // snowballs, which fightEntity throws at it till it is in reach), one it can walk up to.
@@ -2909,7 +2909,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         ctx.log(`no spawner in sight: on through the fortress to ${fmt(to)}`);
         const left = () => Math.hypot(to.x + 0.5 - bot.entity.position.x, to.z + 0.5 - bot.entity.position.z);
         const before = left();
-        await walkUntil(ctx, () => blazeToStopFor(), (c) => gotoGoal(c, new goals.GoalNear(to.x, to.y + 1, to.z, 3), Math.min(30_000, timeLeft(ctx) - 8000))).catch(() => {});
+        await walkUntil(ctx, () => blazeToStopFor(), (c) => gotoGoal(c, new goals.GoalNear(to.x, to.y + 1, to.z, 3), Math.min(30_000, timeLeft(ctx) - 8000))).catch(() => checkAbort(ctx));
         // In the bridge-end test a walk with no way on put 2 blocks of column under the bot in 30 s.
         if (!blazeToStopFor() && before - left() < 2) stuckAt = bot.entity.position.clone();
         continue;
@@ -2932,14 +2932,14 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         // Through the rock if it is far or well above or below (the pathfinder alone found no way up 11
         // blocks to one), the last blocks on foot.
         if (spawner.distanceTo(me) > 16 || Math.abs(spawner.y + 1 - me.y) > 4) {
-          await walkUntil(ctx, () => blazeToStopFor(), (c) => approach(c, spawner)).catch(() => {});
+          await walkUntil(ctx, () => blazeToStopFor(), (c) => approach(c, spawner)).catch(() => checkAbort(ctx));
           // Stopped by a reflex (walls up for a blaze, a magma cube to fight): the action ends here,
           // the walk not counted as the spawner out of reach. Counted, two such stops in a minute had a
           // benchmark bot pass over a spawner 84 blocks off for 5 minutes ("no spawner in sight").
           checkAbort(ctx);
         }
         if (blazeToStopFor()) continue;
-        await walkUntil(ctx, () => blazeToStopFor(), (c) => gotoGoal(c, new goals.GoalNear(spawner.x, spawner.y, spawner.z, 5), Math.min(20_000, timeLeft(ctx) - 8000))).catch(() => {});
+        await walkUntil(ctx, () => blazeToStopFor(), (c) => gotoGoal(c, new goals.GoalNear(spawner.x, spawner.y, spawner.z, 5), Math.min(20_000, timeLeft(ctx) - 8000))).catch(() => checkAbort(ctx));
         checkAbort(ctx);
         if (blazeToStopFor()) continue;
         // Blazes only spawn with a player within 16 blocks of the spawner.

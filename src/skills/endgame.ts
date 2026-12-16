@@ -302,8 +302,16 @@ const HEADINGS: Array<[number, number, string]> = [
  * Travel `blocks` on along the search heading, turning to the next way round when that one gets
  * nowhere (lava, a cliff, a wall the tunnel can't go through), up to all four. A bot that always
  * went east, boxed in to the east, spent 25 turns of 0.1 s each "travelling on" without moving.
+ * A leg stopped with the whole action (a reflex) ends the search there: in a pearls bench run the
+ * bot, its walk stopped by a perch-walls reflex, logged "no way on" for all four ways in the same
+ * second and turned full circle. `leg` is the walk for one heading (travel; a stand-in in tests).
  */
-async function searchOn(ctx: SkillContext, blocks: number, seen: () => boolean): Promise<number> {
+export async function searchOn(
+  ctx: SkillContext,
+  blocks: number,
+  seen: () => boolean,
+  leg: (c: SkillContext, dx: number, dz: number, blocks: number) => Promise<number> = travel,
+): Promise<number> {
   const { bot } = ctx;
   let h = searchHeading.get(bot) ?? Math.floor(Math.random() * 4);
   // Not towards a place to keep away from (a bastion's brutes, a warden's deep dark): the next way round.
@@ -314,7 +322,7 @@ async function searchOn(ctx: SkillContext, blocks: number, seen: () => boolean):
   let moved = 0;
   for (let tries = 0; tries < 4 && timeLeft(ctx) > 12_000; tries++) {
     const [dx, dz, name] = HEADINGS[h]!;
-    await walkUntil(ctx, seen, async (c) => (moved = await travel(c, dx, dz, blocks))).catch(() => {});
+    await walkUntil(ctx, seen, async (c) => (moved = await leg(c, dx, dz, blocks))).catch(() => checkAbort(ctx));
     if (seen() || moved >= 4) break;
     h = (h + 1) % 4;
     ctx.log(`no way on ${name}: turning ${HEADINGS[h]![2]}`);
@@ -425,7 +433,7 @@ async function walkUpAndHit(ctx: SkillContext, target: Entity): Promise<void> {
   const close = () => !target.isValid || angry(bot, target) || target.position.distanceTo(bot.entity.position) < 3 || beset();
   if (!close()) {
     const p = target.position.clone();
-    await walkUntil(ctx, close, (c) => gotoGoal(c, new goals.GoalNear(p.x, p.y, p.z, 2), Math.min(12_000, timeLeft(ctx) - 8000))).catch(() => {});
+    await walkUntil(ctx, close, (c) => gotoGoal(c, new goals.GoalNear(p.x, p.y, p.z, 2), Math.min(12_000, timeLeft(ctx) - 8000))).catch(() => checkAbort(ctx));
   }
   if (!target.isValid || angry(bot, target) || beset() || target.position.distanceTo(bot.entity.position) > 3.5) return;
   await bot.lookAt(target.position.offset(0, (target.height ?? 2.9) * 0.6, 0), true).catch(() => {});
@@ -1194,7 +1202,7 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         const from = bot.entity.position.clone();
         const p = below.position.clone();
         ctx.log(`walking over to an enderman ${Math.round(p.distanceTo(from))} blocks off (${Math.round(p.y - from.y)} up)`);
-        await walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(p.x, p.y, p.z, 3), Math.min(20_000, timeLeft(ctx) - 8000))).catch(() => {});
+        await walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(p.x, p.y, p.z, 3), Math.min(20_000, timeLeft(ctx) - 8000))).catch(() => checkAbort(ctx));
         const nowhere = () => bot.entity.position.distanceTo(p) > from.distanceTo(p) - 2;
         // Below a ledge with deep drops all round, where no stairs can start: a player jumps down a
         // few blocks to the forest floor (a 6-block fall costs 3 health). With health to spare the
@@ -1206,7 +1214,7 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
         if (nowhere() && p.y < from.y - 3 && !angryNear && safeDrop(bot) >= 5 && timeLeft(ctx) > 15_000) {
           ctx.log(`no way down to it: dropping down to it (up to ${safeDrop(bot)} blocks)`);
           await withDrops(bot, () =>
-            walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(p.x, p.y, p.z, 3), Math.min(15_000, timeLeft(ctx) - 8000))).catch(() => {}),
+            walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(p.x, p.y, p.z, 3), Math.min(15_000, timeLeft(ctx) - 8000))).catch(() => checkAbort(ctx)),
           );
         }
         // Down in a forest below, with no way down the pathfinder can find: dig stairs down towards
@@ -1253,7 +1261,7 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
           // walks (across turns), try somewhere else.
           emptyWalks.set(bot, (emptyWalks.get(bot) ?? 0) + 1);
           const spot = forestSpot(ctx, me);
-          if (spot) await walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(spot.x, spot.y + 1, spot.z, 2), Math.min(15_000, timeLeft(ctx) - 8000))).catch(() => {});
+          if (spot) await walkUntil(ctx, seen, (c) => gotoGoal(c, new goals.GoalNear(spot.x, spot.y + 1, spot.z, 2), Math.min(15_000, timeLeft(ctx) - 8000))).catch(() => checkAbort(ctx));
           const waitUntil = Date.now() + 1500;
           while (Date.now() < waitUntil && !seen()) await sleepCtx(ctx, 250);
           continue;
