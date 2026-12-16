@@ -9,7 +9,7 @@ import { Vec3 } from 'vec3';
 import { WorldMemory } from '../../src/agent/world.js';
 import { ProgressStore } from '../../src/goals/progress.js';
 import { compass, triangulate } from '../../src/skills/advanced.js';
-import { demoScript } from '../../src/llm/scripted.js';
+import { demoScript, WAY_BACK_FOOD, wayBackFood } from '../../src/llm/scripted.js';
 
 const mcData = minecraftData('26.1');
 
@@ -665,7 +665,7 @@ test('the scripted provider goes back through the portal for food when it runs o
   assert.match(back.code, /recall\('nether portal \(the_nether\)'\)/);
   // Food carried, or at full health and fed, or no portal known, or in the Overworld: not this.
   // (Food carried, or at full health and fed by the portal, or no portal known, or in the Overworld: not this.)
-  assert.notEqual(plan({ inv: `${kit}, cooked_beef x3` }).subgoal, 'back for food');
+  assert.notEqual(plan({ inv: `${kit}, cooked_beef x5` }).subgoal, 'back for food');
   const byPortal = 'x=-300010 y=58 z=-262500';
   assert.notEqual(plan({ inv: kit, health: 20, food: 20, at: byPortal }).subgoal, 'back for food');
   assert.notEqual(plan({ inv: kit, notes: false }).subgoal, 'back for food');
@@ -676,7 +676,13 @@ test('the scripted provider goes back through the portal for food when it runs o
   assert.equal(margin.subgoal, 'back for food');
   assert.equal(plan({ inv: kit, health: 20, food: 20 }).subgoal, 'back for food');
   assert.notEqual(plan({ inv: `${kit}, cooked_mutton x2`, health: 20, food: 20, at: byPortal }).subgoal, 'back for food');
-  assert.notEqual(plan({ inv: `${kit}, cooked_mutton x3`, health: 20, food: 20 }).subgoal, 'back for food');
+  // 420 blocks off, the margin grows with the way back (see wayBackFood): 38 points. Recording 81's bot
+  // began a turn 545 blocks out with 21 and ended it with only raw chicken, walled in at 13 health.
+  assert.equal(wayBackFood(420), 38);
+  assert.equal(wayBackFood(60), WAY_BACK_FOOD);
+  assert.equal(wayBackFood(5000), 48);
+  assert.equal(plan({ inv: `${kit}, cooked_mutton x6`, health: 20, food: 20 }).subgoal, 'back for food');
+  assert.notEqual(plan({ inv: `${kit}, cooked_mutton x7`, health: 20, food: 20 }).subgoal, 'back for food');
   // Recording 67: on the way back, a walk left it 61 blocks from the portal, inside WAY_BACK_FAR, and
   // it turned round for the fortress. Once on the way, on to the portal.
   const near = 'x=-300030 y=58 z=-262540';

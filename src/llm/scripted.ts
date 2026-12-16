@@ -298,6 +298,16 @@ const FOOD_POINTS: Record<string, number> = {
  * portal: back for food then, at any health (see "back for food").
  */
 export const WAY_BACK_FOOD = 16;
+/**
+ * The food points that send the bot back from `dist` blocks (xz) off its portal: WAY_BACK_FOOD, and
+ * one more for each 16 blocks past WAY_BACK_FAR, 48 at most. One turn's window fights at a spawner can
+ * eat 18 (each costs the bot health that food brings back): recording 81's bot began a turn 545 blocks
+ * from its portal with 21 points and ended it with only raw chicken, walled in on its own bridge at 13
+ * health with no food that would heal it and 9 to 16 blazes about, and stayed there.
+ */
+export function wayBackFood(dist: number): number {
+  return Math.min(48, WAY_BACK_FOOD + Math.max(0, Math.floor((dist - WAY_BACK_FAR) / 16)));
+}
 /** Food points to stock before the Nether while animals are about: a stack and a half of cooked meat's worth. */
 export const NETHER_FOOD = 96;
 export const WAY_BACK_FAR = 64;
@@ -652,7 +662,7 @@ const demoRules: Script = (req, callIndex) => {
   const portalAt = new RegExp(`^- nether portal \\(${dimHere}\\): \\((-?\\d+), (-?\\d+), (-?\\d+)\\)`, 'm').exec(req.prompt);
   const here = /Position: x=(-?[\d.]+) y=(-?[\d.]+) z=(-?[\d.]+)/.exec(req.prompt);
   const portalDist = portalAt && here ? Math.hypot(Number(portalAt[1]) - Number(here[1]), Number(portalAt[3]) - Number(here[3])) : 0;
-  const lowForTheWay = foodPointsCarried(inventory) < WAY_BACK_FOOD && portalDist > WAY_BACK_FAR;
+  const lowForTheWay = foodPointsCarried(inventory) < wayBackFood(portalDist) && portalDist > WAY_BACK_FAR;
   // Once on the way back, on to the portal: a player who turned for home does not turn round again
   // halfway. Recording 67's bot set off 246 blocks out with too little food for the way; each time a
   // walk left it inside WAY_BACK_FAR of the portal (61 blocks off, then 22) it went back to the
@@ -663,7 +673,7 @@ const demoRules: Script = (req, callIndex) => {
   // few blocks short of the portal, and the next turn goes in): side run 11's bot, "Arrived" by its
   // portal, went back 211 blocks to the fortress, was sent home again from there, and went to and
   // fro like that, by its portal five times in 6 minutes.
-  const goingBack = /\[back for food\] (?:OK|INTERRUPTED|FAILED)/.test(lastTurn) && foodPointsCarried(inventory) < WAY_BACK_FOOD;
+  const goingBack = /\[back for food\] (?:OK|INTERRUPTED|FAILED)/.test(lastTurn) && foodPointsCarried(inventory) < wayBackFood(portalDist);
   if (dimHere === 'the_nether' && ((foodPointsCarried(inventory) < 6 && (health < 14 || hunger < 18)) || lowForTheWay || goingBack) && portalHere && !backForFoodFailed) {
     return reply(
       goingBack && !lowForTheWay && foodPointsCarried(inventory) >= 6

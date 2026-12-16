@@ -849,7 +849,11 @@ list has an animal with meat within 160 blocks (`huntAndCook` walks back to the 
 carried) and hurt (health under 14) or hungry (food under 18), with a portal known on that side, it
 goes back through the portal to eat (`back for food`), not again while a try at it is among the last 6
 actions; the unit tests check both. With under 16 points carried 64 blocks or more from the portal it
-goes back at any health, and once on its way it goes on to the portal even where a walk leaves it
+goes back at any health, and one point more for each 16 blocks past 64, 48 at most (`wayBackFood`;
+38 points 420 blocks off): one turn's window fights at a spawner can eat 18. Recording 81's bot began
+a turn 545 blocks from its portal with 21 points and ended it with only raw chicken, walled in on its
+own bridge by a spawner at 13 health with 9 to 16 blazes about, and stayed there, its health never
+coming back (unit test; not yet in a live run). Once on its way it goes on to the portal even where a walk leaves it
 closer than 64 blocks: recording 67's bot set off back 246 blocks out, and each time a walk left it
 inside that (61 blocks off, then 22) it turned round for the blaze rods, the first time walking back
 out past 64 blocks and being sent home again. A walk that arrives by the portal counts as on the way
