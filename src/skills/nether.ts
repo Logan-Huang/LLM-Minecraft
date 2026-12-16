@@ -1952,7 +1952,9 @@ function missesOf(bot: object): Map<number, number> {
 
 /**
  * Walk over to the drops (of `names`) lying where a mob died at `at`, as a player does after a kill
- * from afar: not into lava after them (they burn there), and not for more than 20 s.
+ * from afar: not into lava after them (they burn there), and not for more than 40 s. Only rods and
+ * pearls are fetched, each worth a walk round: a rod on a wall top 14 blocks from a blaze bench bot's
+ * perch was a 76-move way round, and walks cut at 20 s ended 7 to 11 blocks short (test:rod-walk).
  */
 export async function fetchDrops(ctx: SkillContext, at: Vec3, names: string[], radius = 5): Promise<number> {
   const { bot } = ctx;
@@ -1983,7 +1985,7 @@ export async function fetchDrops(ctx: SkillContext, at: Vec3, names: string[], r
     // bridged and towered on in the air: a bot at the end of its bridge, 7 blocks over the floor a
     // blaze's rod lay on, never went down for it in its 20 s (test:bridge-drop).
     const goal = new goals.GoalNear(d.position.x, floor.y + 1, d.position.z, 1);
-    const ms = Math.min(20_000, timeLeft(ctx) - 8000);
+    const ms = Math.min(40_000, timeLeft(ctx) - 8000);
     const down = bot.entity.position.y - (floor.y + 1) > 2;
     await (down ? withDrops(bot, () => gotoGoal(ctx, goal, ms, { drops: true })) : gotoGoal(ctx, goal, ms)).catch((e: Error) => {
       log.debug(`fetchDrops: the walk to ${d.position.floored()} ended: ${e.message.slice(0, 200)}`);

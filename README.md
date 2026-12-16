@@ -1336,6 +1336,25 @@ answers from a cache that lives for that step only (nothing in the world changes
 one), and the same search opened 10559 nodes in 4.9 s and found a 79-move way round
 (`src/bot/searchCache.ts`). Checked on tower-place (5 of 5 rounds), corner-hole (walk and keys),
 bridge-drop and hill-walk: all passed. The rod walk itself still failed: see the rod-walk check.
+A search that has not ended is no longer thrown away for a block the walk digs or puts down
+itself as planned. The pathfinder starts its search over whenever a block near the path changes,
+its own planned digs and blocks too, and where a search takes seconds the bot meanwhile follows
+the best part of a path found so far, digging and putting down blocks as that part says: on the
+rod-walk ground no search got to its end, and the bot put down and dug out the same few blocks by
+its perch over and over (800 plans in 40 s, still 13 blocks from the rod at the end; `--events`). Now, while the last plan was part-way, the
+change it planned, at a cell it was digging (now with no collision box and no liquid) or putting a
+block into (now a full block), is passed over, once and within 30 s, and the search goes on; any
+other change near the path still starts a new search (`src/bot/ownChanges.ts`). Once a search has
+ended, its own blocks start it over as before: the pathfinder plans each move against the world as
+it was at the search, and the blocks the walk digs and puts down make later moves of the same plan
+wrong (a block to put down where one now is), which starting over puts right. Passed over always,
+the tower in tower-place got no higher after its first blocks in 10 of 13 rounds, and portal-lava's
+tunnel under the lava stood 8 s at a time "placing" and failed 3 of 3; the old code passed 10 of 10
+rounds and 3 of 3. Waiting at the first dig or block of a part-way plan for the search to end
+was tried too and dropped: on the rod-walk ground no search ended within 5 s, and the bot stood
+and then dug as before. Recording 84's bot started over 47 times at changed blocks on one walk to
+diamond ore and stood stuck there 25 s; whether those were its own blocks its log does not show,
+and that walk was not reproduced.
 `mineBlock` asks `findBlocks` for up to 64 more blocks than it has already given up on, not just 64.
 `findBlocks` returns the nearest first, so 64 stone blocks on a sea bed too deep to dive for filled
 the list every time, and the stone under the sand beside recording 45's bot was never seen. This fix
@@ -1392,6 +1411,12 @@ going forward until it lands, so a parkour jump over a gap isn't cut short into 
 pathfinder may fill a hole a block or two deep to walk over it, but it doesn't bridge over a deeper
 drop, the void or lava: it places the floor block without sneaking, and when the placement fails it
 has often stepped off already (a bot walked off that way 37 blocks above the Nether's floor).
+Over a dip 4 to 6 blocks deep it may bridge after all, at a cost of 3 more a block, where what lies
+under the block is ground that does no harm to land on (a fall from it costs at most 3 health) or
+water, and only above 12 health: never over lava, magma, pointed dripstone, fire, a campfire,
+cactus, a berry bush, powder snow or a wither rose (`bridgeCost` in `src/bot/createBot.ts`). The
+rod-walk check's straight way crosses such a dip, and its way round is over 70 moves (see the
+rod-walk check).
 For the same reason it jumps (parkour) only over gaps with a floor within 3 blocks below, never
 across a ravine or off a cliff (a bot that had just respawned hopped at a cliff edge and fell 50 blocks).
 It plans a diagonal jump up a block only with both corners clear: past a solid corner, under leaves
@@ -3149,12 +3174,24 @@ and its rod lay on a netherrack wall top 14 blocks from the floating perch the b
 drop to soul sand between. Its walk over took 20 s to get 2 blocks nearer, a second one planned for
 10 s and found no step, and the rod was left. The check needs that bench's Nether region file
 (r.-313.175.mca, from the bench world, which is not in the repository) copied over the server's
-before it starts; it stands the bot where the second walk began, drops a rod where that one lay, and
+while the server is stopped, before each run (copied in while it runs, the server keeps the ground
+the last run left); it stands the bot where the second walk began, drops a rod where that one lay, and
 calls `fetchDrops` for it as `killBlazes` did. `--plan` logs a full 10 s search first, `--map` the
 ground in layers, `--events` each block change near the bot and each time the pathfinder starts over.
 On the code of 16 December 14:48 it failed 7 of 7 (20 s walks, 400 to 472 plans), and with the search
-cache above 3 of 3: the search finds its way, but the walk starts over at every block it digs or puts
-down itself.
+cache above 6 of 6: the search finds its way, but the walk starts over at every block it digs or puts
+down itself. With those blocks passed over always (see the paragraph after the search cache's) it
+still failed 3 of 3, its part-way paths leading it off the perch; with the 4-to-6-block bridge rule
+alone, 3 of 3 (400 plans each); with both, its search found a 76-move way at once, but the 20 s ran
+out 7.6 and 10.8 blocks short. `fetchDrops` now walks for up to 40 s (it fetches only rods and
+pearls). With 40 s alone it failed 3 of 3 (13.7 to 15.9 blocks short, up to 799 plans), and with 40 s
+and the bridge rule 4 of 4 (13.0 to 13.9 blocks short, 800 plans). With 40 s, the bridge rule and
+the bot's own blocks passed over always it passed 4 of 4, but that broke tower-place and
+portal-lava; passed over only while a search has not ended, it passed 4 of 4 too, in 22.9 to 23.9
+s: it put down 3 blocks off the perch's edge, dug down 2, and walked over. Tower-place (8 rounds),
+portal-lava (3 runs), bridge-drop, bridge-out, bridge-end, bridge-up, perch-walk, corner-hole,
+hill-walk, hand-dig (walk and climb), deep-ore and pillar-strand all passed on that code (fixed;
+scenario `rod-walk`, old 0 of 6, new 4 of 4).
 
 ```bash
 npm run test:rod-walk -- --server-cmd server5/cmd.txt

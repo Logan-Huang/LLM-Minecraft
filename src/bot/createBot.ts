@@ -13,6 +13,7 @@ import { dragonCost } from './dragon.js';
 import { cliffEdge, lavaDropEdge } from './combat.js';
 import { installFastBlockSearch } from './fastSearch.js';
 import { installSearchBlockCache } from './searchCache.js';
+import { installOwnChangeFilter } from './ownChanges.js';
 import { installGazeGuard } from './gaze.js';
 import { installDigWatchdog } from './digWatch.js';
 import { log } from '../log/logger.js';
@@ -73,6 +74,34 @@ export function bridgeOverDrop(blockAt: (p: Vec3) => { name: string; boundingBox
     if (b.boundingBox === 'block' || b.name === 'water') return false;
   }
   return true;
+}
+
+/** How far below a floor block put down over a gap the ground may be, at most, for a bridge to be worth it (see bridgeCost). */
+export const SAFE_BRIDGE_DROP = 6;
+/** What each block of such a bridge costs over its own: the walk round is often dozens of steps. */
+export const HIGH_BRIDGE_COST = 3;
+/** Ground that hurts or holds whatever falls onto it. */
+const BAD_LANDING = /^(lava|magma_block|pointed_dripstone|campfire|soul_campfire|fire|soul_fire|cactus|sweet_berry_bush|powder_snow|wither_rose)$/;
+
+/**
+ * What a floor block put down over a gap costs a walk over its own: 0 with a floor within 3 blocks
+ * under it (see bridgeOverDrop), HIGH_BRIDGE_COST with ground 4 to SAFE_BRIDGE_DROP blocks down that
+ * does no harm to land on and the bot over 12 health, else 101 (no such bridge). A fall of up to 6
+ * blocks costs at most 3 health, as a player bridging over a dip knows. A blaze bench bot on a
+ * floating netherrack perch, its rod on a wall top 14 blocks off (11 west, 8 south) across a 5-block
+ * drop to soul sand, was let bridge only where ground lay within 3 blocks: its search ran 5 s to a
+ * 79-move way round, and every walk to the rod failed (`npm run test:rod-walk`).
+ */
+export function bridgeCost(blockAt: (p: Vec3) => { name: string; boundingBox: string } | null, p: Vec3, health: number): number {
+  if (!bridgeOverDrop(blockAt, p)) return 0;
+  if (health <= 12) return 101;
+  for (let dy = 1; dy <= SAFE_BRIDGE_DROP; dy++) {
+    const b = blockAt(p.offset(0, -dy, 0));
+    if (!b || BAD_LANDING.test(b.name)) return 101;
+    if (b.name === 'water') return HIGH_BRIDGE_COST;
+    if (b.boundingBox === 'block') return dy > 3 ? HIGH_BRIDGE_COST : 0;
+  }
+  return 101;
 }
 
 /**
@@ -299,13 +328,14 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
     return v;
   });
   // No bridging over chasms, the void or lava (the pathfinder skips a move costing over 100). Holes
-  // with a floor close below are fine, and so are towers: a pillar's floor is the blocks it has yet
-  // to place, which the planner can't see, so the check capped every tower at 3 blocks (a bot 8
-  // blocks down a shaft with 40 cobblestone found no way out at all).
+  // with a floor close below are fine, a dip with safe ground up to 6 down costs a little more (see
+  // bridgeCost), and so are towers: a pillar's floor is the blocks it has yet to place, which the
+  // planner can't see, so the check capped every tower at 3 blocks (a bot 8 blocks down a shaft with
+  // 40 cobblestone found no way out at all).
   type Pt = { x: number; y: number; z: number };
   let towering = false;
   (m as unknown as { exclusionAreasPlace: Array<(b: { position?: Vec3 } | null) => number> }).exclusionAreasPlace.push((block) =>
-    !towering && block?.position && bridgeOverDrop((p) => bot.blockAt(p), block.position) ? 101 : 0,
+    !towering && block?.position ? bridgeCost((p) => bot.blockAt(p), block.position, bot.health ?? 20) : 0,
   );
   // No block planned into the cells the bot stands in when the search begins, but by a tower step:
   // the pathfinder drops the step aside that such a plan starts with (see towerPlace.ts).
@@ -504,7 +534,12 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   // And no hit on a mob behind a wall, which the server would take (see hitSight.ts).
   bot.once('spawn', () => installHitSightGuard(bot));
   // And bot.placeBlock: a tower block goes in once the feet are above its cell (see towerPlace.ts).
-  bot.once('spawn', () => installTowerPlace(bot));
+  // And an unfinished path search goes on past a block the walk itself dug or put down as planned
+  // (see ownChanges.ts). One listener for both: an eleventh on 'spawn' sets off Node's leak warning.
+  bot.once('spawn', () => {
+    installTowerPlace(bot);
+    installOwnChangeFilter(bot);
+  });
   installDigWatchdog(bot);
   // Which windows open, for the logs: one opened by putting a block against a furnace or table
   // makes the server ignore clicks in the inventory until it is closed.

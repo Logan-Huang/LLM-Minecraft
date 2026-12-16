@@ -136,6 +136,25 @@ test('the pathfinder may fill a shallow hole but not bridge a chasm, the void or
   assert.equal(bridgeOverDrop(() => null, spot), true, 'nothing loaded (the void)');
 });
 
+test('bridgeCost: a dip with safe ground up to 6 down costs a little more, not with low health or bad ground (rod-walk)', async () => {
+  const { bridgeCost, HIGH_BRIDGE_COST } = await import('../../src/bot/createBot.js');
+  const column = (names: string[]) => (p: Vec3) => {
+    const name = names[64 - p.y - 1] ?? 'air';
+    return { name, boundingBox: /^(air|lava|water|fire|sweet_berry_bush|powder_snow)$/.test(name) ? 'empty' : 'block' };
+  };
+  const spot = new Vec3(0, 64, 0);
+  const air = (n: number) => Array<string>(n).fill('air');
+  assert.equal(bridgeCost(column(['air', 'air', 'netherrack']), spot, 20), 0, 'floor 3 down');
+  assert.equal(bridgeCost(column([...air(4), 'soul_sand']), spot, 20), HIGH_BRIDGE_COST, 'soul sand 5 down (the rod-walk perch)');
+  assert.equal(bridgeCost(column([...air(5), 'water']), spot, 20), HIGH_BRIDGE_COST, 'water 6 down');
+  assert.equal(bridgeCost(column([...air(4), 'soul_sand']), spot, 12), 101, 'at 12 health');
+  assert.equal(bridgeCost(column([...air(4), 'magma_block']), spot, 20), 101, 'magma to land on');
+  assert.equal(bridgeCost(column([...air(4), 'pointed_dripstone']), spot, 20), 101, 'dripstone to land on');
+  assert.equal(bridgeCost(column([...air(3), 'lava']), spot, 20), 101, 'lava 4 down');
+  assert.equal(bridgeCost(column([...air(6), 'stone']), spot, 20), 101, 'a 7-block drop');
+  assert.equal(bridgeCost(() => null, spot, 20), 101, 'nothing loaded (the void)');
+});
+
 test('withering counts the health the effect will still take', async () => {
   const { witherLeft } = await import('../../src/reflex/senses.js');
   const mcData = (await import('minecraft-data')).default('1.21.4');
