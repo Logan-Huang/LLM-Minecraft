@@ -921,6 +921,12 @@ export function watchPlans(bot: Bot): { describe: () => string; stop: () => void
  * up out of a one-block hole in the bridge-up test's deck, the cell over the hole within the goal's
  * range, was "reached" at the top of the jump with no plan left, the keys let go, and the bot fell
  * back in; the next walk did the same. Now the plan from mid-jump goes on to the deck beside it.
+ *
+ * Falling into a cell with a block under it is another matter: the bot lands there. Side run 13's
+ * bot dug the dirt under its own feet to bare the side of a coal ore beside that cell; the plan made
+ * as it dropped into the hole could not end in it, so it jumped and put a block back in the hole to
+ * stand on, and the next plan dug it out again: 20 times in 26 s, on two coal ores in a row ("block
+ * updated 38"), and the coal was not got.
  */
 export function grounded(bot: Bot, goal: Goal): Goal {
   const isEnd = (goal as { isEnd?: (p: Vec3) => boolean }).isEnd;
@@ -931,9 +937,17 @@ export function grounded(bot: Bot, goal: Goal): Goal {
     if (steady(bot)) return true;
     const p = bot.entity.position.floored();
     const f = feetCell(bot);
-    return !((node.x === p.x && node.y === p.y && node.z === p.z) || (node.x === f.x && node.y === f.y && node.z === f.z));
+    const here = (node.x === p.x && node.y === p.y && node.z === p.z) || (node.x === f.x && node.y === f.y && node.z === f.z);
+    if (!here) return true;
+    return landsIn(bot, node);
   };
   return g;
+}
+
+/** Falling (not on the way up) into this cell, with a full block under it to land on. */
+function landsIn(bot: Bot, cell: Vec3): boolean {
+  if ((bot.entity.velocity?.y ?? 0) > 0) return false;
+  return bot.blockAt(new Vec3(cell.x, cell.y - 1, cell.z))?.boundingBox === 'block';
 }
 
 const CLIMBABLE = new Set(['ladder', 'vine', 'scaffolding', 'twisting_vines', 'twisting_vines_plant', 'weeping_vines', 'weeping_vines_plant', 'cave_vines', 'cave_vines_plant']);

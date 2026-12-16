@@ -1237,6 +1237,21 @@ stood 26 s twice on coal 5 blocks under it, its walk started over 38 and 40 time
 with a dirt dig never finished, and the log could not say what was changing. This only adds to the
 message; nothing the bot does is changed.
 
+With the cells named, a copy of side run 13's ground showed the loop: the bot dug the dirt under its
+feet to get beside the coal, the walk started over on its own dig, and the new plan, made while the
+bot dropped into the hole, could not end in that cell (a walk does not end in a cell the bot is only
+passing through in the air, the bridge-up rule), so it jumped, put a block back in the hole to stand
+on, and the next plan dug it out again: "dirt→air at (4099849, 63, 4700116) ×19, air→dirt ×19". Now a
+walk can end in a cell the bot is falling into when there is a block under it to land on; one on the
+way up still cannot (fixed: a walk ends in the cell the bot drops into onto a block; scenario
+`ore-beside`, old 4 of 9, new 9 of 9). On fresh copies of side run 13's ground the code before ran
+out its first walk in 4 runs of 4, put back and dug again 19 to 22 times each: 2 runs got no coal and
+2 got it at 32 and 43 s on the next walk; the new code dug that dirt once and had the coal in 5 and
+6 s, 2 runs of 2, then 9 more from the vein. Recording 85's log, from before the cells were named,
+has walks of the same shape, started over 36 to 46 times with 1 block got from the start: seven at a
+deepslate gold ore, ending 58:55 to 61:45 (three calls given up), digging cobbled deepslate or placing
+a block. It may have been the same loop; its log does not show it.
+
 The skills try to fail usefully rather than hang. They stop a few seconds before the 60-second limit
 and say how far they got. `mineBlock` counts what actually reaches the inventory, prefers blocks
 that are easy to reach (not up in a tree canopy, not under water), skips blocks next to lava and
@@ -3104,6 +3119,17 @@ has `mineBlock('iron_ore')` get it with a stone pickaxe: it digs down 29 blocks 
 
 ```bash
 npm run test:deep-ore
+```
+
+The ore-beside check puts one coal ore 2 blocks down and 1 across from the bot in a block of dirt in
+the sky at x/z 6300 and has `mineBlock('coal_ore')` get it with a stone pickaxe and 16 dirt: the way
+is down through the dirt under the bot's feet. It passes with the coal in 20 s and counts the blocks
+put back where they were dug (`--runs N` runs it again on a fresh build). The code before failed 5
+runs of 9, each 30 s of putting a block back in the hole and digging it out again (20 to 40 times);
+the new code has the coal in 4.3 to 5.3 s, 9 of 9, nothing put back.
+
+```bash
+npm run test:ore-beside -- --runs 3
 ```
 
 Recording 61's bot, at y 50 down its mine at night, wanted a log for sticks and went for oak logs

@@ -146,6 +146,25 @@ test('grounded: the cell the bot is in mid-jump is not the end, the deck beside 
   assert.equal(goal.isEnd(new Vec3(0, 65, 0)), true, 'standing there');
 });
 
+test('grounded: a cell the bot is dropping into, with a block under it, is the end (side run 13)', async () => {
+  const { grounded } = await import('../../src/skills/helpers.js');
+  const { goals } = (await import('mineflayer-pathfinder')).default;
+  const { Vec3 } = require('vec3') as typeof import('vec3');
+  // The bot dug the dirt from under its feet at y 63 and is dropping into the hole; stone at y 62.
+  const entity = { position: new Vec3(0.5, 63.92, 0.5), onGround: false, velocity: new Vec3(0, -0.08, 0) };
+  const solid = (p: InstanceType<typeof Vec3>) => (p.y <= 62 ? { boundingBox: 'block' } : { boundingBox: 'empty' });
+  const bot = { entity, blockAt: solid } as unknown as SkillContext['bot'];
+  const goal = grounded(bot, new goals.GoalNear(1, 63, 0, 1)) as unknown as { isEnd: (p: InstanceType<typeof Vec3>) => boolean };
+  assert.equal(goal.isEnd(new Vec3(0, 63, 0)), true, 'dropping onto the stone');
+  entity.velocity = new Vec3(0, 0.3, 0);
+  assert.equal(goal.isEnd(new Vec3(0, 63, 0)), false, 'on the way up (a jump)');
+  entity.velocity = new Vec3(0, -0.08, 0);
+  entity.position = new Vec3(0.5, 64.5, 0.5);
+  const air = () => ({ boundingBox: 'empty' });
+  const over = grounded({ entity, blockAt: air } as unknown as SkillContext['bot'], new goals.GoalNear(1, 64, 0, 1)) as unknown as { isEnd: (p: InstanceType<typeof Vec3>) => boolean };
+  assert.equal(over.isEnd(new Vec3(0, 64, 0)), false, 'over a hole: still falling through');
+});
+
 test('gotoGoal gives up on one block put down or dug far past its time (recording 65)', async () => {
   const { gotoGoal } = await import('../../src/skills/helpers.js');
   const { goals } = (await import('mineflayer-pathfinder')).default;
