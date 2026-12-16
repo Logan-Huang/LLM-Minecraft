@@ -670,7 +670,12 @@ Nether with only a sword, and killed no blaze in its 30 minutes at a fortress. A
 of time goes on at any height while it is still in the rock and the time is 21000 or less: the climb
 used to stop at y 64, and recording 67's bot, mining under a mountain, climbed so three times (from 20,
 34 and 47 minutes in), stopped each time at y 64 still in the rock, and slept there instead
-of looking for spiders. By day with the night near (time 4000 to 12999), on its way to the portal for the blaze rods
+of looking for spiders. A stone pickaxe made between two calls of the climb, or a climb begun before
+the night, no longer ends it: recording 85's bot climbed from y −35 to y 78 in two calls, 253:28 to
+255:16, still in the rock, made a stone pickaxe for its worn one, then went 58 blocks back down
+toward its portal for the blaze rods, and up again the turn after, until it was stopped by hand
+(fixed: on up past up to two pickaxe crafts; unit test, which fails on the planner before; not yet
+in a live run). By day with the night near (time 4000 to 12999), on its way to the portal for the blaze rods
 in the same kit with no bow and under 3 string, it climbs to the open sky if it is below y 55 or in
 the rock and stays up there for the night's spiders (`getString(3)`, which looks round for one in the
 shade meanwhile) instead of going through with only a sword; not in the morning, a whole day's wait,

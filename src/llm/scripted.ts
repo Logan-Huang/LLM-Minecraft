@@ -507,7 +507,14 @@ const demoRules: Script = (req, callIndex) => {
   const preNether = ['diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'enter_nether', 'blaze_rods'].includes(milestone);
   const upClimbFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[up for the spiders\] FAILED/.test(l));
   const deepY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64) < 50;
-  const climbingOn = /\[up for the spiders\] OK[^\n]*call again to go on/.test(recentActions.trim().split('\n').slice(-1)[0] ?? '') && /^Position: [^\n]*, under rock\)/m.test(req.prompt);
+  // The climb's own line, past a pickaxe made on the way, and a climb begun before the night counts
+  // too: recording 85's bot climbed from y -35 to y 78 in two calls, still in the rock, made a stone
+  // pickaxe for its worn one, and with the climb's line no longer the last went 58 blocks back down
+  // toward its portal for the blaze rods, then up again the turn after (258 minutes in).
+  const upLines = recentActions.trim().split('\n');
+  let upAt = upLines.length - 1;
+  while (upAt > 0 && upAt > upLines.length - 3 && /^Turn \d+ \[(?:remake pickaxe|spare pickaxe|craft stone pickaxe)\] OK/.test(upLines[upAt]!)) upAt--;
+  const climbingOn = /\[up (?:for the spiders|before the night)\] OK[^\n]*call again to go on/.test(upLines[upAt] ?? '') && /^Position: [^\n]*, under rock\)/m.test(req.prompt);
   if (tick >= 13000 && tick <= (climbingOn ? 21000 : 18500) && bowWanted && (deepY || climbingOn) && preNether && armour >= 3 && goodWeapon && noSpiders < 3 && !upClimbFailed && inOverworld(req.prompt)) {
     return reply(
       climbingOn

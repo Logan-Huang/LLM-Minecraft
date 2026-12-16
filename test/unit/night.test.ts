@@ -109,6 +109,12 @@ test('scripted: no sleeping while the bow waits on string; the night is when the
   const upOn = 'Turn 9 [up for the spiders] OK in 54.0s → Climbed from y -60 to y 64 at (0, 64, 0) (62 steps, 61 of them straight up) (stopped to stay within the time limit; call again to go on) | inventory: no change';
   assert.equal(late('enter_nether', { y: 64, rock: true, recent: upOn }), 'return await climbUp(300);');
   assert.equal(late('enter_nether', { y: 64, rock: true, recent: upOn, tick: 20500 }), 'return await climbUp(300);');
+  // A stone pickaxe made between two calls of the climb, or the climb begun before the night: on up
+  // all the same (recording 85's bot went back down 58 blocks for the blaze rods after such a pickaxe).
+  const remade = 'Turn 10 [remake pickaxe] OK in 15.0s → Crafted 1 stone_pickaxe (now have 1) | inventory: +1 stone_pickaxe, -3 cobblestone';
+  assert.equal(late('blaze_rods', { y: 78, rock: true, recent: `${upOn}\n${remade}` }), 'return await climbUp(300);');
+  assert.equal(late('enter_nether', { y: 78, rock: true, recent: upOn.replace('up for the spiders', 'up before the night') }), 'return await climbUp(300);');
+  assert.notEqual(late('blaze_rods', { y: 78, rock: true, recent: `${upOn}\n${remade}\n${remade}\n${remade}` }), 'return await climbUp(300);');
   // Out under the sky, near dawn, or a climb that ended: the climb is over.
   assert.equal(late('enter_nether', { y: 70, recent: upOn }), 'return await getString(3);');
   assert.equal(late('enter_nether', { y: 64, rock: true, recent: upOn, tick: 21500 }), 'return await sleepInBed();');
