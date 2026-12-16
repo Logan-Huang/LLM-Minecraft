@@ -33,6 +33,21 @@ test('boxPlan: four sides at feet and head height and a roof, with a block for t
   assert.ok(!r.ok && /10 blocks needed, 9 carried/.test(r.why));
 });
 
+test('boxPlan: on top of a hide pillar, each side wall on a block put against the pillar (recording 81)', () => {
+  // A netherrack pillar 5 high at x 0, z 0 (y 59 to 63), nothing round it.
+  const blockAt = (p: Vec3) =>
+    p.x === 0 && p.z === 0 && p.y >= 59 && p.y <= 63 ? { name: 'netherrack', boundingBox: 'block', position: p } : { name: 'air', boundingBox: 'empty', position: p };
+  const carrying = (count: number) => ({ blockAt, inventory: { items: () => [{ name: 'netherrack', count }] } }) as unknown as Bot;
+  const mcData = { blocksByName: { netherrack: { boundingBox: 'block' } } } as unknown as IndexedData;
+  const feet = new Vec3(0, 64, 0);
+  const plan = boxPlan(carrying(14), mcData, feet);
+  assert.ok(plan.ok);
+  assert.equal(plan.cells.length, 9);
+  // Nine cells, a block for the roof to lean on, and four under the sides at feet height.
+  const r = boxPlan(carrying(13), mcData, feet);
+  assert.ok(!r.ok && /14 blocks needed, 13 carried/.test(r.why));
+});
+
 test('boxPlan: walls already there need no blocks, and torches are no cover', () => {
   const feet = new Vec3(0, 64, 0);
   const wall = [new Vec3(1, 64, 0), new Vec3(1, 65, 0), new Vec3(1, 66, 0)];

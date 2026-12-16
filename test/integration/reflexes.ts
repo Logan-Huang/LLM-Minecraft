@@ -28,6 +28,7 @@ import type { DeathRecord } from '../../src/goals/progress.js';
 import { log } from '../../src/log/logger.js';
 import { fireAround, hotFloor } from '../../src/reflex/behaviours.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
+import { isOnFire } from '../../src/reflex/senses.js';
 import { headUnderWater, isWaterBlock, readAir } from '../../src/bot/water.js';
 import { breathAt } from '../../src/bot/breath.js';
 import { claim } from '../../src/bot/claims.js';
@@ -871,6 +872,89 @@ async function witherPair(c: Ctx, dist: number, count = 2, damage = 9, hole = fa
     // recorded, passed).
     ok: seen && up && killed && skels() === 0 && !died && c.bot.health > 0 && high,
     detail: `${notes.join(' / ')} | health ${h0}→${hUp} on the pillar (feet at ${yUp.toFixed(1)})→${c.bot.health}, food ${c.bot.food}`,
+  };
+}
+
+async function pillarBlaze(c: Ctx, secs: number): Promise<{ ok: boolean; detail: string }> {
+  // Recording 81 in a fortress: a bot at 19 health and food 17, in iron armour and a gold helmet,
+  // iron sword and shield, a bow with no arrows and 83 blocks, four wither skeletons on it and a
+  // blaze 15 blocks off. It built up 5 blocks out of the skeletons' reach (health 16) and hit them
+  // from the top, killing three as more came, while the blaze kept it alight from its first second
+  // up there: from 16 health to dead in 27 s, eating twice. It should live. In the Nether (no
+  // putting out fire with water there), on fortress bricks, the skeletons on it as it builds and two
+  // more coming every 10 s for 30 s.
+  const x = 7400;
+  const y = 100;
+  const z = 7400;
+  const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+  nether(`forceload add ${x - 32} ${z - 32} ${x + 32} ${z + 32}`);
+  // A room of air 41 across and 20 high on a nether brick floor 3 thick (two fills: one may change
+  // at most 32768 blocks).
+  nether(`fill ${x - 20} ${y - 3} ${z - 20} ${x + 20} ${y - 1} ${z + 20} nether_bricks`);
+  nether(`fill ${x - 20} ${y} ${z - 20} ${x + 20} ${y + 9} ${z + 20} air`);
+  nether(`fill ${x - 20} ${y + 10} ${z - 20} ${x + 20} ${y + 19} ${z + 20} air`);
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+  for (const item of ['iron_sword', 'shield', 'bow', 'netherrack 34', 'cobbled_deepslate 32', 'warped_wart_block 17', 'cooked_chicken 4']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await waitFor(() => countItem(c.bot, 'netherrack') === 34 && countItem(c.bot, 'shield') === 1, 3000);
+  const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
+  await Promise.race([moved, sleep(5000)]);
+  await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+  await c.bot.waitForChunksToLoad();
+  await sleep(1500);
+  cmd(`effect give ${c.name} hunger 10 255 true`);
+  await waitFor(() => c.bot.food <= 17, 10_000);
+  cmd(`effect clear ${c.name} hunger`);
+  cmd(`damage ${c.name} 1 minecraft:generic`);
+  await sleep(500);
+  const mobs = (name: string) => Object.values(c.bot.entities).filter((e) => e.name === name).length;
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  const t0 = Date.now();
+  nether(`summon blaze ${x + 0.5} ${y + 6} ${z - 14.5} {PersistenceRequired:1b}`);
+  for (const [dx, dz] of [[0, 2], [2, 3], [-2, 3], [1, 5]]) nether(`summon wither_skeleton ${x + dx + 0.5} ${y} ${z + dz + 0.5}`);
+  const seen = await waitFor(() => mobs('wither_skeleton') === 4 && mobs('blaze') === 1, 5000);
+  let low = c.bot.health;
+  let traced = 0;
+  let topAt = 0;
+  let burnt = 0;
+  let wasAlight = false;
+  let sent = 0;
+  await waitFor(() => {
+    low = Math.min(low, c.bot.health);
+    if (!topAt && c.reflexes.sheltered?.type === 'pillar') topAt = Date.now();
+    const alight = isOnFire(c.bot);
+    if (alight && !wasAlight) burnt++;
+    wasAlight = alight;
+    // Two more every 10 s, from the fortress corridor 9 blocks off.
+    if (sent < 3 && Date.now() - t0 >= (sent + 1) * 10_000) {
+      sent++;
+      for (const dx of [-1, 1]) nether(`summon wither_skeleton ${x + dx + 0.5} ${y} ${z + 9.5}`);
+    }
+    if (Date.now() - traced >= 500) {
+      traced = Date.now();
+      traceLine(c);
+    }
+    return died;
+  }, secs * 1000);
+  c.bot.removeListener('death', onDeath);
+  await waitFor(() => !c.reflexes.busy, 3000);
+  const notes = c.reflexes.history.filter((h) => ['hide', 'dig-out', 'hit-from-pillar', 'eat', 'cover-fight'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+  const walled = c.reflexes.history.filter((h) => h.name === 'hide' && /^Walled in/.test(h.note ?? '')).length;
+  const left = mobs('wither_skeleton');
+  const shelter = c.reflexes.sheltered?.type ?? 'none';
+  const health = c.bot.health;
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+  nether(`forceload remove ${x - 32} ${z - 32} ${x + 32} ${z + 32}`);
+  return {
+    ok: seen && topAt > 0 && !died && health > 0,
+    detail: `${notes.slice(-8).join(' / ')} | ${died ? 'died' : 'lived'} after ${((Date.now() - t0) / 1000).toFixed(0)} s; up the pillar ${topAt ? `at ${((topAt - t0) / 1000).toFixed(0)} s` : 'never'}; walled in ${walled} time(s); set alight ${burnt} time(s); lowest health ${low.toFixed(1)}, now ${health.toFixed(1)}; ${left} skeletons left (${4 + 2 * sent} sent); in ${shelter}`,
   };
 }
 
@@ -4108,6 +4192,15 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
 
   async 'wither-trio-live-blaze'(c) {
     return witherTrio(c, 'live');
+  },
+
+  async 'pillar-blaze'(c) {
+    return pillarBlaze(c, 90);
+  },
+
+  async 'pillar-blaze-long'(c) {
+    // The same for 4 minutes: past the 3 minutes the walls on top are held, with the blaze still there.
+    return pillarBlaze(c, 240);
   },
 
   async 'wither-and-blaze'(c) {

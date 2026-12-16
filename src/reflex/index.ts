@@ -356,6 +356,8 @@ export class Reflexes {
   private hideBurning = false;
   /** The hide in hand is for a perch (see perchShooter): walls, whatever the shooter's distance. */
   private hidePerch = false;
+  /** The hide in hand is walls on top of the bot's own pillar, against a blaze (see pillarBlaze). */
+  private hidePillarBox = false;
   private readonly cooldown = new Map<string, number>();
   private readonly attackers = new Map<number, number>();
   /** What each attacker was, kept after it dies (a blaze shot dead is no melee hit). */
@@ -1142,6 +1144,25 @@ export class Reflexes {
   }
 
   /**
+   * On top of its hide pillar with a blaze in sight within 24 blocks, and blocks for walls and a
+   * roof round the top: how far off the blaze is. Up there no fire can be stepped out of, and the
+   * fight with what is below goes on in its sight. Recording 81's bot built up 5 blocks from four
+   * wither skeletons in a fortress at 16 health, a blaze 15 blocks off; it was alight from its first
+   * second on top, hit three of them dead from there, ate twice, and burned to death in 27 s.
+   */
+  private pillarBlaze(s: Sense): number | undefined {
+    const bot = this.bot;
+    if (this.shelter?.type !== 'pillar' || !this.holdingPillar() || !s.onGround || s.inWater || s.inLava) return undefined;
+    const me = bot.entity.position;
+    const blaze = Object.values(bot.entities)
+      .filter((e) => e.name === 'blaze' && e.position.distanceTo(me) <= 24)
+      .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))
+      .find((e) => canSee(bot, e));
+    if (!blaze || !boxPlan(bot, this.mcData, feetCell(bot)).ok) return undefined;
+    return Math.round(blaze.position.distanceTo(me));
+  }
+
+  /**
    * Resolves once no reflex is running and nothing is threatening the bot (or it is in a shelter),
    * or after maxMs. The agent calls this before each turn so it doesn't spend a model call on an
    * observation that the next reflex would make moot.
@@ -1554,6 +1575,10 @@ export class Reflexes {
           if (this.campWalking(s)) return undefined;
           // Not in the dragon's breath, as with the enderman nook: out of it first.
           if (!this.shelter && breathAt(bot, 0.6)) return undefined;
+          // Up its own pillar with a blaze in sight: walls round and over the top (see pillarBlaze).
+          const pillarBlaze = this.pillarBlaze(s);
+          this.hidePillarBox = pillarBlaze !== undefined;
+          if (pillarBlaze !== undefined) return `up its pillar with a blaze ${pillarBlaze} blocks off in sight (health ${Math.round(s.health)}/20): walling in on top`;
           // But one or two with one at arm's length: walling in shuts it in with the bot (a blaze 0.4
           // blocks off was inside the box, and the bot burned from 11 health to dead in 6 s). A player
           // kills it: four hits of a sword. The fight goes on.
@@ -1690,6 +1715,17 @@ export class Reflexes {
           return `cornered at low health (${Math.round(s.health)}/20): ${plan.type === 'hole' ? 'digging in' : plan.type === 'box' ? 'walling in' : 'building up out of reach'}`;
         },
         run: async (c, _s, reason) => {
+          if (this.hidePillarBox) {
+            const pillar = this.shelter;
+            if (pillar?.type !== 'pillar') return undefined;
+            const r = await boxIn(c, 'emergency');
+            // Taken down, the pillar is the shelter again (see dig-out).
+            if (r.shelter) {
+              r.shelter.pillar = pillar;
+              this.shelter = r.shelter;
+            } else this.cooldown.set('hide', Date.now() + 30_000);
+            return r.note;
+          }
           const plan = this.hidePlan(undefined, this.hideBurning, this.hidePerch);
           if (!plan) return undefined;
           const r = plan.type === 'hole' ? await digIn(c, 'emergency') : plan.type === 'box' ? await boxIn(c, 'emergency') : await pillarUp(c, plan.plan, 'emergency');
@@ -2425,8 +2461,11 @@ export class Reflexes {
           // they went up, five times in 3.5 minutes, a ghast hovering 41 to 64 blocks off; the hide put
           // them up again each time it came back in, and the agent's turns got nowhere. Kept 20 s after
           // one was last within range.
-          if (sh.perch && this.perchShooterNear()) this.perchShooterAt = s.now;
-          if (sh.perch && s.now - sh.since < 180_000 && s.now - this.perchShooterAt < 20_000) return undefined;
+          // Walls on top of its pillar against a blaze (see pillarBlaze) likewise: down, the bot is up
+          // there in its sight again, and walled in again at the cost of the blocks that fell.
+          const held = sh.perch || Boolean(sh.pillar);
+          if (held && this.perchShooterNear()) this.perchShooterAt = s.now;
+          if (held && s.now - sh.since < 180_000 && s.now - this.perchShooterAt < 20_000) return undefined;
           const clear =
             !flyers &&
             this.threatsNow().every((t) => t.dist > 8 || t.kind === 'ranged' || t.kind === 'avoid') &&
@@ -2478,6 +2517,11 @@ export class Reflexes {
           let next: typeof this.shelter;
           try {
             const out = await digOut(c, sh);
+            // Walls on top of its pillar: on the pillar again, its reflexes as before (see pillarBlaze).
+            if (sh.pillar && c.bot.entity.position.y >= sh.pillar.cover.y + 0.9 && c.bot.entity.position.distanceTo(sh.origin.offset(0.5, 0, 0.5)) < 1) {
+              next = sh.pillar;
+              return out;
+            }
             // Down off a pillar in view of a ghast or a blaze, still hurt: into cover on the ground at
             // once, a hole first (a ghast's fireball blows walls apart), else walls and a roof. A ghast
             // 40 blocks off is no threat to the hide reflex, which looks 24 blocks round.

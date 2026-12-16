@@ -2607,6 +2607,11 @@ export interface Shelter {
   /** Box: put up on a perch one block wide over a drop, against a ghast or blaze in sight. */
   perch?: boolean;
   /**
+   * Box: put up on top of the bot's own hide pillar, against a blaze in sight (see the hide reflex).
+   * Taken down whole, its blocks falling, and the pillar is the shelter again.
+   */
+  pillar?: Shelter;
+  /**
    * Box: put up beside a blaze spawner at the agent's code's asking (see campWalls), to hit the
    * blazes that come within reach of it through windows: kept up while blazes are about.
    */
@@ -3579,7 +3584,7 @@ export async function digOut(c: ReflexCtx, s: Shelter): Promise<string> {
       // and it burned to death among 15 blazes with 3 cobbled deepslate and 2 wool left. The block
       // put under such a cell to place it against stays with it (taken first, the cell above it is
       // then over the drop).
-      if (sideOverDrop(bot, s.origin, p, s.placed)) {
+      if (!s.pillar && sideOverDrop(bot, s.origin, p, s.placed)) {
         overDrop++;
         continue;
       }
