@@ -22,7 +22,7 @@ import { trailThisVisit, trailToward } from '../bot/trail.js';
 import { restUp } from './survival.js';
 import { approach, backToRock, fetchDrops, fillerCount, keepPickaxe, lavaOverhead, netherLeg, outFromUnderLava, pickaxeMakings, pickaxeUsesLeft, restockFiller, towerUp } from './nether.js';
 import { blockIds, checkAbort, gotoGoal, safeDrop, sleepCtx, timeLeft, walkUntil, watchDeath, withDrops } from './helpers.js';
-import { centre, climbUp, digAt, digDown, digSafety, digTowards, dryShore, fmt, pickUpNearby, standable, swimAshore, tunnel } from './progression.js';
+import { centre, climbUp, digAt, digDown, digSafety, digTowards, dryShore, fireballerNear, fmt, pickUpNearby, standable, swimAshore, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 export { safeDrop };
@@ -202,7 +202,8 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number,
       // terrain, copied to a test server, the sea was 131 blocks across on the bot's line, and the
       // bridge, with 128 blocks given, stopped 17 blocks short of the far shore, 3 calls on end.
       const span = seaSpan(bot, dx, dz);
-      const need = Math.min(192, span.last + (span.edge ? 24 : 8));
+      // Three a step with a blaze or ghast near: the floor and a rail each side (see railCell).
+      const need = Math.min(192, span.last * (fireballerNear(bot) ? 3 : 1) + (span.edge ? 24 : 8));
       const had = fillerCount(ctx);
       let got = '';
       if (had < need && !span.under) {

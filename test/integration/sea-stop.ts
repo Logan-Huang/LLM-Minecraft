@@ -5,7 +5,7 @@
 // down through the rock to the bedrock, where gravel fell on its head 14 times and took it from 17
 // health to 1.
 //
-//   npx tsx test/integration/sea-stop.ts [--server-cmd server/cmd.txt] [--at=x,y,z --to=x,y,z] [--calls n] [--filler n]
+//   npx tsx test/integration/sea-stop.ts [--server-cmd server/cmd.txt] [--at=x,y,z --to=x,y,z] [--calls n] [--filler n] [--blaze still|live]
 //
 // It starts the bot where that tunnel stopped, as if stopped there just now (noteSeaStop, where the code
 // has it), then calls travelTo(place) once with 18 s left, as that call had, and up to 3 times more with
@@ -33,6 +33,14 @@
 // The reflexes run as in a game, each call waiting for them to be calm first, as the agent's turns do
 // (a magma cube that came with recording 76's regions killed a bot with none, as it dug rock at the
 // shore). A death, or the bot out of the Nether at the end, is a FAIL whatever else.
+//
+// With --blaze (the built sea only), a blaze over the sea 10 blocks off the bridge's line and 17 above
+// it, 20 to 28 blocks from the bridge the whole way across (any blaze there from a run before is killed
+// first: the first version left them, and later runs on a server met more and more of them): `still` (no AI: it neither moves nor
+// shoots) for the walls a blaze in sight puts up on a bridge one wide, `live` for its fireballs. A
+// bot with a sword and no bow, on recording 76's terrain, was walled in on its bridge over the sea by
+// a blaze from a fortress 18 to 26 blocks off three calls running, and got 3 blocks on in 8 calls.
+// PASS there as well: the sea crossed (on to x 8446 or more, the far shore).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -56,6 +64,7 @@ const { values } = parseArgs({
     filler: { type: 'string' },
     fresh: { type: 'boolean', default: false },
     to: { type: 'string' },
+    blaze: { type: 'string' },
   },
 });
 const cmdFile = path.resolve(values['server-cmd']!);
@@ -124,6 +133,10 @@ async function main() {
   const filler = values.filler ? Number(values.filler) : 128;
   for (const item of ['diamond_pickaxe', ...Array.from({ length: Math.ceil(filler / 64) }, (_, i) => `netherrack ${Math.min(64, filler - i * 64)}`), 'cooked_beef 16', 'iron_sword', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots']) cmd(`give ${name} ${item}`);
   cmd(`effect give ${name} minecraft:saturation 5 10 true`);
+  const BLAZE = BUILT ? values.blaze : undefined;
+  // No blaze left from a run before (the one summoned is kept from despawning): one at a time.
+  if (BUILT) nether(`kill @e[type=blaze,x=${X - 30},y=0,z=${Z - 16},dx=110,dy=128,dz=32]`);
+  if (BLAZE) nether(`summon blaze ${X + 24.5} 58 ${Z + 10.5} {PersistenceRequired:1b${BLAZE === 'still' ? ',NoAI:1b' : ''}}`);
   await bot.waitForChunksToLoad();
   await sleep(3000);
   const start = bot.entity.position.clone();
@@ -183,11 +196,13 @@ async function main() {
   const p = bot.entity.position;
   const out = /nether/.test(String(bot.game.dimension)) ? '' : `out of the Nether (${bot.game.dimension})`;
   const on = Math.round(Math.hypot(place.x - start.x, place.z - start.z) - Math.hypot(place.x - p.x, place.z - p.z));
-  const ok = !burnt && !under && !died && !out && on >= 12;
+  const across = !BLAZE || p.x >= X + 46;
+  const ok = !burnt && !under && !died && !out && on >= 12 && across;
   const ran = reflexes.history.map((h) => h.name);
   const pick = bot.inventory.items().find((i) => i.name === 'diamond_pickaxe') as unknown as { durabilityUsed?: number } | undefined;
   const wear = pick ? `diamond pickaxe ${pick.durabilityUsed ?? '?'} uses spent` : 'diamond pickaxe gone';
-  log.info(`${ok ? 'PASS' : 'FAIL'}: ${[died, out].filter(Boolean).map((t) => `${t}; `).join('')}${burnt || 'never in lava'}; ${under || 'never under the sea'}; reflexes: ${ran.length ? [...new Set(ran)].join(', ') : 'none'}; lowest y ${lowest.toFixed(1)}, highest ${highest.toFixed(1)}; ${wear}; ${on} blocks on toward the place, at ${p.floored()}, health ${bot.health.toFixed(0)}, ${((Date.now() - t00) / 1000).toFixed(0)} s\n${results.join('\n')}`);
+  log.info(`${ok ? 'PASS' : 'FAIL'}: ${[died, out].filter(Boolean).map((t) => `${t}; `).join('')}${burnt || 'never in lava'}; ${under || 'never under the sea'}; reflexes: ${ran.length ? [...new Set(ran)].join(', ') : 'none'}; lowest y ${lowest.toFixed(1)}, highest ${highest.toFixed(1)}; ${wear}; ${on} blocks on toward the place, at ${p.floored()}, health ${bot.health.toFixed(0)}, ${((Date.now() - t00) / 1000).toFixed(0)} s${BLAZE ? `; ${across ? 'across the sea' : 'not across the sea'}, walled in ${ran.filter((n) => n === 'hide').length} times, ${bot.inventory.items().filter((i) => i.name === 'netherrack').reduce((n, i) => n + i.count, 0)} netherrack left` : ''}\n${results.join('\n')}`);
+  if (BUILT) nether(`kill @e[type=blaze,x=${X - 30},y=0,z=${Z - 16},dx=110,dy=128,dz=32]`);
   if (BUILT) nether(`forceload remove ${X - 30} ${Z - 16} ${X + 80} ${Z + 16}`);
   else nether(`forceload remove ${AT![0] - 32} ${AT![2] - 32} ${AT![0] + 32} ${AT![2] + 32}`);
   bot.quit();

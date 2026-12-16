@@ -136,6 +136,56 @@ test('a skill that claims a mob (killBlazes) keeps the fight and flee reflexes o
   assert.equal(choose(sense({ engaged: [blaze(1, 4)] }))?.action, 'fight');
 });
 
+test('a blaze over the lava off a one-wide bridge, with only a sword: no fight to stand in its fire; one over the bridge, or with snowballs, is fought', async () => {
+  const { Reflexes } = await import('../../src/reflex/index.js');
+  const mcData = (await import('minecraft-data')).default('1.21.4');
+  const noop = () => {};
+  // A netherrack bridge along x at y 40, three wide from x 4 to 9, lava at y 30 and below, air elsewhere.
+  const blockAt = (p: Vec3) => {
+    if (p.y === 40 && (p.z === 0 || (p.x >= 4 && p.x <= 9 && Math.abs(p.z) <= 1))) return { name: 'netherrack', boundingBox: 'block' };
+    if (p.y <= 30) return { name: 'lava', boundingBox: 'empty' };
+    return { name: 'air', boundingBox: 'empty' };
+  };
+  let items: Array<{ name: string }> = [{ name: 'iron_sword' }];
+  const bot = {
+    registry: mcData,
+    pathfinder: { movements: {} },
+    on: noop,
+    _client: { on: noop },
+    game: { dimension: 'the_nether' },
+    entity: { position: new Vec3(0.5, 41, 0.5) },
+    blockAt,
+    inventory: { items: () => items, slots: [] },
+  };
+  const host = { control: new ControlLock(), isActing: () => true, isPaused: () => false, interruptAction: noop, note: noop, turnNumber: () => 1, recordDeath: noop };
+  const reflexes = new Reflexes(bot as never, mcData as never, host as never);
+  const choose = (s: object) => (reflexes as unknown as { combatChoice(s: object): { action: string } | undefined }).combatChoice(s);
+  let id = 1;
+  const blaze = (x: number, y: number, z: number) => {
+    const position = new Vec3(x, y, z);
+    return { entity: { id: id++, position, height: 1.8 }, name: 'blaze', kind: 'ranged', dist: position.distanceTo(bot.entity.position), visible: true, attackedUs: true, engage: true };
+  };
+  const sense = (engaged: object[]) => ({ now: Date.now(), health: 20, withering: 0, onFire: false, inWater: false, acting: true, engaged });
+  // Off the side over the lava, 5 blocks off: nowhere to stand within sword reach of it.
+  assert.equal(choose(sense([blaze(2.5, 42, 5.5)])), undefined);
+  // Two of them, as many as the bot runs from with only a sword: no run back along the bridge either.
+  assert.equal(choose(sense([blaze(2.5, 41, 5.5), blaze(-3.5, 43, -6.5)])), undefined, 'two of them');
+  // One of them over the bridge where it is wide enough to stand under it: run, as before.
+  assert.equal(choose(sense([blaze(2.5, 41, 5.5), blaze(6.5, 41.5, 0.5)]))?.action, 'flee');
+  // Over the bridge ahead where it is three wide: a safe spot under it, on the bridge.
+  assert.equal(choose(sense([blaze(6.5, 41.5, 0.5)]))?.action, 'fight');
+  // At arm's length: fought as before.
+  assert.equal(choose(sense([blaze(0.5, 41, 3.3)]))?.action, 'fight');
+  // Something to shoot it with: the fight shoots.
+  items = [{ name: 'iron_sword' }, { name: 'snowball' }];
+  assert.equal(choose(sense([blaze(2.5, 42, 5.5)]))?.action, 'fight');
+  items = [{ name: 'iron_sword' }, { name: 'bow' }, { name: 'arrow' }];
+  assert.equal(choose(sense([blaze(2.5, 42, 5.5)]))?.action, 'fight');
+  // Low health still runs.
+  items = [{ name: 'iron_sword' }];
+  assert.equal(choose({ ...sense([blaze(2.5, 42, 5.5)]), health: 6 })?.action, 'flee');
+});
+
 test('running from a creeper with a zombie that keeps up: turn on the zombie while the creeper is over 3 blocks off (recording 48)', async () => {
   const { Reflexes } = await import('../../src/reflex/index.js');
   const mcData = (await import('minecraft-data')).default('1.21.4');

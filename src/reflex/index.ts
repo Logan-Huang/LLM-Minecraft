@@ -17,7 +17,7 @@ import { breathAt } from '../bot/breath.js';
 import { claimed } from '../bot/claims.js';
 import { clearOfHead, dragonPhase, fountainTop, inPerchReach, LANDING, SITTING } from '../bot/dragon.js';
 import { bestFood, bestWeapon, mildBadFood } from '../bot/gear.js';
-import { ShieldGuard } from '../bot/combat.js';
+import { ShieldGuard, standNear } from '../bot/combat.js';
 import { haltBot } from '../bot/halt.js';
 import { ageDeathSpot } from '../bot/deathSpot.js';
 import { armourUpgrades, dropJunk, freeSlots, junk, wearBest } from '../bot/housekeeping.js';
@@ -1228,6 +1228,28 @@ export class Reflexes {
     return since !== undefined && s.now - since <= 25_000 && s.health - s.withering >= 10;
   }
 
+  /** Blazes judged out of reach (see blazeOutOfReach), and when: judged again after a second. */
+  private readonly reachJudged = new Map<number, { at: number; out: boolean }>();
+
+  /**
+   * A blaze the bot can neither shoot (no bow and arrows, no snowballs) nor hit from a safe spot
+   * near under it: the spot standNear finds, if any, leaves it past sword reach (3.5 blocks from
+   * the eyes to its middle).
+   */
+  private blazeOutOfReach(t: Threat, now: number): boolean {
+    if (!this.bot.entity || !t.entity.position) return false;
+    const items = this.bot.inventory.items();
+    if ((items.some((i) => i.name === 'bow' || i.name === 'crossbow') && items.some((i) => /arrow$/.test(i.name))) || items.some((i) => i.name === 'snowball')) return false;
+    const seen = this.reachJudged.get(t.entity.id);
+    if (seen && now - seen.at < 1000) return seen.out;
+    for (const [id, v] of this.reachJudged) if (now - v.at > 10_000) this.reachJudged.delete(id);
+    const spot = standNear(this.bot, t.entity);
+    const aim = t.entity.position.offset(0, (t.entity.height ?? 1.8) / 2, 0);
+    const out = !spot || spot.offset(0.5, 1.62, 0.5).distanceTo(aim) > 3.5;
+    this.reachJudged.set(t.entity.id, { at: now, out });
+    return out;
+  }
+
   private combatChoice(s: Sense): { action: 'fight' | 'flee'; why: string; target: Threat; load?: number } | undefined {
     const engaged = s.engaged;
     if (!engaged.length) return undefined;
@@ -1337,6 +1359,20 @@ export class Reflexes {
     if (armed && closeBlaze && fireballers.length === engaged.length && fireballers.length <= 2) {
       return { action: 'fight', why: `blaze ${closeBlaze.dist.toFixed(1)} blocks away`, target: closeBlaze };
     }
+    // Blazes past sword reach with no bow and arrows or snowballs, and no safe spot near under them
+    // to hit them from (over a lava sea, the bot on its bridge): the fight only stands still to be
+    // shot, and breaks off after 3.5 s ("out of reach with nothing to shoot it with"), and a run
+    // goes back along the bridge, each having cut the code short. Let the code go on, as a player
+    // walks on (a moving target is hard to hit, and the bridge's rails take fireballs); the hide
+    // walls in from three of them, two under 14 health or one at 12 or less, and the flee above
+    // takes low health. A check bot crossing a lava sea with only a sword, two to four blazes over
+    // the sea about it, had its travel cut short four calls running, stood in their fire 4 s each
+    // time, and got 18 blocks on; let be by the fight, it ran back from two 4 to 16 blocks three
+    // calls running. With one blaze over the sea, the rails alone were across in 2 runs of 3, six
+    // calls cut short in all by sword fights with a blaze that had hit it, four with the blaze 10 to
+    // 16 blocks off (the third run got 22 blocks on in its 6 calls); with this as well, across in 3
+    // of 3, one call cut short so, by a blaze it found a spot within reach of.
+    if (engaged.every((t) => t.name === 'blaze' && !onIt(t) && t.dist > 3.5 && this.blazeOutOfReach(t, s.now))) return undefined;
     const load = engaged.reduce((n, t) => n + threatWeight(t), 0);
     if (load > maxFoes) return { action: 'flee', why: `${engaged.length} hostile mobs`, target: nearest, load };
     // A running skill that fights these mobs itself (killBlazes at the spawner, huntEndermen): leave

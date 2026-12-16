@@ -1337,9 +1337,77 @@ export async function plugLava(ctx: SkillContext, cells: Vec3[], own: Vec3[]): P
  * into the lava (no blaze within 32 blocks, no ghast within 64), and health for a slip (10 or more).
  */
 export function lavaBridgeOk(bot: Bot): boolean {
-  if (bot.health < 10) return false;
-  const me = bot.entity.position;
-  return !Object.values(bot.entities).some((e) => (e.name === 'ghast' && e.position.distanceTo(me) < 64) || (e.name === 'blaze' && e.position.distanceTo(me) < 32));
+  return bot.health >= 10 && !fireballerNear(bot);
+}
+
+/**
+ * A blaze within 32 blocks or a ghast within 64, seen or not: what shoots fireballs whose knock-back
+ * throws a bot off a bridge one block wide (see lavaBridgeOk, and the perch walls in the reflexes).
+ */
+export function fireballerNear(bot: Bot): boolean {
+  const me = bot.entity?.position;
+  if (!me) return false;
+  return Object.values(bot.entities).some((e) => (e.name === 'ghast' && e.position.distanceTo(me) < 64) || (e.name === 'blaze' && e.position.distanceTo(me) < 32));
+}
+
+/**
+ * The sides of the cell at foot level `cell`, across the way `d`, that are open over a drop: nothing
+ * at foot or head level there and nothing in the 5 blocks under it. The reflexes' perch walls count
+ * such a side as one a fireball's knock throws the bot over (see perchDrop).
+ */
+export function railSides(bot: Bot, cell: Vec3, d: Vec3): Vec3[] {
+  const across = d.x !== 0 ? [new Vec3(0, 0, 1), new Vec3(0, 0, -1)] : [new Vec3(1, 0, 0), new Vec3(-1, 0, 0)];
+  return across
+    .map((a) => cell.plus(a))
+    .filter((s) => {
+      if (bot.blockAt(s)?.boundingBox !== 'empty' || bot.blockAt(s.offset(0, 1, 0))?.boundingBox !== 'empty') return false;
+      for (let i = 1; i <= 5; i++) if (bot.blockAt(s.offset(0, -i, 0))?.boundingBox !== 'empty') return false;
+      return true;
+    });
+}
+
+/**
+ * Blocks a bridge's rails leave in the bag at least, over the caller's `keep`: walls round the bot
+ * (13 at most) if a rail cannot be put down after all, and a few for the floor.
+ */
+const RAIL_KEEP = 16;
+
+/**
+ * Rails along a bridge: a block at foot level on each open side of `cell` (see railSides), on a block
+ * put first beside the floor under it where there is nothing to put it against, as a player crossing
+ * the lava sea in sight of blazes or ghasts walls the bridge's sides. A fireball's knock stops against
+ * the rail instead of throwing the bot into the lava, and the reflexes' perch walls (see perchShooter)
+ * have no reason to go up. On recording 76's terrain, copied to a test server, a bot with a sword and
+ * no bow, bridging the sea at y 41 with a blaze from a fortress 18 to 26 blocks off, was walled in on
+ * its bridge three calls running, and got 3 blocks on in 8 calls. Returns the blocks put down.
+ */
+async function railCell(ctx: SkillContext, cell: Vec3, d: Vec3, keep: number): Promise<number> {
+  const { bot } = ctx;
+  let put = 0;
+  const place = async (at: Vec3) => {
+    const f = buildBlock(bot);
+    if (!f) throw new SkillError('no blocks');
+    await placeAt(ctx, f.name, at);
+    put++;
+  };
+  for (const s of railSides(bot, cell, d)) {
+    if (buildBlockCount(bot) <= keep + RAIL_KEEP) break;
+    try {
+      const r = await place(s).then(
+        () => '',
+        (e: Error) => (checkAbort(ctx), e.message),
+      );
+      if (/Nothing solid next to/.test(r)) {
+        await place(s.offset(0, -1, 0));
+        await place(s);
+      } else if (r) throw new Error(r);
+    } catch (err) {
+      checkAbort(ctx);
+      log.debug(`tunnel: rail at ${fmt(s)}: ${(err as Error).message}`);
+    }
+  }
+  if (put) log.debug(`tunnel: ${put} rail block${put === 1 ? '' : 's'} by ${fmt(cell)}, a ${Object.values(bot.entities).some((e) => e.name === 'ghast' && e.position.distanceTo(bot.entity.position) < 64) ? 'ghast' : 'blaze'} near`);
+  return put;
 }
 
 /**
@@ -1461,6 +1529,12 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
       }
     }
     for (const c of cells) await digAt(ctx, c);
+    // A blaze or ghast near in the Nether: rails on the open sides of the bot's own cell and the next
+    // (see railCell).
+    if (/nether/.test(String(bot.game?.dimension ?? '')) && fireballerNear(bot)) {
+      await railCell(ctx, feet, d, opts.keep ?? 0);
+      await railCell(ctx, front, d, opts.keep ?? 0);
+    }
     try {
       if (!(await stepAhead(ctx, front))) await gotoGoal(ctx, new goals.GoalBlock(front.x, front.y, front.z), 6000);
     } catch (err) {
