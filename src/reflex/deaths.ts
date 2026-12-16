@@ -27,7 +27,7 @@ const total = (c: Counts) => Object.values(c).reduce((a, b) => a + b, 0);
 export class DeathTracker {
   private samples: Counts[] = [{}, {}];
   private lastHurt?: { at: number; by?: string };
-  private pending?: { at: Date; pos: Vec3; inv: Counts; message?: string; context: string; keptEarlier?: boolean };
+  private pending?: { at: Date; pos: Vec3; dimension: string; inv: Counts; message?: string; context: string; keptEarlier?: boolean };
   private readonly toText: (msg: unknown) => string;
 
   constructor(
@@ -88,7 +88,7 @@ export class DeathTracker {
     if ((bot.oxygenLevel ?? 20) <= 0) ctx.push('out of air');
     if (this.lastHurt && Date.now() - this.lastHurt.at < 5000 && this.lastHurt.by) ctx.push(`last hit by ${this.lastHurt.by}`);
     if (bot.food === 0) ctx.push('starving');
-    this.pending = { at: new Date(), pos, inv, message: this.earlyMessage, context: ctx.join(', ') };
+    this.pending = { at: new Date(), pos, dimension: dimensionOf(bot), inv, message: this.earlyMessage, context: ctx.join(', ') };
     const minY = (bot.game as { minY?: number }).minY ?? -64;
     let lostForGood = inLava ? 'they burned in the lava' : pos.y < minY ? 'they fell into the void' : undefined;
     const surface = lostForGood ? undefined : waterSurfaceAbove(bot, pos.offset(0, 1, 0)) ?? waterSurfaceAbove(bot, pos);
@@ -130,14 +130,24 @@ export class DeathTracker {
     this.hooks.record(record);
     this.hooks.log(`Died: ${cause} at ${position}; lost ${lost}`);
     const here = bot.entity.position;
+    // Where it died, not where it came back to life: by now the bot has respawned, and a death in the
+    // Nether comes back in the Overworld. Recording 80's bot, killed by a wither skeleton at a fortress
+    // it had fled 3 mobs at (a place marked dangerous), was told nothing of it: its turns walked 5 minutes
+    // down its mine to the portal before recoverItems, there, found the danger and left the items.
+    const dim = p.dimension;
     // Killed by mobs a second time near the same place: the place is the trouble (a cave mouth full
     // of skeletons). Remember it and keep away, items and all, until geared.
     // A warden: one death is enough. The bot went back to its sonic boom four times in a minute.
-    if (/warden|sonically-charged/i.test(`${cause} ${p.context}`)) markAvoid(bot, p.pos, 'a warden killed the bot (the deep dark)');
-    else if (mobDeath(cause, p.context)) noteMobDeath(bot, p.pos, cause.replace(/^was /, ''));
-    const den = dangerAt(bot, p.pos);
+    if (/warden|sonically-charged/i.test(`${cause} ${p.context}`)) markAvoid(bot, p.pos, 'a warden killed the bot (the deep dark)', 48, dim);
+    else if (mobDeath(cause, p.context)) noteMobDeath(bot, p.pos, cause.replace(/^was /, ''), dim);
+    const den = dangerAt(bot, p.pos, dim);
     const worth = Object.keys(p.inv).some((n) => (p.inv[n] ?? 0) > (after[n] ?? 0) && !junk(n));
-    if (lostParts.length && (den || !worth) && !p.keptEarlier) clearDeathSpot(bot);
+    // Across a portal the items do not age while the bot is away: there a dangerous place is one to go
+    // back to with a sword and armour (recording 80's diamond pickaxe and iron armour lay 25 blocks from
+    // the fortress it went back to 45 minutes later), not one to give up on.
+    const later = Boolean(den && !den.always && worth && dim !== dimensionOf(bot) && !p.keptEarlier && deathSpot(bot) && !deathSpot(bot)!.lostForGood);
+    if (later) deathSpot(bot)!.danger = den!.why;
+    else if (lostParts.length && (den || !worth) && !p.keptEarlier) clearDeathSpot(bot);
     const earlier = p.keptEarlier ? deathSpot(bot) : undefined;
     const earlierNote = earlier
       ? ` The items from the death before still lie at (${Math.floor(earlier.pos.x)}, ${Math.floor(earlier.pos.y)}, ${Math.floor(earlier.pos.z)}), ` +
@@ -151,6 +161,9 @@ export class DeathTracker {
             ? 'They burned in the lava: there is nothing to go back for.'
             : den?.always
               ? `A warden is there (${den.why}): no gear stands up to it. Leave the items; make new tools and work well away from it, out of the deep dark.`
+              : later
+              ? `That is a dangerous place (${den!.why}), in the ${dim === 'the_nether' ? 'Nether' : dim}: the items there do not age while you are away. ` +
+                'Leave them until you have a sword and two pieces of armour again, then go back through the portal for them; recoverItems() fetches them.'
               : den
               ? `That is a dangerous place (${den.why}): going back there without a sword and armour would mean dying again. Leave the items; get wood, stone and food somewhere else, away from it.`
               : !worth

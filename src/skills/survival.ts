@@ -167,9 +167,15 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
     clearDeathSpot(bot);
     throw new SkillError(`The items lie where ${den.why}: no gear stands up to that, so they stay there. Make new tools.`);
   }
-  if (den && !geared(bot)) {
+  const danger = den?.why ?? spot.danger;
+  if (danger && !geared(bot)) {
+    // On the far side of a portal they keep while the bot is away: back for them once geared
+    // (recording 80's diamond pickaxe and iron armour, among wither skeletons by a fortress).
+    if (spot.danger && dimensionOf(bot) !== spot.dimension) {
+      throw new SkillError(`The items lie in a dangerous place (${danger}) on the other side of the portal, where they do not age: not going back there without a sword and armour. Back for them once you have those.`);
+    }
     clearDeathSpot(bot);
-    throw new SkillError(`The items lie in a dangerous place (${den.why}): not going back there without a sword and armour. Left them.`);
+    throw new SkillError(`The items lie in a dangerous place (${danger}): not going back there without a sword and armour. Left them.`);
   }
   const dim = dimensionOf(bot);
   if (dim !== spot.dimension && !worthFetching(spot.items)) {

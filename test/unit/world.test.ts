@@ -790,3 +790,26 @@ test('the scripted provider takes a few logs from a tree close by before going d
   assert.notEqual(plan({ inv: r77, milestone: 'enter_nether', armor: iron, tree: far, recent: "Turn 20 [wood for the Nether] FAILED in 30.0s → SkillError: Could not mine any log" }).subgoal, 'wood for the Nether');
   assert.notEqual(plan({ inv: r77, milestone: 'iron_armor', armor: iron, tree: far }).subgoal, 'wood to take down');
 });
+
+test('dropped items in a dangerous Nether place: left until geared, then back through the portal (recording 80)', async () => {
+  const { setDeathSpot, clearDeathSpot } = await import('../../src/bot/deathSpot.js');
+  const { bot, world } = setup();
+  const bag: string[] = [];
+  bot.inventory = { items: () => bag.map((name) => ({ name, count: 1 })), slots: Array(46).fill(null) };
+  setDeathSpot(bot as never, { at: Date.now(), pos: new Vec3(83, 53, -411), dimension: 'the_nether', items: { diamond_pickaxe: 1 }, danger: 'swarmed by 2 wither skeletons and a blaze' });
+  const bare = world.describe();
+  assert.match(bare, /- At \(83, 53, -411\) in the Nether, a dangerous place \(swarmed by 2 wither skeletons and a blaze\): they do not age[^\n]*Leave them until you have a sword and two pieces of armour/);
+  // Not the line the scripted provider walks back to the portal on.
+  assert.doesNotMatch(bare, /in the (?:Nether|Overworld); you are in the/);
+  const dropped = /# Items you dropped when you died\n[^\n]*/.exec(bare)![0];
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const places = '# Places you know (recall(name) gives {x, y, z, dimension})\n- nether portal (overworld): (-36, 45, 39) in the Overworld, 60 blocks away';
+  const p = (bagText: string, armor = '') =>
+    `[milestone:blaze_rods]\nTime: day (6000/24000)\nPosition: x=-20 y=64 z=60 (overworld)\nHealth: 20/20  Food: 20/20  Saturation: 4.2\nEquipped: hand=none, offhand=none, armor=${armor}\nInventory (2 kinds): ${bagText}\n\n${dropped}\n\n${places}\n\n# Your learned skills\nNone yet.`;
+  assert.notEqual(JSON.parse(demoScript(req(p('stone_pickaxe x1, stone_sword x1, cooked_beef x8')), 8)).subgoal, 'recover items');
+  // A sword and two pieces of armour: the usual line, and back through the portal.
+  bag.push('iron_sword', 'iron_chestplate', 'golden_helmet');
+  const geared = world.describe();
+  assert.match(geared, /- At \(83, 53, -411\) in the Nether; you are in the Overworld, so they do not age/);
+  clearDeathSpot(bot as never);
+});

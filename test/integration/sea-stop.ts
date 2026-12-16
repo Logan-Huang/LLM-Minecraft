@@ -121,6 +121,7 @@ async function main() {
   let burnt = '';
   let under = '';
   let lowest = start.y;
+  let highest = start.y;
   let died = '';
   const host = new Host();
   const reflexes = new Reflexes(bot, mcData, host);
@@ -132,6 +133,7 @@ async function main() {
   const watch = setInterval(() => {
     const p = bot.entity.position;
     lowest = Math.min(lowest, p.y);
+    highest = Math.max(highest, p.y);
     const inLava = (bot.entity as unknown as { isInLava?: boolean }).isInLava || bot.blockAt(p.offset(0, 0.1, 0))?.name === 'lava';
     if (!burnt && inLava) {
       burnt = `in lava at ${p.floored()} (health ${bot.health.toFixed(0)})`;
@@ -170,7 +172,9 @@ async function main() {
   const on = Math.round(Math.hypot(place.x - start.x, place.z - start.z) - Math.hypot(place.x - p.x, place.z - p.z));
   const ok = !burnt && !under && !died && !out && on >= 12;
   const ran = reflexes.history.map((h) => h.name);
-  log.info(`${ok ? 'PASS' : 'FAIL'}: ${[died, out].filter(Boolean).map((t) => `${t}; `).join('')}${burnt || 'never in lava'}; ${under || 'never under the sea'}; reflexes: ${ran.length ? [...new Set(ran)].join(', ') : 'none'}; lowest y ${lowest.toFixed(1)}; ${on} blocks on toward the place, at ${p.floored()}, health ${bot.health.toFixed(0)}, ${((Date.now() - t00) / 1000).toFixed(0)} s\n${results.join('\n')}`);
+  const pick = bot.inventory.items().find((i) => i.name === 'diamond_pickaxe') as unknown as { durabilityUsed?: number } | undefined;
+  const wear = pick ? `diamond pickaxe ${pick.durabilityUsed ?? '?'} uses spent` : 'diamond pickaxe gone';
+  log.info(`${ok ? 'PASS' : 'FAIL'}: ${[died, out].filter(Boolean).map((t) => `${t}; `).join('')}${burnt || 'never in lava'}; ${under || 'never under the sea'}; reflexes: ${ran.length ? [...new Set(ran)].join(', ') : 'none'}; lowest y ${lowest.toFixed(1)}, highest ${highest.toFixed(1)}; ${wear}; ${on} blocks on toward the place, at ${p.floored()}, health ${bot.health.toFixed(0)}, ${((Date.now() - t00) / 1000).toFixed(0)} s\n${results.join('\n')}`);
   if (BUILT) nether(`forceload remove ${X - 30} ${Z - 16} ${X + 80} ${Z + 16}`);
   else nether(`forceload remove ${AT![0] - 32} ${AT![2] - 32} ${AT![0] + 32} ${AT![2] + 32}`);
   bot.quit();

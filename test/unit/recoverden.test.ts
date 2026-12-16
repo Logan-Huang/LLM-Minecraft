@@ -53,3 +53,16 @@ test('recoverItems: only common blocks the other side of the portal: let them go
   setDeathSpot(worth, { at: Date.now(), pos: new Vec3(-412693, 46, -274932), dimension: 'the_nether', items: { ...items, stone_pickaxe: 1 } });
   await assert.rejects(recoverItems(ctx(worth)), /looked for the portal/);
 });
+
+test('recoverItems: a dangerous place on the far side of the portal, no gear: kept for later, not given up (recording 80)', async () => {
+  const pos = new Vec3(83, 53, -411);
+  const bare = overworldBot();
+  // The danger zone itself is long forgotten (15 minutes); the spot carries it.
+  setDeathSpot(bare, { at: Date.now(), pos, dimension: 'the_nether', items: { diamond_pickaxe: 1 }, danger: 'swarmed by 2 wither skeletons and a blaze' });
+  await assert.rejects(recoverItems(ctx(bare)), /wither skeletons[^]*do not age[^]*without a sword and armour[^]*Back for them/);
+  assert.equal(deathSpot(bare)?.danger, 'swarmed by 2 wither skeletons and a blaze');
+  // A sword and two pieces of armour: through the portal for them.
+  const ready = overworldBot(['iron_sword', 'iron_chestplate', 'golden_helmet']);
+  setDeathSpot(ready, { at: Date.now(), pos, dimension: 'the_nether', items: { diamond_pickaxe: 1 }, danger: 'swarmed by 2 wither skeletons and a blaze' });
+  await assert.rejects(recoverItems(ctx(ready)), /looked for the portal/);
+});

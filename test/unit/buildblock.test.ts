@@ -14,10 +14,11 @@ test('buildBlock: other blocks before the stone for pickaxes, and some of that k
   const side6 = bag('the_nether', [['cobbled_deepslate', 55], ['cobblestone', 18], ['netherrack', 15], ['tuff', 10]]);
   assert.equal(buildBlock(side6)?.name, 'netherrack');
   assert.equal(buildBlockCount(side6), 15 + 10 + 55 + 18 - TOOL_STONE_KEPT);
-  // Only stone left: built with down to the six kept for two pickaxes, then not (but `any` for a
+  // Only stone left: built with down to the 15 kept for five pickaxes, then not (but `any` for a
   // reflex out of danger).
-  assert.equal(buildBlock(bag('the_nether', [['cobblestone', 4], ['cobbled_deepslate', 9]]))?.name, 'cobbled_deepslate');
-  const kept = bag('the_nether', [['cobblestone', 2], ['cobbled_deepslate', 4]]);
+  assert.equal(TOOL_STONE_KEPT, 15);
+  assert.equal(buildBlock(bag('the_nether', [['cobblestone', 4], ['cobbled_deepslate', 12]]))?.name, 'cobbled_deepslate');
+  const kept = bag('the_nether', [['cobblestone', 6], ['cobbled_deepslate', 9]]);
   assert.equal(buildBlock(kept), undefined);
   assert.equal(buildBlockCount(kept), 0);
   assert.ok(buildBlock(kept, true));

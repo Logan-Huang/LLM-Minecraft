@@ -16,6 +16,12 @@ export interface DeathSpot {
    * there, and going back down to the bottom for it is how a bot nearly drowned a second time.
    */
   surface?: Vec3;
+  /**
+   * Died in a dangerous place on the far side of a portal ("swarmed by 2 wither skeletons and a blaze"):
+   * the items there do not age while the bot is away, so they are kept for when it has a sword and
+   * armour again, not given up. Kept here, as the danger zone itself is forgotten after 15 minutes.
+   */
+  danger?: string;
   /** How long the dropped items have been ticking (ageing towards their despawn), in ms. */
   aged?: number;
   /** When `aged` was last brought up to date. */

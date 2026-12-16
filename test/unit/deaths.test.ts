@@ -93,3 +93,37 @@ test('deaths: burned to death half in a lava pool, isInLava false, counts as bur
   await die(bot2, tracker2, new Vec3(-762470.5, 33, -587544.5));
   assert.equal(deathSpot(bot2)?.lostForGood, undefined);
 });
+
+test('deaths: killed in a Nether place marked dangerous, back in the Overworld: the items are kept for when it is geared (recording 80)', async () => {
+  const { markDanger } = await import('../../src/bot/danger.js');
+  const bot = fakeBot();
+  const notes: string[] = [];
+  const tracker = new DeathTracker(bot, { turn: () => 1, record: () => {}, note: (t) => notes.push(t), log: () => {} });
+  bot.game = { dimension: 'the_nether', minY: 0 } as never;
+  // The flee reflex marked the fortress corner it ran from, seconds before the wither skeleton's last hit.
+  markDanger(bot, new Vec3(85, 53, -405), 'swarmed by a wither skeleton, a magma cube and a blaze');
+  bot.bag = [{ name: 'diamond_pickaxe', count: 1 }, { name: 'iron_chestplate', count: 1 }, { name: 'netherrack', count: 58 }];
+  bot.on('death', () => (bot as unknown as { _client: EventEmitter })._client.emit('death_combat_event', { playerId: 1, message: 'Bot was slain by Wither Skeleton' }));
+  (bot.entity as unknown as { position: Vec3 }).position = new Vec3(83.5, 53, -410.5);
+  tracker.sample();
+  tracker.sample();
+  bot.emit('death');
+  // Back to life in the Overworld, with nothing.
+  bot.bag = [];
+  bot.game = { dimension: 'overworld', minY: -64 } as never;
+  (bot.entity as unknown as { position: Vec3 }).position = new Vec3(-262, 72, 348);
+  bot.emit('spawn');
+  await new Promise((r) => setTimeout(r, 1600));
+  const spot = deathSpot(bot);
+  assert.equal(spot?.dimension, 'the_nether');
+  assert.match(spot?.danger ?? '', /wither skeleton/i);
+  assert.match(notes.at(-1)!, /dangerous place \([^)]*\), in the Nether: the items there do not age while you are away\. Leave them until you have a sword and two pieces of armour again/);
+  // The same death in the Overworld (a place there marked dangerous): left, as before.
+  const bot2 = fakeBot();
+  const tracker2 = new DeathTracker(bot2, { turn: () => 1, record: () => {}, note: () => {}, log: () => {} });
+  markDanger(bot2, new Vec3(300, 40, 300), 'swarmed by 3 skeletons');
+  bot2.bag = [{ name: 'diamond_pickaxe', count: 1 }];
+  bot2.on('death', () => (bot2 as unknown as { _client: EventEmitter })._client.emit('death_combat_event', { playerId: 1, message: 'Bot was shot by Skeleton' }));
+  await die(bot2, tracker2, new Vec3(302, 40, 301));
+  assert.equal(deathSpot(bot2), undefined);
+});

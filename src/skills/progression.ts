@@ -701,8 +701,13 @@ const STEP_BLOCKS = FILLER_BLOCKS;
 
 /** The stone a stone pickaxe is made of. */
 const TOOL_STONE = /^(cobblestone|cobbled_deepslate|blackstone)$/;
-/** Kept back from the Nether's bridges and steps: enough for two stone pickaxes. */
-export const TOOL_STONE_KEPT = 6;
+/**
+ * Kept back from the Nether's bridges and steps: enough for five stone pickaxes. A tunnelling leg there
+ * digs a hundred netherrack a call and more, and a stone pickaxe lasts 131: recording 80's bot, on its
+ * way back to its portal 378 blocks off with six kept (two pickaxes), had worn out the last stone pickaxe
+ * it could make 5 minutes into the walk, and dug on by hand, 5 to 13 blocks a call, for 12 calls.
+ */
+export const TOOL_STONE_KEPT = 15;
 
 /**
  * The block to build with (bridges, steps, plugs): any other throwaway block first, and in the
