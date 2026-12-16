@@ -56,6 +56,7 @@ import {
   escapeLava,
   blockLava,
   FIREBALLERS,
+  crowdWalker,
   fight,
   fireAround,
   flee,
@@ -394,6 +395,8 @@ export class Reflexes {
     shelters.set(this.bot, v);
   }
   private corneredAt = 0;
+  /** When the last run from walkers alone found no way out on foot (see flee). */
+  private noWayAt = 0;
   /** The creeper a duel started on because there was no way back from it (kept up while it runs). */
   private shutInDuel: number | undefined;
   /** When the hide check last saw a horde that running had failed to shake (see hidePlan). */
@@ -1263,6 +1266,9 @@ export class Reflexes {
     const shielded = this.bot.inventory.items().some((i) => i.name === 'shield') || this.bot.inventory.slots[45]?.name === 'shield';
     const maxFoes = armed ? (shielded && s.health >= 14 ? 4 : 3) : 1;
     const cornered = s.now - this.corneredAt < 10_000 && nearest.dist <= 3;
+    // A run from walkers alone found no way out on foot just now (see flee): fight them, with the
+    // low-health run and the crowd's run left out, while only walkers are on it.
+    const boxedIn = armed && s.now - this.noWayAt < 15_000 && nearest.dist <= 8 && engaged.every((t) => crowdWalker(t));
     // A lone creeper with the gear for it: fight it (and keep at it while the duel runs, hissing or not).
     if (scary?.name === 'creeper' && s.now > this.creeperDuelBan) {
       const ongoing = this.current?.reflex.name === 'fight' && this.duelling === scary.entity.id;
@@ -1320,6 +1326,7 @@ export class Reflexes {
         : undefined;
     if (thrower && !cornered) return { action: 'flee', why: `${thrower.name} throwing tridents from the water`, target: thrower };
     if (cornered) return { action: 'fight', why: `cornered by ${nearest.name}`, target: nearest };
+    if (boxedIn) return { action: 'fight', why: `${nearest.name} ${Math.round(nearest.dist)} blocks away, no way out on foot`, target: nearest };
     // An angry enderman at its side at low health is the hide's (up out of its reach; running is no
     // use), and the hide waits for the ground. Knocked off its feet by the hit, a flee started in that
     // moment, the hide took over a second later, and a second hit came in between (8 health to 0.35 in
@@ -1883,6 +1890,7 @@ export class Reflexes {
           const chasers = new Set([...this.creeperFlees].filter(([, ts]) => ts.some((t) => Date.now() - t < 180_000)).map(([id]) => id));
           const r = await flee(c, () => this.threatsNow().filter((t) => t.engage || t.dist < 12 || (t.kind === 'ranged' && t.attackedUs) || (chasers.has(t.entity.id) && t.dist < 22)), reason, chasers);
           if (r.cornered) this.corneredAt = Date.now();
+          if (r.noWay) this.noWayAt = Date.now();
           this.lastFlee = { at: Date.now(), safe: r.safe, pinned: r.pinned, stuck: r.stuck, low: /^low health/.test(reason ?? ''), ids: r.targets.map((e) => e.id) };
           for (const e of r.targets) {
             if (e.name !== 'creeper') continue;

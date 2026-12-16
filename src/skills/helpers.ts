@@ -869,7 +869,22 @@ export function watchPlans(bot: Bot): { describe: () => string; stop: () => void
   // Why the pathfinder threw its path away and planned again, by reason: recording 49's bot stood 57 s
   // in a mangrove swamp on an explore, 525 plans, and moved 1 block.
   const resets = new Map<string, number>();
-  const onReset = (reason: string) => resets.set(reason, (resets.get(reason) ?? 0) + 1);
+  // Which block changes those were: side run 13 stood 26 s on a coal walk, "block updated 38", a dirt
+  // dig started over and never finished, and nothing said what kept changing. The pathfinder starts
+  // over on a change of block type near its path, inside the blockUpdate event, so a listener put in
+  // front of it has the change in hand when the reset comes.
+  type Changed = { position: { x: number; y: number; z: number }; type: number; name: string } | null;
+  let lastChange = '';
+  const changes = new Map<string, number>();
+  const onBlock = (o: Changed, b: Changed) => {
+    if (o && b && o.type !== b.type) lastChange = `${o.name}→${b.name} at (${Math.floor(o.position.x)}, ${Math.floor(o.position.y)}, ${Math.floor(o.position.z)})`;
+  };
+  bot.prependListener('blockUpdate', onBlock as never);
+  const onReset = (reason: string) => {
+    resets.set(reason, (resets.get(reason) ?? 0) + 1);
+    if (reason === 'block_updated' && lastChange) changes.set(lastChange, (changes.get(lastChange) ?? 0) + 1);
+    lastChange = '';
+  };
   bot.on('path_reset', onReset as never);
   // What it was doing while the walk ran, and how far it got: read after a walk has been stopped,
   // the pathfinder always says "standing" (recording 46's notes read so on walks that had moved).
@@ -887,13 +902,15 @@ export function watchPlans(bot: Bot): { describe: () => string; stop: () => void
   return {
     describe: () => {
       const moved = Math.max(far, bot.entity.position.distanceTo(start));
-      const why = [...resets].sort((a, b) => b[1] - a[1]).map(([r, k]) => `${r.replace(/_/g, ' ')} ${k}`).join(', ');
+      const what = [...changes].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([c, k]) => `${c}${k > 1 ? ` ×${k}` : ''}`).join(', ');
+      const why = [...resets].sort((a, b) => b[1] - a[1]).map(([r, k]) => `${r.replace(/_/g, ' ')} ${k}${r === 'block_updated' && what ? `: ${what}` : ''}`).join(', ');
       return `pathfinder: ${n ? `${n} plan${n === 1 ? '' : 's'}, the last ${status} with ${moves} moves` : 'no plan yet'}${why ? ` (started over: ${why})` : ''}; ${doing}, ${moved < 1 ? 'had not moved' : `got ${Math.round(moved)} blocks from the start`}`;
     },
     stop: () => {
       clearInterval(look);
       bot.removeListener('path_update', onPath as never);
       bot.removeListener('path_reset', onReset as never);
+      bot.removeListener('blockUpdate', onBlock as never);
     },
   };
 }

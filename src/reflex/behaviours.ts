@@ -1934,6 +1934,14 @@ export async function duelCreeper(c: ReflexCtx, creeper: Entity): Promise<{ note
   return { note: `${how} (health ${Math.round(bot.health)}/20).`, killed, lost, targets: [creeper] };
 }
 
+/**
+ * A mob that walks up and hits (a zombie, a husk, a spider), which a sword can stand against where
+ * running gets nowhere (see flee). Not an enderman (it teleports), a warden, a blaze or a ghast.
+ */
+export function crowdWalker(t: Threat): boolean {
+  return t.kind === 'melee' && !FIREBALLERS.has(t.name) && t.name !== 'enderman' && t.name !== 'warden';
+}
+
 /** Mobs that hit hard up close, fought shield up rather than by mineflayer-pvp's swing-and-chase. */
 export const HARD_HITTERS = new Set(['wither_skeleton', 'piglin_brute', 'vindicator']);
 
@@ -2283,9 +2291,19 @@ export async function flee(
   threats: () => Threat[],
   why: string,
   chasers: ReadonlySet<number> = new Set(),
-): Promise<{ note: string; cornered: boolean; safe: boolean; stuck: boolean; pinned: boolean; moved: number; hurt: boolean; targets: Entity[] }> {
+): Promise<{ note: string; cornered: boolean; safe: boolean; stuck: boolean; pinned: boolean; noWay: boolean; moved: number; hurt: boolean; targets: Entity[] }> {
   const { bot } = c;
   const first = threats();
+  // Walkers alone (zombies, husks, spiders: no archer, nothing that blows up), a sword or axe to hand,
+  // and the path search finding no way out on foot, twice: stop and fight them rather than turn its
+  // back on them. Recording 85's bot, in a cave by a zombie spawner at 12.9 health with an iron
+  // sword, ran from four zombies, found no path (noPath, then a path of no steps), and was hit from
+  // 12.9 to 8 in 3 s going nowhere, then fought on from 8 and died (the zombie-crowd-kit check: 3
+  // of 4 runs so).
+  const walkers = first.length > 0 && first.every((t) => crowdWalker(t));
+  const armedNow = Boolean(bestWeapon(bot));
+  let pathFails = 0;
+  let noWay = false;
   const names = summarize(first.map((t) => t.name), 'a ');
   const start = bot.entity.position.clone();
   // Running from three or more at once: somewhere to keep away from until geared.
@@ -2317,6 +2335,7 @@ export async function flee(
   let pathSaid = '';
   const onPath = (r: { status: string; path: unknown[] }) => {
     if (r.status === 'success') return;
+    if (r.status === 'noPath' || (r.status === 'partial' && r.path.length === 0)) pathFails++;
     const say = `${r.status}${target ? ` to ${target}` : ''}`;
     if (say === pathSaid) return;
     pathSaid = say;
@@ -2346,6 +2365,11 @@ export async function flee(
       if (Date.now() - began > 2500 && bot.health <= startHealth - 4 && bot.health < 14) {
         losing = true;
         log.debug(`flee: lost ${Math.round(startHealth - bot.health)} health running; stopping to take cover`);
+        break;
+      }
+      if (walkers && armedNow && !digging && pathFails >= 2 && Date.now() - began < 2500) {
+        noWay = true;
+        log.debug(`flee: no way out on foot from ${names} (${pathFails} path searches failed); standing to fight`);
         break;
       }
       if (bot.entity.position.distanceTo(lastPos) > 1) {
@@ -2461,8 +2485,9 @@ export async function flee(
         ? `still cornered by ${close[0]!.name}`
         : `moved ${moved} blocks`;
   return {
-    note: `Ran from ${names} (${why}): ${outcome} (${hp(bot)}).`,
+    note: `Ran from ${names} (${why}): ${noWay ? 'no way out on foot, standing to fight' : outcome} (${hp(bot)}).`,
     cornered: !safe && !stuck && close.length > 0,
+    noWay,
     safe,
     stuck,
     pinned: !safe && ((moved < 2 && hurt) || losing),

@@ -1125,6 +1125,58 @@ function traceLine(c: Ctx): void {
 }
 
 type Check = { ok: boolean; detail: string };
+
+/**
+ * Recording 85's second death, 5 blocks from a zombie spawner on its way down to its portal: at
+ * 17.75 health (food under 18), in an iron chestplate, iron boots and a gold helmet, with an iron
+ * sword and a shield, four zombies from the cage came at it in the cave. It fought them, ran at
+ * 12.9, was caught at 8 and died with two of them killed. Here in a stone room 8 across and 3 high
+ * (no room for a pillar out of their reach, as in the cave), the four coming from one side.
+ */
+async function zombieCrowd(c: Ctx): Promise<Check> {
+  cmd(`fill ${CX - 4} ${P + 1} ${CZ - 4} ${CX + 5} ${P + 4} ${CZ + 5} stone`);
+  cmd(`fill ${CX - 3} ${P + 1} ${CZ - 3} ${CX + 4} ${P + 3} ${CZ + 4} air`);
+  // No saturation left, and food under 18, so it can't heal its way out of the scenario.
+  cmd(`effect give ${c.name} hunger 10 255 true`);
+  await waitFor(() => c.bot.food <= 17, 10_000);
+  cmd(`effect clear ${c.name} hunger`);
+  cmd(`damage ${c.name} 2.25 minecraft:generic`);
+  for (const item of ['iron_sword', 'cooked_beef 3', 'cooked_mutton 2', 'cobblestone 56']) cmd(`give ${c.name} ${item}`);
+  await waitFor(() => c.bot.health <= 17.8 && countItem(c.bot, 'cobblestone') === 56, 3000);
+  for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['feet', 'iron_boots'], ['offhand', 'shield']]) {
+    cmd(`item replace entity ${c.name} ${slot === 'offhand' ? 'weapon.offhand' : `armor.${slot}`} with ${item}`);
+  }
+  await sleep(500);
+  const h0 = c.bot.health;
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  // With NBT given, summon leaves out the spawn's dice: no babies, no armour or weapons on them.
+  for (const [dx, dz] of [[3.5, -0.5], [3.5, 1.5], [4.5, 0.5], [4.5, -1.5]]) cmd(`summon zombie ${CX + dx!} ${P + 1} ${CZ + dz!} {IsBaby:0b}`);
+  const zombies = () => Object.values(c.bot.entities).filter((e) => e.name === 'zombie' && e.position.distanceTo(c.bot.entity.position) < 24);
+  await waitFor(() => zombies().length === 4, 5000);
+  const t0 = Date.now();
+  let low = c.bot.health;
+  const watch = setInterval(() => {
+    if (c.bot.health > 0) low = Math.min(low, c.bot.health);
+  }, 50);
+  await waitFor(() => died || c.host.deaths.length > 0 || zombies().length === 0, 60_000);
+  clearInterval(watch);
+  const secs = (Date.now() - t0) / 1000;
+  await waitFor(() => !c.reflexes.busy, 5000);
+  c.bot.removeListener('death', onDeath);
+  const left = zombies().length;
+  const alive = !died && c.bot.health > 0 && c.host.deaths.length === 0;
+  const notes = c.reflexes.history.filter((h) => ['hide', 'fight', 'flee', 'raise-pillar', 'eat'].includes(h.name) && (h.note ?? h.error)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+  cmd(`kill @e[type=zombie,x=${CX},y=${P},z=${CZ},distance=..40]`);
+  return {
+    ok: alive && left === 0,
+    detail: `${notes.join(' / ')} | health ${h0.toFixed(2)}→${alive ? c.bot.health.toFixed(1) : 'dead'}, lowest ${low.toFixed(1)}, ${4 - left} of 4 killed in ${secs.toFixed(0)} s`,
+  };
+}
+
 async function lakeOverhang(c: Ctx, drowned: boolean): Promise<Check> {
   // Recording 28's death: at the bottom of a lake, under a rock roof that leaves the water 2 deep,
   // with the open surface 5 blocks off and a ledge hanging into the way. Pushing straight at the
@@ -1573,6 +1625,10 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     await waitFor(() => !c.reflexes.busy, 5000);
     const alive = c.bot.health > 0 && c.host.deaths.length === 0;
     return { ok: killed && alive, detail: `${c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`).join(' / ')} | health ${c.bot.health}` };
+  },
+
+  async 'zombie-crowd-kit'(c) {
+    return zombieCrowd(c);
   },
 
   async 'two-zombies-unarmed'(c) {
