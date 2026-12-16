@@ -496,8 +496,9 @@ test('the scripted provider stocks food for the Nether while animals are about',
   const { foodPointsCarried } = await import('../../src/llm/scripted.js');
   assert.equal(foodPointsCarried('diamond_pickaxe x1, cooked_beef x3, bread x2, chicken x4, mutton x1'), 8 * 3 + 5 * 2 + 2);
   const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
-  const p = (o: { inv: string; y?: number; ents?: string; milestone?: string; dim?: string; failure?: string }) =>
-    `[milestone:${o.milestone ?? 'diamond_pickaxe'}]\nPosition: x=10 y=${o.y ?? 70} z=10 (${o.dim ?? 'overworld'}, standing on grass_block)\nEquipped: hand=iron_pickaxe, offhand=shield, armor=iron_chestplate iron_leggings iron_boots\nInventory (8 kinds): ${o.inv}\nEntities within 32: ${o.ents ?? 'sheep 12m, sheep 15m'}\n${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}\n# Your learned skills\nNone yet.`;
+  const p = (o: { inv: string; y?: number; ents?: string; milestone?: string; dim?: string; failure?: string; seen?: string; recent?: string }) =>
+    `[milestone:${o.milestone ?? 'diamond_pickaxe'}]\nPosition: x=10 y=${o.y ?? 70} z=10 (${o.dim ?? 'overworld'}, standing on grass_block)\nEquipped: hand=iron_pickaxe, offhand=shield, armor=iron_chestplate iron_leggings iron_boots\nInventory (8 kinds): ${o.inv}\nEntities within 32: ${o.ents ?? 'sheep 12m, sheep 15m'}\n${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}` +
+    `${o.recent ? `\n# Recent actions (oldest first)\n${o.recent}\n` : ''}${o.seen ? `\n# Animals seen lately (goToSeen(kind) walks back to them)\n${o.seen}\n` : ''}\n# Your learned skills\nNone yet.`;
   const subgoal = (o: Parameters<typeof p>[0]) => JSON.parse(demoScript(req(p(o)), 8)).subgoal as string;
   const kit = 'iron_pickaxe x1, iron_sword x1, water_bucket x1, furnace x1, coal x6, cobblestone x40';
   // Recording 43: 2 cooked chicken and some mutton when it went in.
@@ -514,6 +515,25 @@ test('the scripted provider stocks food for the Nether while animals are about',
   assert.notEqual(subgoal({ inv: `${kit}, cooked_chicken x2`, failure: 'SkillError: No fuel to smelt with' }), 'food for the Nether');
   // Back through the portal by day for the pearls: the same food (recording 70 went with too little).
   assert.equal(subgoal({ inv: `${kit}, cooked_chicken x2`, milestone: 'ender_pearls' }), 'food for the Nether');
+  // On the way to the portal with none in sight, but pigs seen lately 120 blocks off: back to them
+  // (recording 80 went in with 66 points and was sent back for food 13 minutes in).
+  const { nearestFoodSeen } = await import('../../src/llm/scripted.js');
+  const seen = '- 3 pigs at (130, 68, 10), 120 blocks away, 18 min ago\n- a goat at (12, 90, 40), 40 blocks away, 2 min ago\n- 2 sheep at (-200, 64, 10), 210 blocks away, 9 min ago';
+  assert.equal(nearestFoodSeen(`x\n# Animals seen lately (goToSeen(kind) walks back to them)\n${seen}\n\n# Your notes`), 120);
+  assert.equal(nearestFoodSeen('no list here'), undefined);
+  const none = { inv: `${kit}, cooked_beef x8`, ents: 'zombie(hostile) 20m', milestone: 'enter_nether' };
+  const back = JSON.parse(demoScript(req(p({ ...none, seen })), 8)) as { subgoal: string; code: string };
+  assert.equal(back.subgoal, 'food for the Nether');
+  assert.match(back.code, /huntAndCook\(2\)/);
+  // None seen, seen too far off, only a goat seen, an earlier stage, or four such turns lately: no.
+  assert.notEqual(subgoal(none), 'food for the Nether');
+  assert.notEqual(subgoal({ ...none, seen: '- 3 pigs at (330, 68, 10), 320 blocks away, 18 min ago' }), 'food for the Nether');
+  assert.notEqual(subgoal({ ...none, seen: '- a goat at (12, 90, 40), 40 blocks away, 2 min ago' }), 'food for the Nether');
+  assert.notEqual(subgoal({ ...none, seen, milestone: 'diamond_pickaxe' }), 'food for the Nether');
+  const tries = [1, 2, 3, 4].map((n) => `Turn ${n} [food for the Nether] OK in 20.0s → Back where 3 pigs were seen 18 min ago: a pig 11 blocks off | inventory: no change`).join('\n');
+  assert.notEqual(subgoal({ ...none, seen, recent: tries }), 'food for the Nether');
+  // Enough carried: no.
+  assert.notEqual(subgoal({ ...none, inv: `${kit}, cooked_beef x12`, seen }), 'food for the Nether');
 });
 
 test('the scripted provider makes arrows for the blazes while chickens are about', () => {

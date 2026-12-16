@@ -833,7 +833,15 @@ within 18 minutes, by the blaze spawner, and sat there at 6 health and food 17, 
 come back. Up to 60, recording 60 went in with about 60 and ate the lot in 35 minutes, and recording
 74 went in with about 70 and was sent back for food 24 minutes in, 565 blocks from its portal with no
 rods, after healing from a skeleton's arrows, blaze fire and wither skeletons at the fortress; so up
-to 96 now (checked by the unit tests; not yet in a live run). Out of food in the Nether (under 6 points
+to 96 now (checked by the unit tests). Recordings 76, 77 and 80 ran with that, and each was still
+sent back for food from the Nether with no rods (setting off back at 63:26, about 640 blocks from its
+portal; at 61:55, 540 blocks off; and at 76:18, 504 blocks off). Recording 80's bot hunted two pigs
+while animals were in sight and went through with 66 points (5 bread, 4 cooked and 2 raw porkchops,
+3 potatoes, as its inventory panel shows) once none were left in sight, and was sent back 13 minutes
+in; the trip back and in again took 19 minutes. On the way to the portal (the enter-Nether
+milestone) with none in sight, it now hunts and cooks too when the prompt's "Animals seen lately"
+list has an animal with meat within 160 blocks (`huntAndCook` walks back to the nearest seen, with
+`goToSeen`), at most 4 such turns in the last 12 (unit test; not yet in a live run). Out of food in the Nether (under 6 points
 carried) and hurt (health under 14) or hungry (food under 18), with a portal known on that side, it
 goes back through the portal to eat (`back for food`), not again while a try at it is among the last 6
 actions; the unit tests check both. With under 16 points carried 64 blocks or more from the portal it

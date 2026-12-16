@@ -304,6 +304,18 @@ export const WAY_BACK_FAR = 64;
 /** Wood to carry into the Nether, in planks' worth: the sticks for many pickaxes, and planks to spare. */
 export const NETHER_WOOD = 24;
 
+/** The nearest food animal the prompt's "# Animals seen lately" list holds, in blocks (none: undefined). */
+export function nearestFoodSeen(prompt: string): number | undefined {
+  const list = /# Animals seen lately[^\n]*\n((?:- [^\n]*(?:\n|$))*)/.exec(prompt)?.[1];
+  if (!list) return undefined;
+  let best: number | undefined;
+  for (const m of list.matchAll(/^- (?:a|\d+) (?:cow|pig|sheep|chicken|rabbit|mooshroom)s? at \([^)]*\), (\d+) blocks away/gm)) {
+    const d = Number(m[1]);
+    if (best === undefined || d < best) best = d;
+  }
+  return best;
+}
+
 export function foodPointsCarried(inventory: string): number {
   let n = 0;
   for (const m of inventory.matchAll(/\b([a-z_]+) x(\d+)/g)) n += (FOOD_POINTS[m[1]!] ?? 0) * Number(m[2]);
@@ -960,14 +972,28 @@ const demoRules: Script = (req, callIndex) => {
   // that trip wants the same food. Recording 70's bot set out for its portal at y -54 for pearls with
   // little food, lost its pickaxe on the way, and had to climb back up for food before it went through.
   const pearlsThrough = milestone === 'ender_pearls' && (tick < 12500 || posY < 40);
+  // None in sight on the way to the portal, but some seen lately not far off: back to them first
+  // (huntAndCook walks back to the nearest seen, with goToSeen), as a player turns back for the herd
+  // passed on the way rather than go through short. Recording 80's bot went in with 66 points (5
+  // bread, 4 cooked and 2 raw porkchops, 3 potatoes), the last of three pigs it walked back to
+  // killed, and was sent back for food 13 minutes in, 504 blocks from its portal with no rods yet:
+  // the trip back and in again took 19 minutes; recordings 76 and 77 were sent back too, all three
+  // with no rods. Four such turns at most in twelve.
+  const animalsInSight = /Entities within 32: [^\n]*\b(?:cow|pig|sheep|chicken|rabbit|mooshroom) \d+m/.test(req.prompt);
+  const seenTries = recentActions.trim().split('\n').slice(-12).filter((l) => /\[food for the Nether\]/.test(l)).length;
+  const seenNear = (nearestFoodSeen(req.prompt) ?? Infinity) <= 160;
+  const backToSeen = milestone === 'enter_nether' && !animalsInSight && seenNear && seenTries < 4;
   if (
     !lastFailure &&
     (['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'bow_arrows', 'enter_nether', 'blaze_rods'].includes(milestone) || pearlsThrough) &&
     inOverworld(req.prompt) && posY >= 50 && !/\bunder rock\b/.test(req.prompt) &&
     foodPointsCarried(inventory) < NETHER_FOOD && !foodFailed &&
-    /Entities within 32: [^\n]*\b(?:cow|pig|sheep|chicken|rabbit|mooshroom) \d+m/.test(req.prompt) &&
+    (animalsInSight || backToSeen) &&
     !(milestone === 'obsidian' && /\bobsidian x/.test(inventory))
   ) {
+    if (!animalsInSight) {
+      return viaSkill(req, 'Food for the Nether: none in sight, but animals were seen lately not far off. Back to them before going through: nothing to hunt in there.', 'food for the Nether', S.huntAndCook, 'huntAndCook(2)');
+    }
     return viaSkill(req, 'Food for the Nether while animals are about: nothing to hunt there, and health only comes back on a full stomach.', 'food for the Nether', S.huntAndCook, 'huntAndCook(2)');
   }
   // Arrows for the blazes, up to 64, while chickens are about and there is flint or gravel to hand, as
