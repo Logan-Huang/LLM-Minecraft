@@ -1296,6 +1296,14 @@ export async function stepAhead(ctx: SkillContext, to: Vec3, ms = 1500): Promise
   }
 }
 
+/** Lava falling (its level 8 or more, as the game marks lava with nothing under it to rest on): a fall's own cells. */
+export function fallingLava(b: Block | null): boolean {
+  if (b?.name !== 'lava') return false;
+  const props = (b as Block & { getProperties?: () => Record<string, unknown> }).getProperties?.();
+  const level = Number(props?.level ?? b.metadata ?? 0);
+  return level >= 8;
+}
+
 /**
  * tunnel(direction, length): dig a 1x2 tunnel straight on (north, east, south, west or 'ahead'),
  * bridging small gaps with throwaway blocks, lighting it with torches, and stopping at lava, water
@@ -1304,7 +1312,10 @@ export async function stepAhead(ctx: SkillContext, to: Vec3, ms = 1500): Promise
 /**
  * Put blocks into the lava beside (or in) cells about to be dug, from the bot's own throwaway blocks:
  * up to 6, not in the bot's own cells. True if it placed any. Lava that keeps coming (a fall from
- * above) stays the caller's to stop at.
+ * above) stays the caller's to stop at: with any of it falling, none is put in. A block in a fall
+ * only moves where it spreads: a blaze bench bot, its fortress search walking south over an open
+ * floor, came to a lavafall right on its line that ran down a hole in the floor; it put blocks into
+ * the fall and the hole under it, the lava spread over the floor round it, and it burned to death.
  */
 export async function plugLava(ctx: SkillContext, cells: Vec3[], own: Vec3[]): Promise<boolean> {
   const { bot } = ctx;
@@ -1313,6 +1324,11 @@ export async function plugLava(ctx: SkillContext, cells: Vec3[], own: Vec3[]): P
     for (const n of [c, ...SIX.map((d) => c.plus(d))]) {
       if (nameAt(bot, n) === 'lava' && !own.some((o) => o.equals(n))) lava.set(n.toString(), n);
     }
+  }
+  const fall = [...lava.values()].find((n) => fallingLava(bot.blockAt(n)));
+  if (fall) {
+    log.debug(`plugLava: lava falling at ${fmt(fall)}, none put in`);
+    return false;
   }
   let placed = 0;
   for (const n of [...lava.values()].slice(0, 6)) {

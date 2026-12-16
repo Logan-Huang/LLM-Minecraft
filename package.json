@@ -22,6 +22,7 @@
     "test:sea-portal": "tsx test/integration/sea-portal.ts",
     "test:trident-shore": "tsx test/integration/trident-shore.ts",
     "test:tunnel-vines": "tsx test/integration/tunnel-vines.ts",
+    "test:tunnel-lavafall": "tsx test/integration/tunnel-lavafall.ts",
     "test:bucket-pool": "tsx test/integration/bucket-pool.ts",
     "test:bucket-far": "tsx test/integration/bucket-far.ts",
     "test:stronghold-lake": "tsx test/integration/stronghold-lake.ts",
