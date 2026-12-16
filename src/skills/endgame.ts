@@ -18,7 +18,7 @@ import { coverItem, ENDER_HOLDABLE, leaveWater } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { isWaterBlock } from '../bot/water.js';
 import { findSafeSpots, netherCrowd } from '../reflex/senses.js';
-import { trailHome, trailThisVisit, trailToward } from '../bot/trail.js';
+import { noteTrailMiss, trailEarlier, trailEarlierVisits, trailHome, trailMissHere, trailThisVisit, trailToward } from '../bot/trail.js';
 import { inPlainSight } from '../bot/sightings.js';
 import { restUp } from './survival.js';
 import { approach, backToRock, fetchDrops, fillerCount, keepPickaxe, lavaOverhead, netherLeg, outFromUnderLava, pickaxeMakings, pickaxeUsesLeft, restockFiller, towerUp } from './nether.js';
@@ -1737,6 +1737,7 @@ async function backAlongTrail(ctx: SkillContext, target: Vec3, given?: Vec3[]): 
   const route = given ?? trailToward(trailThisVisit(bot), bot.entity.position, target);
   if (!route) return undefined;
   alongTrail.set(bot, { target: target.clone(), at: Date.now() });
+  const from = bot.entity.position.clone();
   let done = 0;
   let missed = 0;
   for (const w of route) {
@@ -1757,6 +1758,8 @@ async function backAlongTrail(ctx: SkillContext, target: Vec3, given?: Vec3[]): 
   // At the trail's nearest point to the place: on from here as usual. Nor kept to in the next calls
   // when not one waypoint was reached: the straight way first then.
   if (bot.entity.position.distanceTo(route.at(-1)!) <= 6 || done === 0) alongTrail.delete(bot);
+  // Not one waypoint from where it stands: not this walk again from here (see trailMissHere).
+  if (done === 0 && bot.entity.position.distanceTo(from) < 4) noteTrailMiss(bot, target);
   return { done, of: route.length };
 }
 
@@ -1793,18 +1796,22 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   let tracedTried = false;
   const sticky = alongTrail.get(bot);
   if (!overworld && sticky && sticky.target.distanceTo(target) < 4 && Date.now() - sticky.at < 10 * 60_000 && timeLeft(ctx) > 20_000) {
-    tracedTried = true;
     traced = await backAlongTrail(ctx, target);
+    // No way on along this visit's trail (the walk under way is along an earlier visit's, below):
+    // that one again.
+    tracedTried = traced !== undefined;
   }
   // Home the way it came (see trailHome): in the Nether, to a place its trail since it came in passed
   // by (its portal), along that trail when it is not much the longer way, joined within a few blocks,
   // and not back past a crowd of blazes it left. Its own tunnels and bridges cost no pickaxe and no
   // blocks, and it walks them three times as fast as it digs a new tunnel.
-  if (!overworld && !tracedTried && timeLeft(ctx) > 20_000) {
+  if (!overworld && !tracedTried && !trailMissHere(bot, target) && timeLeft(ctx) > 20_000) {
     const from = bot.entity.position.clone();
     const zones = crowdsLeftOf(bot);
     const avoid = (p: Vec3) => zones.some((z) => z.p.distanceTo(p) < Math.min(CROWD_ZONE, z.p.distanceTo(from) - 4));
-    const home = trailHome(trailThisVisit(bot), from, target, avoid);
+    // Else along the trail of an earlier visit, either way (see trailEarlier): back to a fortress it
+    // found before going through the portal for food, along the tunnels it dug the first time.
+    const home = trailHome(trailThisVisit(bot), from, target, avoid) ?? trailEarlier(trailEarlierVisits(bot), from, target, avoid);
     if (home) {
       tracedTried = true;
       traced = await backAlongTrail(ctx, target, home);
@@ -1909,7 +1916,7 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
     // A leg turned back by water is no stall while a way over it is still to be tried, nor one that
     // went back along its bridge over the lava sea for blocks.
     stalls = moved < 4 && !(leg.wet && overworld && ashored < 2) && !leg.restocked ? stalls + 1 : 0;
-    if (stalls >= 2 && !overworld && !tracedTried && timeLeft(ctx) > 20_000) {
+    if (stalls >= 2 && !overworld && !tracedTried && !trailMissHere(bot, target) && timeLeft(ctx) > 20_000) {
       tracedTried = true;
       const from = bot.entity.position.clone();
       traced = await backAlongTrail(ctx, target);

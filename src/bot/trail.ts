@@ -13,6 +13,13 @@ export interface TrailPoint {
   dim: string;
 }
 
+/**
+ * Points kept in each dimension: 3600 blocks of walking. Each dimension its own, so that walking in
+ * one does not wear away the trail in the other. Recording 85's bot died by a blaze spawner 1270
+ * blocks from its portal in the Nether and spent 50 minutes in the Overworld making its gear again;
+ * by the time it came back through the portal, that walking had pushed the first part of its Nether
+ * trail (one list of 1200 for both) out, and the way back joined the trail 1275 blocks off.
+ */
 const MAX_POINTS = 1200;
 const trails = new WeakMap<Bot, TrailPoint[]>();
 
@@ -28,7 +35,9 @@ export function recordTrail(bot: Bot, now = Date.now()): void {
   const last = pts.at(-1);
   if (last && last.dim === dim && last.pos.distanceTo(e.position) < 3) return;
   pts.push({ at: now, pos: e.position.clone(), dim });
-  if (pts.length > MAX_POINTS) pts.splice(0, pts.length - MAX_POINTS);
+  let inDim = 0;
+  for (const p of pts) if (p.dim === dim) inDim++;
+  if (inDim > MAX_POINTS) pts.splice(pts.findIndex((p) => p.dim === dim), 1);
 }
 
 /** Record the bot's trail once a second for as long as it is connected. */
@@ -37,17 +46,27 @@ export function trackTrail(bot: Bot): void {
   bot.once('end', () => clearInterval(timer));
 }
 
-/** The trail's points in a dimension up to a moment (a death), oldest first. */
+/**
+ * The trail's points in a dimension up to a moment (a death), oldest first: from the last jump before
+ * it on (more than 24 blocks across from one point to the next, a respawn or a teleport), so that the
+ * way back does not run on along an older trail to where it ended and then leap.
+ */
 export function trailBefore(bot: Bot, until: number, dim: string): Vec3[] {
-  return (trails.get(bot) ?? []).filter((p) => p.at <= until && p.dim === dim).map((p) => p.pos);
+  const pts = (trails.get(bot) ?? []).filter((p) => p.at <= until && p.dim === dim).map((p) => p.pos);
+  let i = pts.length - 1;
+  while (i > 0 && Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.z - pts[i - 1]!.z) <= 24) i--;
+  return pts.slice(Math.max(0, i));
 }
 
 /**
  * The way back along a trail to its end, from `from`: waypoints at most `spacing` apart. It joins
  * the trail where walking to it plus the trail from there is shortest, and cuts the trail's loops
  * (out to a cave and back) by jumping to the last later point within `spacing` of the current one.
+ * `offWeight` is what a block across off the trail costs, in blocks along it: in the Nether, where
+ * off the trail is through the rock, 3 (see trailHome), so that a winding way out to a fortress is
+ * walked back, not cut by a new tunnel as long as the straight line.
  */
-export function routeBack(trail: Vec3[], from: Vec3, spacing = 6): Vec3[] {
+export function routeBack(trail: Vec3[], from: Vec3, spacing = 6, offWeight = 1): Vec3[] {
   const n = trail.length;
   if (!n) return [];
   // Trail length from each point to the end.
@@ -59,7 +78,7 @@ export function routeBack(trail: Vec3[], from: Vec3, spacing = 6): Vec3[] {
     // Off the trail, every block of height means digging a stair step, so it costs 4 blocks of
     // walking: from 100 blocks off, the top of the bot's stairs beats the bottom, 60 blocks down.
     const p = trail[i]!;
-    const c = Math.hypot(p.x - from.x, p.z - from.z) + 4 * Math.abs(p.y - from.y) + rest[i]!;
+    const c = offWeight * Math.hypot(p.x - from.x, p.z - from.z) + 4 * Math.abs(p.y - from.y) + rest[i]!;
     if (c < best) {
       best = c;
       start = i;
@@ -160,6 +179,63 @@ export function trailThisVisit(bot: Bot): Vec3[] {
   let i = pts.length;
   while (i > 0 && pts[i - 1]!.dim === dim && (i === pts.length || Math.hypot(pts[i]!.pos.x - pts[i - 1]!.pos.x, pts[i]!.pos.z - pts[i - 1]!.pos.z) <= 24)) i--;
   return pts.slice(i).map((p) => p.pos);
+}
+
+/** Where a walk along the bot's own trail last got to no waypoint at all, toward where, and when, by bot. */
+const trailMisses = new WeakMap<object, { at: Vec3; target: Vec3; t: number }>();
+
+/** Note that a walk along the bot's trail toward `target` got to no waypoint, the bot still about where it set off. */
+export function noteTrailMiss(bot: Bot, target: Vec3, now = Date.now()): void {
+  if (bot.entity?.position) trailMisses.set(bot, { at: bot.entity.position.clone(), target: target.clone(), t: now });
+}
+
+/**
+ * Whether a walk along the bot's trail toward `target` got to no waypoint from where it stands (within
+ * 3 blocks) in the last 10 minutes: then the straight way, not the same walk again. Recording 85's bot,
+ * back for food 135 blocks from its portal, stood in a hole beside a lava pool while three calls of
+ * travelTo each spent their 50 s failing the same three waypoints 3 to 12 blocks off its trail, and
+ * left no time for a leg toward the portal: 0 blocks a call, until the planner moved it on.
+ */
+export function trailMissHere(bot: Bot, target: Vec3, now = Date.now()): boolean {
+  const m = trailMisses.get(bot);
+  return Boolean(m && now - m.t < 10 * 60_000 && m.target.distanceTo(target) < 4 && bot.entity?.position && bot.entity.position.distanceTo(m.at) <= 3);
+}
+
+/**
+ * The bot's earlier visits to the dimension it is in, newest first: each the trail from coming in to
+ * leaving, cut where the dimension changes or the trail jumps (as trailThisVisit), this visit left out.
+ */
+export function trailEarlierVisits(bot: Bot): Vec3[][] {
+  const pts = trails.get(bot) ?? [];
+  const dim = dimensionName(bot);
+  let i = pts.length;
+  while (i > 0 && pts[i - 1]!.dim === dim && (i === pts.length || Math.hypot(pts[i]!.pos.x - pts[i - 1]!.pos.x, pts[i]!.pos.z - pts[i - 1]!.pos.z) <= 24)) i--;
+  const visits: Vec3[][] = [];
+  let cur: Vec3[] = [];
+  for (let k = 0; k < i; k++) {
+    const p = pts[k]!;
+    const last = cur.at(-1);
+    if (p.dim !== dim || (last && Math.hypot(p.pos.x - last.x, p.pos.z - last.z) > 24)) {
+      if (cur.length) visits.push(cur);
+      cur = [];
+    }
+    if (p.dim === dim) cur.push(p.pos);
+  }
+  if (cur.length) visits.push(cur);
+  return visits.reverse();
+}
+
+/**
+ * The way to a place along the trail of an earlier visit (see trailHome), either way along it: out the
+ * way it went there, or back the way it came from there. Recording 85's bot came back into the Nether
+ * after 50 minutes away with its fortress 1270 blocks off at the end of its own winding tunnel.
+ */
+export function trailEarlier(visits: Vec3[][], from: Vec3, place: Vec3, avoid: (p: Vec3) => boolean = () => false): Vec3[] | undefined {
+  for (const v of visits) {
+    const ways = [trailHome(v, from, place, avoid), trailHome(v.slice().reverse(), from, place, avoid)].filter((w): w is Vec3[] => Boolean(w));
+    if (ways.length) return ways.reduce((a, b) => (b.length < a.length ? b : a));
+  }
+  return undefined;
 }
 
 /**

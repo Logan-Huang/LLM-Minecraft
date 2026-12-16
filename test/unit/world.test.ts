@@ -757,8 +757,15 @@ test('the scripted provider goes back through the portal for food when it runs o
   const arrived = plan({ inv: `${kit}, cooked_mutton x2`, health: 20, food: 20, at: byPortal, recent: 'Turn 132 [back for food] OK in 33.5s → Arrived at (-300003, 58, -262495) | inventory: +5 basalt' });
   assert.equal(arrived.subgoal, 'back for food');
   assert.match(arrived.code, /enterPortal\(\)/);
+  // Recording 85: arrived by the portal, it made a stone pickaxe and a bow there, then set off back to
+  // its fortress 1250 blocks off. A craft or two on the spot since: still on through the portal.
+  const crafts = 'Turn 133 [remake pickaxe] OK in 3.3s → Crafted 1 stone_pickaxe (now have 1) | inventory: +1 stone_pickaxe\nTurn 134 [bow from string] OK in 5.4s → Crafted 1 bow (now have 1) | inventory: +1 bow';
+  const crafted = plan({ inv: `${kit}, cooked_mutton x2`, health: 20, food: 20, at: byPortal, recent: `Turn 132 [back for food] OK in 48.0s → Travelled 135 blocks and 17 down towards (-300003, 58, -262495); 2 left: call travelTo again | inventory: no change\n${crafts}` });
+  assert.equal(crafted.subgoal, 'back for food');
+  assert.match(crafted.code, /enterPortal\(\)/);
   // Not after another kind of turn, and not once the food carried is enough for the way.
   assert.notEqual(onWay('Turn 115 [blaze rods] OK in 52.1s → Travelled 54 blocks south | inventory: no change').subgoal, 'back for food');
+  assert.notEqual(onWay(`Turn 115 [blaze rods] OK in 52.1s → Travelled 54 blocks south | inventory: no change\n${crafts}`).subgoal, 'back for food');
   assert.notEqual(plan({ inv: `${kit}, cooked_mutton x3`, health: 20, food: 20, at: near, recent: walked }).subgoal, 'back for food');
   // Recording 69: 1 block across and 17 over the portal, enterPortal failed and the bot went off for
   // another fortress. One failed turn is tried again; two in the last six are not.

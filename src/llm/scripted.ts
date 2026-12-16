@@ -671,7 +671,13 @@ const demoRules: Script = (req, callIndex) => {
   // halfway. Recording 67's bot set off 246 blocks out with too little food for the way; each time a
   // walk left it inside WAY_BACK_FAR of the portal (61 blocks off, then 22) it went back to the
   // blaze rods, and the first time it walked back out past WAY_BACK_FAR and was sent home again.
-  const lastTurn = recentActions.trim().split('\n').filter((l) => /^Turn \d+ \[/.test(l)).slice(-1)[0] ?? '';
+  // Not counting a craft or two done on the spot since (a pickaxe, a bow from string, cooking what it
+  // carries): recording 85's bot, back for food 752 blocks, came out 2 blocks from its portal, made a
+  // stone pickaxe and a bow there, and set off back to its fortress 1250 blocks off.
+  const turns = recentActions.trim().split('\n').filter((l) => /^Turn \d+ \[/.test(l));
+  let lastAt = turns.length - 1;
+  while (lastAt >= turns.length - 3 && lastAt > 0 && /^Turn \d+ \[(?:remake pickaxe|spare pickaxe|bow from string|cook what I carry)\] OK/.test(turns[lastAt]!)) lastAt--;
+  const lastTurn = turns[lastAt] ?? '';
   // A failed turn too, once (see backForFoodFailed): recording 69's bot, its last walk 1 block across
   // and 17 over the portal, failed to get in and turned back out. And a walk that arrived (it ends a
   // few blocks short of the portal, and the next turn goes in): side run 11's bot, "Arrived" by its

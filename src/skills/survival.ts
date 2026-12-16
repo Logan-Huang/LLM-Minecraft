@@ -4,7 +4,7 @@ import type { Bot } from 'mineflayer';
 import type { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { clearDeathSpot, deathSpot, itemTimeLeft, TICK_RANGE, worthFetching } from '../bot/deathSpot.js';
-import { routeBack, trailBefore } from '../bot/trail.js';
+import { HOME_JOIN, routeBack, trailBefore } from '../bot/trail.js';
 import { countItem, inventoryCounts } from '../bot/inventory.js';
 import { log } from '../log/logger.js';
 import { isHostile } from '../bot/observe.js';
@@ -228,19 +228,31 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   };
   await rearm(true);
   // Under the ground: back the way it came, down its own stairs and tunnels, in short walks the
-  // pathfinder plans at once. Not for a spot out in the open, however far below the bot.
+  // pathfinder plans at once. Not for a spot out in the open, however far below the bot. In the
+  // Nether always, where off its own tunnels and bridges is through the rock or over the lava sea, a
+  // block across off the trail counted three along it, and only from where the trail is joined within
+  // HOME_JOIN blocks: recording 85's bot, back through its portal for its gear 1270 blocks off by a
+  // blaze spawner, its way out there a winding tunnel some 900 blocks of it dug with two diamond
+  // pickaxes worn out, had only a stone pickaxe now; the way back joined the trail at its far end,
+  // each waypoint "took too long to decide", and the legs after dug a new tunnel straight at it.
+  const nether = dim === 'the_nether';
   const trail = trailBefore(bot, spot.at, spot.dimension);
   const onTrail = trail.length >= 2 && trail.at(-1)!.distanceTo(spot.pos) <= 8;
   let traced = '';
-  if (onTrail && bot.entity.position.distanceTo(centre) > 4 && underground()) {
-    const route = routeBack(trail, bot.entity.position);
+  const route = onTrail && bot.entity.position.distanceTo(centre) > 4 && (nether || underground()) ? routeBack(trail, bot.entity.position, 6, nether ? 3 : 1) : [];
+  const me0 = bot.entity.position;
+  const joinOff = route.length ? Math.hypot(route[0]!.x - me0.x, route[0]!.z - me0.z) + 2 * Math.abs(route[0]!.y - me0.y) : 0;
+  if (nether && route.length && joinOff > HOME_JOIN) log.debug(`recoverItems: its trail is joined ${Math.round(joinOff)} blocks off at ${route[0]!.floored()}: not along it`);
+  if (route.length && !(nether && joinOff > HOME_JOIN)) {
     let missed = 0;
     let done = 0;
     for (const w of route) {
       if (timeLeft(ctx) < 8000 || bot.entity.position.distanceTo(centre) <= 4) break;
       if (bot.entity.position.distanceTo(w) <= 2) continue;
       try {
-        await gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1.5), 15_000);
+        // The first a way off the trail to join it, through the rock maybe: more time.
+        const far = bot.entity.position.distanceTo(w) > 8;
+        await gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1.5), Math.min(far ? 25_000 : 15_000, Math.max(5000, timeLeft(ctx) - 6000)));
         done++;
         missed = 0;
       } catch (err) {
@@ -255,6 +267,11 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
     if (now > 12 && timeLeft(ctx) < 8000 && now < startDist - 8) {
       return `Walked ${Math.round(startDist - now)} blocks back along its trail towards the death spot ${where}, ${Math.round(now)} to go: call recoverItems() again`;
     }
+    // Round a bend of its trail that leads away for a while: on along it next call, not given up as
+    // no way there.
+    if (now > 12 && timeLeft(ctx) < 8000 && done >= 3) {
+      return `Went ${done} of ${route.length} waypoints along its own trail towards the death spot ${where}, ${Math.round(now)} blocks off in a straight line: call recoverItems() again`;
+    }
   }
   // In legs, as a player goes back to a mine they died in: over the spot first, then down to it.
   // One path from far off to deep underground is more than the pathfinder can plan in time (run 14:
@@ -263,7 +280,6 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
   // Why the last leg's walk failed, for the note: recording 48's bot was told only "Could not find a
   // way to the death spot (68 blocks away)", three times, each within a second of setting out.
   let why = '';
-  const nether = dim === 'the_nether';
   const { travelTo } = await import('./endgame.js');
   for (let leg = 0; bot.entity.position.distanceTo(centre) > 4; leg++) {
     const me = bot.entity.position;

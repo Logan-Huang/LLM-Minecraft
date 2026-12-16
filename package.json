@@ -74,6 +74,7 @@
     "test:pit-out": "tsx test/integration/pit-out.ts",
     "test:fortress-trail": "tsx test/integration/fortress-trail.ts",
     "test:nether-gear": "tsx test/integration/nether-gear.ts",
+    "test:nether-recover-trail": "tsx test/integration/nether-recover-trail.ts",
     "test:corner-jump": "tsx test/integration/corner-jump.ts",
     "test:step-shaft": "tsx test/integration/step-shaft.ts",
     "test:aquifer": "tsx test/integration/aquifer.ts",

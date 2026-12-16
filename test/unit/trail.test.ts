@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
-import { recordTrail, routeBack, trailHome, trailThisVisit, trailToward } from '../../src/bot/trail.js';
+import { noteTrailMiss, recordTrail, routeBack, trailBefore, trailEarlier, trailEarlierVisits, trailHome, trailMissHere, trailThisVisit, trailToward } from '../../src/bot/trail.js';
 import { CROWD_ZONE, crowdGone, crowdToLeave, nearCrowdLeft } from '../../src/skills/nether.js';
 
 /** Points every 3 blocks along straight legs through the given corners. */
@@ -45,6 +45,50 @@ test('routeBack: from a respawn closer to the death spot in a straight line, sti
   const trail = path(new Vec3(0, 196, 0), new Vec3(29, 167, 0));
   const route = routeBack(trail, new Vec3(101, 196, 0));
   assert.ok(route[0]!.equals(trail[0]!), `joined at ${route[0]}`);
+});
+
+test('routeBack: in the Nether (off the trail counted 3), a winding way out walked back from its start, not cut by a new tunnel (recording 85)', () => {
+  // From the portal 300 east, then 300 north and 300 east again to the spawner: 900 along, 671 straight.
+  const trail = path(new Vec3(0, 40, 0), new Vec3(300, 40, 0), new Vec3(300, 40, -300), new Vec3(600, 56, -300));
+  const from = new Vec3(-4, 40, 6);
+  const old = routeBack(trail, from)[0]!;
+  assert.ok(old.distanceTo(from) > 300, `counted as walking, a join far off is the cheaper (${old})`);
+  const route = routeBack(trail, from, 6, 3);
+  assert.ok(route[0]!.distanceTo(trail[0]!) < 1, `joined at ${route[0]}`);
+  assert.ok(route.at(-1)!.equals(trail.at(-1)!));
+});
+
+test('trailBefore: from the last jump before the death on, not back along an older trail that ended elsewhere', () => {
+  const bot = { health: 20, entity: { onGround: true, position: new Vec3(0, 64, 0) }, game: { dimension: 'the_nether' } };
+  const at = (x: number, z: number, t: number) => {
+    bot.entity.position = new Vec3(x, 40, z);
+    recordTrail(bot as never, t);
+  };
+  // A first visit out to x 120 (a death there), then from the portal again north to z -60, dying there.
+  for (let x = 0; x <= 120; x += 5) at(x, 0, x);
+  for (let z = 0; z >= -60; z -= 5) at(0, z, 1000 - z);
+  at(0, -100, 2000); // after the death
+  const t = trailBefore(bot as never, 1060, 'the_nether');
+  assert.deepEqual(t.map((p) => p.z), [0, -5, -10, -15, -20, -25, -30, -35, -40, -45, -50, -55, -60]);
+});
+
+test('recordTrail: each dimension keeps its own 1200 points; walking in one does not wear away the other (recording 85)', () => {
+  const bot = { health: 20, entity: { onGround: true, position: new Vec3(0, 64, 0) }, game: { dimension: 'the_nether' } };
+  for (let i = 0; i < 1000; i++) {
+    bot.entity.position = new Vec3(i * 4, 40, 0);
+    recordTrail(bot as never, i);
+  }
+  bot.game.dimension = 'overworld';
+  for (let i = 0; i < 1500; i++) {
+    bot.entity.position = new Vec3(i * 4, 64, 500);
+    recordTrail(bot as never, 2000 + i);
+  }
+  const n = trailBefore(bot as never, 1000, 'the_nether');
+  assert.equal(n.length, 1000, 'all the Nether trail kept');
+  assert.equal(n[0]!.x, 0);
+  const o = trailBefore(bot as never, 10_000, 'overworld');
+  assert.equal(o.length, 1200, 'the Overworld its latest 1200');
+  assert.equal(o[0]!.x, 300 * 4);
 });
 
 test('trailToward: back the way it came to its portal, not across the lava sea (recording 75)', () => {
@@ -144,6 +188,60 @@ test('trailThisVisit: only the trail since the bot came into this dimension, cut
   assert.deepEqual(t.map((p) => p.x), [200, 205, 210, 215, 220]);
   bot.game.dimension = 'the_nether';
   assert.deepEqual(trailThisVisit(bot as never), [], 'nothing yet on this visit');
+});
+
+test('trailEarlierVisits: the earlier visits to this dimension, newest first, each cut at a jump', () => {
+  const bot = { health: 20, entity: { onGround: true, position: new Vec3(0, 64, 0) }, game: { dimension: 'the_nether' } };
+  const at = (x: number, z: number, dim: string, t: number) => {
+    bot.game.dimension = dim;
+    bot.entity.position = new Vec3(x, 40, z);
+    recordTrail(bot as never, t);
+  };
+  for (let x = 0; x <= 30; x += 5) at(x, 0, 'the_nether', x);
+  for (let x = 0; x <= 30; x += 5) at(x, 0, 'overworld', 100 + x);
+  // The second visit: a jump of 100 blocks in it (a death and a respawn by the portal there).
+  for (let x = 0; x <= 15; x += 5) at(x, 100, 'the_nether', 200 + x);
+  for (let x = 0; x <= 15; x += 5) at(x, 200, 'the_nether', 300 + x);
+  for (let x = 0; x <= 30; x += 5) at(x, 0, 'overworld', 400 + x);
+  for (let x = 0; x <= 10; x += 5) at(x, 300, 'the_nether', 500 + x);
+  const v = trailEarlierVisits(bot as never);
+  assert.deepEqual(v.map((t) => t.map((p) => p.z)[0]), [200, 100, 0]);
+  assert.deepEqual(v.map((t) => t.length), [4, 4, 7]);
+  assert.deepEqual(trailThisVisit(bot as never).map((p) => p.x), [0, 5, 10], 'this visit left out');
+});
+
+test('trailEarlier: back to a fortress found on an earlier visit along the tunnels dug then, out or back along them (recording 85)', () => {
+  const portal = new Vec3(0, 40, 0);
+  const fortress = new Vec3(150, 40, -150);
+  const onL = (r: Vec3[]) => r.every((p) => Math.abs(p.z) < 1 || Math.abs(p.x - 150) < 1);
+  // Out to the fortress and died there: along it the way it went.
+  const out = path(portal, new Vec3(150, 40, 0), fortress);
+  const r1 = trailEarlier([out], new Vec3(2, 40, 1), fortress);
+  assert.ok(r1 && onL(r1), `along the L: ${r1?.map((p) => `${p.x},${p.z}`).join(' ')}`);
+  assert.ok(r1!.at(-1)!.distanceTo(fortress) <= 12);
+  // Out and back to the portal (back for food): the same.
+  const r2 = trailEarlier([[...out, ...out.slice().reverse()]], new Vec3(2, 40, 1), fortress);
+  assert.ok(r2 && onL(r2) && r2.at(-1)!.distanceTo(fortress) <= 12);
+  assert.ok(r2.length <= r1.length + 1, 'not out and back and out again');
+  // The newest visit that has a way: an older one when the newest went elsewhere.
+  const elsewhere = path(portal, new Vec3(-150, 40, 0));
+  const r3 = trailEarlier([elsewhere, out], new Vec3(2, 40, 1), fortress);
+  assert.ok(r3 && onL(r3));
+  // Not joined from 60 blocks off its start, nor along a trail that never came by the place.
+  assert.equal(trailEarlier([out], new Vec3(-60, 40, 0), fortress), undefined);
+  assert.equal(trailEarlier([elsewhere], new Vec3(2, 40, 1), fortress), undefined);
+});
+
+test('trailMissHere: a trail walk that got nowhere is not tried again from the same spot toward the same place (recording 85)', () => {
+  const bot = { entity: { position: new Vec3(2, 52, 228) } };
+  const portal = new Vec3(-74, 38, 117);
+  assert.equal(trailMissHere(bot as never, portal, 0), false);
+  noteTrailMiss(bot as never, portal, 0);
+  assert.equal(trailMissHere(bot as never, portal, 60_000), true, 'from the same spot');
+  assert.equal(trailMissHere(bot as never, new Vec3(200, 60, 400), 60_000), false, 'toward another place');
+  assert.equal(trailMissHere(bot as never, portal, 11 * 60_000), false, 'ten minutes on');
+  bot.entity.position = new Vec3(8, 52, 228);
+  assert.equal(trailMissHere(bot as never, portal, 60_000), false, 'from 6 blocks off');
 });
 
 test('findFortress turns off its own search trail instead of going back along it', async () => {
