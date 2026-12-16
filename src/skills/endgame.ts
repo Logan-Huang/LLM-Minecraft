@@ -423,6 +423,37 @@ async function provoke(ctx: SkillContext, target: Entity): Promise<boolean> {
   return true;
 }
 
+/**
+ * An angry enderman that stays put within 16 blocks of the bot, out of its reach (down a drop, across
+ * lava): from further off than that, one that is not being looked at teleports towards the player it
+ * is after every second or two, landing near it; closer, it only walks, and with no way to walk it
+ * stays where it is. A player steps back out of that range and looks away, and it comes over. A pearl
+ * bench bot in a warped forest gave up on 12 endermen in 30 turns as out of reach, 6 of them within 13
+ * blocks of it. Returns what happened.
+ */
+async function drawOver(ctx: SkillContext, target: Entity): Promise<{ came: boolean; note: string }> {
+  const { bot } = ctx;
+  const t = target.position.clone();
+  const from = bot.entity.position.clone();
+  const off = () => target.position.distanceTo(bot.entity.position);
+  await gotoGoal(ctx, new goals.GoalInvert(new goals.GoalNear(t.x, t.y, t.z, 19)), Math.min(12_000, timeLeft(ctx) - 10_000)).catch(() => checkAbort(ctx));
+  const stepped = Math.round(from.distanceTo(bot.entity.position));
+  if (!target.isValid || !angry(bot, target)) return { came: false, note: `stepped back ${stepped} blocks, and it calmed down or went` };
+  if (off() < 16.5 && target.position.distanceTo(t) < 2) return { came: false, note: `could not step back out of its range (${Math.round(off())} blocks off)` };
+  const backAt = Math.round(off());
+  // It tries every second or two, and a try fails where the spot it picks has no room for it.
+  const until = Date.now() + 15_000;
+  while (Date.now() < until && target.isValid && angry(bot, target)) {
+    checkAbort(ctx);
+    if (target.position.distanceTo(t) > 3 && off() < 12) return { came: true, note: `stepped back ${stepped} blocks to ${backAt} from it, and it came over (now ${Math.round(off())} blocks off)` };
+    // At the ground, facing away from it: one being looked at does not teleport towards the player.
+    const me = bot.entity.position;
+    await bot.look(Math.atan2(target.position.x - me.x, target.position.z - me.z), -0.9, true).catch(() => {});
+    await sleepCtx(ctx, 250);
+  }
+  return { came: false, note: `stepped back ${stepped} blocks to ${backAt} from it, and it did not come over in 15 s` };
+}
+
 /** Walk up to a calm enderman and hit it once, which turns it on the bot. */
 async function walkUpAndHit(ctx: SkillContext, target: Entity): Promise<void> {
   const { bot } = ctx;
@@ -1073,6 +1104,8 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
   // bot waited by its pit for five turns. After two waits it is fought in the open, and if that fails
   // too, left alone unless it hits the bot.
   const stuck = memory.stuck;
+  // Stepped back from to draw it over (see drawOver), in this call.
+  const drawn = new Set<number>();
   const leftAlone = memory.leftAlone;
   const fresh = (e: Entity) =>
     !onNetherRoof(bot, e) &&
@@ -1186,7 +1219,19 @@ export async function huntEndermen(ctx: SkillContext, n = 12): Promise<string> {
             if (tries >= 2) leftAlone.add(target.id);
           }
         }
-        ctx.log(`enderman ${d} blocks off: ${r}`);
+        // Angry, out of reach and staying put within 16 blocks: step back out of that range so that it
+        // teleports over (see drawOver), once for each; if it comes, it is fought as one just turned.
+        if (!/^Killed/.test(r) && target.isValid && angry(bot, target) && !drawn.has(target.id) && target.position.distanceTo(bot.entity.position) < 16 && bot.health >= 12 && timeLeft(ctx) > 25_000) {
+          drawn.add(target.id);
+          const drew = await drawOver(ctx, target);
+          ctx.log(`enderman ${d} blocks off: ${r}; ${drew.note}`);
+          if (drew.came) {
+            leftAlone.delete(target.id);
+            stuck.delete(target.id);
+            misses.delete(target.id);
+            continue;
+          }
+        } else ctx.log(`enderman ${d} blocks off: ${r}`);
         if (/^Killed/.test(r)) kills++;
         // One out of reach (up a cliff, across lava): leave it after two tries, or at once if it
         // never turned on the bot (a calm one never comes, so waiting by it again gets nowhere).
