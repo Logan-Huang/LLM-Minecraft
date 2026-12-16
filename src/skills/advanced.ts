@@ -560,6 +560,27 @@ export async function throwEnderEye(ctx: SkillContext): Promise<Record<string, u
 const SIDES = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
 
 /**
+ * A test for cells within 2 blocks of a nether portal, for portal blocks within `radius` (and 4 up
+ * or down) of `center`. A bed set down there is no bed to carry on: dug up in the morning it drops
+ * as an item, and an item that touches a portal goes through it. Recording 83's bot, out of its
+ * portal at y -54 at night, set its bed down a block from the portal, slept, broke the bed and did
+ * not get it back, with 6 slots free in its bag.
+ */
+function portalNear(bot: Bot, center: Vec3, radius: number): (p: Vec3) => boolean {
+  const portals: Vec3[] = [];
+  const r = radius + 2;
+  for (let dx = -r; dx <= r; dx++) {
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dy = -4; dy <= 4; dy++) {
+        const p = center.offset(dx, dy, dz);
+        if (bot.blockAt(p)?.name === 'nether_portal') portals.push(p);
+      }
+    }
+  }
+  return (p: Vec3) => portals.some((q) => Math.abs(q.x - p.x) <= 2 && Math.abs(q.y - p.y) <= 2 && Math.abs(q.z - p.z) <= 2);
+}
+
+/**
  * Where a bed fits, nearest first: a free cell on solid ground for its foot, a free cell beside it for
  * its head, and room to stand behind the foot. A bed's head goes the way the player faces, so placed
  * from there it lies along that line (placed from anywhere else it can point into a wall, and the
@@ -567,6 +588,7 @@ const SIDES = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec
  */
 export function bedSpots(bot: Bot, radius = 4): Array<{ foot: Vec3; stand: Vec3 }> {
   const feet = bot.entity.position.floored();
+  const byPortal = portalNear(bot, feet, radius + 1);
   const fluid = (b: Block | null) => Boolean(b && /water|lava/.test(b.name));
   const free = (p: Vec3) => {
     const b = bot.blockAt(p);
@@ -583,11 +605,11 @@ export function bedSpots(bot: Bot, radius = 4): Array<{ foot: Vec3; stand: Vec3 
     for (let dz = -radius; dz <= radius; dz++) {
       for (let dy = -2; dy <= 2; dy++) {
         const foot = feet.offset(dx, dy, dz);
-        if (!free(foot) || roofed(foot) || !isSolid(bot.blockAt(foot.offset(0, -1, 0)))) continue;
+        if (!free(foot) || roofed(foot) || byPortal(foot) || !isSolid(bot.blockAt(foot.offset(0, -1, 0)))) continue;
         for (const dir of SIDES) {
           const head = foot.plus(dir);
           const stand = foot.minus(dir);
-          if (head.equals(feet) || head.equals(feet.offset(0, 1, 0))) continue;
+          if (head.equals(feet) || head.equals(feet.offset(0, 1, 0)) || byPortal(head)) continue;
           if (!free(head) || roofed(head) || !open(stand) || !open(stand.offset(0, 1, 0)) || !isSolid(bot.blockAt(stand.offset(0, -1, 0)))) continue;
           const score = stand.distanceTo(feet) + Math.abs(dy) * 2 + (isSolid(bot.blockAt(head.offset(0, -1, 0))) ? 0 : 3);
           out.push({ foot, stand, score });
@@ -617,10 +639,12 @@ async function digBedRoom(ctx: SkillContext): Promise<boolean> {
     return isSolid(b) && b.diggable !== false && !keep.test(b.name) && digSafety(bot, p).ok;
   };
   const up = (p: Vec3) => p.offset(0, 1, 0);
+  const byPortal = portalNear(bot, feet, 2);
   for (const dir of [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)]) {
     const foot = feet.plus(dir);
     const head = foot.plus(dir);
     const cells = [foot, up(foot), head, up(head)];
+    if (byPortal(foot) || byPortal(head)) continue;
     if (!isSolid(bot.blockAt(foot.offset(0, -1, 0))) || !isSolid(bot.blockAt(head.offset(0, -1, 0))) || !cells.every(cellOk)) continue;
     try {
       ctx.log(`no room for the bed: digging it a space at (${foot.x}, ${foot.y}, ${foot.z})`);

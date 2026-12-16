@@ -176,6 +176,18 @@ export function undergroundIn(bot: Bot): boolean {
   return light !== undefined && light < 8;
 }
 
+/**
+ * Deep in rock in the overworld at any height: little sky light where it stands and 8 or more solid
+ * blocks in the 30 over its head, as in a cave under a mountain (undergroundIn stops at y 56).
+ * Recording 83's bot, in a cave at y 58 some 40 blocks under the trees with no pickaxe, explored 11
+ * times in 14 minutes, each moving 0 or 1 blocks.
+ */
+export function deepInRock(bot: Bot): boolean {
+  if (!/overworld/.test(dimOf(bot))) return false;
+  const light = (bot.blockAt(bot.entity.position.offset(0, 1, 0)) as unknown as { skyLight?: number } | null)?.skyLight;
+  return light !== undefined && light < 8 && underRock(bot, 8);
+}
+
 /** Solid blocks over the bot's head, `n` or more of the 30 above it (3: under rock, not under a roof or leaves). */
 export function underRock(bot: Pick<Bot, 'blockAt' | 'entity'>, n = 3): boolean {
   const p = bot.entity.position.floored();
@@ -250,17 +262,27 @@ export async function explore(ctx: SkillContext, direction = 'random', distance 
       if (left) return `${left.note}; call ${left.stayed ? 'again later' : 'explore again to go on'}`;
     }
   }
-  if (undergroundIn(bot)) {
+  const y0 = bot.entity.position.y;
+  if (undergroundIn(bot) || deepInRock(bot)) {
     const { climbUp } = await import('./progression.js');
     try {
-      pre = `${await climbUp(ctx, 64)}. `;
+      // On up to the open sky (climbUp stops there), not just to y 64: under a hill or a mountain the
+      // walk from y 64 went back down through the caves (recording 83, below).
+      pre = `${await climbUp(ctx, Math.max(64, Math.floor(y0) + 48))}. `;
     } catch (err) {
       checkAbort(ctx);
       pre = `Could not climb out first (${(err as Error).message}). `;
     }
+    if (bot.entity.position.y - y0 >= 1) climbingOut.set(bot, Date.now());
   }
   // Climbing out of rock a call or two ago, and still under it: on up first.
   if (!pre && climbingOn(bot) && timeLeft(ctx) > 15_000) pre = `On up out of the rock: ${await upOutOfRock(ctx, bot.entity.position.y + 48)}. `;
+  // Some way up and still under the rock: on up in the next call, not a walk from here, which goes
+  // back down through the caves. Recording 83's bot, out of its portal at y -54 with no pickaxe and
+  // no wood, climbed 4 to 12 blocks a call by hand, to y 52 to 61, and walked on for the rest of each
+  // call, mostly back down, by up to 13 blocks; once a walk alone took it from y 61 to y 32. It stayed
+  // between y 32 and y 61 for 30 minutes.
+  if (pre && bot.entity.position.y - y0 >= 2 && underRock(bot, 1)) return `${pre}Still under the rock: call explore again to go on up.`;
   let seaNote = '';
   let atSea = false;
   let reach = dist;

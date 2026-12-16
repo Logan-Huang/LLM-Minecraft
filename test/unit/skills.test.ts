@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import minecraftData from 'minecraft-data';
-import { describeMissing, freshDirection, undergroundIn, underRock, type RecipeLike } from '../../src/skills/base.js';
+import { deepInRock, describeMissing, freshDirection, undergroundIn, underRock, type RecipeLike } from '../../src/skills/base.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
 const require = createRequire(import.meta.url);
@@ -351,6 +351,24 @@ test('undergroundIn: under rock in the overworld, not on the surface, in a ravin
   assert.equal(undergroundIn(at(42, 15)), false, 'open to the sky (a ravine)');
   assert.equal(undergroundIn(at(70, 0)), false, 'above y 56 (under trees or a roof)');
   assert.equal(undergroundIn(at(42, 0, 'the_nether')), false);
+});
+
+test('deepInRock: a dark cave under a mountain above y 56, not under a roof, trees or the sky', async () => {
+  const { Vec3 } = await import('vec3');
+  // Rock from `from` up to `to` over a bot standing at y 58, sky light `light` where it stands.
+  const at = (from: number, to: number, light: number, name = 'stone', dimension = 'overworld') =>
+    ({
+      game: { dimension },
+      entity: { position: new Vec3(0.5, 58, 0.5) },
+      blockAt: (p: { y: number }) =>
+        p.y >= from && p.y <= to ? { name, boundingBox: 'block', skyLight: 0 } : { name: 'air', boundingBox: 'empty', skyLight: p.y === 59 ? light : 15 },
+    }) as never;
+  assert.equal(deepInRock(at(60, 100, 0)), true, 'recording 83: y 58, 40 blocks of rock over it');
+  assert.equal(undergroundIn(at(60, 100, 0)), false, 'which undergroundIn leaves out');
+  assert.equal(deepInRock(at(60, 62, 0)), false, 'a roof 3 thick');
+  assert.equal(deepInRock(at(60, 100, 0, 'oak_leaves')), false, 'under trees');
+  assert.equal(deepInRock(at(60, 100, 12)), false, 'in sky light (an overhang)');
+  assert.equal(deepInRock(at(60, 100, 0, 'stone', 'the_nether')), false, 'in the Nether');
 });
 
 test('the bot does not dig out the block under its feet over a long drop', async () => {

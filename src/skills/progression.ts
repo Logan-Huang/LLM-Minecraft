@@ -933,11 +933,21 @@ export async function downFromTree(ctx: SkillContext): Promise<string> {
  * for it (nothing was done), 'failed' if the dig or the jump did not take. open: anywhere, walls or
  * none round it (a pillar up in the open, as to a bridge overhead: see towerUp in nether.ts).
  */
+/**
+ * A block for a pillar step: one to build with, else gravel or sand, which stays put on the block
+ * under the feet as a player pillars with it (pillarStep goes up only from solid ground). Recording
+ * 83's bot, with no pickaxe at y 58 under 40 blocks of rock, carried 27 gravel and 9 dirt; its pillar
+ * steps took the netherrack and the dirt it had, never the gravel.
+ */
+function pillarBlock(bot: Bot): Item | undefined {
+  return buildBlock(bot, true) ?? bot.inventory.items().find((i) => /^(gravel|sand|red_sand)$/.test(i.name));
+}
+
 export async function pillarStep(ctx: SkillContext, feet: Vec3, opts: { open?: boolean } = {}): Promise<'up' | 'no' | 'failed'> {
   const { bot } = ctx;
   const head = feet.offset(0, 2, 0);
   const below = bot.blockAt(feet.offset(0, -1, 0));
-  const block = buildBlock(bot, true);
+  const block = pillarBlock(bot);
   const no = (why: string) => (log.debug(`pillarStep: not up from ${fmt(feet)}: ${why}`), 'no' as const);
   if (!block) return no('no blocks');
   if (!bot.entity.onGround) return no('not on the ground');
@@ -963,7 +973,7 @@ export async function pillarStep(ctx: SkillContext, feet: Vec3, opts: { open?: b
   if (!passable(bot.blockAt(head))) return 'failed';
   const { placeUnderFeet } = await import('../bot/aim.js');
   try {
-    const item = buildBlock(bot, true);
+    const item = pillarBlock(bot);
     if (!item) return 'no';
     if (bot.heldItem?.type !== item.type) await abortable(ctx, bot.equip(item, 'hand'));
     await abortable(ctx, bot.look(bot.entity.yaw, -Math.PI / 2, true));
