@@ -3269,6 +3269,83 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'pillar-piglin-blaze'(c) {
+    // Side run 13's bot, up its hide pillar by a fortress from angry zombified piglins, was taken down
+    // off it twice for a blaze 24 and 26 blocks off that could see it (dig-out: "sees the pillar: down
+    // to cover"), none of the piglins counted as hitting it just then (one at the pillar's foot had
+    // last hit it 16 s before); down, they were on it at once, and the second time it died 18 s
+    // later. Here three zombified piglins in a glass pen 10 blocks off are
+    // turned on it and one hits it (by command: angry, in sight, out of reach), it goes up its pillar
+    // from two zombies at 4 health (as pillar-ghast), and once up a blaze, held still, is put 26
+    // blocks off at the pillar's top. It should stay up there (walls round the top), not come down.
+    // (The hit comes before the pillar: one taken up there reads as a mob reaching it, and the pillar
+    // is raised.)
+    const x = 7900;
+    const y = 100;
+    const z = 7900;
+    const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+    nether(`forceload add ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+    // A room of air 57 across and 20 high on a netherrack floor 3 thick (in slabs: one fill may change
+    // at most 32768 blocks). The bot 12 blocks west of the middle.
+    nether(`fill ${x - 28} ${y - 3} ${z - 28} ${x + 28} ${y - 1} ${z + 28} netherrack`);
+    for (let y0 = y; y0 <= y + 19; y0 += 5) nether(`fill ${x - 28} ${y0} ${z - 28} ${x + 28} ${y0 + 4} ${z + 28} air`);
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
+    const bx = x - 12;
+    for (const item of ['iron_pickaxe', 'stone_sword', 'cobblestone 32']) cmd(`give ${c.name} ${item}`);
+    cmd(`item replace entity ${c.name} armor.head with golden_helmet`);
+    await sleep(500);
+    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+    nether(`tp ${c.name} ${bx + 0.5} ${y} ${z + 0.5}`);
+    await Promise.race([moved, sleep(5000)]);
+    await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+    await c.bot.waitForChunksToLoad();
+    await sleep(1500);
+    // No food and food under 18, so it does not heal its way down (as pillar-ghast).
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 17, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    // The pen 10 blocks north of the bot: glass walls round 3 by 3 cells, 4 high, roofed (out of the
+    // line to the blaze, which is east).
+    nether(`fill ${bx - 2} ${y} ${z - 12} ${bx + 2} ${y + 4} ${z - 8} glass hollow`);
+    const pen = `x=${bx},y=${y},z=${z - 10},distance=..4`;
+    const pigs = () => Object.values(c.bot.entities).filter((e) => e.name === 'zombified_piglin' && Math.abs(e.position.x - bx - 0.5) < 2 && Math.abs(e.position.z - z + 9.5) < 2);
+    for (const dx of [-1, 0, 1]) nether(`summon zombified_piglin ${bx + 0.5 + dx} ${y + 1} ${z - 9.5}`);
+    await waitFor(() => pigs().length === 3, 5000);
+    // Health 5, then one of them, turned on the bot as by a stray arrow (one is hurt by it and the
+    // rest join in), hits it to 4.
+    cmd(`damage ${c.name} 15 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 5, 3000);
+    await sleep(1000); // past the half second after a hurt in which a smaller one is not taken
+    nether(`damage @e[type=zombified_piglin,${pen},limit=1] 1 minecraft:player_attack by ${c.name}`);
+    nether(`damage ${c.name} 1 minecraft:mob_attack by @e[type=zombified_piglin,${pen},limit=1]`);
+    await waitFor(() => c.bot.health <= 4, 3000);
+    nether(`summon zombie ${bx + 3.5} ${y} ${z + 0.5}`);
+    nether(`summon zombie ${bx - 2.5} ${y} ${z + 0.5}`);
+    const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar' && !c.reflexes.busy, 20_000);
+    nether(`kill @e[type=zombie,x=${x},y=${y},z=${z},distance=..60]`);
+    await sleep(1500);
+    const top = c.bot.entity.position.y;
+    const px = Math.floor(c.bot.entity.position.x);
+    nether(`summon blaze ${px + 26.5} ${top + 1} ${Math.floor(c.bot.entity.position.z) + 0.5} {NoAI:1b}`);
+    const t0 = Date.now();
+    let low = top;
+    await waitFor(() => {
+      low = Math.min(low, c.bot.entity.position.y);
+      return c.host.deaths.length > 0;
+    }, 20_000);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    const died = c.host.deaths.length > 0;
+    const now = c.reflexes.sheltered?.type ?? 'none';
+    const notes = c.reflexes.history.filter((h) => ['hide', 'dig-out', 'hit-from-pillar', 'raise-pillar'].includes(h.name)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const left = pigs().length;
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
+    nether(`forceload remove ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+    return {
+      ok: up && !died && low >= top - 0.6,
+      detail: `${notes.slice(-4).join(' / ')} | ${left} piglins penned; top y=${top.toFixed(1)}, lowest after the blaze ${low.toFixed(1)} in ${((Date.now() - t0) / 1000).toFixed(0)} s; ${died ? 'died' : `health ${c.bot.health.toFixed(1)}`}; now in ${now}`,
+    };
+  },
+
   async 'tower-blaze'(c) {
     // A blaze stage bot built a one-wide tower toward a fortress floor in the open Nether, 33 blocks
     // over the lava sea; on top, hit three times by a ghast and set alight by a blaze 23 blocks off, it

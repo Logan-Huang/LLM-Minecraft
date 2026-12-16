@@ -149,7 +149,7 @@ for (const s of [1, 2, 3]) {
 // 20. Recording 72's camp (camp72): 2 min 30 s of its own bot by a nether fortress (1:40:00-1:42:30
 // of the clock, 56 to 58 minutes in), walking about its bridges and then walling itself in, out of
 // the blazes' fire, where it camped 5 minutes and more; the picture from its eyes all that time.
-for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62', 'tunnel62', 'climb62', 'wood64', 'jungle66', 'wood69', 'camp72']) {
+for (const name of ['wood52', 'wood53', 'basalt53', 'fortress56', 'tour56', 'mine58', 'wood58', 'wood59', 'wood60', 'wood62', 'tunnel62', 'climb62', 'wood64', 'jungle66', 'wood69', 'camp72', 'nether85']) {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const d = JSON.parse(gunzipSync(readFileSync(`${root}/scripts/bench/${name}.json.gz`)).toString());

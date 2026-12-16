@@ -94,7 +94,7 @@ import { DONT_HIT } from '../skills/end.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
 import { FireballGuard } from '../bot/deflect.js';
-import { aimedAt, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, netherCrowd, noteHitBy, OUTRUN, seals, senseAll, senseThreats, SHOTS, smallCube, swimRoute, threatWeight, tridentThrower, type Sense, type Threat } from './senses.js';
+import { aimedAt, angryPiglins, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, netherCrowd, noteHitBy, OUTRUN, seals, senseAll, senseThreats, SHOTS, smallCube, swimRoute, threatWeight, tridentThrower, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -1152,17 +1152,32 @@ export class Reflexes {
    * fight with what is below goes on in its sight. Recording 81's bot built up 5 blocks from four
    * wither skeletons in a fortress at 16 health, a blaze 15 blocks off; it was alight from its first
    * second on top, hit three of them dead from there, ate twice, and burned to death in 27 s.
+   * Out to 32 blocks with angry zombified piglins about (see pigsAbout): the other way off a blaze in
+   * sight is down (dig-out), into them.
    */
   private pillarBlaze(s: Sense): number | undefined {
     const bot = this.bot;
     if (this.shelter?.type !== 'pillar' || !this.holdingPillar() || !s.onGround || s.inWater || s.inLava) return undefined;
     const me = bot.entity.position;
+    const range = this.pigsAbout() ? 32 : 24;
     const blaze = Object.values(bot.entities)
-      .filter((e) => e.name === 'blaze' && e.position.distanceTo(me) <= 24)
+      .filter((e) => e.name === 'blaze' && e.position.distanceTo(me) <= range)
       .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))
       .find((e) => canSee(bot, e));
     if (!blaze || !boxPlan(bot, this.mcData, feetCell(bot)).ok) return undefined;
     return Math.round(blaze.position.distanceTo(me));
+  }
+
+  /**
+   * Zombified piglins after the bot within 16 blocks: a pack that comes at it as one, from wherever
+   * they are, at the pillar's foot or not: one there that last hit the bot over 8 s ago no longer
+   * counts as a mob that hits (see senseThreats). Side run 13's bot, up its hide pillar from them by a
+   * fortress, was taken down off it twice for a blaze 24 and 26 blocks off that could see it
+   * (dig-out), the first time with one at its foot that had hit it 16 s before; down, they were on it
+   * at once, and the second time it ran from them, was set alight by the blaze, and died 18 s later.
+   */
+  private pigsAbout(): boolean {
+    return /nether/.test(String(this.bot.game?.dimension ?? '')) && angryPiglins(this.bot, 16).length > 0;
   }
 
   /**
@@ -2475,7 +2490,8 @@ export class Reflexes {
             const shooter = Object.values(this.bot.entities).find(
               (e) => ((e.name === 'ghast' && e.position.distanceTo(at) <= 64) || (e.name === 'blaze' && e.position.distanceTo(at) <= 32)) && canSee(this.bot, e),
             );
-            const below = this.threatsNow().some((t) => t.kind === 'melee' && !FIREBALLERS.has(t.name) && t.dist < 6);
+            // Nor with angry zombified piglins about (see pigsAbout): walls on top instead (pillarBlaze).
+            const below = this.threatsNow().some((t) => t.kind === 'melee' && !FIREBALLERS.has(t.name) && t.dist < 6) || this.pigsAbout();
             if (shooter && !below) return `a ${shooter.name} ${Math.round(shooter.position.distanceTo(at))} blocks off sees the pillar: down to cover`;
           }
           // Getting down or out takes a few seconds; zombies circling at 6 blocks are back by then.
