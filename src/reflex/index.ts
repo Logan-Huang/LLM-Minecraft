@@ -1673,8 +1673,15 @@ export class Reflexes {
           // into a corner, were caught, and died there in two runs of six).
           // (Blazes in the air as well: up all the same with no more than two of them, see hidePlan.)
           const skels = s.engaged.filter((t) => t.name === 'wither_skeleton' && t.dist <= 8).length;
+          // One under 14 not yet being fought: up before it is on the bot. A hit through iron is 3, and
+          // the withering it brings takes 5 more over the next 10 s, so a bot at 10 is two hits from
+          // dead. Recording 86's bot, at 10 with no helmet, turned to fight one 4 blocks off; a second
+          // came, and it was dead 3 s later. Once the fight is on, it is finished (from 10 down, up).
+          const onSkel = this.current?.reflex.name === 'fight' && this.duelling !== undefined && this.bot.entities[this.duelling]?.name === 'wither_skeleton';
           const witherPair =
-            (skels >= 3 || (skels >= 2 && (s.health - s.withering < 16 || flyers.length > 0)) || (skels >= 1 && s.health - s.withering < 10)) &&
+            (skels >= 3 ||
+              (skels >= 2 && (s.health - s.withering < 16 || flyers.length > 0)) ||
+              (skels >= 1 && (s.health - s.withering < 10 || (s.health - s.withering < 14 && !onSkel)))) &&
             (flyers.length < 2 || (skels >= 2 && flyers.length <= 2));
           if (this.shelter || this.codeCovered() || !s.onGround || s.inWater || s.inLava) return undefined;
           const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
@@ -1953,7 +1960,7 @@ export class Reflexes {
         run: async (c, s) => {
           const ch = this.combatChoice(s) ?? this.combatChoice(this.sense());
           if (!ch) return undefined;
-          if (ch.target.name === 'creeper' || ch.target.name === 'blaze') this.duelling = ch.target.entity.id;
+          if (ch.target.name === 'creeper' || ch.target.name === 'blaze' || ch.target.name === 'wither_skeleton') this.duelling = ch.target.entity.id;
           const r = await fight(c, ch.target, () => this.threatsNow()).finally(() => {
             this.duelling = undefined;
           });

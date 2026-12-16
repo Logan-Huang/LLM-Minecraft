@@ -818,7 +818,17 @@ async function reset(c: Ctx): Promise<void> {
   c.reflexes.history.length = 0;
 }
 
-async function witherPair(c: Ctx, dist: number, count = 2, damage = 9, hole = false): Promise<{ ok: boolean; detail: string }> {
+async function witherPair(
+  c: Ctx,
+  dist: number,
+  count = 2,
+  damage = 9,
+  hole = false,
+  // late: another one summoned this many blocks off 2 s after the first (a fortress sends more);
+  // bare: no helmet (recording 86's kit). The pillar is not asked for then: the check is living,
+  // never under 5 health.
+  more: { late?: number; bare?: boolean } = {},
+): Promise<{ ok: boolean; detail: string }> {
   // Two wither skeletons on a bot at 11 health, with an iron sword, a shield and iron armour (a
   // fortress): fighting the pair took one bot from 11 health to dead in ten seconds. A player
   // builds up three blocks, out of their reach, and hits them from there.
@@ -832,7 +842,7 @@ async function witherPair(c: Ctx, dist: number, count = 2, damage = 9, hole = fa
   if (damage) cmd(`damage ${c.name} ${damage} minecraft:generic`);
   await waitFor(() => c.bot.health <= 20 - damage && countItem(c.bot, 'netherrack') === 16, 3000);
   for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
-    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+    if (!(more.bare && slot === 'head')) cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
   }
   await sleep(500);
   if (hole) {
@@ -851,27 +861,44 @@ async function witherPair(c: Ctx, dist: number, count = 2, damage = 9, hole = fa
   // At full health it fights (one, or a pair until health drops under 16): no pillar is needed.
   const skels = () => Object.values(c.bot.entities).filter((e) => e.name === 'wither_skeleton').length;
   const seen = await waitFor(() => skels() >= count, 5000);
-  const up = damage ? await waitFor(() => c.reflexes.sheltered?.type === 'pillar', 15_000) : true;
+  let low = c.bot.health;
+  const lowest = () => {
+    low = Math.min(low, c.bot.health);
+    return false;
+  };
+  if (more.late) {
+    await waitFor(lowest, 2000);
+    cmd(`summon wither_skeleton ${CX} ${P + 1} ${CZ + more.late}`);
+    await waitFor(() => skels() >= count + 1 || (lowest(), died), 3000);
+  }
+  const up = damage && !more.late ? await waitFor(() => (lowest(), c.reflexes.sheltered?.type === 'pillar'), 15_000) : true;
   const hUp = c.bot.health;
   const yUp = c.bot.entity.position.y;
   let traced = 0;
   const killed = await waitFor(() => {
+    lowest();
     if (Date.now() - traced >= 500) {
       traced = Date.now();
       traceLine(c);
     }
     return skels() === 0 || died;
   }, 60_000);
+  // The withering from the last hit runs on for up to 10 s after the kills.
+  if (more.late && killed && !died) await waitFor(() => (lowest(), died), 10_000);
   c.bot.removeListener('death', onDeath);
   const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
   // On top, the feet over the skeletons' heads (2.4 tall, standing at P + 1).
   const high = !hole || yUp >= P + 1 + 2.4;
+  const pillared = notes.some((n) => /pillar/.test(n));
   return {
     // Its own death flag and health, not the host's death list: a death left over from the scenario
     // before, recorded late, failed this one at once (and a bot at health 0, its death not yet
     // recorded, passed).
-    ok: seen && up && killed && skels() === 0 && !died && c.bot.health > 0 && high,
-    detail: `${notes.join(' / ')} | health ${h0}→${hUp} on the pillar (feet at ${yUp.toFixed(1)})→${c.bot.health}, food ${c.bot.food}`,
+    // With another coming, more than two hits from dead all through (a hit is 3, and its withering 5).
+    ok: seen && up && killed && skels() === 0 && !died && c.bot.health > 0 && high && (!more.late || low >= 5),
+    detail: more.late
+      ? `${notes.join(' / ')} | health ${h0}, lowest ${low.toFixed(1)}, end ${c.bot.health.toFixed(1)}; ${pillared ? 'built up' : 'no pillar'}; ${died ? 'died' : killed ? 'both killed' : `${skels()} left after 60 s`}`
+      : `${notes.join(' / ')} | health ${h0}→${hUp} on the pillar (feet at ${yUp.toFixed(1)})→${c.bot.health}, food ${c.bot.food}`,
   };
 }
 
@@ -4126,6 +4153,13 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // One wither skeleton on a bot at full health, iron armour, sword and shield, no healing: a fight,
     // fought shield up with critical hits. The detail line says how much health it cost.
     return witherPair(c, 4, 1, 0);
+  },
+
+  async 'wither-one-mid'(c) {
+    // Recording 86's bot, at 10 health in a fortress (iron chestplate, leggings and boots, no helmet,
+    // iron sword and shield), fought one wither skeleton; a second came 1 s later, and it was hit
+    // from 10 to 1.4 in 2 s and died running. One 4 blocks off, another 10 blocks off 2 s later.
+    return witherPair(c, 4, 1, 10, false, { late: 10, bare: true });
   },
 
   async 'wither-one-low'(c) {
