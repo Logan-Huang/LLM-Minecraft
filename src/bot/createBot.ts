@@ -1,3 +1,4 @@
+import { clearEffectsOnDeath } from './effects.js';
 import mineflayer, { type Bot } from 'mineflayer';
 import minecraftData, { type IndexedData } from 'minecraft-data';
 import pathfinderPkg from 'mineflayer-pathfinder';
@@ -455,6 +456,7 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
     checkTimeoutInterval: 60_000,
   });
   trackAir(bot);
+  clearEffectsOnDeath(bot);
   trackSightings(bot);
   trackTrail(bot);
   bot.loadPlugin(pathfinder);

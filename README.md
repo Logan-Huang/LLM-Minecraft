@@ -1554,7 +1554,11 @@ iron ore 13 blocks off through stone and then gave it up.
 ### Starting over after a death
 
 A death far from the items leaves the bot at its bed, or with no bed at the world spawn, with
-nothing. (The test harnesses start a player at a random spot, so they make that spot its spawn
+nothing, and with no effects, as the game clears them: mineflayer keeps one entity for the bot
+across a death, and the effects on it stayed (recording 80's bot, killed by a wither skeleton in the
+Nether, was still counted as withering 9 minutes later in the Overworld, and the flee reflex ran it
+from a skeleton and a zombie at 13 health). The bot now clears them when it dies (fixed; scenario
+`effects-death`, old 0 of 2, new 3 of 3; not yet in a live run). (The test harnesses start a player at a random spot, so they make that spot its spawn
 point, and the timelapse also the world spawn, as in a new world; before that a death respawned
 the bot thousands of blocks from everything it had.) Some milestones say what
 must still hold once they are done (a stone or better pickaxe, a sword or axe, food worth 8 hunger
@@ -2303,6 +2307,17 @@ npm run test:eye-pickup
 npm run test:eye-pickup -- --water
 npm run test:eye-pickup -- --ice
 npm run test:eye-pickup -- --deep
+```
+
+The effects-death check gives the bot the wither effect for 60 s on a stone floor at y 150 over x/z
+7300 (its spawn point set there too), kills it with `/kill`, and passes when, 3 s after the
+respawn, the reflexes count no withering to come and no effect is left on the bot's entity. The
+code before kept the effect (old 0 of 2: 30 points of withering still to come after the respawn, as
+before the death); the bot now clears its effects when it dies (new 3 of 3). See Starting over after
+a death.
+
+```bash
+npm run test:effects-death
 ```
 
 Recording 72's portal back from the Nether was under the sea: at y -53, over 100 blocks under the

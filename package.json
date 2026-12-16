@@ -26,6 +26,7 @@
     "test:bucket-far": "tsx test/integration/bucket-far.ts",
     "test:stronghold-lake": "tsx test/integration/stronghold-lake.ts",
     "test:eye-pickup": "tsx test/integration/eye-pickup.ts",
+    "test:effects-death": "tsx test/integration/effects-death.ts",
     "test:lake-line": "tsx test/integration/lake-line.ts",
     "test:cave-line": "tsx test/integration/cave-line.ts",
     "test:sea-stop": "tsx test/integration/sea-stop.ts",
