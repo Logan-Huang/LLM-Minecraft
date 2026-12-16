@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import { createRequire } from 'node:module';
-import { airborneOverDrop, coastsOverDrop, deepDropAt, edgeAhead, guardJumps, guardRecentre, landsWithin, standLevel } from '../../src/bot/edge.js';
+import { airborneOverDrop, coastsOverDrop, deepDropAt, edgeAhead, guardJumps, guardRecentre, keepCrouched, landsWithin, standLevel } from '../../src/bot/edge.js';
 
 /** A world from a function of the block position to a name ('air' and the like are empty). */
 function world(name: (p: Vec3) => string) {
@@ -232,4 +232,41 @@ test('landsWithin: off a one-block step with a shaft past it, feet over the step
   assert.equal(landsWithin(shaft, { x: -249.5, y: 23.3, z: 285.5 }, 3), true);
   assert.equal(landsWithin(sea, { x: 65.5, y: 92, z: 0.5 }, 3), false, 'over the lava sea');
   assert.equal(landsWithin(world((p) => (p.y <= 20 ? 'water' : 'air')), { x: 0.5, y: 23, z: 0.5 }, 3), true, 'water breaks it');
+});
+
+// Recording 82's corner: a ledge at x 0 (floor at y 149, z 1..3) beside a dirt bank 2 high at x 1
+// (z 1..3), a strip at x 1 north of it (floor at y 149, z -3..0), and x 0 z 0 open down to y 128.
+const corner = world((p) => {
+  if (p.y === 149 && p.x === 0 && p.z >= 1 && p.z <= 3) return 'stone';
+  if (p.y === 149 && p.x === 1 && p.z >= -3 && p.z <= 3) return 'stone';
+  if (p.x === 1 && (p.y === 150 || p.y === 151) && p.z >= 1 && p.z <= 3) return 'dirt';
+  return p.y <= 128 ? 'bedrock' : 'air';
+});
+
+test('keepCrouched: a crouched step pushed along the bank past its corner, wholly over the open cell, is undone; not crouched, onto a floor or over a short drop it is let be', () => {
+  const fake = (pos: Vec3, sneak: boolean, blockAt = corner) => ({
+    entity: { position: pos, onGround: true, velocity: new Vec3(0, 0, -0.05) },
+    blockAt,
+    pathfinder: { movements: { maxDropDown: 3 } },
+    getControlState: (k: string) => k === 'sneak' && sneak,
+  });
+  // Against the bank's west face (x 0.7, its feet touching x 1 only at the edge), z 0.75: over the
+  // ledge's floor at z 1. The next tick takes it to z 0.69: over x 0 z 0, open 21 blocks down.
+  const firm = { x: 0.7, y: 150, z: 0.75, onGround: true };
+  const over = fake(new Vec3(0.7, 150, 0.69), true);
+  assert.equal(keepCrouched(over as never, firm), true);
+  assert.deepEqual([over.entity.position.x, over.entity.position.z], [0.7, 0.75]);
+  assert.equal(over.entity.velocity.z, 0);
+  // Not crouched: the game would let it walk off too.
+  const walking = fake(new Vec3(0.7, 150, 0.69), false);
+  assert.equal(keepCrouched(walking as never, firm), false);
+  assert.equal(walking.entity.position.z, 0.69);
+  // A step that still has the ledge's floor under its feet.
+  const along = fake(new Vec3(0.7, 150, 0.72), true);
+  assert.equal(keepCrouched(along as never, firm), false);
+  // The open cell only 2 deep: a drop the pathfinder takes anyway.
+  const shallow = world((p) => (p.y === 147 ? 'stone' : corner(p).name));
+  assert.equal(keepCrouched(fake(new Vec3(0.7, 150, 0.69), true, shallow) as never, firm), false);
+  // No firm footing last tick (in the air, or moved by the server): nothing to go back to.
+  assert.equal(keepCrouched(fake(new Vec3(0.7, 150, 0.69), true) as never, undefined), false);
 });

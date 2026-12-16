@@ -88,7 +88,9 @@
     "test:eat-bite": "tsx test/integration/eat-bite.ts",
     "test:pillar-strand": "tsx test/integration/pillar-strand.ts",
     "test:walk-pickaxe": "tsx test/integration/walk-pickaxe.ts",
-    "test:stale-collect": "tsx test/integration/stale-collect.ts"
+    "test:stale-collect": "tsx test/integration/stale-collect.ts",
+    "test:corner-hole": "tsx test/integration/corner-hole.ts",
+    "test:delta-stall": "tsx test/integration/delta-stall.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",

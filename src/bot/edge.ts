@@ -181,6 +181,53 @@ export function guardRecentre(bot: Bot): void {
   };
 }
 
+/**
+ * Keep a crouched bot on its floor, as the game does. A player crouching can't step off the block
+ * under them; prismarine-physics clips the step the same way, but it takes any block whose edge the
+ * bot's feet only touch as something to stand on, where its own collisions (and the game's) need the
+ * feet over it. A bot pushed along a wall's face, its feet touching the floor beside only at its edge,
+ * steps past the end of the wall into the open cell beyond and falls, crouched. Recording 82's bot,
+ * crouched at a cliff's edge on the way down a mountainside, went round the corner of a dirt bank on
+ * the edge of a 25-block drop and fell to its death. Here a tick that took a crouched bot on the
+ * ground (at `firm`, where it stood on a floor) wholly off any floor, at the same height, over a drop
+ * deeper than the pathfinder takes, is undone: it stays where it stood, its speed across stopped.
+ * Returns whether it put the bot back.
+ */
+export function keepCrouched(bot: Bot, firm: Footing | undefined): boolean {
+  try {
+    const e = bot.entity as unknown as { position?: Vec3; velocity?: Vec3; isInWater?: boolean } | undefined;
+    const p = e?.position;
+    if (!firm || !p || e?.isInWater || !bot.getControlState('sneak')) return false;
+    if (Math.abs(p.y - firm.y) > 1e-6) return false;
+    const moved = Math.hypot(p.x - firm.x, p.z - firm.z);
+    if (moved < 1e-6 || moved > 0.75) return false;
+    const blockAt = (q: Vec3) => bot.blockAt(q) as BlockLike;
+    if (footSupported(blockAt, p)) return false;
+    const m = bot.pathfinder?.movements as unknown as { maxDropDown?: number } | undefined;
+    if (landsWithin(blockAt, p, Math.max(3, m?.maxDropDown ?? 3))) return false;
+    p.x = firm.x;
+    p.z = firm.z;
+    if (e?.velocity) {
+      e.velocity.x = 0;
+      e.velocity.z = 0;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Where the bot stands now if it is on the ground with a floor under its feet (see keepCrouched). */
+function firmFooting(bot: Bot): Footing | undefined {
+  const f = footing(bot);
+  if (!f?.onGround) return undefined;
+  try {
+    return footSupported((q) => bot.blockAt(q) as BlockLike, f) ? f : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Hold sneak at deep edges for as long as the bot runs. */
 export function guardEdges(bot: Bot): void {
   guardRecentre(bot);
@@ -192,11 +239,20 @@ export function guardEdges(bot: Bot): void {
   // Where this tick's physics left the bot, before the pathfinder's listener (which may stop it in
   // full, see holdEdge) has run.
   let stepped: Footing | undefined;
+  // Where the bot stood on a floor at the end of the last tick (see keepCrouched).
+  let firm: Footing | undefined;
   const ee = bot as unknown as { prependListener?: (event: string, fn: () => void) => void };
-  if (typeof ee.prependListener === 'function') ee.prependListener.call(bot, 'physicsTick', () => (stepped = footing(bot)));
+  if (typeof ee.prependListener === 'function')
+    ee.prependListener.call(bot, 'physicsTick', () => {
+      if (keepCrouched(bot, firm)) log.debug(`edge: a crouched step went off the floor over the drop; kept at ${fmtPos(bot.entity.position)}`);
+      stepped = footing(bot);
+    });
+  // Moved by the server: where it stood before is no guide.
+  bot.on('forcedMove', () => (firm = undefined));
   bot.on('physicsTick', () => {
     if (holdEdge(bot, stepped)) log.debug(`edge: the pathfinder's stop would have put the bot over the drop; kept at ${fmtPos(bot.entity.position)}`);
     stepped = undefined;
+    firm = firmFooting(bot);
     try {
       const e = bot.entity as unknown as { position: Vec3; velocity: Vec3; onGround: boolean; yaw: number } | undefined;
       if (!e?.position || bot.health <= 0 || !e.onGround) return release();

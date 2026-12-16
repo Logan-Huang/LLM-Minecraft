@@ -27,7 +27,7 @@ import { guardDive, headUnderWater, isWaterBlock, sunkWater, trackAir } from './
 import { slowDigCost } from './slowDigs.js';
 import { trackSightings } from './sightings.js';
 import { trackTrail } from './trail.js';
-import { guardEdges, guardJumps } from './edge.js';
+import { deepDropAt, guardEdges, guardJumps } from './edge.js';
 import { endSearchOnArrival } from './halt.js';
 import { lavaRunsIn } from './lavaFlow.js';
 
@@ -341,10 +341,30 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   // hand, while a straight jump up to the north was open (test:corner-jump).
   const mdg = m as unknown as { getMoveDiagonal: (node: Pt, dir: { x: number; z: number }, neighbors: Pt[]) => void };
   const moveDiagonal = mdg.getMoveDiagonal;
-  mdg.getMoveDiagonal = function (this: { getBlock: (n: Pt, dx: number, dy: number, dz: number) => { physical: boolean; safe: boolean } }, node, dir, neighbors) {
+  mdg.getMoveDiagonal = function (
+    this: { getBlock: (n: Pt, dx: number, dy: number, dz: number) => { physical: boolean; safe: boolean }; maxDropDown?: number },
+    node,
+    dir,
+    neighbors,
+  ) {
     if (this.getBlock(node, dir.x, 0, dir.z).physical) {
       for (const [sx, sz] of [[0, dir.z], [dir.x, 0]] as const) {
         for (const dy of [1, 2]) if (!this.getBlock(node, sx, dy, sz).safe) return;
+      }
+    } else {
+      // A step past a solid corner goes round it through the other side's cell: the bot's body is
+      // pushed along the corner's face until it is past it, and for a tick it stands wholly in that
+      // cell, its feet only touching the floors it comes from and goes to. With no floor there, over
+      // a deep drop, it falls. Recording 82's bot, going for sheep down a mountainside, stepped from
+      // a ledge past a dirt corner to the cell beyond, with the cell round the corner open 25 blocks
+      // down; it fell to its death with all it had.
+      const open = (sx: number, sz: number) => this.getBlock(node, sx, 0, sz).safe && this.getBlock(node, sx, 1, sz).safe;
+      const a = open(0, dir.z);
+      const b = open(dir.x, 0);
+      if (a !== b) {
+        const [sx, sz] = a ? [0, dir.z] : [dir.x, 0];
+        const at = { x: node.x + sx + 0.5, z: node.z + sz + 0.5 };
+        if (deepDropAt((p) => bot.blockAt(p), at, node.y, Math.max(3, this.maxDropDown ?? 3))) return;
       }
     }
     moveDiagonal.call(this, node, dir, neighbors);

@@ -1010,6 +1010,39 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   const walked = () => trail.map((t) => t.p);
   let offTrail = 0;
   let wentBack: string | undefined;
+  // Every way from here blocked for the legs (or the turns used up): a walk over the open ground
+  // instead, the pathfinder's way round, which bridges no lava and no deep drop (see createBot), as a
+  // player picks a way across a basalt delta. A blaze bench bot (job1254, run 3) stood at the end of
+  // its own bridge 6 blocks over a delta's lava pools: its legs south and west stopped at once at
+  // "lava ahead", east and north got a block, and four calls running ended in about a second each,
+  // 0 or 1 blocks on, until the planner gave up on the search and sent it to explore (30 blocks).
+  let walks = 0;
+  const walkedRound: string[] = [];
+  const walkRound = async (): Promise<string | undefined> => {
+    if (walks >= 4 || timeLeft(ctx) < 25_000) return undefined;
+    walks++;
+    const k = COMPASS_ORDER.indexOf(main);
+    const keepOff = zonesToAvoid(bot).filter((z) => z.always);
+    for (const w of [main, COMPASS_ORDER[(k + 1) % 4]!, COMPASS_ORDER[(k + 3) % 4]!]) {
+      if (timeLeft(ctx) < 20_000) break;
+      if (keepOff.length && legIntoZone(bot.entity.position, w, keepOff)) continue;
+      const d = COMPASS[w]!;
+      const from = bot.entity.position.clone();
+      const to = from.plus(d.scaled(16));
+      const r = await gotoGoal(ctx, new goals.GoalNearXZ(Math.floor(to.x), Math.floor(to.z), 3), Math.min(20_000, timeLeft(ctx) - 12_000)).then(
+        () => 'there',
+        (e: Error) => (checkAbort(ctx), e.message),
+      );
+      const moved = bot.entity.position.minus(from);
+      const along = Math.round(moved.x * d.x + moved.z * d.z);
+      log.debug(`findFortress: no leg gets on from ${fmt(from.floored())}; a walk ${w}: ${along} blocks on (${r})`);
+      if (along >= 4) {
+        walkedRound.push(`walked ${along} blocks ${w} over open ground where no leg got on`);
+        return w;
+      }
+    }
+    return undefined;
+  };
   let seen = fortressInSight(ctx);
   while (!seen) {
     checkAbort(ctx);
@@ -1096,10 +1129,17 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
       }
       blockedHere.add(dirName);
       const next = turnFrom(dirName, (turns.length - offTrail) % 2 === 1, blockedHere, walked(), bot.entity.position, main);
-      if (!next) break;
+      if (!next || turns.length - offTrail >= 7) {
+        const w = await walkRound();
+        if (!w) break;
+        dirName = w;
+        blockedHere.clear();
+        trail.push({ p: bot.entity.position.clone(), at: Date.now() });
+        seen = fortressInSight(ctx);
+        continue;
+      }
       dirName = next;
       turns.push(dirName);
-      if (turns.length - offTrail >= 8) break;
     } else {
       blockedHere.clear();
       // A leg back against the main bearing (every other way was blocked): only as far as it takes to
@@ -1116,7 +1156,7 @@ export async function findFortress(ctx: SkillContext, direction = 'ahead'): Prom
   heading.set(bot, dirName);
   const travelled = Math.round(Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
   const tools = madeTools.length ? ` (made a new ${madeTools.join(' and a ')} on the way, the last one all but worn out)` : '';
-  const way = (turns.length ? ` (turned ${turns.join(', ')} around obstacles)` : '') + (wentBack ? ` (${wentBack})` : '') + tools;
+  const way = (turns.length ? ` (turned ${turns.join(', ')} around obstacles)` : '') + (wentBack ? ` (${wentBack})` : '') + (walkedRound.length ? ` (${walkedRound.join('; ')})` : '') + tools;
   if (!seen) {
     return `Travelled ${travelled} blocks ${dirName}${way} to ${fmt(bot.entity.position.floored())}; no fortress in sight yet: call findFortress() again to go on, or findFortress('<direction>') to try another way`;
   }
