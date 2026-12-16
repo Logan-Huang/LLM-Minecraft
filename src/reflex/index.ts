@@ -214,6 +214,14 @@ export function safePerchFall(health: number): number {
   return Math.max(0, Math.min(10, Math.floor(health) - 7));
 }
 
+/**
+ * How long to leave alone a mob that a fight could not get at, nor it at the bot, the nth time in a
+ * row (see the fight reflex): 20 s, then a minute, then two.
+ */
+export function stallLeaveMs(n: number): number {
+  return n >= 3 ? 120_000 : n === 2 ? 60_000 : 20_000;
+}
+
 /** Each bot's reflex layer, for the agent's code to ask it for camp walls (see campWalls). */
 const reflexesOf = new WeakMap<Bot, Reflexes>();
 
@@ -346,6 +354,8 @@ export class Reflexes {
   /** Mobs whose arrows or fireballs were aimed at the bot, hit or miss (when the last one was shot). */
   private readonly shooters = new Map<number, number>();
   private readonly leaveAlone = new Map<number, number>();
+  /** Fights that got nowhere with a mob, how many in a row (3 minutes apart at most) and the last (see stallLeave). */
+  private readonly stalls = new Map<number, { n: number; at: number }>();
   /** Flyers a fight could neither reach nor shoot: not fought again for a while unless in sword reach. */
   private readonly untouchable = new Map<number, number>();
   /** Rods on the ground the bot has dashed out of its walls for, and how often (see rod-sortie). */
@@ -576,6 +586,14 @@ export class Reflexes {
       return true;
     }
     return (this.attackers.get(t.entity.id) ?? 0) > now - 3000;
+  }
+
+  /** How long to leave a mob alone after a fight with it got nowhere: 20 s, then 60, then 120 (3 minutes apart at most). */
+  private stallLeave(id: number, now: number): number {
+    for (const [k, v] of this.stalls) if (now - v.at > 180_000) this.stalls.delete(k);
+    const n = (this.stalls.get(id)?.n ?? 0) + 1;
+    this.stalls.set(id, { n, at: now });
+    return stallLeaveMs(n);
   }
 
   /** Who hit the bot, or shot at it, and when (the later of the two). */
@@ -1802,6 +1820,19 @@ export class Reflexes {
           if (!r.killed && r.lost === 0) {
             // Couldn't get at it (across water, up a cliff) and it isn't hurting us: stop chasing it.
             for (const e of r.targets) this.leaveAlone.set(e.id, Date.now() + 20_000);
+            // Nor the walkers by it that had seconds to get at the bot and did not (see fight's
+            // penned), and for longer each time it comes to this with the same one: they are still
+            // where they could not get at it. Recording 80's bot went for two zombies in a cave by its
+            // shaft by turns, 8 fights in 3.5 minutes, each with no swing, on one bucket of water.
+            if (r.stalled) {
+              const now = Date.now();
+              const left = [r.stalled, ...(r.penned ?? [])].map((e) => {
+                const ms = this.stallLeave(e.id, now);
+                this.leaveAlone.set(e.id, now + ms);
+                return `${e.name} #${e.id} ${Math.round(ms / 1000)} s`;
+              });
+              log.debug(`fight: could not get at it, nor it at the bot: leaving alone ${left.join(', ')}`);
+            }
             // A creeper that went off against the shield is worth a word all the same.
             return ch.target.name === 'creeper' ? r.note : undefined;
           }

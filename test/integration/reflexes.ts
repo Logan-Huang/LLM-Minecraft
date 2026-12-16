@@ -1483,6 +1483,95 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'penned-pair'(c) {
+    // Recording 80's bucket stage: two zombies in a cave beside its shaft, 3.4 to 4.7 blocks off,
+    // neither able to get at the bot nor it at them. Each fight gave up after 8 s with no swing and
+    // left alone only the zombie it went for; the other one broke into the next turn's code, and the
+    // calm wait before each turn waited up to a minute on it: 3.5 minutes and 8 turns on one bucket.
+    // Here each zombie is shut in a cell of its own, one block across and two high, behind a wall three
+    // thick with a slit through it at eye height: in sight 4.0 and 4.5 blocks off, out of reach both
+    // ways. The walls at the sides and back are four thick, as the bot went round to a thinner one and
+    // hit through it (see `wall-hit`); in a pen the zombies could walk about in, the old code's fights
+    // came and went with where they stood. The agent's turns are played as it plays them: wait for calm, then code that runs
+    // until a reflex breaks in, again and again, for 3 minutes (the recording's stall was 3.5). It
+    // passes with the code running 75% of the time or more, and 4 fights or fewer.
+    cmd(`give ${c.name} iron_sword`);
+    await waitFor(() => countItem(c.bot, 'iron_sword') > 0, 3000);
+    // Toward +z, away from the arena's lava pit and pool: the front wall from z Z to Z + 2, the cells
+    // at Z + 3 (x CX and CX - 2), the back wall from Z + 4 to Z + 7.
+    const Z = CZ + 3;
+    cmd(`fill ${CX - 6} ${P + 1} ${Z} ${CX + 4} ${P + 5} ${Z + 7} stone`);
+    cmd(`fill ${CX} ${P + 1} ${Z + 3} ${CX} ${P + 2} ${Z + 3} air`);
+    cmd(`fill ${CX - 2} ${P + 1} ${Z + 3} ${CX - 2} ${P + 2} ${Z + 3} air`);
+    cmd(`fill ${CX - 2} ${P + 2} ${Z} ${CX} ${P + 2} ${Z + 2} air`);
+    await tp(c, CX + 0.5, P + 1, Z - 0.5);
+    cmd(`summon zombie ${CX + 0.5} ${P + 1} ${Z + 3.5} {IsBaby:0b,PersistenceRequired:1b}`);
+    cmd(`summon zombie ${CX - 1.5} ${P + 1} ${Z + 3.5} {IsBaby:0b,PersistenceRequired:1b}`);
+    await waitFor(() => Object.values(c.bot.entities).filter((e) => e.name === 'zombie').length >= 2, 5000);
+    const DUR = 180_000;
+    const end = Date.now() + DUR;
+    let acting = 0;
+    let samples = 0;
+    let turns = 0;
+    const sampler = setInterval(() => {
+      samples++;
+      if (c.host.acting) acting++;
+    }, 500);
+    try {
+      while (Date.now() < end) {
+        await c.reflexes.waitForCalm(30_000);
+        if (Date.now() >= end) break;
+        const a = await c.host.startAction();
+        turns++;
+        await Promise.race([a.interrupted, sleep(Math.max(0, end - Date.now()))]);
+        a.stop();
+      }
+    } finally {
+      clearInterval(sampler);
+    }
+    const fights = c.reflexes.history.filter((h) => h.name === 'fight');
+    const share = acting / Math.max(1, samples);
+    const zombies = Object.values(c.bot.entities).filter((e) => e.name === 'zombie').length;
+    cmd(`kill @e[type=zombie,x=${CX},y=${P},z=${Z + 3},distance=..12]`);
+    cmd(`fill ${CX - 6} ${P + 1} ${Z} ${CX + 4} ${P + 5} ${Z + 7} air`);
+    return {
+      ok: share >= 0.75 && fights.length <= 4 && zombies === 2 && c.bot.health >= 20 && c.host.deaths.length === 0,
+      detail: `${fights.length} fights (${fights.map((h) => h.reason).join(' / ')}) | code running ${Math.round(share * 100)}% of ${DUR / 1000} s over ${turns} turns, ${c.host.interrupts.length} broken into | zombies ${zombies} | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
+  async 'wall-hit'(c) {
+    // A zombie shut in a pen one block wide, its walls a block thick, the bot outside against the
+    // wall two blocks from it: close enough to fight, but no swing of a player's gets through stone.
+    // A test bot walked round a pen of zombies and killed both through its wall, the server taking
+    // every hit. Here not one hit on it may land, in 20 s.
+    cmd(`give ${c.name} iron_sword`);
+    await waitFor(() => countItem(c.bot, 'iron_sword') > 0, 3000);
+    cmd(`fill ${CX + 1} ${P + 1} ${CZ - 1} ${CX + 3} ${P + 3} ${CZ + 1} stone`);
+    cmd(`fill ${CX + 2} ${P + 1} ${CZ} ${CX + 2} ${P + 2} ${CZ} air`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`summon zombie ${CX + 2.5} ${P + 1} ${CZ + 0.5} {IsBaby:0b,PersistenceRequired:1b}`);
+    const zombie = () => Object.values(c.bot.entities).find((e) => e.name === 'zombie');
+    await waitFor(() => Boolean(zombie()), 5000);
+    const id = zombie()?.id;
+    let hits = 0;
+    const onHurt = (e: { id: number }) => {
+      if (e.id === id) hits++;
+    };
+    c.bot.on('entityHurt', onHurt as never);
+    const fought = await waitFor(() => c.reflexes.busyWith === 'fight' || c.reflexes.history.some((h) => h.name === 'fight'), 8000);
+    await sleep(20_000);
+    c.bot.removeListener('entityHurt', onHurt as never);
+    const alive = Boolean(zombie());
+    const runs = c.reflexes.history.filter((h) => h.name === 'fight').map((h) => h.note ?? h.error ?? h.reason);
+    cmd(`kill @e[type=zombie,x=${CX},y=${P},z=${CZ},distance=..8]`);
+    cmd(`fill ${CX + 1} ${P + 1} ${CZ - 1} ${CX + 3} ${P + 3} ${CZ + 1} air`);
+    return {
+      ok: fought && alive && hits === 0 && c.bot.health >= 20,
+      detail: `${runs.join(' / ') || 'no fight'} | ${hits} hits on the zombie, ${alive ? 'alive' : 'dead'} | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
   async 'polar-bear-unarmed'(c) {
     // A polar bear the bot angered, and no weapon: 30 health against 1-damage punches. It is slower
     // than a sprint, so run instead of fighting. Only the open run counts: the arena is an island

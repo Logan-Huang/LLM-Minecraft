@@ -16,6 +16,7 @@ import { installDigWatchdog } from './digWatch.js';
 import { log } from '../log/logger.js';
 import { installDigGuard } from './digGuard.js';
 import { installSweepGuard } from './sweep.js';
+import { installHitSightGuard } from './hitSight.js';
 import { dangerStepCost } from './danger.js';
 import { burnStepCost, isSwim } from './burns.js';
 import { pileStepCost } from './housekeeping.js';
@@ -468,6 +469,8 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   bot.once('spawn', () => installToolEconomy(bot));
   // bot.attack too: a sword's sweep must not catch a zombified piglin beside the target.
   bot.once('spawn', () => installSweepGuard(bot));
+  // And no hit on a mob behind a wall, which the server would take (see hitSight.ts).
+  bot.once('spawn', () => installHitSightGuard(bot));
   installDigWatchdog(bot);
   // Which windows open, for the logs: one opened by putting a block against a furnace or table
   // makes the server ignore clicks in the inventory until it is closed.

@@ -430,6 +430,14 @@ test('the code digging out of its walls is seen after mineflayer-pathfinder drop
   assert.equal(r.shelter, undefined, 'the dig listener works again');
 });
 
+test('stallLeaveMs: a mob out of reach both ways is left alone longer each time a fight with it gets nowhere', async () => {
+  const { stallLeaveMs } = await import('../../src/reflex/index.js');
+  assert.equal(stallLeaveMs(1), 20_000, 'the first time, as before');
+  assert.equal(stallLeaveMs(2), 60_000, 'a minute the second time');
+  assert.equal(stallLeaveMs(3), 120_000, 'two the third');
+  assert.equal(stallLeaveMs(7), 120_000, 'and no longer after that');
+});
+
 test('perchDrop: no perch walls for a fall onto firm ground it lands from, with only blazes shooting', async () => {
   const { perchDrop, safePerchFall } = await import('../../src/reflex/index.js');
   // A bridge one wide along x at y 66 (the bot's feet at 67), open on both sides (z 1 and -1), the

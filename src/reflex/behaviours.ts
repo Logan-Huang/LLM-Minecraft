@@ -1895,7 +1895,7 @@ export async function fight(
   c: ReflexCtx,
   first: Threat,
   threats: () => Threat[],
-): Promise<{ note: string; killed: number; lost: number; targets: Entity[]; outOfReach?: Entity; stalled?: Entity }> {
+): Promise<{ note: string; killed: number; lost: number; targets: Entity[]; outOfReach?: Entity; stalled?: Entity; penned?: Entity[] }> {
   if (first.name === 'creeper') return duelCreeper(c, first.entity);
   const { bot } = c;
   const weapon = bestWeapon(bot);
@@ -1941,7 +1941,12 @@ export async function fight(
   const distTo = (e: Entity) => e.position.distanceTo(bot.entity.position);
   const archer = (e: Entity) => ARCHERS.has(e.name ?? '') || tridentThrower(e);
   let closest = distTo(target);
+  // Walkers within 8 blocks and when each first was, and who hit the bot: one by it for seconds of a
+  // fight that got nowhere, and that never hit it, can't get at it (see penned below).
+  const closeSince = new Map<number, { e: Entity; since: number }>();
+  const hitBy = new Set<number>();
   const onHurt = (e: Entity, source?: Entity) => {
+    if (e === bot.entity && source) hitBy.add(source.id);
     const byUs = !source || source.id === bot.entity.id;
     const shotFromAfar = Boolean(source && archer(source) && distTo(source) > 3.5);
     if ((targeted.has(e) && byUs) || (e === bot.entity && source && targeted.has(source) && !shotFromAfar)) progress = Date.now();
@@ -1981,6 +1986,8 @@ export async function fight(
         closest = d;
         progress = Date.now();
       }
+      const all = threats();
+      for (const t of all) if (t.kind === 'melee' && t.dist <= 8 && !closeSince.has(t.entity.id)) closeSince.set(t.entity.id, { e: t.entity, since: Date.now() });
       if (Date.now() - progress > (archer(target) ? ARCHER_STALL_MS : 8000)) {
         outcome = 'could not get at it';
         stalled = target;
@@ -1989,7 +1996,7 @@ export async function fight(
       // Keep after the current target until it is 16 blocks off, even when it ducks out of sight.
       // A blaze or ghast to shoot at: until 24 off (one knocked back by an arrow went on shooting from there).
       const keep = isFlyer(target) && launcher(skillCtx(c, 1000))?.item === 'bow' ? 24 : 16;
-      const near = threats().filter((t) => (t.engage || (t.entity === target && t.dist < keep)) && t.kind !== 'explosive' && t.kind !== 'avoid');
+      const near = all.filter((t) => (t.engage || (t.entity === target && t.dist < keep)) && t.kind !== 'explosive' && t.kind !== 'avoid');
       log.debug(`fight #${target.id}: alive=${alive(target)} near=${near.map((t) => `${t.name}@${t.dist.toFixed(1)}`).join(',')} health=${bot.health} held=${bot.heldItem?.name ?? '-'}${bot.usingHeldItem ? ' (in use)' : ''} goal=${bot.pathfinder.goal?.constructor.name ?? '-'}${bot.pathfinder.isMoving() ? ' moving' : ''} ${watch.state()}`);
       if (!near.length) break;
       // Something else swapped the sword out (an action still winding down, a bow drawn): put it back.
@@ -2203,6 +2210,14 @@ export async function fight(
   const lost = Math.max(0, Math.round(startHealth - bot.health));
   const killed = [...targeted].filter((e) => !alive(e)).map((e) => e.name ?? 'mob');
   const summary = killed.length ? `killed ${summarize(killed)}` : 'nothing killed';
+  // A fight that got nowhere with no harm done: the other walkers that were within 8 blocks for 4 s
+  // or more of it and never hit the bot can't get at it either. Recording 80's bot, in a shaft with
+  // two zombies in a cave beside it, went for one, gave up after 8 s and left only that one alone;
+  // the other broke into the next turn's code, and so on by turns for 3.5 minutes.
+  const penned =
+    stalled && alive(stalled) && lost === 0
+      ? [...closeSince.values()].filter(({ e, since }) => e !== stalled && alive(e) && !hitBy.has(e.id) && Date.now() - since >= 4000 && distTo(e) <= 8).map(({ e }) => e)
+      : [];
   return {
     note: `Fought ${first.name === target.name ? `a ${first.name}` : 'hostile mobs'}${weapon ? ` with ${weapon.name}` : ' bare-handed'}${shots ? ` and ${shots} arrow${shots === 1 ? '' : 's'}` : ''}: ${summary}${outcome ? `, ${outcome}` : ''} (lost ${lost} health, ${hp(bot)}).`,
     killed: killed.length,
@@ -2210,6 +2225,7 @@ export async function fight(
     targets: [...targeted],
     ...(outOfReach ? { outOfReach } : {}),
     ...(stalled && alive(stalled) ? { stalled } : {}),
+    ...(penned.length ? { penned } : {}),
   };
 }
 
