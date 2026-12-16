@@ -3401,7 +3401,16 @@ second spawner fell back from 5 blazes and boxed out from 6: 2 rods dropped near
 1, the other lying 17.7 blocks off among the 6 blazes. The third found no fortress in its 20 turns
 (13 LLM calls), and its search went back over ground it had searched; 6 times the perch walls (see
 hide) went up round it on its bridge for a ghast 52 to 64 blocks off, 23 to 36 s each and about 170 s
-in all, and from them it shot 3 ghasts dead.
+in all, and from them it shot 3 ghasts dead. A fourth bench, on the code of 16 December 14:02
+(81e4b09), the same three runs of up to 20 turns from the same spot with the same kit: none of the
+three had its 7 rods, and none died. The first saw a fortress 112 blocks off in its 5th turn, and 1
+rod dropped there, 10.7 blocks off, which it picked up 3 s later (12 LLM calls). The second saw a
+fortress 103 blocks off in its 2nd turn and fought at the spawner the first had fought at; 6 rods
+dropped near it, and it picked up 4 of them, 4 to 22 s after they fell, and ended its 20 turns with 4
+(12 LLM calls). Of the other 2, one fell 21.6 blocks off on a wall top across a gap, the case the
+`rod-walk` check now covers, and the other 4.6 blocks off; both were 96 blocks behind it when they
+went out of sight, 239 s and 137 s after they fell. The third found no fortress in its 20 turns (14
+LLM calls).
 
 The creeper-chase check walls in a stone platform 81 across in the sky at x/z 7300, puts the bot in
 its middle in daytime with nothing in its hands and only the reflexes running, and summons a creeper
