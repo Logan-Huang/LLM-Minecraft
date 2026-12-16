@@ -25,7 +25,10 @@
 // bot's next walk went down to y 23, and on under the sea), and 12 or more blocks on toward the place.
 // With --fresh as well, nothing is noted and every call has 60 s: for a start before the stop, on
 // terrain as it was before that bot came by (the regions taken away, so the server makes them anew):
-// --at=-670,44,39, where the call that was stopped at the sea began, the air pocket it stood in dug out.
+// --at=-670,44,39, where the call that was stopped at the sea began, the air pocket it stood in dug out
+// and a block put under its feet if there is none. Recording 80's way back to its portal:
+// --at=53,65,-280 --to=-36,45,39 (that bot stood on its own bridge over the sea there, and its next
+// walk built it up 34 blocks).
 //
 // The reflexes run as in a game, each call waiting for them to be calm first, as the agent's turns do
 // (a magma cube that came with recording 76's regions killed a bot with none, as it dug rock at the
@@ -103,10 +106,20 @@ async function main() {
   if (FRESH) {
     await sleep(3000);
     nether(`fill ${AT![0]} ${AT![1]} ${AT![2]} ${AT![0]} ${AT![1] + 1} ${AT![2]} air`);
+    // A block to stand on if there is none (a start on the bot's own bridge, over the sea).
+    nether(`fill ${AT![0]} ${AT![1] - 1} ${AT![2]} ${AT![0]} ${AT![1] - 1} ${AT![2]} netherrack keep`);
   }
-  const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
-  nether(BUILT ? `tp ${name} ${X + 1.5} 29 ${Z + 0.5} 90 0` : `tp ${name} ${AT![0] + 0.5} ${AT![1]} ${AT![2] + 0.5} -90 0`);
-  await Promise.race([moved, sleep(8000)]);
+  // Into the Nether, and wait till the bot is there: with its regions taken away the server makes them
+  // first, and a forced move can come before the change of dimension (two fresh starts read their
+  // start in the Overworld).
+  const to = BUILT ? new Vec3(X + 1.5, 29, Z + 0.5) : new Vec3(AT![0] + 0.5, AT![1], AT![2] + 0.5);
+  const inNether = () => /nether/.test(String(bot.game?.dimension ?? '')) && bot.entity.position.distanceTo(to) < 3;
+  for (let tries = 0; tries < 3 && !inNether(); tries++) {
+    const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+    nether(`tp ${name} ${to.x} ${to.y} ${to.z} ${BUILT ? 90 : -90} 0`);
+    await Promise.race([moved, sleep(8000)]);
+    for (let i = 0; i < 40 && !inNether(); i++) await sleep(500);
+  }
   cmd(`clear ${name}`);
   const filler = values.filler ? Number(values.filler) : 128;
   for (const item of ['diamond_pickaxe', ...Array.from({ length: Math.ceil(filler / 64) }, (_, i) => `netherrack ${Math.min(64, filler - i * 64)}`), 'cooked_beef 16', 'iron_sword', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots']) cmd(`give ${name} ${item}`);

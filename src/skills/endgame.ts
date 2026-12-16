@@ -153,9 +153,21 @@ export function seaSpan(bot: Bot, dx: number, dz: number, max = 160): { last: nu
  * terrain, copied to a test server, a bot that had crossed the sea on its bridge walked from y 39 at
  * the far shore down to y 28 in one walk, and the walks after took it to y 13 beside a lava pocket.
  */
-class GoalXZOverSea extends goals.GoalXZ {
+export class GoalXZOverSea extends goals.GoalXZ {
+  /**
+   * `top`: each block over it counts 2 more, so a walk climbs no higher than it must: over the higher
+   * of where it set off and where it goes, by 8 at most, before it looks at a way up. `down`: where
+   * the place is well below (16 and more), each block over that counts half a block more, so a walk
+   * that runs out of time stops at a lower end of its best rather than a higher one. Recording 80's
+   * bot, on its way back to a portal at y 45 from y 65, built itself up 34 blocks in one walk and went
+   * on through the rock near the roof, at y 106 to 113, where its pickaxes wore out and it dug on by
+   * hand.
+   */
+  constructor(x: number, z: number, private readonly top = Infinity, private readonly down = Infinity) {
+    super(x, z);
+  }
   override heuristic(node: Parameters<InstanceType<typeof goals.GoalXZ>['heuristic']>[0]): number {
-    return super.heuristic(node) + Math.max(0, 31 - node.y) * 2;
+    return super.heuristic(node) + Math.max(0, 31 - node.y) * 2 + Math.max(0, node.y - this.top) * 2 + Math.max(0, node.y - this.down) * 0.5;
   }
 }
 
@@ -219,7 +231,9 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number,
     // health with nothing to eat, set off back to its portal from a hole by a blaze spawner, with 3
     // blazes about, and a blaze killed it 6 s later.
     if (exposedLow(bot)) throw new SkillError(`health ${Math.round(bot.health)} with ${netherCrowd(bot, 48)} of the Nether's mobs about: through the rock instead`);
-    const goal = /nether/.test(String(bot.game?.dimension ?? '')) ? new GoalXZOverSea(Math.round(t.x), Math.round(t.z)) : new goals.GoalXZ(Math.round(t.x), Math.round(t.z));
+    const goal = /nether/.test(String(bot.game?.dimension ?? ''))
+      ? new GoalXZOverSea(Math.round(t.x), Math.round(t.z), Math.floor(Math.max(from.y, wantY ?? from.y)) + 8, wantY === undefined ? Infinity : wantY + 16)
+      : new goals.GoalXZ(Math.round(t.x), Math.round(t.z));
     await gotoGoal(ctx, goal, Math.min(35_000, timeLeft(ctx) - 8000));
   } catch (err) {
     checkAbort(ctx);
