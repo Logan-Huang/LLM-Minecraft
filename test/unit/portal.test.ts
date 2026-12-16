@@ -268,3 +268,40 @@ test('scripted: ender pearls in the Overworld deep down: back to the Nether by n
   assert.match(p.code, /timeOfDay < 12500 \|\| bot\.entity\.position\.y < 40\)\) \{[^}]*enterPortal\(\)/);
   assert.match(p.code, /return await huntEndermen\(need\);/);
 });
+
+test('scripted: find lava goes elsewhere when every tunnel stops at the deep dark (recording 84)', async () => {
+  const prompt = [
+    '[milestone:obsidian]',
+    '# Observation',
+    'Position: x=-743.5 y=-54.0 z=621.5 (overworld, standing on deepslate)',
+    'Health: 20/20  Food: 18/20  Saturation: 5',
+    'Inventory (10 empty slots): bucket x1, cobblestone x40, obsidian x2, diamond_pickaxe x1',
+    '',
+    'LAST ACTION FAILED: No lava to fill the bucket with (no lava source within 64 blocks with air above it)',
+    '',
+  ].join('\n');
+  const plan = JSON.parse(demoScript(req(prompt), 0)) as { subgoal: string; code: string };
+  assert.equal(plan.subgoal, 'find lava');
+  // The plan run against stand-in skills: each tunnel stopped at once by sculk, as in recording 84.
+  const run = async (tunnelSays: (dir: string) => string) => {
+    const calls: string[] = [];
+    const tunnel = async (dir: string) => (calls.push(`tunnel ${dir}`), tunnelSays(dir));
+    const explore = async (dir: string, n: number) => (calls.push(`explore ${dir} ${n}`), 'Explored 48 blocks');
+    const digDown = async (y: number) => (calls.push(`digDown ${y}`), `Already at y -54 (target ${y})`);
+    const bot = { entity: { position: { y: -54 } } };
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...a: string[]) => (...v: unknown[]) => Promise<string>;
+    const result = await new AsyncFunction('bot', 'tunnel', 'explore', 'digDown', plan.code)(bot, tunnel, explore, digDown);
+    return { calls, result };
+  };
+  const sculk = "Tunnelled 0 blocks (stopped: the deep dark's sculk at (-749, -50, 627); a warden comes when it shrieks)";
+  const stopped = await run(() => sculk);
+  assert.equal(stopped.calls.filter((c) => c.startsWith('tunnel')).length, 5);
+  assert.equal(stopped.calls.at(-1), 'explore random 48');
+  // Stopped by sculk at first, then a tunnel that goes on: no explore.
+  const onward = await run((dir) => (dir === 'ahead' ? sculk : 'Tunnelled 24 blocks'));
+  assert.deepEqual(onward.calls.length, 2);
+  assert.ok(!onward.calls.some((c) => c.startsWith('explore')));
+  // Stopped by something else (a wall of lava, say): no explore either.
+  const other = await run(() => 'Tunnelled 0 blocks (stopped: lava next to (1, 2, 3))');
+  assert.ok(!other.calls.some((c) => c.startsWith('explore')));
+});

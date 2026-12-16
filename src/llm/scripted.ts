@@ -1113,17 +1113,22 @@ const demoRules: Script = (req, callIndex) => {
     return reply('No lava within reach here: go deeper, where lava pools are common, or tunnel on.', 'find lava', [
       // Down at the lava lakes' level, on in one heading (a new random one each turn went back and
       // forth over the same 24 blocks), turning only where the way ahead is blocked.
-      // Stopped by the deep dark's sculk: somewhere else altogether.
+      // Stopped by the deep dark's sculk: somewhere else altogether. By the last tunnel's own result:
+      // its sculk note holds a semicolon, and a test on the whole joined text from the last semicolon
+      // on never matched, so recording 84's bot, its tunnels all stopped at once by sculk 8 blocks
+      // off, never went anywhere else: a turn a second, each "Tunnelled 0 blocks" four ways.
       'if (bot.entity.position.y > -45) {',
       '  const d = await digDown(-54);',
       "  return /sculk/.test(d) ? d + '; ' + (await explore('random', 48)) : d;",
       '}',
-      "let r = await tunnel('ahead', 32);",
+      "let last = await tunnel('ahead', 32);",
+      'let r = last;',
       "for (const dir of ['north', 'east', 'south', 'west'].sort(() => Math.random() - 0.5)) {",
-      '  if (!/Tunnelled [0-3] blocks/.test(r)) break;',
-      "  r += '; ' + (await tunnel(dir, 24));",
+      '  if (!/Tunnelled [0-3] blocks/.test(last)) break;',
+      '  last = await tunnel(dir, 24);',
+      "  r += '; ' + last;",
       '}',
-      "if (/sculk/.test(r) && /Tunnelled [0-3] blocks[^;]*$/.test(r)) r += '; ' + (await explore('random', 48));",
+      "if (/sculk/.test(r) && /Tunnelled [0-3] blocks/.test(last)) r += '; ' + (await explore('random', 48));",
       'return r;',
     ].join('\n'));
   }

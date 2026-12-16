@@ -1985,7 +1985,9 @@ export async function fetchDrops(ctx: SkillContext, at: Vec3, names: string[], r
     const goal = new goals.GoalNear(d.position.x, floor.y + 1, d.position.z, 1);
     const ms = Math.min(20_000, timeLeft(ctx) - 8000);
     const down = bot.entity.position.y - (floor.y + 1) > 2;
-    await (down ? withDrops(bot, () => gotoGoal(ctx, goal, ms, { drops: true })) : gotoGoal(ctx, goal, ms)).catch(() => {});
+    await (down ? withDrops(bot, () => gotoGoal(ctx, goal, ms, { drops: true })) : gotoGoal(ctx, goal, ms)).catch((e: Error) => {
+      log.debug(`fetchDrops: the walk to ${d.position.floored()} ended: ${e.message.slice(0, 200)}`);
+    });
     await sleepCtx(ctx, 250);
   }
   return names.reduce((n, x) => n + countItem(bot, x), 0) - before;

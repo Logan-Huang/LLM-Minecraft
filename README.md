@@ -3650,6 +3650,16 @@ three went in (3 of 3).
 npm run test:sculk-place
 ```
 
+The scripted `find lava` plan, after "No lava to fill the bucket", digs down to y −54 and tunnels on
+in one heading, turning where the way is blocked; a tunnel stopped by the deep dark's sculk was
+meant to send the bot somewhere else with `explore('random', 48)`. It never did: the test for it ran
+on all the tunnels' results joined, from the last semicolon on, and the sculk note itself holds a
+semicolon ("a warden comes when it shrieks"). Recording 84's bot, out of lava with 2 of 10 obsidian
+cast, tunnelled 25 blocks south to (−743, −54, 621), was stopped there by sculk 8 blocks off, and from
+14:50:55 on went round a turn a second: `makeObsidian` "No lava", then `find lava`, "Tunnelled 0
+blocks" four ways in 0.1 s (fixed: the test is on the last tunnel's own result; unit test, old 0 of
+1, new 1 of 1, the plan run against stand-in skills; not yet in a live run).
+
 The perch check is for recording 75's death in the Nether. Its fortress search ended a turn on its
 own one-wide bridge 21 blocks over the lava sea, a fortress in sight 122 blocks on; the scripted
 planner, with its bricks in sight, went to `killBlazes`, which set off from the bridge's end "on
