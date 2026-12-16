@@ -1633,6 +1633,10 @@ export class Reflexes {
           if (this.campWalking(s)) return undefined;
           // Not in the dragon's breath, as with the enderman nook: out of it first.
           if (!this.shelter && breathAt(bot, 0.6)) return undefined;
+          // Nor standing in a fire block, alight: leave-fire puts it out first (a punch), unless it is
+          // resting. Side run 13's bot, in a blaze's fire with three blazes shooting, was walled in where
+          // it stood, in the fire, and burned from 11 health to dead inside its walls in 4 s.
+          if (s.onFire && !s.inWater && !s.inLava && fireAround(bot).length && (this.cooldown.get('leave-fire') ?? 0) <= s.now) return undefined;
           // Up its own pillar with a blaze in sight: walls round and over the top (see pillarBlaze).
           const pillarBlaze = this.pillarBlaze(s);
           this.hidePillarBox = pillarBlaze !== undefined;

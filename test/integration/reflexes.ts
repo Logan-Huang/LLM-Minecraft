@@ -1351,6 +1351,64 @@ async function lowCrowdTravel(c: Ctx): Promise<Check> {
 }
 
 /**
+ * Side run 13's last death: a blaze's fire under the bot as three blazes shot at it. The hide reflex,
+ * which outranks leave-fire, walled it in where it stood, in the fire, and it burned from 11 health to
+ * dead inside its walls in 4 s. It stood on soul sand, in soul fire, where leave-fire never saw the
+ * fire at all (see fireAround). Here: a floor of nether bricks with netherrack (or soul sand) in the
+ * middle, where fire (soul fire) never goes out, and at once fire in the bot's cell and three blazes
+ * (no AI) in sight. Measured: time spent in a fire block until 3 s after the walls are up; the walls
+ * must go up out of the fire.
+ */
+async function wallOnFire(c: Ctx, soul: boolean): Promise<Check> {
+  const y = P + 20;
+  const x = CX + 12;
+  const z = CZ + 12;
+  cmd(`fill ${x - 3} ${y} ${z - 3} ${x + 3} ${y} ${z + 3} nether_bricks`);
+  cmd(`setblock ${x} ${y} ${z} ${soul ? 'soul_sand' : 'netherrack'}`);
+  cmd(`give ${c.name} iron_sword`);
+  cmd(`give ${c.name} netherrack 32`);
+  cmd(`give ${c.name} cooked_beef 8`);
+  await waitFor(() => countItem(c.bot, 'netherrack') >= 32, 3000);
+  await sleep(700);
+  await tp(c, x + 0.5, y + 1, z + 0.5);
+  await sleep(1500);
+  const h0 = c.bot.health;
+  for (const [dx, dz] of [[7, 2], [-7, -2], [2, 8]]) cmd(`summon blaze ${x + dx + 0.5} ${y + 3} ${z + dz + 0.5} {NoAI:1b}`);
+  cmd(`setblock ${x} ${y + 1} ${z} ${soul ? 'soul_fire' : 'fire'}`);
+  // In the fire, by the server's own account: the fire block in a cell the bot's body is in.
+  const fireCell = new Vec3(x, y + 1, z);
+  const inCell = () => {
+    const p = c.bot.entity.position;
+    return Math.abs(p.x - (x + 0.5)) < 0.8 && Math.abs(p.z - (z + 0.5)) < 0.8 && p.y < y + 2 && p.y + 1.8 > y + 1 && /fire/.test(c.bot.blockAt(fireCell)?.name ?? '');
+  };
+  let inFire = 0;
+  let low = h0;
+  const watch = setInterval(() => {
+    if (inCell()) inFire += 100;
+    low = Math.min(low, c.bot.health);
+  }, 100);
+  try {
+    const lit = await waitFor(() => /fire/.test(c.bot.blockAt(fireCell)?.name ?? ''), 3000);
+    const walled = await waitFor(() => ['box', 'hole', 'pillar'].includes(c.reflexes.sheltered?.type ?? '') && !c.reflexes.busy, 20_000);
+    await sleep(3000);
+    clearInterval(watch);
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    const sh = c.reflexes.sheltered;
+    const fireNow = inCell();
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 70)}`);
+    return {
+      ok: lit && walled && alive && !fireNow && inFire <= 1500,
+      detail: `${notes.slice(-4).join(' / ')} | fire seen ${lit}, now ${c.bot.blockAt(fireCell)?.name}; ${sh?.type ?? 'no shelter'} at ${sh?.origin ?? '-'} (fire cell ${fireCell}); ${(inFire / 1000).toFixed(1)} s in the fire, in it now ${fireNow} | health ${h0} → low ${low.toFixed(1)} → ${c.bot.health.toFixed(1)}`,
+    };
+  } finally {
+    clearInterval(watch);
+    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 3} ${y} ${z - 3} ${x + 3} ${y + 4} ${z + 3} air`);
+  }
+}
+
+/**
  * Recording 86's walls in a fortress: walled in by the reflexes on a floor of nether bricks with air
  * under it (no rock to tunnel off through), a crowd about to the north (four wither skeletons and a
  * blaze, no AI), netherrack to build with, and then sent back to its portal, far off to the north
@@ -5404,6 +5462,14 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
       await tp(c, CX + 0.5, P + 1, CZ + 0.5);
       cmd(`fill ${x - 3} ${y} ${z - 3} ${x + 3} ${y + 4} ${z + 3} air`);
     }
+  },
+
+  async 'wall-on-fire'(c) {
+    return wallOnFire(c, false);
+  },
+
+  async 'wall-on-soul-fire'(c) {
+    return wallOnFire(c, true);
   },
 
   async 'wall-in-gravel-gap'(c) {

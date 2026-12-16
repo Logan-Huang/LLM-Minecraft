@@ -741,9 +741,12 @@ export async function putOutFire(c: ReflexCtx): Promise<boolean> {
 export function fireAround(bot: Bot): Block[] {
   const p = bot.entity.position;
   const found = new Map<string, Block>();
+  // Every cell the body is in: on soul sand (7/8 high) the feet are 0.875 up its cell, so 0.1 and
+  // 1.2 over them are in the soul sand and over the soul fire on it. Side run 13's bot, in soul fire
+  // there, was never seen to be in fire, and burned to death inside the walls it put up round it.
   for (const dx of [-0.3, 0.3])
     for (const dz of [-0.3, 0.3])
-      for (const dy of [0.1, 1.2]) {
+      for (const dy of [0.1, 0.6, 1.2]) {
         const b = bot.blockAt(new Vec3(Math.floor(p.x + dx), Math.floor(p.y + dy), Math.floor(p.z + dz)));
         if (b && (b.name === 'fire' || b.name === 'soul_fire')) found.set(b.position.toString(), b);
       }
@@ -3508,7 +3511,21 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
   const missed: Vec3[] = [];
   const cover = feet.offset(0, 2, 0);
   const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  // No fire in the bot's own cells inside the walls: a punch puts it out. A fireball's fire there
+  // burns faster than being alight, and walls round it keep the bot in it. Before each block too: one
+  // can land while they go up.
+  const putOut = async () => {
+    for (const f of fireAround(bot)) {
+      await guard(bot.dig(f, true), c.signal).catch((e) => {
+        if (e instanceof ReflexAborted) throw e;
+        log.debug(`boxIn: putting out ${f.name} at ${at(f.position)} failed: ${(e as Error).message}`);
+      });
+      log.debug(`boxIn: put out ${f.name} at ${at(f.position)}: now ${bot.blockAt(f.position)?.name}`);
+    }
+  };
+  await putOut();
   const put = async (p: Vec3, tries = 1): Promise<boolean> => {
+    await putOut();
     const item = coverItem(bot, mcData);
     if (!item) return false;
     for (let t = 0; t < tries; t++) {
@@ -3561,6 +3578,7 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
     log.debug(`boxIn: gaps ${gaps.map((g) => `${at(g)} ${bot.blockAt(g)?.name ?? '?'}${pressedAll(bot, g).map((m) => ` ${m.name}`).join('')}`).join(' ')}; bot at ${bot.entity.position.x.toFixed(2)}, ${bot.entity.position.z.toFixed(2)}`);
     return { note: `Tried to wall in at ${at(feet)} but ${open} side gap(s) and ${seals(bot.blockAt(cover)) ? 'a roof' : 'no roof'} (placed ${placed.length}).` };
   }
+  await putOut();
   const shelter: Shelter = { type: 'box', origin: feet, cover, kind, since: Date.now(), placed };
   return {
     note:

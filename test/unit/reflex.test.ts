@@ -228,6 +228,9 @@ test('alight in the Nether and losing health with nothing in view: hide out of s
     _client: { on: noop },
     game: { dimension: 'the_nether' },
     inventory: { items: () => [], slots: [] },
+    // Alight, but not standing in a fire block (putting that out is leave-fire's, first).
+    entity: { position: new Vec3(0.5, 64, 0.5) },
+    blockAt: () => null,
   };
   const host = { control: new ControlLock(), isActing: () => true, isPaused: () => false, interruptAction: noop, note: noop, turnNumber: () => 1, recordDeath: noop };
   const reflexes = new Reflexes(bot as never, mcData as never, host as never);
