@@ -130,6 +130,14 @@ const KEEP: Record<string, number> = {
   spider_eye: 0,
   bone: 8,
   arrow: 128,
+  // Four stacks of 16 (enough for nine blazes at 3 a hit). Every snow layer dug on a snowy walk adds
+  // one: recording 85's bag, back from the Nether on a snowy peak, held 84 in 6 slots, and with
+  // nothing else to give up the stone mined for the Nether had nowhere to go (5 failures in a turn,
+  // "There are no defined chest locations!"). Snow blocks and mushrooms nothing uses.
+  snowball: 64,
+  snow_block: 0,
+  brown_mushroom: 0,
+  red_mushroom: 0,
   flint: 8,
   clay_ball: 0,
   kelp: 0,
@@ -164,6 +172,8 @@ const TIGHT_KEEP: Record<string, number> = {
   warped_wart_block: 16,
   rotten_flesh: 4,
   bone: 0,
+  // The 32 that stand in for a bow's arrows (the bow-and-arrows milestone), not more.
+  snowball: 32,
   raw_copper: 0,
   gold_nugget: 0,
   // Nothing the agent makes uses them (no leather armour, no books).

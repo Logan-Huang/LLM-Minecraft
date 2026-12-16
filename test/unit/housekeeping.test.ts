@@ -77,6 +77,21 @@ test('junk: what a fortress and a mine leave in the bag, with nothing the agent 
   assert.deepEqual(tight, { nether_brick_fence: 15, redstone: 13, gold_nugget: 7, lapis_lazuli: 7, black_wool: 7, bone: 4, raw_copper: 3, rotten_flesh: 1, stone_sword: 1 });
 });
 
+test('junk: snowballs over four stacks, two when tight; snow blocks and mushrooms (recording 85)', () => {
+  // Recording 85's bag on a snowy peak, mining stone for the Nether, no slot free: 84 snowballs in 6 slots.
+  const bag: Array<[string, number]> = [
+    ['furnace', 1], ['stone_pickaxe', 1], ['oak_planks', 1], ['snowball', 16], ['crafting_table', 1], ['brown_mushroom', 1], ['coal', 6], ['oak_log', 6],
+    ['chicken', 1], ['flint', 7], ['snowball', 16], ['snowball', 16], ['snowball', 4], ['cooked_beef', 2], ['snow_block', 3], ['snowball', 16],
+    ['cooked_porkchop', 2], ['cooked_mutton', 5], ['gravel', 1], ['stick', 1], ['bow', 1], ['ladder', 1], ['string', 1], ['oak_sapling', 1],
+    ['obsidian', 7], ['cobblestone', 2], ['arrow', 12], ['iron_sword', 1], ['cooked_chicken', 2], ['iron_pickaxe', 1], ['cobbled_deepslate', 34],
+    ['cobblestone', 37], ['snowball', 16], ['iron_shovel', 1], ['porkchop', 1], ['raw_gold', 3],
+  ];
+  const usual = Object.fromEntries(junk(botWith(bag)).map((j) => [j.name, j.count]));
+  assert.deepEqual(usual, { snowball: 20, snow_block: 3, brown_mushroom: 1 });
+  const tight = Object.fromEntries(junk(botWith(bag), true).map((j) => [j.name, j.count]));
+  assert.deepEqual(tight, { snowball: 52, snow_block: 3, cobbled_deepslate: 2, brown_mushroom: 1 });
+});
+
 test('junk, tight: wool beside its bed, eggs beside a bow, hides, and a worn-out stone pickaxe beside a better one (recording 62)', () => {
   // Recording 62's bag in a mine, no slot free (in part).
   const bag: Array<[string, number]> = [
