@@ -344,6 +344,13 @@ export async function backToRock(ctx: SkillContext, want = 48, ms = 25_000): Pro
   noRock.delete(bot);
   const had = fillerCount(ctx);
   const now = reached || !way.beyond ? await restockFiller(ctx, want, ms) : had;
+  // Short of the way's last cells when the walk ran out of time, but dug at the rock all the same
+  // (restockFiller walks to the nearest): there, as far as the way back out is concerned. The
+  // bridge-far check's bot, so counted "63 steps away" from rock while it dug there, kept no way back
+  // out, and its next call bridged 28 blocks out beside its old bridge, 2 blocks off it.
+  const end = all[all.length - 1]!;
+  const p = bot.entity.position;
+  if (!reached && !way.beyond && now - had >= 16 && Math.hypot(p.x - end.x - 0.5, p.z - end.z - 0.5) <= 6 && Math.abs(p.y - end.y) <= 8) reached = true;
   // The way back out to the end of the bridge, for the search to go on from there (see findFortress).
   if (reached && walked >= 8 && now - had >= 16) bridgeBack.set(bot, { way: [...all].reverse(), at: Date.now() });
   // Short of the rock with blocks still to get: the next call goes on back first.
@@ -368,11 +375,22 @@ const bridgeBack = new WeakMap<object, { way: Vec3[]; at: number }>();
 
 /**
  * Walk a way found cell by cell (rockOnFoot's), a waypoint every 10 cells: one goal 100 blocks off
- * over open air can take the path search longer than it is given. No blocks put down: the way is
- * there to walk. True if it got to the end; stops with `keep` ms or less left.
+ * over open air can take the path search longer than it is given. No blocks put down, the way being
+ * there to walk, but at the rock end: a pillar back up to the way's level, and the first stretch out
+ * (see below). True if it got to the end; stops with `keep` ms or less left.
  */
 async function walkWay(ctx: SkillContext, way: Vec3[], keep: number): Promise<boolean> {
   const { bot } = ctx;
+  // Dug down for blocks beside the way's start (restockFiller digs down at the rock, as a player
+  // does): back up to its level on a pillar first. From 5 blocks down in such a pit at the cliff, the
+  // bridge-far check's bot found no way up (a walk puts no blocks down) and bridged out from the pit
+  // instead, 5 blocks under its bridge.
+  const start = way[0]!;
+  const p = bot.entity.position;
+  if (Math.floor(p.y) < start.y && Math.hypot(p.x - start.x - 0.5, p.z - start.z - 0.5) <= 6 && filler(ctx) && timeLeft(ctx) > keep + 3000) {
+    const up = await towerUp(ctx, start.y, Math.min(15_000, timeLeft(ctx) - keep));
+    log.debug(`walkWay: up ${up} blocks on a pillar toward the way's level at ${fmt(start)}, now at ${fmt(feetCell(bot))}`);
+  }
   const go = (w: Vec3) =>
     gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1), 15_000, { noBuild: true }).then(
       () => true,
@@ -387,6 +405,16 @@ async function walkWay(ctx: SkillContext, way: Vec3[], keep: number): Promise<bo
       const feet = feetCell(bot);
       const j = way.findIndex((c) => c.equals(feet));
       if (j >= 0 && j < i && (await stepAlong(ctx, way.slice(j + 1, i + 1))) > 0) ok = feetCell(bot).equals(w) || (await go(w));
+    }
+    if (!ok && i <= 10 && filler(ctx) && Math.hypot(bot.entity.position.x - start.x - 0.5, bot.entity.position.z - start.z - 0.5) <= 8) {
+      // Still at the rock end, where its own digging for blocks can take out the floor between the
+      // rock and the way: blocks may be put down for this first stretch. The bridge-far check's bot,
+      // back at its bridge's level in the cliff after digging there, found no walk to the bridge.
+      ok = await gotoGoal(ctx, new goals.GoalNear(w.x, w.y, w.z, 1), 15_000).then(
+        () => true,
+        () => (checkAbort(ctx), false),
+      );
+      log.debug(`walkWay: on to ${fmt(w)} with blocks put down where needed: ${ok ? 'there' : 'no way'}, at ${fmt(feetCell(bot))}`);
     }
     if (!ok) return false;
     if (i === way.length - 1) return true;

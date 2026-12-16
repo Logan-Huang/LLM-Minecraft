@@ -15,9 +15,9 @@
 // bridge's east end with a stone pickaxe, a sword, food and 16 netherrack. Peaceful. findFortress
 // east, --calls times (54 s each, a turn's time), until it stands 2 blocks or more past the bridge's
 // old end. PASS if it carried 40 blocks or more at some point (dug 24 or more at the rock) and never
-// fell off the bridge (more than 3 blocks under it out over the air; down in the cliff, digging, is
-// fine); with nether bricks within 128 blocks, or the rock in the world the bot has loaded, it gives
-// no verdict and exits 2.
+// fell off the bridge (more than 3 blocks under it out over the air, its middle more than 0.3 past the
+// cliff's edge; down in the cliff, digging, is fine); with nether bricks within 128 blocks, or the rock
+// in the world the bot has loaded, it gives no verdict and exits 2.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -109,7 +109,10 @@ async function main() {
   }
   let past = false;
   // Lowest out over the open air (off the bridge), and lowest in the cliff (digging down for blocks).
+  // Clear of the cliff only with its middle 0.3 past the cliff's edge (its half width): in a pit it
+  // dug in the cliff's last column, open to the east, it stands with its middle up to that far out.
   let lowest = bot.entity.position.y;
+  let lowestAt = bot.entity.position.floored();
   let lowCliff = bot.entity.position.y;
   let most = 0;
   let westmost = bot.entity.position.x;
@@ -118,8 +121,10 @@ async function main() {
   const watch = setInterval(() => {
     if (past) return;
     const p = bot.entity.position;
-    if (p.x >= X + 1) lowest = Math.min(lowest, p.y);
-    else lowCliff = Math.min(lowCliff, p.y);
+    if (p.x >= X + 1.3) {
+      if (p.y < lowest) lowestAt = p.floored();
+      lowest = Math.min(lowest, p.y);
+    } else lowCliff = Math.min(lowCliff, p.y);
     westmost = Math.min(westmost, p.x);
     most = Math.max(most, fillerCount(probe));
     if (Math.floor(p.x) >= END + 2 && bot.entity.onGround && p.y >= F + 0.9 && p.y <= F + 2.1) {
@@ -148,7 +153,7 @@ async function main() {
   const fell = lowest < F - 3;
   const ok = most >= 40 && !fell;
   log.info(
-    `${ok ? 'PASS' : 'FAIL'} bridge-far: most blocks carried ${most}, furthest back x ${Math.floor(westmost)} (${END - Math.floor(westmost)} blocks back, the rock ${LENGTH} back); ${past ? 'bridged on past the old end' : 'never past the old end'}${fell ? `, fell off the bridge to y ${Math.floor(lowest)}` : ''}${lowCliff < F ? `; down to y ${Math.floor(lowCliff)} in the cliff` : ''}; ${results.length} call(s); at ${bot.entity.position.floored()}`,
+    `${ok ? 'PASS' : 'FAIL'} bridge-far: most blocks carried ${most}, furthest back x ${Math.floor(westmost)} (${END - Math.floor(westmost)} blocks back, the rock ${LENGTH} back); ${past ? 'bridged on past the old end' : 'never past the old end'}${fell ? `, fell off the bridge to y ${Math.floor(lowest)} at ${lowestAt}` : ''}${lowCliff < F ? `; down to y ${Math.floor(lowCliff)} in the cliff` : ''}; ${results.length} call(s); at ${bot.entity.position.floored()}`,
   );
   end(ok ? 0 : 1);
 }
