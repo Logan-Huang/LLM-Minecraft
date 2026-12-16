@@ -5,7 +5,7 @@ import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { PvpWatch, staleChase } from '../../src/bot/combat.js';
 import { clearStuckDig } from '../../src/bot/digWatch.js';
-import { enderUpon } from '../../src/reflex/index.js';
+import { dragonFirst, enderUpon } from '../../src/reflex/index.js';
 
 function fakeBot(targetAt: Vec3) {
   const bot = new EventEmitter() as EventEmitter & Record<string, unknown>;
@@ -600,4 +600,14 @@ test('holdChaseMoves: no digging or building while a fight chases, put back afte
   assert.equal(m.canDig, true);
   // No pathfinder: nothing to hold.
   holdChaseMoves({} as never)();
+});
+
+test('dragonFirst: no digging in from a far enderman with the dragon close', () => {
+  // The late-chain bot: the dragon sat 5.4 blocks off, the enderman 13 off.
+  assert.equal(dragonFirst(5.4, 13), true);
+  assert.equal(dragonFirst(10, 9), true);
+  // The enderman upon the bot, the dragon far off or not about: the nook as before.
+  assert.equal(dragonFirst(5.4, 7), false);
+  assert.equal(dragonFirst(30, 13), false);
+  assert.equal(dragonFirst(undefined, 13), false);
 });

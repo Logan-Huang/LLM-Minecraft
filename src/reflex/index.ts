@@ -144,6 +144,19 @@ export function enderUpon(health: number, dist: number): boolean {
   return dist <= 3.5 || (health <= 8 && dist <= 6) || (health <= 6 && dist <= 8);
 }
 
+/**
+ * The dragon within 10 blocks (sat on the fountain, or swooping low) while the nearest angry enderman
+ * is still more than 8 blocks off: the dragon first, so no digging in from the enderman. Digging in
+ * stands the bot still for 2 or 3 s, and the dragon's head and breath are the nearer danger; the
+ * dragon fight steps out of their way. A late-chain bot, just hit three times by the perched dragon
+ * (20 health to 12) as it stepped out of its head's way, was stopped 5 blocks from it to dig in from an
+ * enderman 13 blocks off: two more of the dragon's hits came as it dug (12 to 6), and the breath took it
+ * to 3.8.
+ */
+export function dragonFirst(dragonDist: number | undefined, endermanDist: number): boolean {
+  return dragonDist !== undefined && dragonDist <= 10 && endermanDist > 8;
+}
+
 const REACH_UP = new Set([...CLIMBERS, 'phantom', 'vex', 'bee', 'enderman', 'slime', 'magma_cube', 'breeze', 'wither', 'ender_dragon']);
 const TICK_MS = 250;
 /** The shelter the reflexes put each bot in, if it is in one. */
@@ -1455,6 +1468,8 @@ export class Reflexes {
           const coming = Object.values(bot.entities).filter((e) => e.name === 'enderman' && angry(bot, e) && e.position.distanceTo(bot.entity.position) <= 16);
           const nearest = Math.min(...coming.map((e) => e.position.distanceTo(bot.entity.position)));
           if (!coming.length || (this.cooldown.get('enderman-nook') ?? 0) > s.now || inNook(bot)) return undefined;
+          const dragon = Object.values(bot.entities).find((e) => e.name === 'ender_dragon');
+          if (dragonFirst(dragon?.position.distanceTo(bot.entity.position), nearest)) return undefined;
           // No room for a nook here (a huge fungus's cap, air under it): walls and a roof where it
           // stands, once the fight in the open has cost 8 health. A pearl hunter on such a cap fought
           // on from 20 health to 7 with no reflex taking it on, then ran (no use: it teleports) and died.
