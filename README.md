@@ -3825,6 +3825,30 @@ pickaxe in walls while 8 uses or more are left (not seen in the scenario, which 
 npm run test:blaze-spawner -- --case ledge --turns 2
 ```
 
+The `walkin` case is bench job1239's walk in beside a spawner. Its bot (run 1 of the bench on the
+rails commit), after two fights with blazes out of its sight and reach, set off to wall in beside the
+spawner, stood 3 s on its spot 2 blocks from it with the walk still going while five blazes a block off
+took it from 20 health to 10, burning, dug in at 8 and was at 2 in its hole; two other bots that walked
+in so had their walls up in 3 s and got rods. That walk stopped only under 12 health (or 4 below where
+it began) or once the bot was stuck in one place, hurt or alight, for 2.5 s (see the ledge case above).
+Now it also stops as soon as the bot's feet are on its spot, and
+at the first hits near the spawner (2 health lost within 6 blocks of it, where walls can go up), and
+the bot walls in there. The case walls the spawner's floor in (an 11 by 11 room, its walls 5 high and
+a fence on top), puts two blazes without AI in it round the cage, out of the bot's sight and reach and
+fewer than the four it falls back from, counts one such fight already, and sets the spawner's first
+four 20 s after the bot comes; three blazes with their AI are summoned beside the cage once the walk in
+starts. It passes with the bot walled in from that walk, no death, and health never under 12 from the
+walk to the turn's end. The code before passed 1 of 3 and the new code 3 of 3, but not from the change:
+of the code before's three runs, one turn was broken off by the reflex for standing in fire before its
+walls were up, and in one the spawner's blazes came early, the bot fell back from five and never walked
+in. Every walk in, by either, took the bot to its spot at full health (the new code's in 1.8 to 1.9 s),
+had its walls up about 6 s after it set off, and left it no lower than 17.1 health. The case did not
+reproduce job1239's loss, so neither part of the change came into it (not yet in a live run).
+
+```bash
+npm run test:blaze-spawner -- --case walkin --turns 4
+```
+
 The `bridge` case is recording 73's stall. Its bot, walled in by the reflexes on its own bridge one
 wide 13 blocks from a spawner and 10 blocks over a warped forest, with 12 blocks left (the auto-drop
 reflex had thrown 142 netherrack into a hole half an hour before, and 64 kept had gone into five

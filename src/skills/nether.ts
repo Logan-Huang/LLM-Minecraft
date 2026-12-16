@@ -2288,10 +2288,18 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
         stuck ||= Date.now() - t0 > 2500 && bot.entity.position.distanceTo(from) < 1.5 && (bot.health < h0 - 1 || isOnFire(bot));
         return stuck;
       };
-      await walkUntil(ctx, () => bot.health < Math.min(12, h0 - 4) || standing(), (c) => gotoGoal(c, new goals.GoalBlock(stand.x, stand.y, stand.z), Math.min(15_000, timeLeft(ctx) - 8000))).catch((e: Error) => {
+      // There, feet on the spot: walls up at once, not when the walk says it is over. Nor on into the
+      // cage's blazes once they hit it near the spawner with room for walls where it stands: up there
+      // (see below). Bench job1239's bot stood 3 s on its spot 2 blocks from a spawner, the walk still
+      // going, while 5 blazes a block off took it from 20 health to 10, burning; it dug in at 8 and was
+      // at 2 in its hole. Two other bots that walked in so had their walls up in 3 s and got rods.
+      const arrived = () => bot.entity.onGround && feetCell(bot).equals(stand);
+      const hitNear = () => bot.health < h0 - 2 && feetCell(bot).distanceTo(sp) <= 6 && boxPlan(bot, ctx.mcData, feetCell(bot)).ok;
+      await walkUntil(ctx, () => arrived() || bot.health < Math.min(12, h0 - 4) || standing() || hitNear(), (c) => gotoGoal(c, new goals.GoalBlock(stand.x, stand.y, stand.z), Math.min(15_000, timeLeft(ctx) - 8000))).catch((e: Error) => {
         checkAbort(ctx);
         log.debug(`campAt: walk to ${fmt(stand)}: ${e.message}`);
       });
+      log.debug(`campAt: walk over at ${fmt(feetCell(bot))} after ${((Date.now() - t0) / 1000).toFixed(1)} s, health ${bot.health.toFixed(1)}${arrived() ? ', on the spot' : hitNear() ? ', hit near the spawner' : ''}`);
     }
     const feet = feetCell(bot);
     if (feet.distanceTo(sp) > 4.5 || !boxPlan(bot, ctx.mcData, feet).ok) {

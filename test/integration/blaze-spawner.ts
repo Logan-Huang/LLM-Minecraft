@@ -1,7 +1,7 @@
 // killBlazes at a blaze spawner against a real server, no LLM: how many rods a bot in iron gear with
 // a sword, a shield and a bow gets per turn, and what it costs in health.
 //
-//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar|bridge|walled|ledge|perch|crowd] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N]
+//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar|bridge|walled|walkin|ledge|perch|crowd] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N]
 //
 // Builds, in the Nether at x/z 7000 (y 70), a nether-brick floor 31 x 31 with a spawner of blazes on
 // a pedestal in the middle, as in a fortress, open to the sky (the Nether's) on every side. The bot
@@ -52,6 +52,16 @@
 // bot, each call after, walked back over to the same floor ("not at the fortress yet"), saw them and
 // left again, 6 calls in a row, none killed. Passes with no death and no walk back over to a floor
 // within 40 blocks of the spawner within 5 minutes of the last leaving, 2 blazes or more still there.
+//
+// The `walkin` case is bench job1239's walk in beside a spawner it could not see: the `walled` room
+// (walls 5 high round the spawner, fences on top), two blazes without AI in it round the cage (fewer
+// than the four killBlazes falls back from), three with their AI beside the cage once the walk in
+// starts, the spawner's first four 20 s after the bot comes, and the
+// bot outside with its bow, one fight with a blaze out of sight and reach already counted, so the
+// next sends it in beside the cage to wall in there (see blindFightsOf). That bot stood on its spot
+// 2 blocks from the spawner for 3 s, the walk still going, while 5 blazes a block off took it from 20
+// health to 10, and was at 2 in the hole it dug. Passes when the bot walled in by the spawner with
+// no death and health never under 12 from the walk's start to the end of that turn.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -64,7 +74,7 @@ import { loadConfig } from '../../src/config.js';
 import type { DeathRecord } from '../../src/goals/progress.js';
 import { log } from '../../src/log/logger.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
-import { noteCrowdLeft } from '../../src/skills/nether.js';
+import { blindFightsOf, noteCrowdLeft } from '../../src/skills/nether.js';
 import { SkillRegistry } from '../../src/skills/registry.js';
 import type { SkillContext } from '../../src/skills/types.js';
 import { Vec3 } from 'vec3';
@@ -110,9 +120,10 @@ const BRIDGE = values.case === 'bridge';
 const LEDGE = values.case === 'ledge';
 const PERCH = values.case === 'perch';
 const CROWD = values.case === 'crowd';
+const WALKIN = values.case === 'walkin';
 // walled: the spawner's room walled round 5 high with fences on top and no door, the bot outside it
 // with a bow. Recording 69's bot stood so 6 blocks from a spawner for 10 minutes, the blazes inside.
-const WALLED = values.case === 'walled' || values.case === 'roofed';
+const WALLED = values.case === 'walled' || values.case === 'roofed' || values.case === 'walkin';
 // Roofed: the walls a fortress's spawner room has, roof and all, fence windows in them; the blazes
 // stay inside, seen through the fences and out of reach (recording 69: 10 minutes of holds outside).
 const ROOFED = values.case === 'roofed';
@@ -195,8 +206,10 @@ function build(): void {
   // The spawner on a 3 x 3 pedestal a block up, as in a fortress.
   inNether(`fill ${C - 1} ${F + 1} ${C - 1} ${C + 1} ${F + 1} ${C + 1} nether_bricks`);
   // On the ledge, the spawner's first blazes a minute on: two summoned ones to start with, so the walls
-  // the reflexes put up are not left at once from a crowd (see killBlazes).
-  inNether(`setblock ${C} ${F + 2} ${C} spawner{${LEDGE ? 'Delay:1200,' : ''}SpawnData:{entity:{id:"minecraft:blaze"}}}`);
+  // the reflexes put up are not left at once from a crowd (see killBlazes). For walkin, 20 s on: about
+  // when its fight with a blaze out of sight ends and it sets off for the cage, as job1239's bot did
+  // (the spawner's four at once at the start had the bot leave 8 blazes at its first turn).
+  inNether(`setblock ${C} ${F + 2} ${C} spawner{${LEDGE ? 'Delay:1200,' : WALKIN ? 'Delay:400,' : ''}SpawnData:{entity:{id:"minecraft:blaze"}}}`);
   if (ROOM) {
     inNether(`fill ${C - R} ${F + 7} ${C - R} ${C + R} ${F + 7} ${C + R} nether_bricks`);
   }
@@ -306,6 +319,15 @@ async function main() {
     await sleep(3000);
     noteCrowdLeft(bot, new Vec3(C, F + 2, C));
   }
+  if (WALKIN) {
+    // Two in the room round the cage, out of the bot's sight; one blind fight counted already. Five
+    // had it fall back from them ("5 blazes within 20 blocks"), as four or more do; two with their
+    // AI flew up out of the room and were shot. Without AI they stay, out of sight and reach. Three
+    // more with their AI come beside the cage once the walk in starts (see watchLog).
+    for (const [dx, dy, dz] of [[2, 1, 2], [-2, 2, -2]]) inNether(`summon blaze ${C + dx} ${F + dy} ${C + dz} {NoAI:1b}`);
+    await sleep(3000);
+    blindFightsOf(bot).push(Date.now());
+  }
   if (BRIDGE) {
     // Five between the room and the bridge, in sight of the bot: the hide walls in on the perch.
     for (const [dx, dy, dz] of [[-4, 1, -1], [-6, -2, 2], [-3, 3, -4], [-7, 0, -6], [-2, -3, 3]]) inNether(`summon blaze ${C + dx} ${F + dy} ${C + dz}`);
@@ -336,7 +358,20 @@ async function main() {
   // spawner's floor within 5 minutes of that with 2 blazes or more still within 32 blocks of it.
   const leftAt: number[] = CROWD ? [Date.now()] : [];
   let walksBack = 0;
+  // The walkin case: lowest health from the walk in beside the cage to the end of that turn.
+  let walkFrom: number | undefined;
+  let walkLow = Infinity;
+  let walkWalled = false;
+  const walkWatch = setInterval(() => {
+    if (walkFrom !== undefined && bot.health > 0) walkLow = Math.min(walkLow, bot.health);
+  }, 100);
   const watchLog = (text: string) => {
+    if (/out of sight: in beside it/.test(text) && walkFrom === undefined) {
+      walkFrom = Date.now();
+      // Three with their AI beside the cage as the walk in starts, on the bot's way: job1239's bot
+      // walked into five a block off (20 to 10 health in 3 s, 2 by the time it was in its hole).
+      for (const [dx, dy, dz] of [[2, 1, 0], [1, 2, -2], [-1, 1, 2]]) inNether(`summon blaze ${C + dx} ${F + dy} ${C + dz}`);
+    }
     if (/blazes within 20 blocks: leaving|Tunnelled \d+ blocks off through the rock from [^.]*blaze|Boxed a way out \d+ steps from [^.]*blaze/.test(text)) leftAt.push(Date.now());
     const m = /not at the fortress yet: over to its nearest floor.* at \((-?\d+), (-?\d+), (-?\d+)\)/.exec(text);
     if (m && Math.hypot(Number(m[1]) - C, Number(m[3]) - C) < 40) {
@@ -380,18 +415,23 @@ async function main() {
     turns.push(line);
     log.info(line);
     if (timeUp) break;
+    if (WALKIN && walkFrom !== undefined) {
+      walkWalled = /walled in (?:at|where it stood)/.test(result);
+      break;
+    }
     // Let a reflex that took over finish, as the agent's next turn would wait for it.
     await sleep(1500);
   }
   clearTimeout(timer);
   clearInterval(healthWatch);
+  clearInterval(walkWatch);
   clearInterval(noSkeletons);
   reflexes.stop();
   const rods = countItem(bot, 'blaze_rod');
   const secs = Math.round((Date.now() - t0) / 1000);
   const away = spawnerAt();
-  const ok = CROWD ? deaths === 0 && walksBack === 0 : LEDGE ? deaths === 0 && lowest >= 12 : PERCH ? deaths === 0 && rods >= 3 : PILLAR || BRIDGE || LEAVE ? deaths === 0 && away >= 16 : rods >= 7 && deaths === 0;
-  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : SNOW ? ' (snowballs, no bow)' : ''}${LEAVE ? `, leaving from turn ${LEAVE}` : ''}${BLOCKS !== undefined ? `, ${BLOCKS} blocks` : ''}: ${rods} rods in ${turns.length} turns (${secs} s${timeUp ? `, stopped at ${MINUTES} minutes` : ''}), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view, ${countItem(bot, 'netherrack') + countItem(bot, 'cobblestone')} blocks left${CROWD ? `; left a crowd ${leftAt.length} times (with the start), walked back over to the spawner's floor ${walksBack} times within 5 minutes of that with the crowd there` : ''}`);
+  const ok = WALKIN ? deaths === 0 && walkWalled && walkLow >= 12 : CROWD ? deaths === 0 && walksBack === 0 : LEDGE ? deaths === 0 && lowest >= 12 : PERCH ? deaths === 0 && rods >= 3 : PILLAR || BRIDGE || LEAVE ? deaths === 0 && away >= 16 : rods >= 7 && deaths === 0;
+  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : SNOW ? ' (snowballs, no bow)' : ''}${LEAVE ? `, leaving from turn ${LEAVE}` : ''}${BLOCKS !== undefined ? `, ${BLOCKS} blocks` : ''}: ${rods} rods in ${turns.length} turns (${secs} s${timeUp ? `, stopped at ${MINUTES} minutes` : ''}), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view, ${countItem(bot, 'netherrack') + countItem(bot, 'cobblestone')} blocks left${WALKIN ? `; ${walkFrom === undefined ? 'never walked in beside the cage' : `walked in beside the cage ${Math.round((walkFrom - t0) / 1000)} s in, ${walkWalled ? 'walled in by it' : 'no walls by it'}, lowest health from then to the turn's end ${walkLow.toFixed(1)}`}` : ''}${CROWD ? `; left a crowd ${leftAt.length} times (with the start), walked back over to the spawner's floor ${walksBack} times within 5 minutes of that with the crowd there` : ''}`);
   for (const n of host.interrupts) log.info(`  interrupt: ${n}`);
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
   inNether(`forceload remove ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
