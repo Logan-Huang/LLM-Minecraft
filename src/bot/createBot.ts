@@ -458,8 +458,13 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   };
   const mn = m as unknown as { getNeighbors: (node: Pt) => Array<Pt & { cost: number }> };
   const neighbours = mn.getNeighbors;
+  // Nor a drop of any kind onto pointed dripstone (the dig-down move is held back above): a stalagmite
+  // doubles a fall and adds 2 blocks to it. The stalactite check's bot on side run 16's ground, its
+  // stairs down in a geode, took a 2-block drop-down move onto one and lost 6 health.
+  const ontoDripstone = (from: Pt, to: Pt) =>
+    dripstone !== undefined && to.y < from.y && bot.blockAt(new Vec3(to.x, to.y - 1, to.z))?.type === dripstone;
   mn.getNeighbors = function (this: unknown, node) {
-    const out = neighbours.call(this, node).filter((mv) => !lavaComing(mv.x, mv.y, mv.z));
+    const out = neighbours.call(this, node).filter((mv) => !lavaComing(mv.x, mv.y, mv.z) && !ontoDripstone(node, mv));
     for (const mv of out) mv.cost += inCloud(mv.x, mv.y, mv.z) + byDragon(mv.x, mv.y, mv.z);
     return out;
   };

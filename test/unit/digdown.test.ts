@@ -192,6 +192,34 @@ test('a stalactite under the block to dig is no floor: no dig down, and the shaf
   assert.deepEqual(out, [], 'no dig down onto the stalactite');
 });
 
+test('no drop onto a stalactite from beside it either (side run 16)', async () => {
+  // Side run 16's bot, its stairs down over a dripstone cave, stood on a dripstone block with a
+  // stalactite under it and the cell east of it dug out. The pathfinder planned a step east and a
+  // drop back west onto the stalactite, breaking that block; it cut the step (the bot stood nearer the
+  // drop's end), so the bot dug its own floor, and fell 14 blocks with the stalactite.
+  const { configureMovements } = await import('../../src/bot/createBot.js');
+  const world = await stalactiteCave();
+  const bot = {
+    registry: mcData,
+    game: { minY: -64, dimension: 'overworld' },
+    entity: { position: new Vec3(8.5, 64, 8.5), effects: {} },
+    entities: {},
+    inventory: { items: () => [], slots: [] },
+    heldItem: null,
+    pathfinder: { bestHarvestTool: () => ({ type: mcData.itemsByName.diamond_pickaxe.id }), setMovements: () => {} },
+    collectBlock: {},
+    blockAt: (p: Vec3) => world.getBlock(p),
+    on: () => {},
+  };
+  const m = configureMovements(bot as never, mcData) as unknown as { getNeighbors: (n: unknown) => Array<{ x: number; y: number; z: number }> };
+  const from = (x: number) => m.getNeighbors({ x, y: 64, z: 8, remainingBlocks: 0, toBreak: [], toPlace: [], cost: 0 });
+  const onto = (moves: Array<{ x: number; y: number; z: number }>) => moves.filter((mv) => mv.x === 8 && mv.z === 8 && mv.y < 64);
+  assert.deepEqual(onto(from(9)), [], 'no drop from the cell beside it onto the stalactite');
+  assert.deepEqual(onto(from(8)), [], 'nor straight down');
+  // Away from the cave, a drop breaking the floor beside the bot is still a move.
+  assert.ok(from(12).some((mv) => mv.x === 13 && mv.y === 63), 'a drop beside, on stone, is kept');
+});
+
 test('the fall guard says when the bot is in the air, so no turn starts mid-fall', async () => {
   const { FallGuard } = await import('../../src/reflex/fall.js');
   const handlers: Record<string, () => void> = {};

@@ -210,14 +210,35 @@ async function landed(ctx: SkillContext, y: number, ms = 2500): Promise<boolean>
 }
 
 /**
+ * Sand or gravel (see FALLS) with air, a plant or water under it, or only more of it down to such a
+ * gap: ground that falls away when a block beside or over it is dug. Generated in caves, gravel hangs
+ * over the air below it until something touches it. In side run 16's dripstone cave the stairs down
+ * took such a block as the floor of their next step: digging the step out over it, the bot let it
+ * fall into the cave, and the walk on to the step, with no floor there now, ended with the bot's own
+ * floor gone too, the stalactite under it with it. The bot fell 14 blocks and the stalactite after it.
+ */
+function loose(bot: Bot, p: Vec3): boolean {
+  for (let d = 0; d < 8; d++) {
+    const b = bot.blockAt(p.offset(0, -d, 0));
+    if (!b) return true;
+    if (FALLS.test(b.name)) continue;
+    return passable(b) || FLUIDS.has(b.name);
+  }
+  return true;
+}
+
+/**
  * How far the bot would fall into the air below p (0 when p itself is solid), and what it lands on.
  * Infinity when it lands in lava or water too shallow to break the fall... or nowhere in 8 blocks.
+ * Sand or gravel over a gap (see loose) is no floor: it falls with the bot, so the fall is to what
+ * holds it up.
  */
 function dropBelow(bot: Bot, p: Vec3): { depth: number; onto: string } {
   for (let d = 0; d < 8; d++) {
     const b = bot.blockAt(p.offset(0, -d, 0));
     if (!b) return { depth: Infinity, onto: 'unloaded' };
     if (b.name === 'lava') return { depth: Infinity, onto: 'lava' };
+    if (FALLS.test(b.name) && loose(bot, b.position)) continue;
     if (standable(b)) return { depth: d, onto: b.name };
     if (FLUIDS.has(b.name)) return { depth: d, onto: b.name };
   }
@@ -1533,6 +1554,18 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
       break;
     }
     const floor = front.offset(0, -1, 0);
+    // Sand or gravel still falling through the floor: it lands before the floor is looked at.
+    if (!standable(bot.blockAt(floor)) && Object.values(bot.entities).some((e) => e.name === 'falling_block' && Math.floor(e.position.x) === floor.x && Math.floor(e.position.z) === floor.z && Math.abs(e.position.y - floor.y) < 4)) {
+      await fallsSettled(ctx, floor);
+    }
+    // Sand or gravel over a gap for the floor (see loose): it falls when the cell over it is dug, or
+    // the next one, with the bot on it. A player keeps off gravel hung over a cave. In side run 16's
+    // dripstone cave a layer of it hung over a drop of 12 blocks; walking on along it, the bot went
+    // down with it.
+    if (FALLS.test(nameAt(bot, floor)) && loose(bot, floor)) {
+      note = ` (stopped: loose ${nameAt(bot, floor)} over a drop ahead at ${fmt(floor)})`;
+      break;
+    }
     if (!standable(bot.blockAt(floor))) {
       const fall = dropBelow(bot, floor);
       // A gap, or water level with the floor (a hole in the ice of a frozen lake, an underground
