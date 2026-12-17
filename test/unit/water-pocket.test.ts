@@ -30,3 +30,10 @@ test('no way down with water on every side: climb out and dig down somewhere els
   const stuck = 'Turn 3 [move on] OK in 0.0s → Tunnelled 0 blocks south to (100, 40, 100) (stopped: water next to (100, 41, 101)) | no change';
   assert.match(plan(prompt(CAVE, [stuck])).code, /explore\('random', 48\)/);
 });
+
+test('no dry ground but by a way down found flooded: further off (ore bench, iron spot 1)', () => {
+  // digDown keeps away from where a way down was flooded; with nothing else near, it says so.
+  const r = plan(prompt('SkillError: No dry ground within 48 blocks but by the flooded way down at x 695, z 1152; explore() away from the water first'));
+  assert.equal(r.subgoal, 'move on');
+  assert.match(r.code, /explore\('random', 48\)/);
+});

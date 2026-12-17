@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
-import { dryGround, overWater } from '../../src/skills/progression.js';
+import { dryGround, noteWetWayDown, nearWetWayDown, overWater, WET_WAY_R } from '../../src/skills/progression.js';
 
 /** Solid stone everywhere but a cave (air at y 51-52, x -20..20, z -3..3) with a pool by the bot. */
 function caveBot(pool: (p: Vec3) => boolean) {
@@ -50,6 +50,23 @@ test('dryGround: grass under a snow layer, or with plants on it, is dry ground; 
     assert.equal(spot!.y, 63, cover);
     assert.ok(spot!.x >= 1, `off the lake and clear of its edge: x ${spot!.x} (${cover})`);
   }
+});
+
+test('dryGround: kept away from a way down found flooded, in that dimension only (ore bench, iron spot 1)', () => {
+  // The bench's bot climbed out of a flooded pocket under a frozen sea onto the sea, and the next dig
+  // down walked back to dry ground over the same pocket and dug into the water again.
+  const bot = snowyBot('snow');
+  const from = new Vec3(-5.5, 64, 0.5);
+  assert.ok(dryGround(bot, from, 48, true)!.x < 4, 'nothing noted yet: the lake shore');
+  noteWetWayDown(bot, new Vec3(2.5, 60, 0.5));
+  assert.ok(nearWetWayDown(bot, new Vec3(10.5, 64, 0.5)), 'within reach of it');
+  assert.equal(nearWetWayDown(bot, new Vec3(2.5 + WET_WAY_R + 1, 64, 0.5)), undefined, 'beyond it');
+  const spot = dryGround(bot, from, 48, true);
+  assert.ok(spot, 'found');
+  assert.ok(Math.hypot(spot!.x + 0.5 - 2.5, spot!.z + 0.5 - 0.5) >= WET_WAY_R, `${WET_WAY_R} blocks or more from the flooded way down: ${spot}`);
+  assert.ok(dryGround(bot, from)!.x < 4, 'other callers as before');
+  (bot as unknown as { game: { dimension: string } }).game = { dimension: 'the_nether' };
+  assert.ok(dryGround(bot, from, 48, true)!.x < 4, 'a way down flooded in another dimension is no matter');
 });
 
 test('overWater: on the ice of a frozen lake, yes; on the grass beside it, no', () => {

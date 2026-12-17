@@ -1213,6 +1213,11 @@ const demoRules: Script = (req, callIndex) => {
   if (/No safe way down/.test(lastFailure) && inOverworld(req.prompt) && (wateryWayDown || tunnelGotNowhere)) {
     return reply('Water on every side down here, or nowhere to tunnel on to: climb out and dig down somewhere else.', 'move on', `return await explore('random', 48);`);
   }
+  // No dry ground to dig down from but by a way down found flooded before (digDown keeps away from
+  // those): further off.
+  if (/No dry ground within \d+ blocks but by the flooded way down/.test(lastFailure) && inOverworld(req.prompt)) {
+    return reply('Only the flooded spot to dig down from around here: go further off and dig down there.', 'move on', `return await explore('random', 48);`);
+  }
   if (/No wall nearby to dig a mould|No room for a portal here|No safe way down/i.test(lastFailure)) {
     return reply('Not a good spot for this; tunnel a few blocks on to solid rock and try again.', 'move on', `return await tunnel('ahead', 6);`);
   }

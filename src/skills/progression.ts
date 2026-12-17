@@ -351,15 +351,43 @@ export function wet(bot: Bot): boolean {
 }
 
 /**
+ * Where a way down was flooded: digDown found water on every side of its stairs, or broke into a
+ * flooded cave. The ore bench's first iron spot (17 December), on an island in a frozen sea, climbed
+ * out of such a pocket and ended on the sea; the next dig down walked back to dry ground on the
+ * island, over the same pocket, and dug into the water again. A player digs down somewhere else.
+ */
+const wetWaysDown = new WeakMap<Bot, Array<{ x: number; z: number; dim: string }>>();
+/** How far from a flooded way down the next one is dug. */
+export const WET_WAY_R = 16;
+const dimOf = (bot: Bot) => String(bot.game?.dimension ?? 'overworld');
+
+export function noteWetWayDown(bot: Bot, p: Vec3): void {
+  const list = wetWaysDown.get(bot) ?? [];
+  const dim = dimOf(bot);
+  if (!list.some((w) => w.dim === dim && Math.hypot(w.x - p.x, w.z - p.z) < 4)) list.push({ x: Math.floor(p.x), z: Math.floor(p.z), dim });
+  while (list.length > 12) list.shift();
+  wetWaysDown.set(bot, list);
+  log.debug(`digDown: a flooded way down noted at ${fmt(p)}`);
+}
+
+/** The flooded way down within WET_WAY_R blocks across of `p`, if any. */
+export function nearWetWayDown(bot: Bot, p: Vec3): { x: number; z: number } | undefined {
+  const dim = dimOf(bot);
+  return wetWaysDown.get(bot)?.find((w) => w.dim === dim && Math.hypot(w.x + 0.5 - p.x, w.z + 0.5 - p.z) < WET_WAY_R);
+}
+
+/**
  * The nearest dry ground within `radius` blocks across and 8 up or down: a solid block with two of
- * air above it and no water or lava beside them, so a hole dug there stays dry. Column by column, in
+ * air above it and no water or lava beside them, so a hole dug there stays dry. With `avoidWet`, none
+ * within WET_WAY_R of a way down found flooded (noteWetWayDown). Column by column, in
  * rings out from the bot, the first such block going down each column. (It used to take the 400
  * nearest ground blocks and keep the dry ones; underground all 400 lay inside the rock, and a bot on
  * a cave floor by an underground lake was told there was no dry ground within 48 blocks.)
  */
-export function dryGround(bot: Bot, from: Vec3, radius = 48): Vec3 | undefined {
+export function dryGround(bot: Bot, from: Vec3, radius = 48, avoidWet = false): Vec3 | undefined {
   const c = from.floored();
   const ok = (p: Vec3): boolean => {
+    if (avoidWet && nearWetWayDown(bot, p)) return false;
     // Room to stand: air, or a snow layer or plants (snowy plains, a meadow), which a player walks through.
     if (!GROUND.test(nameAt(bot, p)) || !passable(bot.blockAt(p.offset(0, 1, 0))) || !passable(bot.blockAt(p.offset(0, 2, 0)))) return false;
     // Nor ice beside it: a frozen lake's water lies just under the ice.
@@ -548,10 +576,14 @@ export async function scrambleOnto(ctx: SkillContext, stand: Vec3, ms: number): 
   }
 }
 
-export async function toDryLand(ctx: SkillContext, radius = 48): Promise<string> {
+export async function toDryLand(ctx: SkillContext, radius = 48, avoidWet = false): Promise<string> {
   const { bot } = ctx;
-  const spot = dryGround(bot, bot.entity.position, radius);
-  if (!spot) throw new SkillError(`No dry ground within ${radius} blocks; explore() away from the water first`);
+  const spot = dryGround(bot, bot.entity.position, radius, avoidWet);
+  if (!spot) {
+    const w = avoidWet ? nearWetWayDown(bot, bot.entity.position) : undefined;
+    const why = w ? ` but by the flooded way down at x ${w.x}, z ${w.z}` : '';
+    throw new SkillError(`No dry ground within ${radius} blocks${why}; explore() away from the water first`);
+  }
   const goal = new goals.GoalBlock(spot.x, spot.y + 1, spot.z);
   let breaths = 0;
   let noPath = 0;
@@ -664,7 +696,9 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
   let note = '';
   let lastTorch = start.y;
   let sidesteps = 0;
-  const pre = wet(bot) || overWater(bot) ? `${await toDryLand(ctx)}. ` : '';
+  // Not where a way down was flooded before: dry ground away from it (see noteWetWayDown).
+  const flooded = nearWetWayDown(bot, bot.entity.position);
+  const pre = wet(bot) || overWater(bot) || flooded ? `${await toDryLand(ctx, 48, true)}${flooded ? ` (away from the flooded way down at x ${flooded.x}, z ${flooded.z})` : ''}. ` : '';
   while (bot.entity.position.y > ty + 0.5) {
     checkAbort(ctx);
     if (timeLeft(ctx) < 6000) {
@@ -680,6 +714,7 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
     if (wet(bot)) {
       // Broke into a flooded cave: get out onto dry rock before going on.
       log.debug(`digDown: wet at ${fmt(bot.entity.position)} after ${shaft} down, ${stairs} stairs`);
+      noteWetWayDown(bot, bot.entity.position);
       parts.push(await toDryLand(ctx, 24));
       continue;
     }
@@ -693,6 +728,9 @@ export async function digDown(ctx: SkillContext, targetY = -50): Promise<string>
       } catch (err) {
         // A cave under every side: walk on over its roof, the way a player looks for solid rock to dig
         // in, rather than drop in. Another direction each time a tunnel gets nowhere.
+        // Water on three sides or more: a flooded pocket, as in a frozen sea. The next dig down starts
+        // away from it.
+        if (err instanceof SkillError && (err.message.match(/: water (next to|at|below|ahead)/g) ?? []).length >= 3) noteWetWayDown(bot, bot.entity.position);
         if (!(err instanceof SkillError) || !/No safe way down/.test(err.message) || sidesteps >= 4) throw err;
         const from = COMPASS_ORDER.indexOf(heading.get(bot) ?? facing(bot));
         const dir = junkLast(bot, bot.entity.position.floored(), [0, 1, 2, 3].map((k) => COMPASS_ORDER[(from + k) % 4]!))[sidesteps % 4]!;
