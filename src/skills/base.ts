@@ -23,6 +23,7 @@ import { eatHeld } from '../bot/eating.js';
 import { dropStaleCollect } from '../bot/collect.js';
 import { dangerAt, geared, zonesToAvoid } from '../bot/danger.js';
 import { blockInSight, facesBot, sightOf } from '../bot/sightings.js';
+import { cooking, cookingNear } from '../bot/cooking.js';
 import { launcher, shootMoving } from './end.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -1517,20 +1518,9 @@ function placedFurnaceNear(ctx: SkillContext, maxDist: number): Vec3 | undefined
   return best;
 }
 
-/**
- * What the bot left cooking, by furnace: smelting runs 10 s an item, so 8 raw iron outlast one
- * 60 s action. Without this the next turn counted none, mined 8 more and smelted them in a new
- * furnace, again and again (run 17 spent 10 minutes on its armour so).
- */
-const cooking = new Map<string, { pos: Vec3; dim: string; input: string; count: number }>();
-
-/** How many of `input` the bot left in a furnace within 96 blocks here (cooking or cooked, not yet taken). */
+/** How many of `input` the bot left in a furnace within 96 blocks here (cooking or cooked, not yet taken; see bot/cooking.ts). */
 export function inFurnace(ctx: SkillContext, input: string): number {
-  const name = resolveItemName(ctx, input);
-  const dim = String(ctx.bot.game?.dimension ?? '');
-  let n = 0;
-  for (const c of cooking.values()) if (c.input === name && c.dim === dim && c.pos.distanceTo(ctx.bot.entity.position) < 96) n += c.count;
-  return n;
+  return cookingNear(ctx.bot, resolveItemName(ctx, input));
 }
 
 /** The furnace with our `input` in it, nearest first, within 96 blocks. */

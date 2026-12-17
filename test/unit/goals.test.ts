@@ -8,6 +8,8 @@ import { advance, CURRICULUM, curriculumUntil, customGoalMilestone, hasPickaxe, 
 import { ProgressStore } from '../../src/goals/progress.js';
 import { buildTurnPrompt } from '../../src/agent/prompts.js';
 import { BASE_SKILLS } from '../../src/skills/base.js';
+import { cooking } from '../../src/bot/cooking.js';
+import { Vec3 } from 'vec3';
 
 const mcData = minecraftData('26.1');
 
@@ -396,6 +398,26 @@ test('the gold helmet: worn gold counts; taken up only where gold ore is close, 
   assert.equal(back(ctx({})), false);
   assert.equal(back(ctx({ ender_eye: 12 }, ['gold_ore'])), false, 'on the way to the stronghold');
   assert.equal(back(ctx({ raw_gold: 6 })), true, 'the gold is carried: no ore needed');
+});
+
+test('the gold helmet: gold left cooking in a furnace near by counts as in hand', () => {
+  // Side run 15: 4 gold ingots carried and the fifth still in the furnace, set aside for "no gold ore
+  // near here"; into the Nether bare-headed, and killed by piglins 90 s later.
+  const gold = M('gold_helmet').setAside!;
+  const at = (x: number) => ({ game: { dimension: 'overworld' }, entity: { position: new Vec3(x, -55, 0) } }) as never;
+  const c = ctx({ gold_ingot: 4 }, [], { bot: at(0) });
+  assert.equal(gold.putOffWhen!(c), true, 'nothing in the furnace: put off');
+  const rawInHand = gold.progress(ctx({ gold_ingot: 4, raw_gold: 1 }, [], { bot: at(0) }));
+  cooking.set('3,-55,0', { pos: new Vec3(3, -55, 0), dim: 'overworld', input: 'raw_gold', count: 1 });
+  try {
+    assert.equal(gold.putOffWhen!(c), false);
+    assert.equal(gold.inHand!(c), true);
+    assert.equal(gold.resumeWhen(c), true);
+    assert.ok(gold.progress(c) > rawInHand, 'into the furnace is progress');
+    assert.equal(gold.putOffWhen!(ctx({ gold_ingot: 4 }, [], { bot: at(200) })), true, 'a furnace 200 blocks off is not at hand');
+  } finally {
+    cooking.clear();
+  }
 });
 
 test('the gold helmet with the gold carried: smelting is progress, and it gets more turns', () => {

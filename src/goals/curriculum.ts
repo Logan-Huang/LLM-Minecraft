@@ -6,6 +6,7 @@ import type { IndexedData } from 'minecraft-data';
 import { countItem, inventoryCounts, normalizeName } from '../bot/inventory.js';
 // Food that hurts (or risks hurting) when eaten is not counted as a food supply.
 import { BAD_FOOD } from '../bot/gear.js';
+import { cookingNear } from '../bot/cooking.js';
 
 export interface CheckContext {
   bot: Bot;
@@ -216,6 +217,15 @@ function wearsAtLeast(c: CheckContext, part: keyof CheckContext['worn'], tier: s
   const item = c.worn[part];
   const m = item ? /^(\w+?)_(helmet|chestplate|leggings|boots)$/.exec(item) : null;
   return m !== null && (MATERIAL_RANK[m[1]!] ?? 0) >= (MATERIAL_RANK[tier] ?? 99);
+}
+
+/**
+ * Gold for the helmet in hand: raw, smelted, or left cooking in a furnace near by (10 s an ingot
+ * outlasts an action). Side run 15 set the helmet aside with 4 ingots carried and the fifth still in
+ * the furnace, went into the Nether bare-headed and died to the piglins there.
+ */
+function goldInHand(c: CheckContext): number {
+  return c.count('raw_gold') + c.count('gold_ingot') + cookingNear(c.bot, 'raw_gold');
 }
 
 /** Gold ore (either kind) within `radius` blocks. */
@@ -510,18 +520,18 @@ export const CURRICULUM: Milestone[] = [
       // raw gold, spent 4 turns on iron leggings and a climb for wood, and it was set aside for "no gold
       // ore within reach"; taken up again, 6 raw gold became 4 ingots and 1 raw (1 in the furnace), and
       // it was set aside again: raw plus ingots had gone down.
-      progress: (c) => c.count('raw_gold') + 2 * c.count('gold_ingot') + 12 * c.count('golden_helmet'),
-      inHand: (c) => c.count('golden_helmet') > 0 || c.count('raw_gold') + c.count('gold_ingot') >= 5,
+      progress: (c) => c.count('raw_gold') + 2 * (c.count('gold_ingot') + cookingNear(c.bot, 'raw_gold')) + 12 * c.count('golden_helmet'),
+      inHand: (c) => c.count('golden_helmet') > 0 || goldInHand(c) >= 5,
       // A turn with gold ore in reach (or the gold carried) is one that could get it. Made again after a
       // death, the bot is back on the surface, often hundreds of blocks from the portal cast deep down
       // where the gold is: its turns on the way there count only after 12. Taken up the first time, gold
       // is always in reach (put off at once otherwise, see putOffWhen).
-      lookHere: (c) => goldOreNear(c, 32) || c.count('golden_helmet') > 0 || c.count('raw_gold') + c.count('gold_ingot') >= 5,
-      resumeWhen: (c) => c.dimension === 'overworld' && beforeTheNether(c) && (goldOreNear(c, 12) || c.count('golden_helmet') > 0 || c.count('raw_gold') + c.count('gold_ingot') >= 5),
+      lookHere: (c) => goldOreNear(c, 32) || c.count('golden_helmet') > 0 || goldInHand(c) >= 5,
+      resumeWhen: (c) => c.dimension === 'overworld' && beforeTheNether(c) && (goldOreNear(c, 12) || c.count('golden_helmet') > 0 || goldInHand(c) >= 5),
       putOffWhen: (c) =>
         c.dimension !== 'overworld' ||
         !beforeTheNether(c) ||
-        (c.count('golden_helmet') === 0 && c.count('raw_gold') + c.count('gold_ingot') < 5 && !goldOreNear(c, 32)),
+        (c.count('golden_helmet') === 0 && goldInHand(c) < 5 && !goldOreNear(c, 32)),
       putOffWhy: 'no gold ore near here',
     },
   },

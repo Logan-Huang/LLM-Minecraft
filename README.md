@@ -706,7 +706,7 @@ Nether. Down by the lava where the portal is cast there is usually some in reach
 carried it gets three times the turns, comes back without ore in sight, and an ingot counts as two
 raw gold: recording 42 came to it with 6 raw gold and had it set aside twice "for no gold ore within
 reach", once after a detour for leggings and once while smelting (6 raw became 4 ingots and 1 raw,
-which the old count read as less). The bed: after 3 turns or more,
+which the old count read as less). Gold left cooking in a furnace within 96 blocks counts as carried too: side run 15 had 4 ingots and the fifth still in the furnace ("gold ingots so far: 4 of 5 (raw gold 0, 1 more in the furnace)") when the helmet was set aside "for no gold ore near here", went into the Nether bare-headed and was killed by piglins (fixed: the furnace's gold counts as in hand; unit test; not yet in a live run). The bed: after 3 turns or more,
 the last 3 with no more wool of one colour, it is put off ("Setting "A bed" aside after 3 turns
 without progress (no sheep found): on to "Iron pickaxe"") and the model is told so. It comes back
 when sheep are within 24 blocks or 3 wool of one colour are carried, and counts as done whenever a bed
