@@ -2359,4 +2359,12 @@ export const BASE_SKILLS: SkillDef[] = [
     source: 'base',
     run: inSight,
   },
+  {
+    name: 'underRock',
+    signature: 'underRock()',
+    description: 'Whether there is rock over your head (down a mine, in a tunnel through a hill): no trees or sky in sight from here.',
+    keywords: ['rock', 'underground', 'mine', 'cave', 'surface', 'sky'],
+    source: 'base',
+    run: (ctx: SkillContext) => underRock(ctx.bot),
+  },
 ];

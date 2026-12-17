@@ -23,6 +23,9 @@
 // to test the fight in a world whose dragon is already dead.
 // --then "effect give @s minecraft:hunger 2 200; damage @s 8" sends server commands once the bot is
 // in place, @s standing for its name: to start a turn hungry or hurt.
+// --before "forceload add ...; fill ... stone" sends server commands before the bot is moved (then
+// waits 4 s), @s standing for its name: to build the spot --tp takes it to (forceload it first: a
+// fill where no chunk is loaded fails).
 // --no-reflexes runs without the reflex layer, for comparison.
 // --pause-at N makes the Nth LLM call fail with a usage limit that resets --pause-secs later
 // (default 30; the agent adds a minute of slack), to watch the bot dig in and back out.
@@ -69,6 +72,7 @@ const { values } = parseArgs({
     dragon: { type: 'boolean', default: false },
     at: { type: 'string' },
     then: { type: 'string' },
+    before: { type: 'string' },
   },
 });
 const skillsDir = path.resolve(values['skills-dir'] ?? fs.mkdtempSync(path.join(os.tmpdir(), 'mc-agent-skills-')));
@@ -112,7 +116,7 @@ const spread = values.spread ? Number(values.spread) : undefined;
 const tp = values.tp?.trim();
 const [cx, cz] = (values.at ?? '0 0').trim().split(/[\s,]+/);
 const cmdFile = path.resolve(values['server-cmd']!);
-if ((spread !== undefined || tp || values.day || values.night || values.nether || values.end || values.then) && !fs.existsSync(cmdFile)) {
+if ((spread !== undefined || tp || values.day || values.night || values.nether || values.end || values.then || values.before) && !fs.existsSync(cmdFile)) {
   console.error(`--spread, --tp, --day and --night need the server console pipe at ${cmdFile} (see README, Testing).`);
   process.exit(2);
 }
@@ -209,6 +213,10 @@ for (let i = 0; i < runs; i++) {
           }
           fs.appendFileSync(cmdFile, `execute in minecraft:the_end run forceload remove ${area}\n`);
           await new Promise((r) => setTimeout(r, 500));
+        }
+        if (values.before) {
+          for (const c of values.before.split(';').map((x) => x.trim()).filter(Boolean)) fs.appendFileSync(cmdFile, `${c.replace(/@s\b/g, bot.username)}\n`);
+          await new Promise((r) => setTimeout(r, 4000));
         }
         if (tp) await teleport(bot, values.nether ? `execute in minecraft:the_nether run tp ${bot.username} ${tp}` : `tp ${bot.username} ${tp}`);
         else if (values.end && values['end-platform']) {

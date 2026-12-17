@@ -171,7 +171,7 @@ export const SCRIPT_SKILLS = {
     params: 'n',
     description: 'Make sure there are n iron ingots: mine iron ore (stone pickaxe or better) and smelt the raw iron. Throws if it runs out of time first.',
     keywords: ['iron', 'ingot', 'ore', 'smelt', 'raw'],
-    code: `if (countItem('iron_ingot') >= n) return countItem('iron_ingot');\n// Raw iron left cooking last time (10 s an ingot outlasts one action): collect it before mining more.\nif (inFurnace('raw_iron') > 0) await smeltItem('raw_iron', 'auto', 0);\nif (countItem('iron_ingot') >= n) return countItem('iron_ingot');\nconst missing = n - countItem('iron_ingot') - countItem('raw_iron') - inFurnace('raw_iron');\nif (missing > 0) await mineBlock('iron', missing);\n// Fuel for the furnace: coal close by before the wood (burnt, it left no planks for sticks), else logs.\nif (countItem('raw_iron') > 0 && countItem('coal') + countItem('charcoal') === 0) {\n  if (inSight('coal_ore', 24)) await mineBlock('coal_ore', 2).catch(() => {});\n  else if (countItem('planks') + countItem('log') === 0) await mineBlock('log', 2).catch(() => {});\n}\n// Nothing to cut here (deep underground): smeltItem burns a spare wooden tool or lava bucket, or says what it lacks.\nif (countItem('raw_iron') > 0) await smeltItem('raw_iron', 'auto', Math.max(0, Math.min(countItem('raw_iron'), n - countItem('iron_ingot') - inFurnace('raw_iron'))));\nif (countItem('iron_ingot') < n) throw new Error('iron ingots so far: ' + countItem('iron_ingot') + ' of ' + n + ' (raw iron ' + countItem('raw_iron') + ', ' + inFurnace('raw_iron') + ' more in the furnace)');\nreturn countItem('iron_ingot');`,
+    code: `if (countItem('iron_ingot') >= n) return countItem('iron_ingot');\n// Raw iron left cooking last time (10 s an ingot outlasts one action): collect it before mining more.\nif (inFurnace('raw_iron') > 0) await smeltItem('raw_iron', 'auto', 0);\nif (countItem('iron_ingot') >= n) return countItem('iron_ingot');\nconst missing = n - countItem('iron_ingot') - countItem('raw_iron') - inFurnace('raw_iron');\nif (missing > 0) await mineBlock('iron', missing);\n// Fuel for the furnace: coal close by before the wood (burnt, it left no planks for sticks), else logs.\nif (countItem('raw_iron') > 0 && countItem('coal') + countItem('charcoal') === 0) {\n  if (inSight('coal_ore', 24)) await mineBlock('coal_ore', 2).catch(() => {});\n  else if (countItem('planks') + 4 * countItem('log') <= 2) {\n    // The last 2 planks stay for sticks, unburnt. Under rock, coal before logs: mineBlock branch-mines\n    // for it, and the trees are up at the surface (recording 88's bot, under a hill's rock\n    // with 2 planks, went for logs it could not reach for 9 turns).\n    if (underRock()) await mineBlock('coal', 2).catch(() => {});\n    if (countItem('coal') === 0) await mineBlock('log', 2).catch(() => {});\n  }\n}\n// Nothing to cut here (deep underground): smeltItem burns a spare wooden tool or lava bucket, or says what it lacks.\nif (countItem('raw_iron') > 0) await smeltItem('raw_iron', 'auto', Math.max(0, Math.min(countItem('raw_iron'), n - countItem('iron_ingot') - inFurnace('raw_iron'))));\nif (countItem('iron_ingot') < n) throw new Error('iron ingots so far: ' + countItem('iron_ingot') + ' of ' + n + ' (raw iron ' + countItem('raw_iron') + ', ' + inFurnace('raw_iron') + ' more in the furnace)');\nreturn countItem('iron_ingot');`,
   },
   makeIronPickaxe: {
     name: 'makeIronPickaxe',
@@ -849,6 +849,16 @@ const demoRules: Script = (req, callIndex) => {
   // (a worn iron pickaxe to remake with no planks for sticks failed 750 times over 10 minutes).
   // Deep in a mine with nothing to burn or cut: back up to the surface, where the trees are.
   const posY = Number(/Position: x=[-\d.]+ y=(-?[\d.]+)/.exec(req.prompt)?.[1] ?? 64);
+  // Nothing to burn under rock (down a mine, in a tunnel through a hill): coal first, the commonest ore
+  // (none below y 0), as a player does down there; mineBlock branch-mines for it when none shows in the
+  // walls. Recording 88's bot, down a mine at y 24 with only the 2 planks kept for sticks, climbed out
+  // into a hill and from under its rock (y 64 to 80) went for logs it could not reach ("No way to the log
+  // from under the rock" twice, then "No log within 48 blocks that the bot could reach"): 9 turns for its
+  // fuel. Once: then wood, as below.
+  const coalTried = recentActions.split('\n').slice(-6).some((l) => /\[get fuel\] FAILED[^\n]*No coal/.test(l));
+  if (inOverworld(req.prompt) && posY >= 0 && (posY < 50 || /^Position: [^\n]*, under rock\)/m.test(req.prompt)) && /No fuel/i.test(lastFailure) && !coalTried) {
+    return reply('Nothing to burn in the furnace, and no trees down here: branch-mine for coal, the commonest ore.', 'get fuel', `return await mineBlock('coal', 3);`);
+  }
   // Short of wood deep down: up first. Run 17, out of planks for sticks at y 35, set off for a log 28
   // blocks over its head and gave up after 30 s of the way up; at y 3 the same turn after a climb.
   if (inOverworld(req.prompt) && posY < 45 && woodShort.test(lastFailure)) {

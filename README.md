@@ -1240,6 +1240,22 @@ with no coal showing, went between `makeTorches` ("No coal in sight within 48 bl
 explore 22 times in 6 minutes: 44 LLM calls for its torches (fixed: since the code of 17 December
 04:47; the torches stage on that hillside with its kit, see Testing, old 0 of 2, 8 turns each with
 no torches, new 3 of 3, in 1 LLM call each; unit test `torches`; not yet in a live run).
+Nothing to burn under rock goes the same way. With raw iron to smelt and no fuel but the 2 planks
+kept for sticks, the scripted plan's `getIronIngots`, and its "get fuel" turn after a "No fuel"
+failure, mine coal first while the bot has rock over its head, and `mineBlock` branch-mines for it
+when none shows, as a player down a mine mines coal rather than climb out to the trees; at the
+surface, wood first as before. `underRock()` tells the sandbox's code so: rock over the bot's head
+(down a mine, in a tunnel through a hill), no trees or sky in sight from there. Recording 88's bot,
+down a mine at y 24 with only those 2 planks, climbed out into a hill and from under its rock (y 64
+to 80) went for logs it could not reach ("No way to the log from under the rock" twice, then "No log
+within 48 blocks that the bot could reach"): 9 turns for its fuel, until a climb to y 114 got it 3
+logs and 2 coal (fixed: since the code of 17 December 05:06; scenario: a pocket two high inside a
+block of stone in the sky, coal ore 9 and 12 blocks out in the walls of the tunnels to be and none in
+sight, 3 raw iron, 2 planks, a furnace and stone tools, see Testing; old 0 of 2, 6 turns each without
+the iron pickaxe: no log within 48 blocks, an explore up out of the stone, a stone axe made of the 2
+planks, "No fuel" again; new 3 of 3, in 2 LLM calls each, the coal from branches 9 and 2 blocks
+long, and 1 of 1 the same way from the command under Testing; unit test `fuel`, which fails on the
+code before; not yet in a live run).
 Names accept families such as `"log"` or `"planks"`. `explore('random')` is not a coin toss: the bot
 keeps a trail of where it has been, and heads the way whose end point is furthest from it, keeping
 its heading unless that got stuck, so a hunt for animals covers new ground instead of walking back
@@ -2218,12 +2234,24 @@ console reading from `server/cmd.txt`:
 - `--from <milestone>` with `--give "item n, item n, ..."`: start at a later milestone with the
   items for it, to test one stage at a time (for example `--nether --from blaze_rods --give
   "iron_sword, shield, cooked_beef 32"`).
+- `--then "command; command"`: server commands once the bot is in place, `@s` standing for its name
+  (to start hungry or hurt, or to build round it); `--before "command; command"`: the same before it
+  is moved, to build the spot `--tp` takes it to (forceload that spot first: a fill where no chunk
+  is loaded fails).
 
 The torches stage on side run 16's hillside, with no coal in plain sight, and its kit (a run passes
 when it has 8 torches within 8 turns):
 
 ```bash
 npm run test:integration -- --runs 1 "--tp=-4099839.5 82 5299874.5" --day --from torches --until torches --max-turns 8 --give "oak_planks 3, cooked_beef 3, oak_log 3, stick 3, furnace, crafting_table, stone_sword, stone_pickaxe, wooden_pickaxe"
+```
+
+The iron pickaxe stage inside a block of stone with nothing to burn (`--before` sends server
+commands before the bot is moved, here to build the block; a run passes when it has the pickaxe within
+6 turns):
+
+```bash
+npm run test:integration -- --runs 1 "--tp=7200.5 160 7200.5" --day --from iron_pickaxe --until iron_pickaxe --max-turns 6 --give "raw_iron 3, oak_planks 2, stone_pickaxe, stone_sword, furnace, crafting_table, cooked_beef 4" --before "forceload add 7176 7176 7224 7224; fill 7186 154 7186 7214 172 7214 stone; fill 7200 160 7200 7200 161 7200 air; setblock 7209 160 7201 coal_ore; setblock 7212 160 7201 coal_ore; setblock 7191 160 7199 coal_ore; setblock 7188 160 7199 coal_ore; setblock 7199 160 7209 coal_ore; setblock 7199 160 7212 coal_ore; setblock 7201 160 7191 coal_ore; setblock 7201 160 7188 coal_ore"
 ```
 
 Options that don't need the console: `--no-reflexes` to compare runs without the reflex layer, and
