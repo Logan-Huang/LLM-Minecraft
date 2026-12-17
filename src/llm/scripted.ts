@@ -692,7 +692,13 @@ const demoRules: Script = (req, callIndex) => {
   // few blocks short of the portal, and the next turn goes in): side run 11's bot, "Arrived" by its
   // portal, went back 211 blocks to the fortress, was sent home again from there, and went to and
   // fro like that, by its portal five times in 6 minutes.
-  const goingBack = /\[back for food\] (?:OK|INTERRUPTED|FAILED)/.test(lastTurn) && foodPointsCarried(inventory) < wayBackFood(portalDist);
+  // On until it carries enough for the way back from the fortress it would turn round for, not from
+  // where it stands: each walk home lowers that. Recording 87's bot, sent home 561 blocks out,
+  // turned round for its fortress whenever a walk took it a little nearer the portal, and was sent
+  // home again a walk or two later: three times in 8 minutes.
+  const fortAt = /^- nether fortress: \((-?\d+), (-?\d+), (-?\d+)\)/m.exec(req.prompt);
+  const fortFromPortal = fortAt && portalAt ? Math.hypot(Number(fortAt[1]) - Number(portalAt[1]), Number(fortAt[3]) - Number(portalAt[3])) : 0;
+  const goingBack = /\[back for food\] (?:OK|INTERRUPTED|FAILED)/.test(lastTurn) && foodPointsCarried(inventory) < wayBackFood(Math.max(portalDist, fortFromPortal));
   if (dimHere === 'the_nether' && ((foodPointsCarried(inventory) < 6 && (health < 14 || hunger < 18)) || lowForTheWay || goingBack) && portalHere && !backForFoodFailed) {
     return reply(
       goingBack && !lowForTheWay && foodPointsCarried(inventory) >= 6

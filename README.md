@@ -881,7 +881,12 @@ sends it back to the fortress). Nor does a craft or two on the spot since the wa
 pickaxe, a bow from string, cooking what it carries; up to three such turns): recording 85's bot, back
 for food from 752 blocks out, came to 2 blocks from its portal at 173:19, made a stone pickaxe and a bow
 there, and set off back to its fortress 1250 blocks off, to be sent back for food again 265 blocks out at 176:11 (fixed: on through the portal after such crafts;
-unit test, which fails on the planner before; not yet in a live run). And for blaze rods with no fortress in sight but one
+unit test, which fails on the planner before; not yet in a live run). On the way, the food that is
+enough to turn round is enough for the way back from the fortress it would go back to (its distance
+from the portal, where one is known), not from where the bot stands: each walk home lowers that.
+Recording 87's bot, sent home for food 561 blocks out at 73:52, turned round for its fortress
+whenever a walk took it a little nearer the portal and was sent home again a walk or two later, at
+76:07, 79:01 and 82:01 (fixed: unit test; not yet in a live run). And for blaze rods with no fortress in sight but one
 found before (saved under "Places you know"), it walks back to that one rather than search anew,
 unless it went round a fortress with no spawner to be got at in its last 10 turns: the same bot, 250
 blocks south of its fortress after that walk, searched on south for a new one. Both checked by the
