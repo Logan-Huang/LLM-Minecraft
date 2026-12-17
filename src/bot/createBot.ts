@@ -31,6 +31,7 @@ import { slowDigCost } from './slowDigs.js';
 import { trackSightings } from './sightings.js';
 import { trackTrail } from './trail.js';
 import { deepDropAt, guardEdges, guardJumps } from './edge.js';
+import { installStepUp, type PhysicsLike } from './stepUp.js';
 import { endSearchOnArrival } from './halt.js';
 import { lavaRunsIn } from './lavaFlow.js';
 
@@ -535,10 +536,13 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
   bot.once('spawn', () => installHitSightGuard(bot));
   // And bot.placeBlock: a tower block goes in once the feet are above its cell (see towerPlace.ts).
   // And an unfinished path search goes on past a block the walk itself dug or put down as planned
-  // (see ownChanges.ts). One listener for both: an eleventh on 'spawn' sets off Node's leak warning.
+  // (see ownChanges.ts). And the game's own step up a low lip under a ceiling, for the bot's moves
+  // and the pathfinder's tests of them (see stepUp.ts). One listener for all three: an eleventh on
+  // 'spawn' sets off Node's leak warning.
   bot.once('spawn', () => {
     installTowerPlace(bot);
     installOwnChangeFilter(bot);
+    installStepUp(bot.physics as unknown as PhysicsLike);
   });
   installDigWatchdog(bot);
   // Which windows open, for the logs: one opened by putting a block against a furnace or table

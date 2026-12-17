@@ -1515,6 +1515,30 @@ back on was planned a block low, out over the cave ("Nothing solid next to it to
 In 10 minutes there its 12 calls to `travelTo` got it 9 blocks nearer its portal, 9 of them 0
 blocks. On the spot rebuilt from that run's saved world (`npx tsx test/integration/soul-stuck.ts`,
 fixtures/soul10.json), 2 calls got it 0 blocks nearer its portal before and 23.6 after.
+
+The bot moves by its own physics engine (prismarine-physics), and the pathfinder tests its moves with
+the same engine. That engine's step up, unlike the game's, looks for head room over the bot's own spot
+only: it lifts the bot the whole 0.6 a step allows and then moves it on, and under a ceiling two blocks
+over the step the head is then in the ceiling and the move is refused, though the step itself is an
+eighth of a block. The game lifts the bot just onto the step's top (it tries the heights of the block
+tops in reach, lowest first). Recording 87's bot stood on soul sand in a Nether cave, netherrack an
+eighth higher to the east and a netherrack ceiling two blocks over that, from 85:29 to 88:36: every
+walk east to the next point of its own trail, and a tunnel leg, ended "had not moved", the pathfinder
+holding the forward key up because its walk and jump tests all said no, until a turn of exploring led
+it off another way. A tick on the ground that ends against something is now taken again from the
+lowest block top in reach no more than 0.6 over the feet that the bot fits on, with nothing to fall,
+and kept if it gets the bot further across and onto that top; else the tick stands as the engine made
+it (since the code of 17 December 02:41; `installStepUp`, src/bot/stepUp.ts, for the bot's moves and
+the pathfinder's tests alike) (fixed:
+the game's step up; scenario `soul-stuck --case rec87`, old 0 of 2, new 3 of 3). On the spot rebuilt
+from that run's saved world (fixtures/soul87.json), with what that bot carried, each run makes two
+walks to the next point of its trail: with the code before, all four walks of two runs took 13 s and
+ended where they started; now both walks of each of three runs got there, 2 s for the pair. Side run
+10's spot gave 23.0 blocks in two calls, against 23.6 before. A unit test walks the engine through
+recording 87's spot with and without the step, and checks that a wall a block high and a lip under a
+ceiling too low to stand under are still not climbed, and that a slab under open sky is walked up
+tick for tick as before.
+
 The pathfinder's full stop (at every stop of an action or a reflex, see `haltBot`, and at the end of
 a path) puts the bot back in the middle of its block once it is 0.2 off it. A bot crouched at an edge
 stands with its middle out past the edge, so the middle of its block is out over the drop: side run
@@ -4709,6 +4733,18 @@ not in the repository; on another world pass a spot like it with `--at=x,y,z`.
 
 ```bash
 npm run test:delta-stall -- --server-cmd server4/cmd.txt
+```
+
+The soul sand check builds a spot of a saved Nether world at x/z 9200 and walks the bot from it (see
+the step up under Base skills). `--case side10` (the default) is side run 10's tunnels where two meet
+over a cave (fixtures/soul10.json), with that bot's bag, a stone sword and no pickaxe: two calls to
+`travelTo` toward its portal, passing if they get the bot 8 blocks nearer. `--case rec87` is recording
+87's soul sand by a step under a low ceiling (fixtures/soul87.json), with what that bot carried: two
+walks to the next point of its trail, two blocks east, passing if both get there. `--trace` logs each
+change in what the pathfinder's walk and jump tests say. It needs the console pipe.
+
+```bash
+npm run test:soul-stuck -- --case rec87 --server-cmd server4/cmd.txt
 ```
 
 Towering straight up (see the pathfinder's blocks under Base skills): in the sky at x/z 8700,
