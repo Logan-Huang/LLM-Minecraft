@@ -1880,13 +1880,13 @@ twice in the last 6 actions: recording 75's bot, at 5 health, food 16 and nothin
 toward the spot where a blaze had killed it, and a blaze killed it again 8 blocks from it (155:18).
 Checked by a unit test; not yet in a live run.
 
-Mob spawners come first. Before each turn in the Overworld, a spawner within 20 blocks (a dungeon's
+Mob spawners come first. Before each turn in the Overworld, a spawner in plain sight within 20 blocks (a dungeon's
 zombie or skeleton cage, a mineshaft's cave spider one, a stronghold's silverfish one) takes the
 turn, whatever the plan was: with a pickaxe, 12 health or more and three hostile mobs or fewer within
 10 blocks (and, for a skeleton cage or one whose mob the server doesn't say, a chestplate on or a
 shield), `breakSpawner()` walks up to it and breaks it (1.9 s with a stone pickaxe), as a player
 does; otherwise `leaveSpawner()` marks 24 blocks round it to keep away from for 15 minutes, geared or
-not, and walks 40 blocks off, up out of the mine first. Each is tried twice per spawner in 10 minutes
+not, and walks 40 blocks off (down a mine, it tunnels 28 blocks off at its own level instead). Each is tried twice per spawner in 10 minutes
 (`src/skills/spawners.ts`; the cage's mob is read from the block's data). Recording 37 mined and
 hunted beside a cave spider spawner for two and a half minutes, killed ten cave spiders in four
 fights, and was then killed by seven at once. Side run 2's bot, back from a death with nothing on, went
@@ -1898,6 +1898,14 @@ portal deep in a mine at 200:40, had both of its breaks cut short by zombies fro
 them losing 1 health, and was then sent away from the spawner, 2 blocks off at full health, "could
 not break it": twice, climbing 33 and then 53 blocks back up, between walks back down to its portal
 past it (fixed: unit test; not yet in a live run).
+
+A spawner counts only in plain sight: `bot.findBlocks` finds one through rock, as no player can, so
+only one with a face open toward the bot's eyes and nothing solid on the line between is taken up.
+And down a mine (under rock, below y 40) the bot keeps away by tunnelling off at its own level, as a
+player who comes on a dungeon while mining mines on somewhere else: on a diamond bench run (spot 4)
+keeping away from a zombie spawner took the bot from y −12 up to y 48 and, two turns later, from
+y −6 up to y 43, a whole call each, before it dug back down (fixed: since the code of 17 December
+03:42; scenario `spawner --rock`, old 0 of 2, new 3 of 3; not yet in a live run).
 That spawner's zone is kept away from even with a sword and armour, as a warden's ground is, but
 gear dropped in it is not lost for good. Recording 85's bot was slain there by its zombies at 206:16
 with its iron sword, iron chestplate and boots, shield, gold helmet and bow on it. The death marked
@@ -4316,6 +4324,20 @@ none it must refuse and `leaveSpawner` must take the bot over 30 blocks off and 
 
 ```bash
 npm run test:spawner
+```
+
+With `--rock` it fills a block of stone at x 6392 to 6452, y 12 to 28, z 6472 to 6488, hollows a
+dungeon room with a mossy cobblestone floor round a zombie spawner that spawns nothing at
+(6400, 21, 6480), and puts the bot in a pocket 14 blocks east of it, 10 blocks of stone between, with
+a stone pickaxe, a stone sword and 16 torches. The spawner must not count as seen; once a tunnel is
+opened between them (by command) it must; and `leaveSpawner` must then take the bot 30 or more
+blocks off within 54 s without going more than 2 blocks up or down. The old code saw the spawner
+through the stone and climbed 43 and 44 blocks to the surface (0 of 2); the new code saw none, then
+saw it down the tunnel and tunnelled 28 blocks east at y 21, 41.7 blocks off in 41 s (3 of 3). The
+plain check still passes on the new code (1 of 1).
+
+```bash
+npm run test:spawner -- --rock
 ```
 
 The build-down check puts the bot on a 3 x 3 stone slab 21 blocks over a stone floor at x/z 6600,

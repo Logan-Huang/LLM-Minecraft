@@ -11,7 +11,8 @@ import type { Vec3 } from 'vec3';
 import pathfinderPkg from 'mineflayer-pathfinder';
 import { forgetZone, markAvoid } from '../bot/danger.js';
 import { dimensionOf } from '../goals/curriculum.js';
-import { explore } from './base.js';
+import { sightOf } from '../bot/sightings.js';
+import { deepInRock, explore, undergroundIn } from './base.js';
 import { abortable, abortableWithin, checkAbort, gotoGoal, timeLeft } from './helpers.js';
 import { fmt } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
@@ -38,14 +39,22 @@ export function spawnerMob(bot: Bot, p: Vec3): string | undefined {
   }
 }
 
-/** Spawners within range in the Overworld, nearest first (none in the Nether or the End). */
+/**
+ * Spawners within range in the Overworld in plain sight (see sightOf: a face open toward the bot's
+ * eyes and nothing solid between), nearest first; none in the Nether or the End. bot.findBlocks finds
+ * them through rock, as no player can. (On the diamond bench, spot 4, the bot went for a zombie
+ * spawner 20 blocks off and three walks at it got stuck 12 blocks short; whether it could see the
+ * spawner from where it stood is not known.)
+ */
 export function spawnersNear(bot: Bot, range = 20): SpawnerSeen[] {
   if (dimensionOf(bot) !== 'overworld' || !bot.entity) return [];
   const id = bot.registry.blocksByName.spawner?.id;
   if (id === undefined) return [];
   const me = bot.entity.position;
   return bot
-    .findBlocks({ matching: id, maxDistance: range, count: 4 })
+    .findBlocks({ matching: id, maxDistance: range, count: 8 })
+    .filter((pos) => sightOf(bot, pos, [id])?.equals(pos))
+    .slice(0, 4)
     .map((pos) => ({ pos, mob: spawnerMob(bot, pos), dist: pos.offset(0.5, 0.5, 0.5).distanceTo(me) }))
     .sort((a, b) => a.dist - b.dist);
 }
@@ -138,7 +147,10 @@ const AWAY: Array<[string, number, number]> = [
 
 /**
  * leaveSpawner(): keep away from the nearest mob spawner for 15 minutes (mining, exploring and the
- * pathfinder all go round it) and walk 40 blocks away from it, up out of the mine first.
+ * pathfinder all go round it) and walk 40 blocks away from it. Down a mine (under rock, below y 40) it
+ * tunnels 28 blocks away at its own level, as a player who comes on a dungeon while mining mines on
+ * somewhere else, in place of climbing out to walk off: on the diamond bench (spot 4) keeping away
+ * took the bot from y -12 to y 48 and from y -6 to y 43, each a whole call, before it dug back down.
  */
 export async function leaveSpawner(ctx: SkillContext): Promise<string> {
   const { bot } = ctx;
@@ -151,7 +163,11 @@ export async function leaveSpawner(ctx: SkillContext): Promise<string> {
   const dx = me.x - (sp.pos.x + 0.5);
   const dz = me.z - (sp.pos.z + 0.5);
   const [dir] = AWAY.reduce((best, d) => (d[1] * dx + d[2] * dz > best[1] * dx + best[2] * dz ? d : best));
-  const res = await explore(ctx, dir, 40);
+  let res: string;
+  if (me.y < 40 && (undergroundIn(bot) || deepInRock(bot))) {
+    const { tunnel } = await import('./progression.js');
+    res = await tunnel(ctx, dir, 28);
+  } else res = await explore(ctx, dir, 40);
   const now = Math.round(sp.pos.offset(0.5, 0.5, 0.5).distanceTo(bot.entity.position));
   return `Keeping away from the ${what} (now ${now} blocks off): ${res}`;
 }
