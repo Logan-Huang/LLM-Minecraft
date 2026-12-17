@@ -1242,6 +1242,59 @@ async function zombieCrowd(c: Ctx): Promise<Check> {
   };
 }
 
+async function zombieTunnel(c: Ctx): Promise<Check> {
+  // Side run 17's first death: in its own branch tunnel at y -54, one wide and two high with its dead
+  // end 5 blocks behind, zombies from a dungeon's cage came along it from the cave in front, two at a
+  // time. With an iron sword, a shield, an iron chestplate and boots, it was hit from 19 health to 6 in
+  // 8 s while it killed one, ran at 6 into the dead end and died there.
+  cmd(`fill ${CX - 2} ${P + 1} ${CZ - 6} ${CX + 2} ${P + 4} ${CZ + 14} stone`);
+  cmd(`fill ${CX} ${P + 1} ${CZ - 4} ${CX} ${P + 2} ${CZ + 9} air`);
+  // The cave the tunnel opens into, 3 across, where the zombies come from.
+  cmd(`fill ${CX - 1} ${P + 1} ${CZ + 10} ${CX + 1} ${P + 3} ${CZ + 13} air`);
+  cmd(`effect give ${c.name} hunger 10 255 true`);
+  await waitFor(() => c.bot.food <= 17, 10_000);
+  cmd(`effect clear ${c.name} hunger`);
+  cmd(`damage ${c.name} 1 minecraft:generic`);
+  for (const item of ['iron_sword', 'cooked_chicken 3', 'cobbled_deepslate 64']) cmd(`give ${c.name} ${item}`);
+  await waitFor(() => c.bot.health <= 19.1 && countItem(c.bot, 'cobbled_deepslate') === 64, 3000);
+  for (const [slot, item] of [['chest', 'iron_chestplate'], ['feet', 'iron_boots'], ['offhand', 'shield']]) {
+    cmd(`item replace entity ${c.name} ${slot === 'offhand' ? 'weapon.offhand' : `armor.${slot}`} with ${item}`);
+  }
+  await sleep(500);
+  const h0 = c.bot.health;
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  const zombies = () => Object.values(c.bot.entities).filter((e) => e.name === 'zombie' && e.position.distanceTo(c.bot.entity.position) < 24);
+  // Two in the tunnel 6 and 7 blocks in front, then two more from the cave 6 s later.
+  for (const dz of [6.5, 7.5]) cmd(`summon zombie ${CX + 0.5} ${P + 1} ${CZ + dz} {IsBaby:0b}`);
+  await waitFor(() => zombies().length === 2, 5000);
+  const t0 = Date.now();
+  let low = c.bot.health;
+  const watch = setInterval(() => {
+    if (c.bot.health > 0) low = Math.min(low, c.bot.health);
+  }, 50);
+  await waitFor(() => died, 6000);
+  if (!died) for (const dx of [-0.5, 1.5]) cmd(`summon zombie ${CX + dx} ${P + 1} ${CZ + 12.5} {IsBaby:0b}`);
+  await sleep(1500);
+  await waitFor(() => died || c.host.deaths.length > 0 || zombies().length === 0, 60_000);
+  clearInterval(watch);
+  const secs = (Date.now() - t0) / 1000;
+  await waitFor(() => !c.reflexes.busy, 5000);
+  c.bot.removeListener('death', onDeath);
+  const left = zombies().length;
+  const alive = !died && c.bot.health > 0 && c.host.deaths.length === 0;
+  const notes = c.reflexes.history.filter((h) => ['hide', 'fight', 'flee', 'raise-pillar', 'eat'].includes(h.name) && (h.note ?? h.error)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+  cmd(`kill @e[type=zombie,x=${CX},y=${P},z=${CZ},distance=..40]`);
+  // Alive with the four dead, never under 10: the fight itself, not a run or a hide at the end.
+  return {
+    ok: alive && left === 0 && low >= 10,
+    detail: `${notes.join(' / ')} | health ${h0.toFixed(2)}→${alive ? c.bot.health.toFixed(1) : 'dead'}, lowest ${low.toFixed(1)}, ${4 - left} of 4 killed in ${secs.toFixed(0)} s`,
+  };
+}
+
 async function lakeOverhang(c: Ctx, drowned: boolean): Promise<Check> {
   // Recording 28's death: at the bottom of a lake, under a rock roof that leaves the water 2 deep,
   // with the open surface 5 blocks off and a ledge hanging into the way. Pushing straight at the
@@ -2013,6 +2066,10 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
 
   async 'zombie-crowd-kit'(c) {
     return zombieCrowd(c);
+  },
+
+  async 'zombie-tunnel'(c) {
+    return zombieTunnel(c);
   },
 
   async 'two-zombies-unarmed'(c) {

@@ -182,3 +182,35 @@ test('deaths: slain by zombies inside a spawner\'s keep-away ground, back to lif
   assert.equal(w.why, 'a warden (the deep dark)');
   assert.equal(noGearHelps(w), true);
 });
+
+test('deaths: died among four zombies, back to life 80 blocks off: the spot is marked, the items left until geared (side run 17)', async () => {
+  const { dangerAt } = await import('../../src/bot/danger.js');
+  const { crowdAt } = await import('../../src/reflex/deaths.js');
+  const bot = fakeBot();
+  const notes: string[] = [];
+  const tracker = new DeathTracker(bot, { turn: () => 1, record: () => {}, note: (t) => notes.push(t), log: () => {} });
+  const at = new Vec3(-5199995.5, -54, -1700430.5);
+  const mob = (id: number, name: string, dx: number, dz: number) => ({ id, name, type: 'hostile', position: at.offset(dx, 0, dz), metadata: [] });
+  // Two zombies: no crowd.
+  Object.assign(bot, { entities: { 1: bot.entity, 2: mob(2, 'zombie', 0.5, 0), 3: mob(3, 'zombie', -1, 1) } });
+  assert.equal(crowdAt(bot, at), undefined);
+  // Four, and a cow: "4 zombies". A wither skeleton counts two.
+  Object.assign(bot, { entities: { 1: bot.entity, 2: mob(2, 'zombie', 0.5, 0), 3: mob(3, 'zombie', -1, 1), 4: mob(4, 'zombie', 2, -1), 5: mob(5, 'zombie', 0, 2.5), 6: { id: 6, name: 'cow', type: 'animal', position: at.offset(1, 0, 0), metadata: [] } } });
+  assert.equal(crowdAt(bot, at), '4 zombies');
+  assert.equal(crowdAt(bot, at.offset(20, 0, 0)), undefined);
+  bot.bag = [{ name: 'iron_sword', count: 1 }, { name: 'iron_chestplate', count: 1 }, { name: 'diamond_pickaxe', count: 1 }, { name: 'cobbled_deepslate', count: 64 }];
+  bot.on('death', () => (bot as unknown as { _client: EventEmitter })._client.emit('death_combat_event', { playerId: 1, message: 'Bot was slain by Zombie' }));
+  (bot.entity as unknown as { position: Vec3 }).position = at;
+  tracker.sample();
+  tracker.sample();
+  bot.emit('death');
+  // Back to life in its bed, 78 blocks off, with nothing on.
+  bot.bag = [];
+  Object.assign(bot, { entities: { 1: bot.entity } });
+  (bot.entity as unknown as { position: Vec3 }).position = new Vec3(-5199977.5, -53, -1700507.5);
+  bot.emit('spawn');
+  await new Promise((r) => setTimeout(r, 1600));
+  assert.match(dangerAt(bot, at)?.why ?? '', /died among 4 zombies/);
+  assert.equal(deathSpot(bot), undefined);
+  assert.match(notes.at(-1)!, /dangerous place/);
+});

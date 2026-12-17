@@ -2056,6 +2056,17 @@ keeps its own reason, and things dropped in a spawner's zone are fetched once th
 two pieces of armour, as from any dangerous place; unit test, which fails on the code before; not yet
 in a live run).
 
+Dying among a crowd marks the place too. Side run 17's bot, branch-mining at y −54 with an iron sword,
+a shield, an iron chestplate and boots, was come on by zombies from a dungeon's cage it never saw; two
+of them took it from 19 health to 6 in 8 s, and it ran into dead ends and died among four. Back at its
+bed 80 blocks off with nothing on, its next turn (iron for leggings and boots) took it back to its
+mine, and it was dead again 39 s later among four zombies, 14 blocks from the first spot. Flee marks a
+place only when a run starts from three or more, and that one started from two. Now a death with
+hostile mobs coming to a load of three or more within 6 blocks of it (a blaze or a wither skeleton
+counts two) marks the place ("died among 4 zombies"), so the items there are left, and ore there is
+mined last, until the bot has a sword and two pieces of armour, as from any dangerous place (fixed:
+since the code of 17 December 09:45; unit test; not yet in a live run).
+
 That death also showed a pathfinder freeze, now fixed: after it places a bridging block,
 mineflayer-pathfinder walks back to the middle of the block it stands on before anything else, and
 nothing clears that spot. A bot that dies or is knocked away before it gets back never has another
@@ -4448,6 +4459,25 @@ health (4 of 4).
 
 ```bash
 npm run test:reflexes -- --only zombie-crowd-kit
+```
+
+The `zombie-tunnel` reflex scenario is side run 17's first death (see dying among a crowd, under
+starting over after a death). In a block of stone, a tunnel one wide and two high runs 9 blocks in front of the bot and
+opens into a cave 3 across; the bot has an iron sword, a shield, an iron chestplate and boots, 3
+cooked chicken and 19 health. Two grown zombies are summoned 6 and 7 blocks along the tunnel, and two
+more in the cave 6 s later. It passes when the bot is alive with all four dead and never went under 10
+health. It does not reproduce the death: it passes 2 of 2 (lowest 17.2 and 15.3; the zombies come at
+the bot one at a time along the tunnel). Tried and dropped: the shield-up stand used against two hard
+hitters (see fight in the reflex table), against two or more walkers on the bot. Here it went down to
+9.9, 15.3 and 13.5 (2 of 3), and in `zombie-crowd-kit` to 1.5 and to a death (1 of 2; the code
+without it ended on 4.8 both times). A raised shield does stop a zombie: in a one-off check (a bare
+mineflayer bot in a one-wide corridor, not kept) it took no hit in 12 s with the shield up and facing
+the zombie, and ten with it down. It is lowering it for each swing that lets the hits in: hitting only
+just after a zombie's own swing, the shield up the rest of the time, took as many hits as standing and
+hitting every 0.65 s, or more (two runs each, one zombie and two).
+
+```bash
+npm run test:reflexes -- --only zombie-tunnel
 ```
 
 The `pillar-piglin-blaze` reflex scenario is side run 13's death (see dig-out in the reflex table). In

@@ -6,9 +6,10 @@ import type { Entity } from 'prismarine-entity';
 import type { Vec3 } from 'vec3';
 import { inventoryCounts } from '../bot/inventory.js';
 import { clearDeathSpot, deathSpot, itemsWaiting, itemTimeLeft, junk, setDeathSpot, TICK_RANGE, waterSurfaceAbove, underRock, worthFetching } from '../bot/deathSpot.js';
-import { dangerAt, markAvoid, noGearHelps, noteMobDeath } from '../bot/danger.js';
+import { dangerAt, markAvoid, markDanger, noGearHelps, noteMobDeath } from '../bot/danger.js';
+import { isHostile } from '../bot/observe.js';
 import { dimensionOf } from '../goals/curriculum.js';
-import { isLava, swimRoute, touchingLava } from './senses.js';
+import { classify, isDying, isLava, swimRoute, threatWeight, touchingLava } from './senses.js';
 import type { DeathRecord } from '../goals/progress.js';
 
 const require = createRequire(import.meta.url);
@@ -27,7 +28,7 @@ const total = (c: Counts) => Object.values(c).reduce((a, b) => a + b, 0);
 export class DeathTracker {
   private samples: Counts[] = [{}, {}];
   private lastHurt?: { at: number; by?: string };
-  private pending?: { at: Date; pos: Vec3; dimension: string; inv: Counts; message?: string; context: string; keptEarlier?: boolean };
+  private pending?: { at: Date; pos: Vec3; dimension: string; inv: Counts; message?: string; context: string; keptEarlier?: boolean; crowd?: string };
   private readonly toText: (msg: unknown) => string;
 
   constructor(
@@ -88,7 +89,7 @@ export class DeathTracker {
     if ((bot.oxygenLevel ?? 20) <= 0) ctx.push('out of air');
     if (this.lastHurt && Date.now() - this.lastHurt.at < 5000 && this.lastHurt.by) ctx.push(`last hit by ${this.lastHurt.by}`);
     if (bot.food === 0) ctx.push('starving');
-    this.pending = { at: new Date(), pos, dimension: dimensionOf(bot), inv, message: this.earlyMessage, context: ctx.join(', ') };
+    this.pending = { at: new Date(), pos, dimension: dimensionOf(bot), inv, message: this.earlyMessage, context: ctx.join(', '), crowd: crowdAt(bot, pos) };
     const minY = (bot.game as { minY?: number }).minY ?? -64;
     let lostForGood = inLava ? 'they burned in the lava' : pos.y < minY ? 'they fell into the void' : undefined;
     const surface = lostForGood ? undefined : waterSurfaceAbove(bot, pos.offset(0, 1, 0)) ?? waterSurfaceAbove(bot, pos);
@@ -140,6 +141,11 @@ export class DeathTracker {
     // A warden: one death is enough. The bot went back to its sonic boom four times in a minute.
     if (/warden|sonically-charged/i.test(`${cause} ${p.context}`)) markAvoid(bot, p.pos, 'a warden killed the bot (the deep dark)', 48, dim);
     else if (mobDeath(cause, p.context)) noteMobDeath(bot, p.pos, cause.replace(/^was /, ''), dim);
+    // Died among a crowd (see crowdAt): there they still are, and somewhere to keep away from until
+    // geared, as a run from three or more is (see flee). Side run 17's bot ran from two zombies from a
+    // dungeon's cage and died among four; its next turn (iron for leggings and boots) took it back to
+    // its mine with nothing on, and it was dead again 39 s later among four, 14 blocks from the first spot.
+    if (p.crowd && !dangerAt(bot, p.pos, dim)?.always) markDanger(bot, p.pos, `died among ${p.crowd}`, dim);
     const den = dangerAt(bot, p.pos, dim);
     const worth = Object.keys(p.inv).some((n) => (p.inv[n] ?? 0) > (after[n] ?? 0) && !junk(n));
     // Across a portal the items do not age while the bot is away: there a dangerous place is one to go
@@ -188,6 +194,21 @@ export class DeathTracker {
         earlierNote,
     );
   }
+}
+
+/**
+ * The hostile mobs round where the bot died, when they come to a load of three or more within 6
+ * blocks (threatWeight: a blaze or wither skeleton counts two): "4 zombies", "2 zombies, a skeleton".
+ * Read as it dies, while the entities are still there to see.
+ */
+export function crowdAt(bot: Bot, pos: Vec3): string | undefined {
+  const near = Object.values(bot.entities ?? {}).filter(
+    (m) => m !== bot.entity && m.name && m.position && !isDying(m) && m.position.distanceTo(pos) <= 6 && isHostile(m, bot.registry) && classify(m.name) !== 'avoid',
+  );
+  if (near.reduce((n, m) => n + threatWeight({ name: m.name!, entity: m }), 0) < 3) return undefined;
+  const counts = new Map<string, number>();
+  for (const m of near) counts.set(m.name!, (counts.get(m.name!) ?? 0) + 1);
+  return [...counts].map(([n, k]) => (k > 1 ? `${k} ${n.replace(/_/g, ' ')}s` : `${/^[aeiou]/.test(n) ? 'an' : 'a'} ${n.replace(/_/g, ' ')}`)).join(', ');
 }
 
 /** Killed by a mob (shot, slain, blown up by one, or fell or burned while fleeing one). */
