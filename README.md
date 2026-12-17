@@ -897,11 +897,11 @@ found before (saved under "Places you know"), it walks back to that one rather t
 unless it went round a fortress with no spawner to be got at in its last 10 turns: the same bot, 250
 blocks south of its fortress after that walk, searched on south for a new one. Both checked by the
 unit tests only. Recording 89's bot fought blazes from its walls at the fortress at (-588, 50, 24)
-from 236:45 to 241:17, and on its way back from the Overworld with food saw two more fortresses far
-off, at 268:33 and 269:24; the second, at (-283, 53, -14), took the saved fortress's place.
-`killBlazes` walked that one over and found no spawner, the plan searched 78 to 111 blocks off for
-another, and the next turn walked back to the one walked over: `killBlazes` said so 16 times between
-287:58 and 322:33 (fixed: since the code of 17 December 13:09; unit test; not yet in a live run). A
+from 236:45 to 241:17, and on its way to the portal to go home for food saw two more fortresses far
+off, at 268:33 and 269:24; the second, at (-283, 53, -14), took the saved fortress's place. Back
+with food at 286:26, it went to that one, `killBlazes` walked it over and found no spawner, the plan
+searched 78 to 111 blocks off for another, and the next turn walked back to the one walked over:
+`killBlazes` said so 16 times between 287:58 and 322:33 (fixed: since the code of 17 December 13:09; unit test; not yet in a live run). A
 fortress walked over with no spawner found is now marked for 30 minutes, 128 blocks round: the
 prompt says so beside it under "Places you know" ("walked over N min ago with no blaze spawner
 found within 96 blocks: look for another part of it or another fortress (findFortress('<direction>')),
