@@ -1818,7 +1818,10 @@ clock stands still while the bot is away, so getting ready first costs nothing. 
 went back through at 18 health with no food (16 health was enough then), got its gear back among the
 blazes and wither skeletons that had killed it, and was at 6 health with nothing to eat, 487 blocks
 from its portal (fixed: food to heal on, 8 hunger points or more, at any health, as the death note
-now says; unit test in `world.test.ts`, which fails on the code before; not yet in a live run). For the same reason,
+now says; unit test in `world.test.ts`, which fails on the code before; not yet in a live run). Side
+run 13's bot went back through twice for its gear at 20 health, with an apple and then nothing to
+eat, no armour and a stone sword, and died by the fortress both times, 4 minutes and 44 seconds after
+going through (burned by blazes, then a wither skeleton); the rule now holds both trips back for food. For the same reason,
 in the Nether at 10 health or less with nothing to eat and food under 18 (so no healing), and a portal
 known on that side, it goes back for food before the items, unless going back to the portal failed
 twice in the last 6 actions: recording 75's bot, at 5 health, food 16 and nothing to eat, walked on
