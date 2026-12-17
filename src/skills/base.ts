@@ -1423,7 +1423,21 @@ export async function placeAt(ctx: SkillContext, itemName: string, target: Vec3)
     if (!now || open(now)) throw new SkillError(`Failed to place ${itemName}: ${(err as Error).message}`);
   }
   const placed = bot.blockAt(target);
+  // A refused placing is answered with the block that is really in the cell. Where the bot's world
+  // had that cell wrong (air left by a dig the server dropped, see digAck.ts), mineflayer takes the
+  // answer for a block put down: recording 91's bot was told a crafting table stood where the server
+  // had stone, the table still in its hand. Say so, and the caller tries the next spot.
+  if (placed && placedName && !open(placed) && !isPlacedForm(placed.name, placedName)) {
+    throw new SkillError(`Could not place ${itemName} at (${target.x}, ${target.y}, ${target.z}): the server says ${placed.name} is there`);
+  }
   return `Placed ${placed?.name ?? placedName ?? itemName} at (${target.x}, ${target.y}, ${target.z})`;
+}
+
+/** Is `block` what putting down the block `placed` leaves: itself, its wall form, or concrete from powder in water? */
+export function isPlacedForm(block: string, placed: string): boolean {
+  if (block === placed) return true;
+  if (block.replace(/^wall_/, '').replace('_wall_', '_') === placed) return true;
+  return placed.endsWith('_concrete_powder') && block === placed.replace(/_powder$/, '');
 }
 
 // ---------------------------------------------------------------- smelting

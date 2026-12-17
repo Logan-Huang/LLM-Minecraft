@@ -64,6 +64,7 @@
     "test:viewer-shell": "tsx test/integration/viewer-shell.ts",
     "test:feathers": "tsx test/integration/feathers.ts",
     "test:crowd-gone": "tsx test/integration/crowd-gone.ts",
+    "test:dig-ack": "tsx test/integration/dig-ack.ts",
     "test:spawner-abort": "tsx test/integration/spawner-abort.ts",
     "test:bridge-end": "tsx test/integration/bridge-end.ts",
     "test:bridge-drop": "tsx test/integration/bridge-drop.ts",

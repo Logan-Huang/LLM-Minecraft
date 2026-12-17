@@ -1529,6 +1529,28 @@ the game sends, after mineflayer's own handlers so that theirs do not set them a
 mineflayer reads right) (fixed: since the code of 17 December 15:10; scenario `knockback`, see
 Testing, old 0 of 2, new 3 of 3, carried 0.86 to 0.95 blocks back; not yet in a live run). On that code, before the water fixes below (which change only leave-water), the fight scenarios `zombie-crowd-kit`, `wither-one-mid`, `wither-pair-light`, `wither-blaze-bridge`, `piglin-chase`, `piglin-pair`, `piglin-low`, `pillar-ghast`, `pillar-blaze`, `pillar-archer`, `pillar-archer-no-shield`, `penned-pair`, `wall-hit`, `tower-blaze-far`, `tower-ghast-bow`, `ghast-strike`, `window-crowd`, `enderman-water`, `three-zombies-sword`, `creeper-flee`, `skeleton-unarmed`, `perch-edge`, `hide-on-pillar`, `wither-trio-blaze`, `zombie-fight`, `chicken-jockey`, `bridge-ghast-above`, `bridge-ghast-level` and `tower-ghast` passed, 1 run of each (`zombie-crowd-kit` 2 of 2); `perch-walls-twice` lost one netherrack more than it allows for (see Testing).
 
+Digs the server dropped: mineflayer, when it has dug a block, sets that block to air in the bot's
+own world at once, and its dig ends there, without waiting for the server. The game's client numbers
+each dig and placement it sends, and when the server acknowledges a number with nothing sent for a
+block changed before it, puts that block back as the server has it; mineflayer numbers no dig, sends
+every placement as 0 and puts nothing back. The server counts a dig by its own ticks: a dig whose end comes with less than 70 % of
+its time gone by that count (on a server running behind, for one) it finishes later, when the time is
+up, but while one block waits so it drops the end of another dig without a word. So when the bot dug
+the two blocks of a tunnel step one after the other, the second could stay stone on the server and
+air in the bot's world: the bot walked into rock it took for air, and put blocks into cells the
+server held as stone. The server refuses such a block and sends the cell's state back, and mineflayer
+took the change from air to stone for the block placed. Recording 91's bot, in a stone tunnel 1 wide
+and 2 high at y 12 whose last step had not moved it, failed its stone pickaxe at 14:59 with "Placed a
+crafting table but it is out of reach", most likely so: the check below gives the same error on the
+code before. The bot now numbers its digs and placements as the game does, notes each block it ends a
+dig on, and puts back what that block was when the server acknowledges the dig with nothing sent for
+the block or its chunk (`installDigAck` in `src/bot/digAck.ts`); a block the server breaks a moment
+later comes back for that moment, as in the game. A placement whose cell then holds some other solid
+block fails, naming it, rather than counting as the block placed (`placeAt`; a unit test covers the
+names it takes for the block placed) (fixed: since the code of 17 December 15:59; scenario `dig-ack`,
+see Testing, old 0 of 2, new 3 of 3; `dig-ack --case table`, old 0 of 2, new 3 of 3; `dig-ack --case
+walk`, old 0 of 2, new 3 of 3; not yet in a live run).
+
 Block searches: mineflayer's `findBlocks` skips a 16x16x16 chunk section whose palette doesn't hold the
 block, but reads all 4096 blocks of a section with no palette, and prismarine-chunk stores a uniform
 section (all air above ground and in the End's void, all stone deep down) without one. A 160-block
@@ -2332,7 +2354,8 @@ src/
                      housekeeping (armour, junk), combat (critical hits, safe footing, stepping under
                      flyers, the shield), the dragon's breath, the last death spot, aiming shots, not
                      staring at endermen, fast block searches, unsticking mineflayer-pvp and the
-                     pathfinder, keeping the pathfinder's blocks out of the cells the bot stands in
+                     pathfinder, keeping the pathfinder's blocks out of the cells the bot stands in,
+                     putting back digs the server dropped
   goals/             curriculum and milestone checks, progress store
   viewer/            prismarine-viewer with 26.1 → 1.21.4 translation, chase camera
   log/               console logger, JSONL turn log
@@ -2342,7 +2365,7 @@ scripts/
   timelapse-page/    builds a web page for one recording (video, splits, numbers)
 docs/                images for this README
 test/unit/           sandbox, LLM provider, goals, skills, skill library, world memory, reflexes, camera, water,
-                     housekeeping, aiming, gaze, block searches, combat watches
+                     housekeeping, aiming, gaze, block searches, combat watches, dropped digs
 test/integration/    end-to-end runs, reflex scenarios, the curriculum walk, crafting and shooting checks
                      against a real server
 ```
@@ -3440,6 +3463,35 @@ npm run test:hand-dig
 
 ```bash
 npm run test:hand-dig -- --case climb
+```
+
+The dig-ack check puts the bot in a cell of air 1 wide and 2 high in a block of stone at x 3200,
+z -3200, y 12, facing east with a stone pickaxe, and slows the server to 6 ticks a second (`tick
+rate 6`; `--rate` sets another) for a server that has fallen behind. `--case pair` (the default)
+digs the two blocks ahead, head then feet, as a tunnel step does. `--case table` does the same and
+then, the server back at 20 ticks, crafts a stone pickaxe with a crafting table, 3 cobblestone and 2
+sticks carried, as recording 91's bot did. `--case walk` makes three walks of 20 s each (`gotoGoal`)
+to a cell 8 blocks east through the stone. Each case asks the server's console which of the cells
+dug are still stone, and passes when the bot's world agrees with the server (for table, when the
+pickaxe was crafted as well; for walk, when the bot got there). On the code before, pair failed 2 of
+2 (the feet block air for the bot and stone on the server), table 2 of 2 ("Placed a crafting table
+but it is out of reach") and walk 2 of 2 (4 blocks in the three walks, 7 of the 16 cells dug still
+stone on the server). Now pair passed 3 of 3 and table 3 of 3, both blocks put back each time and
+the head broken by the server after, and walk 3 of 3, there in the second walk with 25 to 30 blocks
+put back on the way. At 20 ticks a second, pair passed 2 of 2 with nothing put back. With the
+change, tower-place (3 of 3 rounds), hand-dig (walk and climb), tunnel-vines, bridge-out,
+dig-towards and corner-hole passed, one run each, with nothing put back.
+
+```bash
+npm run test:dig-ack
+```
+
+```bash
+npm run test:dig-ack -- --case table
+```
+
+```bash
+npm run test:dig-ack -- --case walk
 ```
 
 The `slip-away-travel-low` reflex scenario is recording 71's last hole. A floor of netherrack 5
