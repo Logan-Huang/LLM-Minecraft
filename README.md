@@ -1811,10 +1811,14 @@ more than 16 blocks below the bot and not in sight: recording 49 came back to li
 about 130 blocks over its portal at y -54 at the foot of its mine, waited out the night and dug
 toward it by hand, travelTo reporting "Travelled 0 blocks" in 7 of the next 11 turns, until a
 skeleton shot it in a cave at y 30. Now it makes a pickaxe first, as a player would. Going back
-into the Nether for them also waits for a sword or axe, and food to heal on or 16 health: recording
+into the Nether for them also waits for a sword or axe, and food to heal on: recording
 55 came back to life with nothing, was poisoned down to 3 health by a witch, walked to its portal and
 went through at 3 health with no sword or food, and was sent straight back for food. The items'
-clock stands still while the bot is away, so getting ready first costs nothing. For the same reason,
+clock stands still while the bot is away, so getting ready first costs nothing. Recording 86's bot
+went back through at 18 health with no food (16 health was enough then), got its gear back among the
+blazes and wither skeletons that had killed it, and was at 6 health with nothing to eat, 487 blocks
+from its portal (fixed: food to heal on, 8 hunger points or more, at any health, as the death note
+now says; unit test in `world.test.ts`, which fails on the code before; not yet in a live run). For the same reason,
 in the Nether at 10 health or less with nothing to eat and food under 18 (so no healing), and a portal
 known on that side, it goes back for food before the items, unless going back to the portal failed
 twice in the last 6 actions: recording 75's bot, at 5 health, food 16 and nothing to eat, walked on

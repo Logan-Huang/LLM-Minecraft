@@ -244,7 +244,7 @@ export class WorldMemory {
             : worthFetching(spot.items) && spot.danger && !geared(this.bot)
               ? `- At ${fmt(spot.pos)} in the ${pretty(spot.dimension)}, a dangerous place (${spot.danger}): they do not age until you are back near them (about ${mins} min left then). Leave them until you have a sword and two pieces of armour again, then go back through the portal; recoverItems() fetches them.`
             : worthFetching(spot.items)
-              ? `- At ${fmt(spot.pos)} in the ${pretty(spot.dimension)}; you are in the ${pretty(dim)}, so they do not age until you are back near them (about ${mins} min left then). Go back through the portal; recoverItems() fetches them.`
+              ? `- At ${fmt(spot.pos)} in the ${pretty(spot.dimension)}; you are in the ${pretty(dim)}, so they do not age until you are back near them (about ${mins} min left then). Go back through the portal${spot.dimension === 'the_nether' ? ' with food to heal on (8 hunger points or more: nothing over there is fit to eat)' : ''}; recoverItems() fetches them.`
               : `- At ${fmt(spot.pos)} in the ${pretty(spot.dimension)}: only common blocks and wood, not worth a trip back through the portal. Let them go.`),
       );
     }
