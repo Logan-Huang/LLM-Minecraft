@@ -278,6 +278,20 @@ const BACK_TO_BLAZES = [
   `return await findFortress();`,
 ].join('\n');
 
+/**
+ * Gold to spare (ingots carried, a gold piece worn) and piglins in plain sight, in the Nether: trade it,
+ * as a player passing piglins does. One ingot in 47 brings back 2 to 4 ender pearls (one pearl per 16 ingots); others string, fire
+ * resistance, spectral arrows, obsidian. Piglins the bot could not get to are left be for 5 minutes
+ * (see barter.ts), so this does not take a turn each time one stands across a lava sea.
+ */
+export const BARTER = [
+  `// Gold to spare and piglins in sight: trade it (pearls now and then, string, fire resistance).`,
+  `if (/nether/.test(String(bot.game.dimension)) && bot.health >= 14 && countItem('gold_ingot') > 0 && [5, 6, 7, 8].some((i) => /^golden_/.test(bot.inventory.slots[i]?.name ?? '')) && piglinsToTrade(16).length) {`,
+  `  const traded = await barterWithPiglins(16).catch(() => '');`,
+  `  if (traded) return traded;`,
+  `}`,
+].join('\n');
+
 export const demoScript: Script = (req, callIndex) => {
   // Five actions running (all the prompt shows) that each failed at once: the rules are going round
   // between plans that can't start here (run 18: a pickaxe with no table, and a climb under gravel,
@@ -1493,6 +1507,7 @@ const demoRules: Script = (req, callIndex) => {
           `  // No portal this side (it was never saved): build a new one, as the first time.`,
           BUILD_PORTAL,
           `}`,
+          BARTER,
           `const need = Math.max(1, 7 - countItem('blaze_rod'));`,
           `// A fortress (its blaze spawners sit among nether bricks; a bastion's spawners hold magma cubes).`,
           `if (inSight('nether_bricks', 64)) return await killBlazes(need);`,
@@ -1525,6 +1540,7 @@ const demoRules: Script = (req, callIndex) => {
           `  const p = recall('nether portal (overworld)');`,
           `  if (p && typeof p === 'object') return bot.entity.position.distanceTo(p) > 6 ? await travelTo(p.x, p.y, p.z) : await enterPortal();`,
           `}`,
+          BARTER,
           `return await huntEndermen(need);`,
         ].join('\n'),
       );

@@ -2315,6 +2315,25 @@ flat shot would hit the pillar.
 to it, so a vein of ore or a tree comes out whole instead of a block here and a block there, and when
 it fells a tree it plants a sapling of the same kind where the trunk stood (if it has one).
 
+Piglins: `barterWithPiglins(ingots)` trades gold as a player does (`src/skills/barter.ts`). In the
+Nether, with a piece of gold armour on (piglins go for a player wearing none), it walks up to an
+adult piglin it can see, holds out a gold ingot and uses it on the piglin, one ingot to one piglin at
+a time, and picks up what the piglins throw back once they have looked their ingot over (about six
+seconds). Babies (they take gold and give nothing back), piglin brutes (they never trade) and piglins
+holding gold already are passed over, and none is ever hit. A piglin it cannot get to is left be for
+5 minutes. What comes back, by the 26.1 server's own barter table, per ingot: ender pearls 2.1% of
+the time (2 to 4), string 4.3% (3 to 9), a fire resistance potion 1.7% and a splash one 1.7%,
+spectral arrows 8.5% (6 to 12), obsidian 8.5%, and crying obsidian, leather, soul sand, nether
+bricks, fire charges, gravel and blackstone 8.5% each, among others. That is about one pearl for 16
+ingots, some 190 ingots for the 12 pearls the eyes need, so hunting endermen stays the way to
+pearls: the plans trade only gold carried spare (ingots carried while gold armour is worn) when an
+adult piglin is in plain sight within 16 blocks, in the blaze-rod and ender-pearl stages, and the
+prompt tells the model the same. No skill drinks a fire resistance potion yet. Breaking gold ore near
+piglins turns every idle piglin within 16 blocks on the player, seen or not (the server's
+`Block.playerWillDestroy` calls `PiglinAi.angerNearbyPiglins` with no sight check for gold ores, gold
+blocks, gilded blackstone and chests); the bot's walks and tunnels do not yet keep off gold ore near
+piglins.
+
 ### Ideas from Wurst
 
 Some of the above follows ideas from the [Wurst](https://github.com/Wurst-Imperium/Wurst7) client's
@@ -2329,6 +2348,11 @@ A swing now goes only where a player's could: some line from the bot's eyes to t
 nearest point, three heights on its nearest side and its middle, the middle of its top, its corners)
 must be clear of blocks, or the swing is held (`src/bot/hitSight.ts`, on every `bot.attack`; not the dragon, which is hit by its parts,
 where the End code aims for itself; scenario `wall-hit`, old 0 of 2, new 3 of 3; not yet in a live run).
+Kill aura's other parts (hitting all round without turning, past reach, through walls, faster than
+a player clicks) are cheats of the same kind and are left out; the fight reflex picks its target,
+turns to it and swings at a player's pace. [Baritone](https://github.com/cabaletta/baritone), the
+pathfinding mod, is a Java client mod and cannot run inside a Mineflayer bot; the bot walks with
+mineflayer-pathfinder, which does the same job in Node.
 
 ## Files
 
@@ -2348,7 +2372,8 @@ src/
   agent/             loop, prompts, response parsing, world memory
   llm/               LLMProvider interface, Claude Agent SDK provider, usage-limit parsing, scripted provider
   sandbox/           static checks and loop instrumentation, vm runner (actions and learned skills), bot proxy
-  skills/            base skills, skills for the later milestones, registry, helpers, learned skill library
+  skills/            base skills, skills for the later milestones, piglin bartering, registry, helpers,
+                     learned skill library
   reflex/            reflexes: senses, behaviours, fall guard, death tracker
   bot/               bot creation, observation, inventory and gear helpers, crafting, under-water checks,
                      housekeeping (armour, junk), combat (critical hits, safe footing, stepping under
@@ -2365,7 +2390,7 @@ scripts/
   timelapse-page/    builds a web page for one recording (video, splits, numbers)
 docs/                images for this README
 test/unit/           sandbox, LLM provider, goals, skills, skill library, world memory, reflexes, camera, water,
-                     housekeeping, aiming, gaze, block searches, combat watches, dropped digs
+                     housekeeping, aiming, gaze, block searches, combat watches, dropped digs, bartering
 test/integration/    end-to-end runs, reflex scenarios, the curriculum walk, crafting and shooting checks
                      against a real server
 ```
@@ -3492,6 +3517,29 @@ npm run test:dig-ack -- --case table
 
 ```bash
 npm run test:dig-ack -- --case walk
+```
+
+The `barter` check builds a glass room with a blackstone floor in the Nether, with mob spawning
+off, and gives the bot a golden helmet, an iron sword in hand, 10 gold ingots and bread. Three adult
+piglins are summoned 5 blocks east, west and north of it and a baby piglin 5 blocks south, then the
+reflexes start and `barterWithPiglins(6)` runs. It passes when the bot handed over 3 or more
+ingots, got something back, never used an ingot on the baby, lost no health, did not die and holds
+its sword again at the end. With `--plan` it runs the plans' trading step in the sandbox in place
+of the skill (it offers up to 16 ingots, so all 10 can go). Three runs of each passed on the 26.1
+server. The skill handed over 6 of 6 ingots to the 3 adults in 20 to 24 s each time and got back,
+across the three, gravel, nether bricks, soul sand, leather, string, obsidian, crying obsidian, a
+fire charge and a splash potion; the plan step handed over 8, 10 and 10 in 26 to 34 s and got back
+gravel, blackstone, quartz, soul sand, leather, 12 spectral arrows, obsidian, crying obsidian, fire charges,
+iron boots, a dried ghast and a potion. No ender pearl came back in those 52 ingots, which fits the
+odds (about 1 ingot in 47 brings pearls, so 52 ingots miss them about a third of the time). In
+every run no ingot went to the baby and health stayed at 20.
+
+```bash
+npm run test:barter
+```
+
+```bash
+npm run test:barter -- --plan
 ```
 
 The `slip-away-travel-low` reflex scenario is recording 71's last hole. A floor of netherrack 5

@@ -565,7 +565,7 @@ export const CURRICULUM: Milestone[] = [
     title: 'Ender pearls',
     goal:
       'Get 12 ender pearls. Endermen drop them: they are common in warped forests in the Nether and walk around at night in the Overworld. ' +
-      'Do not look at their faces until you are ready to fight; they teleport and hit hard. Piglins also barter pearls for gold ingots.',
+      'Do not look at their faces until you are ready to fight; they teleport and hit hard. Piglins also trade for gold ingots (barterWithPiglins, wearing gold): on average 16 ingots bring back one pearl (one ingot in 47 brings 2 to 4), so trade gold you have to spare rather than hunt gold for it.',
     doneWhen: 'inventory has 12 or more ender pearls (eyes of ender count too)',
     check: (c) => c.count('ender_pearl') + c.count('ender_eye') >= 12,
   },
