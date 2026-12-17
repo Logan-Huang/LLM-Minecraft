@@ -3678,6 +3678,30 @@ new code (1 of 1).
 npm run test:bridge-out -- --walls
 ```
 
+A hole in its own bridge between the bot and the rock no longer shuts its way back for blocks.
+Recording 87's bot later stood at the west end of its own bridge over the lava sea, at (−571, 42, 68),
+from 141:15 to 154:37 with no stone to bridge with beyond what it keeps for pickaxes: every leg
+stopped at "a gap ahead", and its walk back to rock found 41 or 42 cells on foot, none further back
+than (−547, 40, 69), 24 blocks back, where the hide reflex had walled it in at 140:50, beside a hole
+3 blocks long (x −548 to −546) in the bridge it had come out on. What shut the way there is not
+known for sure: when it set off back for food at 154:37, its walk home along its own trail got past
+with no block put down, and came back with a polished basalt, a cobbled deepslate and a soul soil
+more. Its own walls are now no bar (above); where the way back to rock is still cut by up to 3 gap
+cells, `rockOnFoot` now finds the way over them and the walk back puts down a block of what the bot
+carries as the floor of each, the stone kept for pickaxes too, before it steps on (fixed: since the
+code of 17 December 03:32; scenario `bridge-out --gap`, old 0 of 2, new 3 of 3; not yet in a live
+run). The `--gap` form of the check takes 3 blocks out of the bridge 12 to 14 blocks back from its
+end and gives the bot 11 cobbled deepslate (all kept, none to build with) and an iron pickaxe in place
+of the wooden one; it passes as the `--walls` form does, at 12 or more blocks past the old end. The
+code before found 12 cells on foot, up to the hole, and stood at the end through all three calls both
+times; the new code put down 3 blocks in the hole, walked 31 blocks back to rock, dug 49 to 58 there,
+walked 34 to 36 blocks back out and bridged 12 past the end in its first call. The `--walls` and
+plain forms still pass on the new code (1 of 1 each).
+
+```bash
+npm run test:bridge-out -- --gap
+```
+
 The `bridge-far` check is the same walk back to rock with the rock out of the world the bot has
 loaded. It builds, in the Nether at x −8800, z −9800, a netherrack cliff and a one-wide netherrack
 bridge 220 blocks long east from it at y 100, open air round it, and glass walls, roof and floor (16

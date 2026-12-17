@@ -1,6 +1,6 @@
 /**
  * The blocks of walls the bot put up round itself (the reflexes' walls: see boxIn), remembered where
- * they went, as a player knows which blocks on a bridge are the ones he put there. Walls the reflexes
+ * they went, as a player knows which blocks on a bridge are the ones they put there. Walls the reflexes
  * take down again go back in the bag; walls the agent's own code digs its way out of are left standing
  * (see codeDug in reflex/index.ts), most of their blocks with them. Recording 87's bot, walled in four
  * times on its own bridge toward a fortress by ghasts and blazes in sight, left 10 to 12 blocks at

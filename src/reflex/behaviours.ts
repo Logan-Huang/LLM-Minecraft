@@ -2197,7 +2197,7 @@ export async function fight(
           }
         }
         // Pushed to an edge while holding ground (a drop of 3 beside it): back onto firm ground, as a
-        // player keeps the drop behind the mob, not behind himself (see dropNear).
+        // player keeps the drop behind the mob, not behind themself (see dropNear).
         if (Date.now() - lastStep > 1500 && cliffEdge(bot, bot.entity.position.floored(), 3)) {
           lastStep = Date.now();
           const spot = safeFooting(bot, 4);

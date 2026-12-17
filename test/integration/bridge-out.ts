@@ -24,6 +24,13 @@
 // past the old end (more than the walls round it give back) without having fallen.
 //
 //   npx tsx test/integration/bridge-out.ts --walls [--server-cmd server/cmd.txt]
+//
+// With --gap, a hole 3 blocks long in the bridge 12 to 14 blocks back from its end, between the bot
+// and the rock (recording 87's bot found one 24 blocks back in its bridge over the lava sea). The bot
+// has 11 cobbled deepslate (all kept for pickaxes, none to build with) and an iron pickaxe, and up to
+// 3 calls; it passes as with --walls, when it stands 12 blocks or more past the old end.
+//
+//   npx tsx test/integration/bridge-out.ts --gap [--server-cmd server/cmd.txt]
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,8 +42,9 @@ import { log } from '../../src/log/logger.js';
 import { killBlazes, fillerCount } from '../../src/skills/nether.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
-const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' }, walls: { type: 'boolean', default: false } } });
+const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' }, walls: { type: 'boolean', default: false }, gap: { type: 'boolean', default: false } } });
 const WALLS = values.walls!;
+const GAP = values.gap!;
 const cmdFile = path.resolve(values['server-cmd']!);
 if (!fs.existsSync(cmdFile)) {
   console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
@@ -58,8 +66,8 @@ const box = (x: number) => [
   { x: x - 1, y: F + 2, z: Z },
   { x, y: F + 3, z: Z },
 ];
-const PAST = WALLS ? 12 : 2;
-const CALLS = WALLS ? 3 : 2;
+const PAST = WALLS || GAP ? 12 : 2;
+const CALLS = WALLS || GAP ? 3 : 2;
 
 async function main() {
   const config = loadConfig([], { ...process.env, MC_USERNAME: `Out${Math.random().toString(16).slice(2, 7)}` });
@@ -87,6 +95,7 @@ async function main() {
   nether(`fill ${X - 52} ${F - 15} ${Z - 8} ${X + 50} ${F - 15} ${Z + 8} netherrack`);
   nether(`fill ${X - 50} ${F - 6} ${Z - 7} ${X - 37} ${F + 6} ${Z + 7} netherrack`);
   nether(`fill ${X - 36} ${F} ${Z} ${END} ${F} ${Z} netherrack`);
+  if (GAP) nether(`fill ${END - 14} ${F} ${Z} ${END - 12} ${F} ${Z} air`);
   nether(`fill ${SP.x - 3} ${F} ${Z - 3} ${SP.x + 3} ${F} ${Z + 3} nether_bricks`);
   nether(`setblock ${SP.x} ${SP.y} ${SP.z} spawner`);
   const walls = WALLS ? [...box(END), ...box(MID)] : [];
@@ -96,7 +105,7 @@ async function main() {
   nether(`tp ${name} ${END + 0.5} ${F + 1} ${Z + 0.5} -90 0`);
   await sleep(1500);
   cmd(`effect clear ${name}`);
-  const kit = ['bow', 'arrow 32', 'iron_sword', WALLS ? 'iron_pickaxe' : 'wooden_pickaxe', 'gravel 5', 'mossy_cobblestone 2', 'cooked_beef 16', ...(WALLS ? ['cobbled_deepslate 15'] : [])];
+  const kit = ['bow', 'arrow 32', 'iron_sword', WALLS || GAP ? 'iron_pickaxe' : 'wooden_pickaxe', 'gravel 5', 'mossy_cobblestone 2', 'cooked_beef 16', ...(WALLS ? ['cobbled_deepslate 15'] : GAP ? ['cobbled_deepslate 11'] : [])];
   for (const it of kit) cmd(`give ${name} ${it}`);
   cmd(`item replace entity ${name} armor.head with golden_helmet`);
   await sleep(2500);
@@ -170,7 +179,7 @@ async function main() {
   const fell = lowest < F - 3;
   const ok = past && !fell;
   log.info(
-    `${ok ? 'PASS' : 'FAIL'} bridge-out${WALLS ? ' --walls' : ''}: ${past ? `bridged on ${PAST} past the old end` : `never ${PAST} past the old end`}${fell ? `, fell to y ${Math.floor(lowest)}` : ''}; most blocks carried ${most}; ${results.length} call(s); at ${bot.entity.position.floored()}`,
+    `${ok ? 'PASS' : 'FAIL'} bridge-out${WALLS ? ' --walls' : ''}${GAP ? ' --gap' : ''}: ${past ? `bridged on ${PAST} past the old end` : `never ${PAST} past the old end`}${fell ? `, fell to y ${Math.floor(lowest)}` : ''}; most blocks carried ${most}; ${results.length} call(s); at ${bot.entity.position.floored()}`,
   );
   end(ok ? 0 : 1);
 }

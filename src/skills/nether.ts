@@ -19,10 +19,10 @@ import { adoptHole, CAMP_MS, campWalls, handOverShelter, shelterOf, walkingCover
 import { boxPlan, shelterPlan } from '../reflex/behaviours.js';
 import { clearShot } from '../bot/combat.js';
 import { restUp } from './survival.js';
-import { abortable, blockIds, checkAbort, gotoGoal, sleepCtx, timeLeft, walkUntil, withDrops } from './helpers.js';
+import { abortable, blockIds, checkAbort, gotoGoal, isPlaceableAt, sleepCtx, timeLeft, walkUntil, withDrops } from './helpers.js';
 import { Vec3 } from 'vec3';
 import { placeAt } from './base.js';
-import { buildBlock, buildBlockCount, COMPASS, COMPASS_ORDER, digAt, digSafety, digTowards, facing, fmt, heading, openSafety, passable, pickUpNearby, pillarStep, stairStep, standable, stepAhead, tunnel } from './progression.js';
+import { buildBlock, buildBlockCount, COMPASS, COMPASS_ORDER, FILLER_BLOCKS, digAt, digSafety, digTowards, facing, fmt, heading, openSafety, passable, pickUpNearby, pillarStep, stairStep, standable, stepAhead, tunnel } from './progression.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -253,7 +253,7 @@ const noRock = new WeakMap<object, { pos: Vec3; at: number }>();
  * The blocks of its own walls left standing in reach (see ownWalls.ts: the reflexes' walls that the
  * agent's code dug its way out of and went on from), at its feet's height and over, never the
  * shelter it is in: dug and picked up, up to `want` blocks in the bag, as a player takes back the
- * blocks he put up before he goes for more. Recording 87's bot, walled in on its own bridge four
+ * blocks they put up before they go for more. Recording 87's bot, walled in on its own bridge four
  * times by ghasts and blazes in sight, left 10 to 12 blocks at each place, and its legs stopped at "a
  * gap ahead" at the bridge's end for 8 minutes, 2 blocks of its walls got back a call. Returns how
  * many blocks it got.
@@ -294,12 +294,19 @@ async function takeWallsBack(ctx: SkillContext, want: number): Promise<number> {
  * bench on the rails commit), out of blocks at the end of its own bridge 200 blocks out across a soul
  * sand valley, found no rock in the 149 cells back along the bridge to the edge of what it had
  * loaded, 148 blocks back, and stood there 15 turns, each search travelling 0 blocks.
+ *
+ * With `patches`, where no way on foot reaches rock: a way that crosses up to that many gap cells,
+ * level with the cell before them, each with a block to be put down as its floor (walkWay does), as a
+ * player patches a hole in the bridge behind them with the last stone they carry. Recording 87's
+ * bot, out of blocks at the end of its own bridge over the lava sea, stood there 13 minutes, its way
+ * back to rock ending 24 blocks back, where its own walls stood beside a hole 3 blocks long in the
+ * bridge; the rock it had bridged from lay close to 60 blocks on past them.
  */
-export function rockOnFoot(bot: Bot, maxCells = 3000, minRock = 6, toEdge = false): RockWay | undefined {
+export function rockOnFoot(bot: Bot, maxCells = 3000, minRock = 6, toEdge = false, patches = 0): RockWay | undefined {
   const start = feetCell(bot);
   const key = (p: Vec3) => `${p.x},${p.y},${p.z}`;
   // Its own walls left standing (see ownWalls.ts) are no bar: the walk digs through them, a block or
-  // two, as a player does through his own. Not one with water or lava against it. Recording 87's bot,
+  // two, as a player does through their own. Not one with water or lava against it. Recording 87's bot,
   // out of blocks at the end of its bridge, found "no rock on foot" in the 72 cells back to the walls
   // it had left 70 blocks back on the same bridge, the rock it had bridged from past them.
   const wet = (p: Vec3) => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]].some(([x, y, z]) => /lava|water/.test(bot.blockAt(p.offset(x!, y!, z!))?.name ?? ''));
@@ -312,35 +319,69 @@ export function rockOnFoot(bot: Bot, maxCells = 3000, minRock = 6, toEdge = fals
         for (let dy = 0; dy <= 2; dy++) if (NETHER_ROCK.includes(bot.blockAt(c.offset(dx, dy, dz))?.name ?? '') && ++n >= minRock) return true;
     return false;
   };
-  const prev = new Map<string, Vec3 | undefined>([[key(start), undefined]]);
-  const queue: Vec3[] = [start];
-  const wayTo = (c: Vec3): RockWay => {
-    const way: Vec3[] = [];
-    for (let p: Vec3 | undefined = c; p; p = prev.get(key(p))) way.unshift(p);
-    return way;
+  // A gap cell (see `patches`): open for feet and head, no fire in them, its floor a cell a block can
+  // go into (air or fire, not water or lava), beside the floor of the cell the bot comes from (a gap
+  // cell's too, put down before it).
+  const fire = (p: Vec3) => /fire/.test(bot.blockAt(p)?.name ?? '');
+  const gapCell = (n: Vec3) => {
+    const f = bot.blockAt(n.offset(0, -1, 0));
+    return air(n) && air(n.offset(0, 1, 0)) && !fire(n) && !fire(n.offset(0, 1, 0)) && isPlaceableAt(f) && f?.name !== 'water';
   };
-  // The last cell found beside a column the bot has not loaded (the furthest on foot: cells come in
-  // the order of their way's length).
-  let edge: Vec3 | undefined;
-  for (let i = 0; i < queue.length && i < maxCells; i++) {
-    const c = queue[i]!;
-    if (i > 0 && rockNear(c)) return wayTo(c);
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-      if (!bot.blockAt(c.offset(dx, 0, dz))) edge = c;
-      for (const dy of [0, 1, -1, -2, -3]) {
-        const n = c.offset(dx, dy, dz);
-        if (dy === 1 && !air(c.offset(0, 2, 0))) continue;
-        let clear = true;
-        for (let y = n.y + 2; y <= c.y + 1 && clear; y++) clear = air(new Vec3(n.x, y, n.z));
-        if (!clear || !canStand(n)) continue;
-        if (!prev.has(key(n))) {
-          prev.set(key(n), c);
-          queue.push(n);
+  // Out over the cells on foot, nearest first, with up to `budget` gap cells on a way (a cell reached
+  // again over fewer of them takes the new way).
+  const search = (budget: number) => {
+    const prev = new Map<string, Vec3 | undefined>([[key(start), undefined]]);
+    const used = new Map<string, number>([[key(start), 0]]);
+    const queue: Vec3[] = [start];
+    const wayTo = (c: Vec3): RockWay => {
+      const way: Vec3[] = [];
+      for (let p: Vec3 | undefined = c; p; p = prev.get(key(p))) way.unshift(p);
+      return way;
+    };
+    const reach = (n: Vec3, from: Vec3, u: number) => {
+      const k = key(n);
+      if (prev.has(k) && (used.get(k) ?? 0) <= u) return;
+      prev.set(k, from);
+      used.set(k, u);
+      queue.push(n);
+    };
+    // The last cell found beside a column the bot has not loaded (the furthest on foot: cells come in
+    // the order of their way's length).
+    let edge: Vec3 | undefined;
+    for (let i = 0; i < queue.length && i < maxCells; i++) {
+      const c = queue[i]!;
+      if (i > 0 && rockNear(c)) return { way: wayTo(c), queue, edge, wayTo };
+      const u = used.get(key(c)) ?? 0;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        if (!bot.blockAt(c.offset(dx, 0, dz))) edge = c;
+        let found = false;
+        for (const dy of [0, 1, -1, -2, -3]) {
+          const n = c.offset(dx, dy, dz);
+          if (dy === 1 && !air(c.offset(0, 2, 0))) continue;
+          let clear = true;
+          for (let y = n.y + 2; y <= c.y + 1 && clear; y++) clear = air(new Vec3(n.x, y, n.z));
+          if (!clear || !canStand(n)) continue;
+          reach(n, c, u);
+          found = true;
+          break;
         }
-        break;
+        if (!found && u < budget && gapCell(c.offset(dx, 0, dz))) reach(c.offset(dx, 0, dz), c, u + 1);
       }
     }
+    return { way: undefined, queue, edge, wayTo };
+  };
+  const plain = search(0);
+  if (plain.way) return plain.way;
+  if (patches > 0) {
+    const over = search(patches);
+    if (over.way) {
+      const gaps = over.way.filter((c) => !standable(bot.blockAt(c.offset(0, -1, 0))));
+      over.way.patched = gaps.length;
+      log.debug(`rockOnFoot: no rock on foot from ${fmt(start)} but over ${gaps.length} gap cell${gaps.length === 1 ? '' : 's'} on the way (${gaps.map(fmt).join(', ')}): rock ${over.way.length - 1} steps off`);
+      return over.way;
+    }
   }
+  const { queue, edge, wayTo } = plain;
   const far = queue.reduce((a, b) => (b.distanceTo(start) > a.distanceTo(start) ? b : a), start);
   log.debug(`rockOnFoot: no rock on foot from ${fmt(start)}: ${Math.min(queue.length, maxCells)} cells, the furthest ${fmt(far)}${edge ? `, the edge of what it has loaded at ${fmt(edge)}` : ''}`);
   if (toEdge && edge && queue.length < maxCells && edge.distanceTo(start) >= 8) {
@@ -351,8 +392,11 @@ export function rockOnFoot(bot: Bot, maxCells = 3000, minRock = 6, toEdge = fals
   return undefined;
 }
 
-/** A way found cell by cell (rockOnFoot's); `beyond`: to the edge of the world loaded, not to rock. */
-export type RockWay = Vec3[] & { beyond?: boolean };
+/**
+ * A way found cell by cell (rockOnFoot's); `beyond`: to the edge of the world loaded, not to rock;
+ * `patched`: how many of its cells have no floor yet (a block to put down in each, see walkWay).
+ */
+export type RockWay = Vec3[] & { beyond?: boolean; patched?: number };
 
 /**
  * Out of blocks with no rock in reach: walk to the nearest rock on foot (rockOnFoot) and dig blocks
@@ -364,7 +408,10 @@ export type RockWay = Vec3[] & { beyond?: boolean };
  */
 export async function backToRock(ctx: SkillContext, want = 48, ms = 25_000): Promise<string | undefined> {
   const { bot } = ctx;
-  let way = rockOnFoot(bot, 3000, 6, true);
+  // Gaps on the way back (see rockOnFoot's `patches`): up to 3, a block of whatever it carries for
+  // each, the stone kept for pickaxes too: blocks are what it goes to the rock for.
+  const stone = bot.inventory.items().reduce((n, i) => n + (FILLER_BLOCKS.test(i.name) ? i.count : 0), 0);
+  let way = rockOnFoot(bot, 3000, 6, true, Math.min(3, stone));
   if (!way || way.length < 2) return undefined;
   const from = bot.entity.position.clone();
   const all = [...way];
@@ -441,6 +488,15 @@ async function walkWay(ctx: SkillContext, way: Vec3[], keep: number): Promise<bo
       () => (checkAbort(ctx), false),
     );
   for (let i = Math.min(10, way.length - 1); timeLeft(ctx) > keep; i = Math.min(i + 10, way.length - 1)) {
+    // A gap in the way (see rockOnFoot's `patches`) before this waypoint: to the cell before it, its
+    // floor put down, and on to it.
+    const g = way.findIndex((c, k) => k > 0 && k <= i && !standable(bot.blockAt(c.offset(0, -1, 0))));
+    if (g > 0) {
+      if (!(await patchGap(ctx, way, g, go))) return false;
+      i = g;
+      if (i === way.length - 1) return true;
+      continue;
+    }
     const w = way[i]!;
     let ok = await go(w);
     if (!ok) {
@@ -464,6 +520,43 @@ async function walkWay(ctx: SkillContext, way: Vec3[], keep: number): Promise<bo
     if (i === way.length - 1) return true;
   }
   return false;
+}
+
+/**
+ * The gap at `way[g]` (a cell with no floor, level with the one before it; see rockOnFoot's
+ * `patches`): to the cell before it (the pathfinder, then by hand), a block put down as its floor
+ * against the floor stood on, and a step on to it, crouched. False where any of that fails.
+ */
+async function patchGap(ctx: SkillContext, way: Vec3[], g: number, go: (w: Vec3) => Promise<boolean>): Promise<boolean> {
+  const { bot } = ctx;
+  const before = way[g - 1]!;
+  const cell = way[g]!;
+  let j = way.findIndex((c) => c.equals(feetCell(bot)));
+  if (j < 0 || j < g - 3) {
+    await go(before);
+    j = way.findIndex((c) => c.equals(feetCell(bot)));
+  }
+  if (j >= 0 && j < g - 1) await stepAlong(ctx, way.slice(j + 1, g));
+  if (!feetCell(bot).equals(before)) {
+    log.debug(`patchGap: not at ${fmt(before)} beside the gap at ${fmt(cell)} (at ${fmt(feetCell(bot))})`);
+    return false;
+  }
+  const block = buildBlock(bot, true);
+  if (!block) return false;
+  const floor = cell.offset(0, -1, 0);
+  try {
+    bot.setControlState('sneak', true);
+    await placeAt(ctx, block.name, floor);
+  } catch (e) {
+    checkAbort(ctx);
+    log.debug(`patchGap: no ${block.name} put down at ${fmt(floor)}: ${(e as Error).message}`);
+  } finally {
+    bot.setControlState('sneak', false);
+  }
+  if (!standable(bot.blockAt(floor))) return false;
+  const on = (await stepAlong(ctx, [cell])) > 0;
+  log.debug(`patchGap: ${block.name} put down at ${fmt(floor)}, ${on ? 'on to' : 'not on to'} ${fmt(cell)}`);
+  return on;
 }
 
 /**
