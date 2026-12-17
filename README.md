@@ -3315,6 +3315,32 @@ npm run test:branch-mine
 npm run test:branch-mine -- --none
 ```
 
+Down at diamond depth with the deep dark ahead, the diamond search (`getDiamonds`) now turns its
+branch mine round and digs on the other way at the same depth, as a player does, instead of going
+off up and round. On the ore bench's spot 4, with the code of 17 December 01:40, the tunnel stopped
+at sculk at y −50, the search climbed back to y 1 to look elsewhere, dug down again close by and met
+the same sculk: two climbs and two digs down in 4 of its 16 turns, and no diamond. The tunnel now
+stops only for sculk that its next step brings no farther off; stopped so, `getDiamonds` tunnels 24
+blocks straight away from the sculk (`awayFromSculk`), and goes off up and round only when that gets
+4 blocks or fewer. Ore by the deep dark is now dug where no sculk is within 9 blocks of it (a sensor
+hears 8), where before it had to lie outside the 24 blocks kept off round sculk for walks, and the
+tunnel stops for ore in sight by the same rule. With the turn alone, the check below tunnelled 9
+blocks west, stopped for the diamond in the wall, would not dig it (15 blocks from the shrieker) and
+stopped for it again, 0 blocks at a time, to the end of its call, in 3 runs of 3 (fixed: since the
+code of 17 December 03:10; scenario `sculk-turn`, old 0 of 2, new 3 of 3; not yet in a live run).
+The sculk-turn check fills a block of deepslate at x 8300, z −6300 from y −58 to −40, with a pocket
+two blocks high at y −50 for the bot, facing east, a sculk shrieker 6 blocks east on the mine's line
+and a deepslate diamond ore in the north wall 9 blocks west, at head height; it calls
+`getDiamonds(3)` once for 60 s with an iron pickaxe, and passes with a diamond and the bot never above
+y −45. The code before stopped at the shrieker and climbed, to y −9 and y −4, with no diamond. The new
+code tunnelled 9 blocks west, mined the diamond and branch-mined on west to the end of the call, never
+above y −50; in each run its first try at the ore, a path search from beside it inside the ground
+kept off round the sculk, ran out after 10 s before it dug the ore from where it stood.
+
+```bash
+npm run test:sculk-turn
+```
+
 The fortress sight bench starts a bot in the Nether at four spots 3000 blocks apart in a world not
 visited before (x 120000 to 129000, z -60000), with a diamond pickaxe, iron armour and sword, a gold
 helmet, a shield, a bow and 64 arrows, 128 netherrack and 64 cobblestone, 32 cooked beef and a water

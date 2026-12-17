@@ -613,12 +613,14 @@ export async function toDryLand(ctx: SkillContext, radius = 48): Promise<string>
  * to its boom). A player who sees sculk turns back and mines elsewhere.
  */
 export function sculkNear(ctx: SkillContext, range = 10): Vec3 | undefined {
-  const ids = blockIds(ctx, ['sculk_shrieker', 'sculk_sensor', 'calibrated_sculk_sensor']);
+  const ids = blockIds(ctx, SCULK);
   const at = ids.length ? ctx.bot.findBlock({ matching: ids, maxDistance: range })?.position : undefined;
   // Kept away from from now on: walks, the lava search and explore go round it.
-  if (at) markAvoid(ctx.bot, at, 'the deep dark (its shriekers call up a warden)', 24);
+  if (at) markAvoid(ctx.bot, at, DEEP_DARK, 24);
   return at;
 }
+const SCULK = ['sculk_shrieker', 'sculk_sensor', 'calibrated_sculk_sensor'];
+const DEEP_DARK = 'the deep dark (its shriekers call up a warden)';
 
 /** One block straight down: dig the block underfoot and drop into the hole (see shaftSafe). */
 async function shaftStep(ctx: SkillContext, feet: Vec3): Promise<void> {
@@ -1472,7 +1474,7 @@ async function ownFloor(ctx: SkillContext): Promise<void> {
   log.debug(`tunnel: on the edge of ${fmt(on)}, its own floor ${fmt(under)} open: stepped onto it, at ${fmt(bot.entity.position)}`);
 }
 
-export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16, stopNear?: string[], opts: { maxDrop?: number; keep?: number; overLava?: boolean } = {}): Promise<string> {
+export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16, stopNear?: string[], opts: { maxDrop?: number; keep?: number; overLava?: boolean; stopOk?: (p: Vec3) => boolean } = {}): Promise<string> {
   const { bot } = ctx;
   let dirName = String(direction).toLowerCase();
   if (!COMPASS[dirName]) dirName = heading.get(bot) ?? facing(bot);
@@ -1490,12 +1492,17 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
     }
     // Ore in sight as a player sees it (see blockInSight), within 10 blocks: until the code of 17
     // December any within 6 blocks, through the rock.
-    if (ids.length && blockInSight(bot, ids, 10, { count: 40, tries: 40 })) {
+    if (ids.length && blockInSight(bot, ids, 10, { count: 40, tries: 40, keep: opts.stopOk })) {
       note = ` (stopped: ${stopNear!.join('/')} in sight)`;
       break;
     }
+    // Sculk ahead or beside: stop. Away from it, on: a player who comes on the deep dark turns back
+    // and mines on the other way. Stopped at any sculk within 10 blocks, the ore A/B bench's
+    // diamond search at y -50 (the code of 17 December 01:40, bench spot 4) climbed back to y 1 each
+    // time to look elsewhere, dug down again close by and met the same sculk: two climbs and two digs
+    // down, 4 of its 16 turns, and no diamonds.
     const sculk = sculkNear(ctx);
-    if (sculk) {
+    if (sculk && feetCell(bot).plus(d).distanceTo(sculk) <= feetCell(bot).distanceTo(sculk)) {
       note = ` (stopped: the deep dark's sculk at ${fmt(sculk)}; a warden comes when it shrieks)`;
       break;
     }
@@ -1630,13 +1637,30 @@ function bestPickaxe(bot: Bot): number {
 function reachableOres(ctx: SkillContext, names: string[], range: number): Vec3[] {
   const { bot } = ctx;
   const me = bot.entity.position;
-  const keepOff = zonesToAvoid(bot).filter((z) => z.always);
   const ids = blockIds(ctx, names);
+  const ok = oreFree(ctx);
   return bot
     .findBlocks({ matching: ids, maxDistance: range, count: 64 })
     // Only ore in sight (see sightOf): until the code of 17 December any within range, through rock.
-    .filter((p) => sightOf(bot, p, ids)?.equals(p) && digSafety(bot, p).ok && !keepOff.some((z) => z.pos.distanceTo(p) <= z.radius))
+    .filter((p) => sightOf(bot, p, ids)?.equals(p) && ok(p))
     .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
+}
+
+/**
+ * Ore that may be dug: no lava next to it, and outside the places always kept away from. In the deep
+ * dark's that is only where no sculk is within 9 blocks of it (a sensor hears 8): the zone kept off
+ * round sculk found is 24 blocks, for walks, and an ore 15 blocks from the sculk on the far side of
+ * the bot is a player's to take. The same rule stops the branch mine for ore in sight (tunnel's
+ * stopOk): stopped for ore that was then not dug, getDiamonds tunnelled 0 blocks at a time, each time
+ * stopping for the same ore, to the end of its call (the sculk-turn check, before this).
+ */
+function oreFree(ctx: SkillContext): (p: Vec3) => boolean {
+  const { bot } = ctx;
+  const keepOff = zonesToAvoid(bot).filter((z) => z.always);
+  const sculk = blockIds(ctx, SCULK);
+  return (p) =>
+    digSafety(bot, p).ok &&
+    !keepOff.some((z) => z.pos.distanceTo(p) <= z.radius && (z.why !== DEEP_DARK || Boolean(sculk.length && bot.findBlock({ point: p, matching: sculk, maxDistance: 9 }))));
 }
 
 /**
@@ -1659,7 +1683,7 @@ export async function getDiamonds(ctx: SkillContext, n = 3): Promise<string> {
     const y = bot.entity.position.y;
     if (!ores.length && y > -40) {
       parts.push(await digDown(ctx, -50));
-      if (/sculk/.test(parts.at(-1) ?? '') && timeLeft(ctx) > 20_000) parts.push(await explore(ctx, 'random', 48));
+      if (/sculk/.test(parts.at(-1) ?? '') && timeLeft(ctx) > 20_000) parts.push(await awayFromSculk(ctx, names));
       continue;
     }
     if (ores.length) {
@@ -1668,15 +1692,35 @@ export async function getDiamonds(ctx: SkillContext, n = 3): Promise<string> {
       } catch (err) {
         checkAbort(ctx);
         parts.push(`mining: ${(err as Error).message}`);
-        parts.push(await tunnel(ctx, 'ahead', 12, names));
+        parts.push(await tunnel(ctx, 'ahead', 12, names, { stopOk: oreFree(ctx) }));
       }
       continue;
     }
-    parts.push(await tunnel(ctx, 'ahead', 24, names));
-    // Into the deep dark: away from it altogether (explore goes up and round its marked ground).
-    if (/sculk/.test(parts.at(-1) ?? '') && timeLeft(ctx) > 20_000) parts.push(await explore(ctx, 'random', 48));
+    parts.push(await tunnel(ctx, 'ahead', 24, names, { stopOk: oreFree(ctx) }));
+    if (/sculk/.test(parts.at(-1) ?? '') && timeLeft(ctx) > 20_000) parts.push(await awayFromSculk(ctx, names));
   }
   return `${parts.join('. ')}. Diamonds: ${have()}/${want}`;
+}
+
+/**
+ * Stopped by the deep dark's sculk down a mine: a tunnel straight away from it at the same depth, as a
+ * player turns their branch mine round (the next one digs on that way), looking out for `names` on the
+ * way. Only where that gets 4 blocks or fewer, away from it altogether: explore goes up and round its
+ * marked ground.
+ */
+async function awayFromSculk(ctx: SkillContext, names: string[]): Promise<string> {
+  const { bot } = ctx;
+  const s = sculkNear(ctx, 12);
+  if (s) {
+    const p = bot.entity.position;
+    const dx = p.x - (s.x + 0.5);
+    const dz = p.z - (s.z + 0.5);
+    const dir = Math.abs(dx) >= Math.abs(dz) ? (dx >= 0 ? 'east' : 'west') : dz >= 0 ? 'south' : 'north';
+    const r = await tunnel(ctx, dir, 24, names, { stopOk: oreFree(ctx) });
+    if (!/Tunnelled [0-4] blocks/.test(r) || timeLeft(ctx) < 20_000) return `away from the deep dark: ${r}`;
+    return `away from the deep dark: ${r}; ${await explore(ctx, 'random', 48)}`;
+  }
+  return explore(ctx, 'random', 48);
 }
 
 // --- flint and steel ------------------------------------------------------------------------------
