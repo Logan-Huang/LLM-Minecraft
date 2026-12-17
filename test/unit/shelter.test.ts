@@ -98,6 +98,23 @@ test('coverOrder: the side facing the blaze first, then the roof, then the other
   assert.ok(calm.at(-1)!.equals(new Vec3(0, 66, 0)));
 });
 
+test('coverOrder: the side facing a skeleton first, as for a blaze (walls on a hide pillar)', () => {
+  const feet = new Vec3(0, 64, 0);
+  const { bot, mcData } = bridgeBot([{ name: 'netherrack', count: 10 }]);
+  const plan = boxPlan(bot, mcData, feet);
+  assert.ok(plan.ok);
+  // A skeleton 8 blocks off to the east (+x), 3 blocks down at the pillar's foot.
+  (bot as unknown as { entities: object }).entities = { 1: { name: 'skeleton', position: new Vec3(8.5, 61, 0.5) } };
+  const order = coverOrder(bot, feet, plan.cells);
+  assert.deepEqual(order.slice(0, 2).map((p) => [p.x, p.y, p.z]), [
+    [1, 64, 0],
+    [1, 65, 0],
+  ]);
+  // One 30 blocks off is no shooter of this box's: whole sides, the roof last.
+  (bot as unknown as { entities: object }).entities = { 1: { name: 'skeleton', position: new Vec3(30.5, 61, 0.5) } };
+  assert.ok(coverOrder(bot, feet, plan.cells).at(-1)!.equals(new Vec3(0, 66, 0)));
+});
+
 test('pillarPlan: high enough to stand over the heads of the mobs, counting from where they stand', () => {
   const feet = new Vec3(0, 64, 0);
   // A block on the rim at x 1 for the one a block up to stand on.

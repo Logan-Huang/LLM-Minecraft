@@ -1077,6 +1077,66 @@ function digMs(bot: Bot, ps: Vec3[]): number {
  * step ahead and the head room, put a block down where a step is missing, turn where lava, water or
  * falling gravel is in the way. Call again to go on.
  */
+/**
+ * Places near the bot, on foot and in the open, from which climbUp can take a step: a floor to
+ * stand on, two cells of room, and beside it a block at the height of its feet to step up onto, with
+ * room over that dug or open (see the step in climbUp). Highest first, then fewest blocks to dig,
+ * then nearest. For a bot in an open cave with nothing to build with, where no way from its own cell
+ * has a block to step onto. Side run 17's bot, back at its bed at y -53 after a death with nothing on
+ * it, stood on a bump in a cave floor, the floor one lower every way round it and the cave's walls
+ * 3 blocks off: every climb failed at once ("nothing to step on every way"), every tunnel stopped at
+ * "a gap ahead" (the one-block step down), and it went round those and a pickaxe it had no wood
+ * for, 70 turns a minute for 9 minutes. `been`: cells it has stood in on this climb, not stepped
+ * back up into. Pure: it looks, and moves nothing.
+ */
+export function stepSpots(bot: Bot, feet: Vec3, radius = 8, been: (p: Vec3) => boolean = () => false): { stand: Vec3; dir: string; digs: number }[] {
+  const out: { stand: Vec3; dir: string; digs: number; dist: number }[] = [];
+  for (let dy = 4; dy >= -3; dy--) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        if (!dx && !dz && !dy) continue;
+        const c = feet.offset(dx, dy, dz);
+        if (!standable(bot.blockAt(c.offset(0, -1, 0))) || !passable(bot.blockAt(c)) || !passable(bot.blockAt(c.offset(0, 1, 0)))) continue;
+        if (!openSafety(bot, c).ok || !openSafety(bot, c.offset(0, 1, 0)).ok) continue;
+        let best: { dir: string; digs: number } | undefined;
+        for (const dir of COMPASS_ORDER) {
+          const floor = c.plus(COMPASS[dir]!);
+          if (!standable(bot.blockAt(floor)) || /lava|water/.test(nameAt(bot, floor)) || FALLS.test(nameAt(bot, floor.offset(0, 3, 0)))) continue;
+          // Not back up onto where it has stood this climb (the bump it stood on, in that cave).
+          if (been(floor.offset(0, 1, 0))) continue;
+          const cells = [c.offset(0, 2, 0), floor.offset(0, 1, 0), floor.offset(0, 2, 0)];
+          if (!cells.every((q) => passable(bot.blockAt(q)) || digSafety(bot, q).ok)) continue;
+          const digs = cells.filter((q) => !passable(bot.blockAt(q))).length;
+          if (!best || digs < best.digs) best = { dir, digs };
+        }
+        if (best) out.push({ stand: c, ...best, dist: Math.hypot(dx, dz) });
+      }
+    }
+  }
+  return out.sort((a, b) => b.stand.y - a.stand.y || a.digs - b.digs || a.dist - b.dist).map(({ stand, dir, digs }) => ({ stand, dir, digs }));
+}
+
+/** On foot to the best of stepSpots that a walk gets to (no blocks put down): the way to step from there, or undefined. */
+async function walkToStep(ctx: SkillContext, feet: Vec3, been: Set<string>): Promise<string | undefined> {
+  const { bot } = ctx;
+  const spots = stepSpots(bot, feet, 8, (p) => been.has(p.toString())).slice(0, 3);
+  for (const s of spots) {
+    if (timeLeft(ctx) < 15_000) return undefined;
+    try {
+      await gotoGoal(ctx, new goals.GoalBlock(s.stand.x, s.stand.y, s.stand.z), 12_000, { noBuild: true });
+    } catch (err) {
+      checkAbort(ctx);
+      log.debug(`climbUp: no walk to the step at ${fmt(s.stand)}: ${(err as Error).message}`);
+      continue;
+    }
+    if (bot.entity.position.floored().equals(s.stand)) {
+      log.debug(`climbUp: nothing to step on at ${fmt(feet)}; walked to ${fmt(s.stand)} to step ${s.dir} from there (${s.digs} blocks to dig)`);
+      return s.dir;
+    }
+  }
+  return undefined;
+}
+
 export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> {
   const { bot } = ctx;
   const ty = Math.min(300, Math.floor(Number(targetY) || 64));
@@ -1093,6 +1153,8 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
   let lastWasPillar = false;
   let swamTried = false;
   let swam = '';
+  let spotWalks = 0;
+  const been = new Set<string>();
   // Sky light says so, and nothing solid overhead: the light the bot was sent can be stale (rock
   // filled in after the chunk was lit), and a climb that stopped there stopped in the rock.
   const sky = (p: Vec3) => {
@@ -1108,6 +1170,7 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
   while (bot.entity.position.y < ty - 0.5) {
     checkAbort(ctx);
     const feet = bot.entity.position.floored();
+    been.add(feet.toString());
     // Time for the next dig too: deepslate by hand is 15 s a block, and a climb that started one with
     // 10 s left ran past the action's minute and was stopped ("Action timed out"), its report of how
     // far it got lost. Side run 12's bot, its pickaxes worn out 3 blocks over its portal at y -52,
@@ -1166,6 +1229,17 @@ export async function climbUp(ctx: SkillContext, targetY = 64): Promise<string> 
         if (r) {
           swam = `; ${r}`;
           steps++;
+          turns = 0;
+          continue;
+        }
+      }
+      // Nothing to step on and nothing to build with, in an open cave: on foot to a place by its wall
+      // that has a step (see stepSpots). The tunnel aside below lays blocks over gaps, with none.
+      if (turns >= 4 && !filler && spotWalks < 4) {
+        spotWalks++;
+        const dir = await walkToStep(ctx, feet, been);
+        if (dir) {
+          dirName = dir;
           turns = 0;
           continue;
         }

@@ -3,10 +3,15 @@
 // "Could not climb ... the steps did not take", turn after turn. A player punches the stone (7.5 s a
 // block by hand) and climbs out.
 //
-//   npm run test:climb-bare -- [--server-cmd server/cmd.txt] [--depth 5] [--hop] [--tool diamond_pickaxe] [--block deepslate]
+//   npm run test:climb-bare -- [--server-cmd server/cmd.txt] [--depth 5] [--hop] [--tool diamond_pickaxe] [--block deepslate] [--cave]
 //
 // With --tool and --block, how quickly it climbs with a pickaxe: a bot with a diamond pickaxe took
 // a minute to climb 13 blocks of deepslate in recording 28.
+//
+// --cave: side run 17's spot, back at its bed at y -53 after a death with nothing on it. The bot
+// stands on a bump one block high in the middle of a room 7 by 7 and 3 high (depth 3 or more), the
+// floor one lower every way round it and the walls 3 blocks off: nothing to step onto from where it
+// stands, and nothing to build with.
 //
 // Builds a block of stone in the sky at x/z 6800 (y 176 up), wide enough for a staircase all the way
 // up (21 wide, or depth + 3 each way from the middle for a deep climb).
@@ -29,6 +34,7 @@ const { values } = parseArgs({
     hop: { type: 'boolean', default: false },
     tool: { type: 'string' },
     block: { type: 'string', default: 'stone' },
+    cave: { type: 'boolean', default: false },
   },
 });
 const cmdFile = path.resolve(values['server-cmd']!);
@@ -55,6 +61,11 @@ async function main() {
     if (top > TOP) cmd(`fill ${C - R} ${Math.max(y, TOP + 1)} ${C - R} ${C + R} ${top} ${C + R} air`);
   }
   cmd(`fill ${C} ${FEET} ${C} ${C} ${Math.min(TOP, FEET + 1)} ${C} air`);
+  if (values.cave) {
+    if (DEPTH < 3) throw new Error('--cave wants --depth 3 or more (a room 3 high under the rock)');
+    cmd(`fill ${C - 3} ${FEET - 1} ${C - 3} ${C + 3} ${FEET + 1} ${C + 3} air`);
+    cmd(`setblock ${C} ${FEET - 1} ${C} ${values.block}`);
+  }
   cmd(`gamemode survival ${name}`);
   cmd(`clear ${name}`);
   if (values.tool) cmd(`give ${name} ${values.tool}`);
@@ -78,7 +89,7 @@ async function main() {
   }
   const y = bot.entity.position.y;
   const ok = y >= TOP + 0.5;
-  log.info(`${ok ? 'PASS' : 'FAIL'} climbUp ${values.tool ? `with a ${values.tool}` : 'bare-handed'} through ${DEPTH} of ${values.block}: ${result} | y ${y.toFixed(1)}, ${Math.round((Date.now() - t0) / 1000)} s`);
+  log.info(`${ok ? 'PASS' : 'FAIL'} climbUp ${values.tool ? `with a ${values.tool}` : 'bare-handed'}${values.cave ? ' from a bump in a cave room' : ''} through ${DEPTH} of ${values.block}: ${result} | y ${y.toFixed(1)}, ${Math.round((Date.now() - t0) / 1000)} s`);
   cmd(`forceload remove ${C - R - 2} ${C - R - 2} ${C + R + 2} ${C + R + 2}`);
   bot.quit();
   setTimeout(() => process.exit(ok ? 0 : 1), 300);

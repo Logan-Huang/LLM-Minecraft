@@ -83,6 +83,9 @@ import {
   buriedIn,
   canDuelCreeper,
   shutInWithCreeper,
+  shaftLid,
+  shutIn,
+  shutShaft,
   unbury,
   type PillarPlan,
   type ReflexCtx,
@@ -94,7 +97,7 @@ import { DONT_HIT } from '../skills/end.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
 import { FireballGuard } from '../bot/deflect.js';
-import { aimedAt, angryPiglins, canSee, clearFireFlag, feetCell, heavyNeutralNear, isDying, lavaComing, netherCrowd, noteHitBy, OUTRUN, seals, senseAll, senseThreats, SHOTS, smallCube, swimRoute, threatWeight, tridentThrower, type Sense, type Threat } from './senses.js';
+import { aimedAt, angryPiglins, canSee, clearFireFlag, DRAWERS, drawingAt, feetCell, heavyNeutralNear, isDying, lavaComing, netherCrowd, noteHitBy, OUTRUN, seals, senseAll, senseThreats, SHOTS, smallCube, swimRoute, threatWeight, tridentThrower, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -163,6 +166,15 @@ export function dragonFirst(dragonDist: number | undefined, endermanDist: number
 }
 
 const REACH_UP = new Set([...CLIMBERS, 'phantom', 'vex', 'bee', 'enderman', 'slime', 'magma_cube', 'breeze', 'wither', 'ender_dragon']);
+
+/**
+ * Nether mobs that come as a pack and hit hard: each counts as two toward a horde (see the hide
+ * reflex), so three of them make one. Side run 18's bot, with no gold on, in an iron chestplate with
+ * an iron sword and a shield at full health, fought three piglins one at a time; two hoglins came 4 s
+ * in, it ran at 13.6 with four on it, was hit to 7.6, could not build up (a piglin in its cell) and
+ * was dead 10 s after the fight began.
+ */
+export const NETHER_PACK = new Set(['piglin', 'piglin_brute', 'hoglin', 'zoglin']);
 
 /**
  * Health counted in hits of 2.5 (a wither skeleton's through iron all over on Easy, where the rules
@@ -385,8 +397,12 @@ export class Reflexes {
   private hideBurning = false;
   /** The hide in hand is for a perch (see perchShooter): walls, whatever the shooter's distance. */
   private hidePerch = false;
-  /** The hide in hand is walls on top of the bot's own pillar, against a blaze (see pillarBlaze). */
+  /** The hide in hand is walls on top of the bot's own pillar, against a blaze (see pillarBlaze) or an archer (pillarArcher). */
   private hidePillarBox = false;
+  /** That box is against an archer (see pillarArcher), not a blaze. */
+  private hidePillarArcher = false;
+  /** The cell over the bot's head that shaft-lid checked in to shut. */
+  private lidAt?: Vec3;
   private readonly cooldown = new Map<string, number>();
   private readonly attackers = new Map<number, number>();
   /** What each attacker was, kept after it dies (a blaze shot dead is no melee hit). */
@@ -406,6 +422,10 @@ export class Reflexes {
   readonly fireballs: FireballGuard;
   /** Mobs whose arrows or fireballs were aimed at the bot, hit or miss (when the last one was shot). */
   private readonly shooters = new Map<number, number>();
+  /** When each mob was last seen drawing a bow or winding a crossbow at the bot (for the log only). */
+  private readonly drawSeen = new Map<number, number>();
+  /** A shield left raised at the end of one shield-on-pillar run for the next (see there). */
+  private shieldHeld?: ShieldGuard;
   private readonly leaveAlone = new Map<number, number>();
   /** Fights that got nowhere with a mob, how many in a row (3 minutes apart at most) and the last (see stallLeave). */
   private readonly stalls = new Map<number, { n: number; at: number }>();
@@ -528,6 +548,26 @@ export class Reflexes {
       this.pruneShooters();
       this.shooters.set(owner.id, Date.now());
     });
+    // A bow drawn or a crossbow wound at the bot, in plain sight, is a shot on its way: count it as
+    // one, so the shield is up before the arrow comes (see drawingAt). Test bots on their pillars
+    // raised it only at the first arrow, and took that arrow (12 to 10 health) in the quarter of a
+    // second the shield needs before it blocks. Looked at again each time the mob moves or turns its
+    // head, not only when it starts the draw: a skeleton just come starts drawing before its head is
+    // turned to the bot, and the head turn comes as a move.
+    const drawCheck = (e: Entity) => {
+      if (!bot.entity || e === bot.entity || !DRAWERS.has(e.name ?? '')) return;
+      const keys = (this.mcData.entitiesByName as Record<string, { metadataKeys?: string[] } | undefined>)[e.name ?? '']?.metadataKeys;
+      if (!drawingAt(e, bot.entity.position, keys)) return;
+      const dist = e.position.distanceTo(bot.entity.position);
+      if (dist > 24 || !canSee(bot, e)) return;
+      const now = Date.now();
+      if ((this.drawSeen.get(e.id) ?? 0) < now - 4000) log.debug(`${e.name} drawing at the bot ${dist.toFixed(1)} blocks off`);
+      this.drawSeen.set(e.id, now);
+      this.pruneShooters();
+      this.shooters.set(e.id, now);
+    };
+    bot.on('entityUpdate', drawCheck);
+    bot.on('entityMoved', drawCheck);
     // The agent's own code digging through the walls of a box it stands in (on its way back through
     // the portal for food, say): it is leaving, and the walls are its to open. Mending them stopped
     // the code at the first block, every time: recording 51's bot, out of food in its walls by a
@@ -631,6 +671,10 @@ export class Reflexes {
    * start hitting us (or, for a creeper, get close enough to blow up).
    */
   private worthEngaging(t: Threat, now: number): boolean {
+    // A creeper out of sight with the bot shut in all round (a block over its head in its shaft, see
+    // shaft-lid): it does not go off at what it cannot see, and a run or a fight would only open the
+    // way to the bot.
+    if (t.name === 'creeper' && !t.visible && shutIn(this.bot)) return false;
     const out = this.untouchable.get(t.entity.id);
     if (out !== undefined) {
       if (out < now) this.untouchable.delete(t.entity.id);
@@ -665,6 +709,7 @@ export class Reflexes {
   private pruneShooters(): void {
     const old = Date.now() - 60_000;
     for (const [id, at] of this.shooters) if (at < old) this.shooters.delete(id);
+    for (const [id, at] of this.drawSeen) if (at < old) this.drawSeen.delete(id);
   }
 
   /** When the dig-out check last saw a ghast or blaze in range of perch walls (see perchShooterNear). */
@@ -788,12 +833,20 @@ export class Reflexes {
         job = this.pick(s);
       }
     } finally {
+      this.releaseShield();
       release?.();
       this.chain = false;
     }
   }
 
+  /** Lower a shield shield-on-pillar left raised for its next run, when that run is not next. */
+  private releaseShield(): void {
+    this.shieldHeld?.lower();
+    this.shieldHeld = undefined;
+  }
+
   private async runOne(r: Reflex, reason: string, s: Sense): Promise<void> {
+    if (r.name !== 'shield-on-pillar') this.releaseShield();
     const abort = new AbortController();
     const started = Date.now();
     this.current = { reflex: r, abort, started };
@@ -813,7 +866,8 @@ export class Reflexes {
       // Don't hammer a reflex that keeps failing.
       if (!(err instanceof ReflexAborted)) this.cooldown.set(r.name, Date.now() + 10_000);
     } finally {
-      haltBot(this.bot);
+      // A shield that shield-on-pillar left up for its next run stays up through the halt (see the run).
+      haltBot(this.bot, { keepShield: this.shieldHeld !== undefined });
       this.current = undefined;
       const ms = Date.now() - started;
       this.history.push({ name: r.name, reason, note, error, ms });
@@ -962,6 +1016,35 @@ export class Reflexes {
     if (sh?.type !== 'pillar') return false;
     const p = this.bot.entity.position;
     return Math.abs(p.x - (sh.cover.x + 0.5)) < 1 && Math.abs(p.z - (sh.cover.z + 0.5)) < 1 && p.y >= sh.cover.y + 0.9;
+  }
+
+  /**
+   * Stepping off the top of its pillar (dig-out), not yet down: let it land before a fight or a run
+   * takes over. A test bot up its pillar from a piglin pack came down at 19 health, a piglin with a
+   * crossbow 6 blocks off; a step toward the edge took it out of the square over the pillar, the
+   * fight took over there and stopped the walk, and the bot stood on top with no shelter for the 60 s
+   * after, the fight finding no way down and the shield never raised, shot from 19 to 13.
+   */
+  private gettingDown(): boolean {
+    const sh = this.shelter;
+    if (sh?.type !== 'pillar' || !sh.leaving || this.current?.reflex.name !== 'dig-out') return false;
+    const p = this.bot.entity.position;
+    return Math.abs(p.x - (sh.cover.x + 0.5)) < 2.5 && Math.abs(p.z - (sh.cover.z + 0.5)) < 2.5 && p.y >= sh.origin.y + 0.5;
+  }
+
+  /**
+   * Up its pillar, healed, and nothing about but what shoots at it (a piglin's crossbow, a
+   * skeleton): time to come down and see to it (dig-out's "healed up"), not to stand up there behind
+   * the shield for as long as the shots come. Test bots up their pillars from a piglin pack, the
+   * others dead, stood a minute and more so with one crossbow piglin 6 blocks off, 18 to 20 health.
+   * Not with a blaze or a ghast about (dig-out has its own rules for those).
+   */
+  private onlyShotAt(now = Date.now()): boolean {
+    const sh = this.shelter;
+    if (sh?.type !== 'pillar' || this.bot.health < 18 || now - sh.since < 30_000 || (this.cooldown.get('dig-out') ?? 0) > now) return false;
+    const me = this.bot.entity.position;
+    if (Object.values(this.bot.entities).some((e) => FIREBALLERS.has(e.name ?? '') && e.position.distanceTo(me) <= 64)) return false;
+    return this.threatsNow().every((t) => t.dist > 8 || t.kind === 'ranged' || (this.shooters.get(t.entity.id) ?? 0) > now - 6000);
   }
 
   /**
@@ -1252,6 +1335,25 @@ export class Reflexes {
    * (dig-out), the first time with one at its foot that had hit it 16 s before; down, they were on it
    * at once, and the second time it ran from them, was set alight by the blaze, and died 18 s later.
    */
+  /**
+   * On top of its hide pillar, holding it, with an archer shooting at it (see shootingArcher), no
+   * shield in the off hand or the bag to raise (shield-on-pillar) and no bow and arrows to shoot back
+   * (shoot-from-pillar), and blocks for walls and a roof round the top: the archer. A pillar one block
+   * wide is out of reach of what walks, not of arrows: with nothing to meet them the bot stood up there
+   * and took every one, no reflex running, a skeleton 5 to 9 blocks off taking it from 12 health to
+   * dead in 20 s (scenario pillar-archer-no-shield; the runs it lived through left it at 1 to 7.5).
+   * Not once healed (onlyShotAt: down to see to it) or on its way down.
+   */
+  private pillarArcher(s: Sense): Threat | undefined {
+    const bot = this.bot;
+    if (this.shelter?.type !== 'pillar' || !this.holdingPillar() || !s.onGround || s.inWater || s.inLava) return undefined;
+    if (bot.inventory.slots[45]?.name === 'shield' || bot.inventory.items().some((i) => i.name === 'shield')) return undefined;
+    if (this.onlyShotAt(s.now) || this.gettingDown() || this.shootBack(s.now)) return undefined;
+    const a = this.shootingArcher(s.now);
+    if (!a || !boxPlan(bot, this.mcData, feetCell(bot)).ok) return undefined;
+    return a;
+  }
+
   private pigsAbout(): boolean {
     return /nether/.test(String(this.bot.game?.dimension ?? '')) && angryPiglins(this.bot, 16).length > 0;
   }
@@ -1707,6 +1809,31 @@ export class Reflexes {
         },
       },
       {
+        // A creeper over the one-wide shaft the bot is in (digging straight down, say): a block over
+        // its head, as a player shuts the hole over them, before it drops in (see shaftLid). Before the
+        // fight and the run: in a shaft there is no way back from one that drops in on the bot, and side
+        // run 18's bot, its fight reflex on one 5 blocks over it, had it go off on top of it after 3
+        // hits, 20 health to 2.
+        name: 'shaft-lid',
+        priority: 74,
+        urgent: true,
+        maxMs: 8000,
+        check: (s) => {
+          if (this.shelter || s.inWater || s.inLava || !s.onGround) return undefined;
+          const l = shaftLid(bot);
+          if (!l || !coverItem(bot, this.mcData)) return undefined;
+          this.lidAt = l.lid;
+          return `creeper ${Math.round(l.dist)} blocks off over its shaft`;
+        },
+        run: async (c, _s, reason) => {
+          const lid = this.lidAt;
+          if (!lid) return undefined;
+          const note = await shutShaft(c, lid, (reason ?? '').replace(/^creeper /, ''));
+          if (bot.blockAt(lid)?.boundingBox !== 'block') this.cooldown.set('shaft-lid', Date.now() + 5000);
+          return note;
+        },
+      },
+      {
         name: 'hide',
         priority: 75,
         // As the enderman nook: walls going up in a cloud of the dragon's breath yield to the breath reflex.
@@ -1727,8 +1854,12 @@ export class Reflexes {
           if (s.onFire && !s.inWater && !s.inLava && fireAround(bot).length && (this.cooldown.get('leave-fire') ?? 0) <= s.now) return undefined;
           // Up its own pillar with a blaze in sight: walls round and over the top (see pillarBlaze).
           const pillarBlaze = this.pillarBlaze(s);
-          this.hidePillarBox = pillarBlaze !== undefined;
+          // Or with an archer shooting at it and nothing to meet the arrows with (see pillarArcher).
+          const pillarArcher = pillarBlaze === undefined ? this.pillarArcher(s) : undefined;
+          this.hidePillarBox = pillarBlaze !== undefined || pillarArcher !== undefined;
+          this.hidePillarArcher = pillarArcher !== undefined;
           if (pillarBlaze !== undefined) return `up its pillar with a blaze ${pillarBlaze} blocks off in sight (health ${Math.round(s.health)}/20): walling in on top`;
+          if (pillarArcher) return `up its pillar with a ${pillarArcher.name} ${Math.round(pillarArcher.dist)} blocks off shooting at it, no shield and no bow (health ${Math.round(s.health)}/20): walling in on top`;
           // But one or two with one at arm's length: walling in shuts it in with the bot (a blaze 0.4
           // blocks off was inside the box, and the bot burned from 11 health to dead in 6 s). A player
           // kills it: four hits of a sword. The fight goes on.
@@ -1799,7 +1930,8 @@ export class Reflexes {
           // Mobs that shoot fireballs and wither skeletons have rules of their own; endermen, slimes and
           // the like reach the top of a pillar anyway (spiders climb it too, but one is hit from up there).
           const hordeMobs = s.engaged.filter((t) => t.dist <= 8 && (t.kind === 'melee' || t.kind === 'ranged') && !FIREBALLERS.has(t.name) && t.name !== 'wither_skeleton' && (!REACH_UP.has(t.name) || CLIMBERS.has(t.name)));
-          const hordeLoad = hordeMobs.reduce((n, t) => n + threatWeight(t), 0);
+          // A Nether pack counts double here only (see NETHER_PACK): the fight's own load is unchanged.
+          const hordeLoad = hordeMobs.reduce((n, t) => n + (NETHER_PACK.has(t.name) ? 2 : threatWeight(t)), 0);
           const hordeNear = Math.min(Infinity, ...hordeMobs.filter((t) => t.kind === 'melee').map((t) => t.dist));
           const horde = hordeLoad >= 5 && (hordeNear >= 2.5 || Boolean(ranAndFailed));
           // Two or more of them on it at low health: they keep up with a bot running from them and hit
@@ -1889,6 +2021,8 @@ export class Reflexes {
             // Taken down, the pillar is the shelter again (see dig-out).
             if (r.shelter) {
               r.shelter.pillar = pillar;
+              // Against an archer: in while it is about (see dig-out), not out at 14 health into its arrows.
+              if (this.hidePillarArcher) r.shelter.archers = true;
               this.shelter = r.shelter;
             } else this.cooldown.set('hide', Date.now() + 30_000);
             return r.note;
@@ -1914,12 +2048,22 @@ export class Reflexes {
         // it, between swings at the mobs below and bites of food (both come first). Up a pillar among
         // ten mobs, one skeleton's arrows took a bot from 20 health to 12 in 30 s, zombies' jumps
         // with them, its shield never raised.
+        // A shield still in the bag goes to the off hand first, as a player swaps it there: a test bot
+        // that went up its pillar from a piglin pack before any fight (the fight puts it there) stood
+        // 70 s under a crossbow piglin's bolts with its shield in the bag, 20 health to 2.6.
+        // Not once it is on its way down (healed, only shooters about: see onlyShotAt): two test bots,
+        // a bolt in them a second into the step off (20 or 18.6 health to 17.5 or 16.1), had the step
+        // cut short for the shield, and one stood the next 20 s behind it up there.
+        // A minute at a time, not 20 s: at each end the shield came down and went up again a second
+        // later, and a skeleton's arrow found that second (a test bot on its pillar, 10 to 8 health).
+        // It ends sooner by itself once the shots stop for 4 s or the bow or the get-down takes over.
         name: 'shield-on-pillar',
         priority: 44,
         urgent: true,
-        maxMs: 20_000,
+        maxMs: 60_000,
         check: (s) => {
-          if (!this.holdingPillar() || bot.inventory.slots[45]?.name !== 'shield') return undefined;
+          const shield = bot.inventory.slots[45]?.name === 'shield' || bot.inventory.items().some((i) => i.name === 'shield');
+          if (!this.holdingPillar() || !shield || this.onlyShotAt(s.now) || this.gettingDown()) return undefined;
           // With a bow and arrows for the mob shooting, the bow (shoot-from-pillar): a shield faces one
           // way, and the shots keep coming until it is dead.
           if (this.shootBack(s.now)) return undefined;
@@ -1927,16 +2071,31 @@ export class Reflexes {
           return a ? `${a.name} shooting at the pillar` : undefined;
         },
         run: async (c) => {
-          const guard = new ShieldGuard(bot);
+          const inBag = bot.inventory.items().find((i) => i.name === 'shield');
+          if (inBag && bot.inventory.slots[45]?.name !== 'shield') await bot.equip(inBag, 'off-hand');
+          // At the end of its minute with the archer still shooting, the shield stays up for the next
+          // run, which comes straight after it in the same chain: lowered and raised again, it blocks
+          // nothing for a quarter of a second, and arrows found that gap (scenario shield-angle, an
+          // arrow through at a minute's end in 4 runs of 16). The game takes a raise while the shield
+          // is up as nothing, so the next run's starts no new wait. The halt after each run leaves it up
+          // too (keepShield): a first try had it lowered there, and the next run's guard, sure it was up,
+          // never raised it again (7 arrows in, in 4 runs). Any other reflex, or the end of the chain,
+          // lowers it (see releaseShield).
+          const guard = this.shieldHeld ?? new ShieldGuard(bot);
+          this.shieldHeld = undefined;
           try {
             while (this.holdingPillar()) {
               const a = this.shootingArcher();
-              if (!a || this.shootBack()) break;
-              guard.raise(a.entity);
+              if (!a || this.shootBack() || this.onlyShotAt()) break;
+              guard.raise(a.entity, true);
               await sleep(150, c.signal);
             }
           } finally {
-            guard.lower();
+            const capped = String(c.signal.reason ?? '').includes('took longer than');
+            if (capped && this.holdingPillar() && this.shootingArcher() && !this.shootBack() && !this.onlyShotAt() && !this.gettingDown()) {
+              this.shieldHeld = guard;
+              log.debug('shield-on-pillar: a minute up and the archer still shooting; the shield stays up for the next run');
+            } else guard.lower();
           }
           return undefined;
         },
@@ -2004,7 +2163,7 @@ export class Reflexes {
           if (s.pvpBusy && s.acting && s.health > 6 && !this.hitByOther(s.now)) return undefined;
           // Not off the top of its pillar from mobs that can't get up there: down among them is what
           // it went up from (test bots on top with wither skeletons below ran off at 2 and 3 health).
-          if (this.onPillar() && !s.engaged.some((t) => REACH_UP.has(t.name))) {
+          if ((this.onPillar() || this.gettingDown()) && !s.engaged.some((t) => REACH_UP.has(t.name))) {
             if (Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000) && this.combatChoice(s)?.action === 'flee') log.debug(`flee: not off the top of the pillar (${this.pillarHits()})`);
             return undefined;
           }
@@ -2053,7 +2212,7 @@ export class Reflexes {
           // in) and up there a step goes over the edge. A test bot on its pillar four high, a blaze
           // shooting at it, turned to fight it with the bow and walked off the top. The shield and the
           // bow from the pillar deal with what shoots from below or the air.
-          if (ch?.action === 'fight' && this.onPillar() && !REACH_UP.has(ch.target.name)) {
+          if (ch?.action === 'fight' && (this.onPillar() || this.gettingDown()) && !REACH_UP.has(ch.target.name)) {
             if (Math.floor(s.now / 1000) !== Math.floor((s.now - TICK_MS) / 1000)) log.debug(`fight: not from the top of the pillar at a ${ch.target.name} (${ch.why}; ${this.pillarHits()})`);
             return undefined;
           }
@@ -2285,7 +2444,11 @@ export class Reflexes {
         check: (s) => {
           if (s.engaged.length) return undefined;
           const up = armourUpgrades(bot);
-          return up.length ? `better armour to wear: ${up.map((u) => u.item.name).join(', ')}` : undefined;
+          if (up.length) return `better armour to wear: ${up.map((u) => u.item.name).join(', ')}`;
+          // A shield carried in the bag goes to the off hand, where a player keeps it, ready for the
+          // next fight or archer (see shield-on-pillar).
+          if (bot.inventory.slots[45]?.name !== 'shield' && bot.inventory.items().some((i) => i.name === 'shield')) return 'a shield in the bag, none in the off hand';
+          return undefined;
         },
         run: async () => {
           const done = await wearBest(bot);
@@ -2680,7 +2843,10 @@ export class Reflexes {
           // down at full health the moment their 8 minutes were up, 8 blazes and a wither skeleton
           // round them, and was dead 9 s later with all 6.
           if (sh.camp && crowd) return undefined;
-          if (s.health >= 18 && s.now - sh.since > (crowd ? 90_000 : 30_000) && !(sh.type === 'pillar' && this.pillarShots(s.now).length) && !(sh.archers && archerNear)) return `healed up (${Math.round(s.health)}/20); mobs still around`;
+          // Walls on top of its pillar against an archer (see pillarArcher) come down once healed, archer
+          // or not: on the pillar again at 18 health it comes down to see to the archer (onlyShotAt), as
+          // a bot with a shield does, rather than sit out the archer's five minutes in its walls.
+          if (s.health >= 18 && s.now - sh.since > (crowd ? 90_000 : 30_000) && !(sh.type === 'pillar' && this.pillarShots(s.now).length) && !(sh.archers && archerNear && !sh.pillar)) return `healed up (${Math.round(s.health)}/20); mobs still around`;
           return undefined;
         },
         run: async (c, _s, reason) => {
@@ -2717,6 +2883,17 @@ export class Reflexes {
             }
             return out;
           } finally {
+            // Still on top when the get-down ended (stopped by another reflex, or no way down found):
+            // the pillar is its shelter still, and its reflexes (the shield, hits from the top) with it.
+            // Cleared, the bot stood up there with none of them (see gettingDown).
+            const p = c.bot.entity.position;
+            const onTop = sh.type === 'pillar' && Math.abs(p.x - (sh.cover.x + 0.5)) < 1 && Math.abs(p.z - (sh.cover.z + 0.5)) < 1 && p.y >= sh.cover.y + 0.9;
+            if (!next && onTop && this.shelter === sh && c.bot.blockAt(sh.cover)?.boundingBox === 'block') {
+              sh.leaving = false;
+              next = sh;
+              if (!this.downForShooter) this.cooldown.set('dig-out', Date.now() + 10_000);
+              log.debug(`dig-out: still on the pillar at ${sh.origin.x} ${sh.origin.y} ${sh.origin.z}; it stays the shelter`);
+            }
             this.shelter = next;
             this.downForShooter = false;
           }

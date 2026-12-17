@@ -191,6 +191,26 @@ export function isFlyer(e: { name?: string }): boolean {
 }
 
 /**
+ * Which way to face, seen from above, to block the most arrows from a mob in the direction (dx, dz),
+ * as a unit vector (x, z). The game takes an arrow on the shield when the point where it entered the
+ * player's box is within 90 degrees of where the head points: not where it was shot from. The box is
+ * square, so an arrow from off its axes can enter the side face behind its middle, and that one gets
+ * through with the head turned straight at the archer: a test bot on its pillar, facing a crossbow
+ * piglin 20 degrees off the box's axis, took one bolt in four through its raised shield. Faced along
+ * the box's diagonal on the archer's side, both faces an arrow from that side can enter are covered,
+ * end to end. Arrows go up to 10 degrees astray, so from an archer near an axis some come in from the
+ * other side of it and get through the face there; facing the archer instead lets through the back
+ * half of the side face on both sides, as many or more. Only right on an axis is it the archer.
+ */
+export function shieldFacing(dx: number, dz: number): { x: number; z: number } {
+  if (Math.abs(dx) < 1e-6 || Math.abs(dz) < 1e-6) {
+    const l = Math.hypot(dx, dz) || 1;
+    return { x: dx / l, z: dz / l };
+  }
+  return { x: Math.sign(dx) * Math.SQRT1_2, z: Math.sign(dz) * Math.SQRT1_2 };
+}
+
+/**
  * The shield, the way a player holds it against a blaze or a ghast: raised and facing it while
  * standing (a raised shield takes the fireballs, fire and all), lowered for each swing and while
  * walking, since the bot walks at a crouch with it up.
@@ -203,10 +223,19 @@ export class ShieldGuard {
     return this.bot.inventory.slots[45]?.name === 'shield';
   }
 
-  /** Face the mob with the shield raised. */
-  raise(target: { position: Vec3; height?: number }): void {
+  /**
+   * Face the mob with the shield raised. With `arrows`, against a mob shooting from where it stands,
+   * turned the way that blocks the most of its arrows (see shieldFacing), still looking at it.
+   */
+  raise(target: { position: Vec3; height?: number }, arrows = false): void {
     if (!this.has()) return;
-    void this.bot.lookAt(target.position.offset(0, (target.height ?? 1) / 2, 0), true).catch(() => {});
+    const mid = target.position.offset(0, (target.height ?? 1) / 2, 0);
+    if (arrows) {
+      const eye = this.bot.entity.position.offset(0, (this.bot.entity as unknown as { eyeHeight?: number }).eyeHeight ?? 1.62, 0);
+      const f = shieldFacing(mid.x - eye.x, mid.z - eye.z);
+      const pitch = Math.atan2(mid.y - eye.y, Math.hypot(mid.x - eye.x, mid.z - eye.z));
+      void this.bot.look(Math.atan2(-f.x, -f.z), pitch, true).catch(() => {});
+    } else void this.bot.lookAt(mid, true).catch(() => {});
     if (!this.up) {
       this.bot.activateItem(true);
       this.up = true;

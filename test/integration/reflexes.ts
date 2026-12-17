@@ -28,7 +28,7 @@ import type { DeathRecord } from '../../src/goals/progress.js';
 import { log } from '../../src/log/logger.js';
 import { fireAround, hotFloor } from '../../src/reflex/behaviours.js';
 import { Reflexes, type ReflexHost } from '../../src/reflex/index.js';
-import { isOnFire } from '../../src/reflex/senses.js';
+import { aimedAt, drawingAt, isOnFire, SHOTS } from '../../src/reflex/senses.js';
 import { headUnderWater, isWaterBlock, readAir } from '../../src/bot/water.js';
 import { breathAt } from '../../src/bot/breath.js';
 import { claim } from '../../src/bot/claims.js';
@@ -1134,7 +1134,8 @@ async function endermanOn(c: Ctx, dist: number, damage: number, expect: string, 
  * stomach (no healing), so the loss is what the arrows did.
  */
 async function pillarArcher(c: Ctx, shield: boolean): Promise<Check> {
-  cmd(`give ${c.name} cobblestone 16`);
+  // 32: walls and a roof on top of a one-wide pillar take 14 (see boxPlan), and the pillar 3.
+  cmd(`give ${c.name} cobblestone 32`);
   cmd(`give ${c.name} stone_sword`);
   cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
   if (shield) cmd(`item replace entity ${c.name} weapon.offhand with shield`);
@@ -1142,7 +1143,7 @@ async function pillarArcher(c: Ctx, shield: boolean): Promise<Check> {
   await waitFor(() => c.bot.food <= 14, 10_000);
   cmd(`effect clear ${c.name} hunger`);
   cmd(`damage ${c.name} 16 minecraft:generic`);
-  await waitFor(() => c.bot.health <= 4 && countItem(c.bot, 'cobblestone') === 16, 3000);
+  await waitFor(() => c.bot.health <= 4 && countItem(c.bot, 'cobblestone') === 32, 3000);
   cmd(`summon zombie ${CX + 4} ${P + 1} ${CZ}`);
   cmd(`summon zombie ${CX - 4} ${P + 1} ${CZ}`);
   const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar' && !c.reflexes.busy, 20_000);
@@ -1160,12 +1161,96 @@ async function pillarArcher(c: Ctx, shield: boolean): Promise<Check> {
   await trace(c, 25_000);
   c.bot.removeListener('death', onDeath);
   const lost = died ? h0 : h0 - c.bot.health;
-  const raised = c.reflexes.history.filter((h) => h.name === 'shield-on-pillar').length;
-  const stayed = c.reflexes.sheltered?.type === 'pillar';
+  // Runs ended, and the one still going: up for a minute at a time, it may still be up at the end.
+  const raised = c.reflexes.history.filter((h) => h.name === 'shield-on-pillar').length + (c.reflexes.busyWith === 'shield-on-pillar' ? 1 : 0);
+  // Walled in on top (with no shield, see the hide reflex's pillarArcher) is still on the pillar.
+  const sh = c.reflexes.sheltered;
+  const walled = sh?.type === 'box' && sh.pillar !== undefined;
+  const stayed = sh?.type === 'pillar' || walled;
   cmd(`kill @e[type=!player,x=${CX},y=${P},z=${CZ},distance=..40]`);
   return {
     ok: up && !died && stayed && (!shield || raised > 0),
-    detail: `${up ? 'up' : 'never up'}; ${died ? 'died' : `lost ${lost.toFixed(1)} health in 25 s (${h0}→${c.bot.health.toFixed(1)})`}; shield ${shield ? `raised ${raised} times` : 'none'}; ${stayed ? 'still on the pillar' : 'off the pillar'}`,
+    detail: `${up ? 'up' : 'never up'}; ${died ? 'died' : `lost ${lost.toFixed(1)} health in 25 s (${h0}→${c.bot.health.toFixed(1)})`}; shield ${shield ? `raised ${raised} times` : 'none'}; ${walled ? 'walled in on the pillar' : stayed ? 'still on the pillar' : 'off the pillar'}`,
+  };
+}
+
+/**
+ * How many arrows get through the shield on the hide pillar, from a skeleton held still (slowness)
+ * `deg` degrees off the pillar's axis, 8 blocks off, for 70 s. The game blocks an arrow by where it
+ * entered the bot's box, not by where it was shot from (see shieldFacing): faced straight at a
+ * crossbow piglin 20 degrees off the axis, a test bot took one bolt in four through its shield.
+ * Resistance IV keeps each hit small, so the bot stays up and under 18 health (at 18 the reflexes
+ * would take it down to fight); each hit is still counted, as through the raised shield (the server
+ * has had the bot's off hand in use for 0.3 s or more) or with the shield down.
+ */
+async function shieldAngle(c: Ctx, deg: number): Promise<Check> {
+  cmd(`give ${c.name} cobblestone 16`);
+  cmd(`give ${c.name} stone_sword`);
+  cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+  cmd(`item replace entity ${c.name} weapon.offhand with shield`);
+  cmd(`effect give ${c.name} hunger 8 255 true`);
+  await waitFor(() => c.bot.food <= 14, 10_000);
+  cmd(`effect clear ${c.name} hunger`);
+  cmd(`damage ${c.name} 16 minecraft:generic`);
+  await waitFor(() => c.bot.health <= 4 && countItem(c.bot, 'cobblestone') === 16, 3000);
+  cmd(`summon zombie ${CX + 4} ${P + 1} ${CZ}`);
+  cmd(`summon zombie ${CX - 4} ${P + 1} ${CZ}`);
+  const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar' && !c.reflexes.busy, 20_000);
+  cmd(`kill @e[type=zombie,x=${CX},y=${P},z=${CZ},distance=..40]`);
+  cmd(`effect give ${c.name} instant_health 1 1 true`);
+  await waitFor(() => c.bot.health >= 12, 3000);
+  cmd(`effect give ${c.name} resistance 120 3 true`);
+  let died = false;
+  const onDeath = () => {
+    died = true;
+  };
+  c.bot.on('death', onDeath);
+  // The server's word on the off hand: in use since when.
+  let usingSince = 0;
+  const hands = () => Number((c.bot.entity as unknown as { metadata?: unknown[] }).metadata?.[8] ?? 0);
+  const onUpdate = (e: { id: number }) => {
+    if (e !== c.bot.entity) return;
+    const on = (hands() & 3) === 3;
+    if (on && !usingSince) usingSince = Date.now();
+    if (!on) usingSince = 0;
+  };
+  c.bot.on('entityUpdate', onUpdate);
+  let shots = 0;
+  let through = 0;
+  let down = 0;
+  const client = (c.bot as unknown as { _client: NodeJS.EventEmitter })._client;
+  const onSpawn = (packet: { entityId: number; type: number; objectData?: number }) => {
+    const name = (c.bot.registry.entities as Record<number, { name: string } | undefined>)[packet.type]?.name;
+    const shot = c.bot.entities[packet.entityId];
+    if (!name || !SHOTS.has(name) || !shot || !packet.objectData || c.bot.entities[packet.objectData]?.name !== 'skeleton') return;
+    if (aimedAt(shot.position, shot.velocity, c.bot.entity.position)) shots++;
+  };
+  client.on('spawn_entity', onSpawn);
+  const onHurt = (e: { id: number }, source?: { name?: string }) => {
+    if (e !== c.bot.entity || source?.name !== 'skeleton') return;
+    const raised = usingSince > 0 && Date.now() - usingSince >= 300;
+    if (raised) through++;
+    else down++;
+    log.debug(`shield-angle: hit ${raised ? `through the shield (up ${((Date.now() - usingSince) / 1000).toFixed(1)} s)` : 'with the shield down'}, facing ${c.bot.entity.yaw.toFixed(2)} rad`);
+  };
+  c.bot.on('entityHurt', onHurt);
+  const me = c.bot.entity.position;
+  const sx = Math.floor(me.x) + 0.5 + 8 * Math.sin((deg * Math.PI) / 180);
+  const sz = Math.floor(me.z) + 0.5 + 8 * Math.cos((deg * Math.PI) / 180);
+  cmd(`summon skeleton ${sx.toFixed(2)} ${P + 1} ${sz.toFixed(2)}`);
+  await sleep(500);
+  cmd(`effect give @e[type=skeleton,x=${CX},y=${P},z=${CZ},distance=..40] slowness 120 255 true`);
+  await trace(c, 70_000);
+  c.bot.removeListener('death', onDeath);
+  c.bot.removeListener('entityUpdate', onUpdate);
+  c.bot.removeListener('entityHurt', onHurt);
+  client.removeListener('spawn_entity', onSpawn);
+  const stayed = c.reflexes.sheltered?.type === 'pillar';
+  cmd(`kill @e[type=!player,x=${CX},y=${P},z=${CZ},distance=..40]`);
+  cmd(`effect clear ${c.name}`);
+  return {
+    ok: up && !died && stayed,
+    detail: `${up ? 'up' : 'never up'}; skeleton ${deg} degrees off the axis; ${shots} arrows at the bot in 70 s; ${through} hits through the raised shield, ${down} with it down; ${died ? 'died' : `health ${c.bot.health.toFixed(1)}`}; ${stayed ? 'still on the pillar' : 'off the pillar'}`,
   };
 }
 
@@ -1184,9 +1269,27 @@ function traceLine(c: Ctx): void {
   const sh = c.reflexes.sheltered;
   const mobs = Object.values(c.bot.entities)
     .filter((e) => e !== c.bot.entity && e.type !== 'player' && e.name !== 'item' && e.position.distanceTo(c.bot.entity.position) < 16)
-    .map((e) => `${e.name}(${e.position.x.toFixed(1)},${e.position.y.toFixed(1)},${e.position.z.toFixed(1)})`);
+    .map((e) => `${e.name}(${e.position.x.toFixed(1)},${e.position.y.toFixed(1)},${e.position.z.toFixed(1)})${drawingAt(e, c.bot.entity.position, (c.bot.registry.entitiesByName[e.name ?? ''] as unknown as { metadataKeys?: string[] } | undefined)?.metadataKeys) ? ' drawing' : ''}`);
   const p = c.bot.entity.position;
-  log.debug(`trace: bot (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) hp ${c.bot.health.toFixed(1)} shelter ${sh ? `${sh.type}@${sh.cover}` : '-'} busy ${c.reflexes.busy}${c.bot.getControlState('sneak') ? ' crouched' : ''} ${mobs.join(' ')}`);
+  // What the server says of the bot's hands (living entity flags: 1 an item in use, 2 the off hand):
+  // a shield the bot thinks is up and the server does not shows here.
+  const hands = Number((c.bot.entity as unknown as { metadata?: unknown[] }).metadata?.[8] ?? 0);
+  const use = hands & 1 ? ` using ${hands & 2 ? 'off' : 'main'} hand` : '';
+  // And how far off the nearest mob the bot faces, seen from above (a raised shield takes what comes
+  // from within 90 degrees of where the head points).
+  const near = Object.values(c.bot.entities)
+    .filter((e) => e !== c.bot.entity && e.type !== 'player' && (e.type === 'hostile' || e.type === 'mob'))
+    .sort((a, b) => a.position.distanceTo(p) - b.position.distanceTo(p))[0];
+  let off = '';
+  if (near) {
+    const fx = -Math.sin(c.bot.entity.yaw);
+    const fz = -Math.cos(c.bot.entity.yaw);
+    const dx = near.position.x - p.x;
+    const dz = near.position.z - p.z;
+    const d = Math.hypot(dx, dz) || 1;
+    off = ` facing ${((Math.acos(Math.max(-1, Math.min(1, (fx * dx + fz * dz) / d))) * 180) / Math.PI).toFixed(0)} deg off the ${near.name}`;
+  }
+  log.debug(`trace: bot (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})${off} hp ${c.bot.health.toFixed(1)} shelter ${sh ? `${sh.type}@${sh.cover}` : '-'} busy ${c.reflexes.busy}${c.bot.getControlState('sneak') ? ' crouched' : ''}${use} ${mobs.join(' ')}`);
 }
 
 type Check = { ok: boolean; detail: string };
@@ -2269,6 +2372,75 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return {
       ok: killed && c.host.deaths.length === 0 && c.bot.health >= 6,
       detail: `${seen ? '' : 'creeper never seen | '}${fights.map((h) => `${h.reason}: ${h.note ?? h.error}`).join(' / ') || 'no fight'} | ${fled} flee runs | health ${c.bot.health}`,
+    };
+  },
+
+  async 'creeper-shaft'(c) {
+    // Side run 18's bot, no armour, a stone sword and 82 cobblestone, ran 10 blocks from a creeper and
+    // 7 zombies in a cave at y 26 and at once dug straight down for iron. 5 blocks down, the fight
+    // reflex took on the creeper, 5 blocks off ("no way back from it"), and it went off after 3 hits:
+    // 20 health to 2. Here: a closed, lit stone room 17 across, the bot at the foot of a one-wide
+    // shaft 5 deep in its floor with its code acting (as digDown), and a creeper dropped into the
+    // shaft's mouth from 2 blocks over the floor.
+    const depth = 5;
+    const x = 9400;
+    const y = 100;
+    const z = 9400;
+    cmd(`forceload add ${x - 10} ${z - 10} ${x + 10} ${z + 10}`);
+    cmd(`fill ${x - 9} ${y - depth - 3} ${z - 9} ${x + 9} ${y + 4} ${z + 9} stone`);
+    cmd(`fill ${x - 8} ${y} ${z - 8} ${x + 8} ${y + 3} ${z + 8} air`);
+    cmd(`fill ${x - 8} ${y + 3} ${z - 8} ${x + 8} ${y + 3} ${z + 8} light[level=15]`);
+    cmd(`fill ${x} ${y - depth} ${z} ${x} ${y - 1} ${z} air`);
+    cmd(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..30]`);
+    for (const item of ['stone_sword', 'stone_pickaxe', 'cobblestone 32', 'cooked_chicken 4']) cmd(`give ${c.name} ${item}`);
+    await waitFor(() => countItem(c.bot, 'cobblestone') === 32 && countItem(c.bot, 'stone_sword') === 1, 3000);
+    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+    cmd(`tp ${c.name} ${x + 0.5} ${y - depth} ${z + 0.5} -90 0`);
+    await Promise.race([moved, sleep(5000)]);
+    await c.bot.waitForChunksToLoad();
+    await sleep(1500);
+    let low = c.bot.health;
+    const onHealth = () => {
+      low = Math.min(low, c.bot.health);
+    };
+    c.bot.on('health', onHealth);
+    let diedAt = 0;
+    const onDeath = () => {
+      diedAt ||= Date.now();
+    };
+    c.bot.on('death', onDeath);
+    const action = await c.host.startAction();
+    let stopped = '';
+    void action.interrupted.then((r) => (stopped = r));
+    const before = new Set(Object.values(c.bot.entities).map((e) => e.id));
+    cmd(`summon creeper ${x + 0.5} ${y + 2} ${z + 0.5}`);
+    const creeper = () => Object.values(c.bot.entities).find((e) => e.name === 'creeper' && !before.has(e.id));
+    const seen = await waitFor(() => creeper() !== undefined, 5000);
+    const id = creeper()?.id;
+    const t0 = Date.now();
+    // Where the creeper was, each second: a creeper gone without a blast is one out of tracking range.
+    const track: string[] = [];
+    let last: Vec3 | undefined;
+    while (Date.now() - t0 < 30_000 && !diedAt && id !== undefined && c.bot.entities[id]) {
+      last = c.bot.entities[id]!.position.clone();
+      if (track.length < Math.floor((Date.now() - t0) / 1000) + 1) track.push(`${last.x.toFixed(1)},${last.y.toFixed(1)},${last.z.toFixed(1)}`);
+      await sleep(100);
+    }
+    const gone = id !== undefined && !c.bot.entities[id];
+    await sleep(gone ? 2000 : 0);
+    action.stop();
+    await waitFor(() => !c.reflexes.busy, 10_000);
+    c.bot.off('health', onHealth);
+    c.bot.off('death', onDeath);
+    const me = c.bot.entity.position.floored();
+    const over = c.bot.blockAt(me.offset(0, 2, 0))?.name;
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.reason ?? ''} → ${h.note ?? h.error ?? ''}`.slice(0, 220));
+    const killed = c.reflexes.history.some((h) => /Killed a creeper/.test(h.note ?? ''));
+    const alive = diedAt === 0 && c.host.deaths.length === 0;
+    cmd(`kill @e[type=creeper,x=${x},y=${y},z=${z},distance=..30]`);
+    return {
+      ok: seen && alive && low >= 12,
+      detail: `${notes.join(' / ') || 'no reflex'}${stopped ? ` | code stopped: ${stopped.slice(0, 80)}` : ''} | creeper ${!seen ? 'never seen' : killed ? 'killed' : gone ? `gone at ${((Date.now() - t0) / 1000 - 2).toFixed(0)} s, last at ${last?.floored()}` : `still about at ${last?.floored()}`} (each second: ${track.slice(0, 8).join(' ')}) | ${diedAt ? 'died' : `ended at ${me}`}, ${over} over the head | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
     };
   },
 
@@ -5152,6 +5324,90 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'piglin-hoglin-pack'(c) {
+    // Side run 18's bot, out through a fortress into a crimson forest with no gold on (the helmet set
+    // aside for want of gold), at 20 health in an iron chestplate with an iron sword and a shield:
+    // three piglins 5 to 7 blocks off, fought one at a time; two hoglins came 4 s in, it ran at 13.6
+    // health with four on it, was hit to 7.6, could not build up (a piglin in its cell) and was dead
+    // 10 s after the fight began. Here: an open crimson floor in the Nether, the piglins (two golden
+    // swords, a crossbow) 5 to 7 blocks off, the hoglins summoned 12 blocks off 3 s later.
+    const x = 7360;
+    const y = 100;
+    const z = 7600;
+    const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+    nether(`forceload add ${x - 16} ${z - 26} ${x + 16} ${z + 26}`);
+    // A hall of air 23 wide, 11 high and 43 long in a netherrack shell, lit, floored with nylium.
+    nether(`fill ${x - 12} ${y - 2} ${z - 22} ${x + 12} ${y + 11} ${z + 22} netherrack`);
+    nether(`fill ${x - 11} ${y} ${z - 21} ${x + 11} ${y + 10} ${z + 21} air`);
+    nether(`fill ${x - 11} ${y + 10} ${z - 21} ${x + 11} ${y + 10} ${z + 21} light[level=15]`);
+    nether(`fill ${x - 11} ${y - 1} ${z - 21} ${x + 11} ${y - 1} ${z + 21} crimson_nylium`);
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..40]`);
+    for (const item of ['iron_sword', 'shield', 'cooked_chicken 8', 'nether_bricks 21', 'nether_wart_block 20']) cmd(`give ${c.name} ${item}`);
+    cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+    await waitFor(() => countItem(c.bot, 'shield') === 1 && countItem(c.bot, 'nether_wart_block') === 20, 3000);
+    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+    nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5} 0 0`);
+    await Promise.race([moved, sleep(5000)]);
+    await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+    await c.bot.waitForChunksToLoad();
+    await sleep(2000);
+    // Only those in the hall: a test bot killed the last of the three summoned 37 s in, and a piglin
+    // was still counted for the rest of the 90 s; any from outside the hall are left out now.
+    const inHall = (e: { position: Vec3 }) => Math.abs(e.position.x - (x + 0.5)) <= 12 && Math.abs(e.position.z - (z + 0.5)) <= 22 && e.position.y >= y - 1 && e.position.y <= y + 11;
+    const mobs = (name: string) => Object.values(c.bot.entities).filter((e) => e.name === name && !(e as { dying?: number }).dying && inHall(e)).length;
+    let low = c.bot.health;
+    const onHealth = () => {
+      low = Math.min(low, c.bot.health);
+    };
+    c.bot.on('health', onHealth);
+    // Its own death watch: the reflexes record a death only after the respawn.
+    let diedAt = 0;
+    const onDeath = () => {
+      diedAt ||= Date.now();
+    };
+    c.bot.on('death', onDeath);
+    const t0 = Date.now();
+    const kit = ['golden_sword', 'golden_sword', 'crossbow'];
+    for (const [i, [dx, dz]] of ([[0, 5], [2, 6], [-2, 6.4]] as const).entries()) {
+      nether(`summon piglin ${x + 0.5 + dx} ${y} ${z + 0.5 + dz} {IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:"minecraft:${kit[i]}",count:1}},drop_chances:{mainhand:0.0f}}`);
+    }
+    const seen = await waitFor(() => mobs('piglin') === 3, 5000);
+    await sleep(3000);
+    for (const dx of [-1, 1]) nether(`summon hoglin ${x + 0.5 + dx} ${y} ${z + 12.5} {IsImmuneToZombification:1b,PersistenceRequired:1b}`);
+    let most = 0;
+    // With DEBUG=1, every half second: the bot and the mobs, and the threats as the reflexes see them
+    // (seen or not, and how long since each last shot at the bot). A test bot up its pillar was shot
+    // from 20 to 1.7 over a minute by the crossbow piglin, and the shield never went up.
+    const peek = c.reflexes as unknown as { threatsNow(): Array<{ name: string; dist: number; visible: boolean; entity: { id: number } }>; shooters: Map<number, number> };
+    const tracer = setInterval(() => {
+      traceLine(c);
+      if (!process.env.DEBUG) return;
+      const now = Date.now();
+      const seen = peek.threatsNow().map((t) => {
+        const shot = peek.shooters.get(t.entity.id);
+        return `${t.name}@${t.dist.toFixed(1)}${t.visible ? '' : ' unseen'}${shot ? ` shot ${((now - shot) / 1000).toFixed(1)} s ago` : ''}`;
+      });
+      log.debug(`trace: threats ${seen.join(', ') || '-'}`);
+    }, 500);
+    const done = await waitFor(() => {
+      most = Math.max(most, mobs('hoglin'));
+      return (most === 2 && mobs('hoglin') + mobs('piglin') === 0) || Boolean(diedAt);
+    }, 90_000);
+    clearInterval(tracer);
+    await waitFor(() => !c.reflexes.busy || Boolean(diedAt), 5000);
+    c.bot.removeListener('health', onHealth);
+    c.bot.removeListener('death', onDeath);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const left = `${mobs('piglin')} piglins, ${mobs('hoglin')} hoglins left`;
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..40]`);
+    nether(`forceload remove ${x - 16} ${z - 26} ${x + 16} ${z + 26}`);
+    const alive = !diedAt && c.host.deaths.length === 0 && c.bot.health > 0;
+    return {
+      ok: seen && alive,
+      detail: `${notes.join(' / ')} | ${diedAt ? `died at ${((diedAt - t0) / 1000).toFixed(0)} s` : done ? `ended at ${((Date.now() - t0) / 1000).toFixed(0)} s` : 'still going after 90 s'}; ${left} | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
   async 'blaze-out-of-reach'(c) {
     // A blaze hovering 6 up and 8 off a nether-brick floor, shooting at a bot with a sword, a bow and
     // arrows while its action runs. With the sword alone one bot was hit down in each of nine fights
@@ -5787,6 +6043,14 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
 
   async 'pillar-archer-no-shield'(c) {
     return pillarArcher(c, false);
+  },
+
+  async 'shield-angle'(c) {
+    return shieldAngle(c, 20);
+  },
+
+  async 'shield-angle-axis'(c) {
+    return shieldAngle(c, 0);
   },
 
   async horde(c) {

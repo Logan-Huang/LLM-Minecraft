@@ -2,8 +2,11 @@ import type { Bot } from 'mineflayer';
 import { log } from '../log/logger.js';
 import { footing, holdEdge } from './edge.js';
 
-/** Stop everything that moves the bot: pathfinder, digging, pvp and held controls. */
-export function haltBot(bot: Bot): void {
+/**
+ * Stop everything that moves the bot: pathfinder, digging, pvp and held controls. `keepShield` leaves
+ * a raised shield up (a shield-on-pillar run handing it on to the next: see the reflex's hold-over).
+ */
+export function haltBot(bot: Bot, opts: { keepShield?: boolean } = {}): void {
   // Stopped in mid-air (a parkour jump over a gap, say), dropping the controls kills the bot's
   // momentum and it falls short into the gap: keep going forward until it lands, at most a second.
   const e = bot.entity as (typeof bot.entity & { isInWater?: boolean; isInLava?: boolean }) | undefined;
@@ -36,7 +39,7 @@ export function haltBot(bot: Bot): void {
   } catch {
     /* ignore */
   }
-  lowerShield(bot);
+  if (!opts.keepShield) lowerShield(bot);
   bot.clearControlStates();
   if (airborne) finishJump(bot, sprinting);
 }

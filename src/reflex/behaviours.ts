@@ -1145,6 +1145,67 @@ export function plugOverHead(bot: Bot): Vec3 | undefined {
   return against ? above : undefined;
 }
 
+/**
+ * A creeper over the one-wide shaft the bot stands in: the cell over its head to shut, as a player
+ * digging straight down shuts the hole over them when one comes. The shaft: solid all round the bot
+ * at its feet and head, the cell over its head open (air, not water or lava) with something solid
+ * beside it to put the block against. The creeper: within 10 blocks, no lower than that cell, within
+ * 6 blocks across of the shaft, and not in the shaft's column low enough to keep the block out (then
+ * undefined: too late to shut it). Shut in, the bot is out of its sight, and a creeper that cannot
+ * see the one it is after does not go off. Side run 18's bot dug straight down from a cave with a
+ * creeper after it; 5 blocks down, the fight reflex took the creeper on, 5 blocks off, and it went off
+ * after 3 hits: 20 health to 2.
+ */
+export function shaftLid(bot: Bot): { lid: Vec3; creeper: Entity; dist: number } | undefined {
+  const pos = bot.entity?.position;
+  if (!pos || !bot.entity.onGround) return undefined;
+  const feet = pos.floored();
+  const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  for (const d of sides) for (const dy of [0, 1]) if (!seals(bot.blockAt(feet.plus(d).offset(0, dy, 0)))) return undefined;
+  const lid = feet.offset(0, 2, 0);
+  const b = bot.blockAt(lid);
+  if (!b || b.boundingBox !== 'empty' || isWater(b) || isLava(b)) return undefined;
+  if (!sides.some((d) => isSolidBlock(bot.blockAt(lid.plus(d))))) return undefined;
+  let best: { lid: Vec3; creeper: Entity; dist: number } | undefined;
+  for (const e of Object.values(bot.entities)) {
+    if (e.name !== 'creeper' || !e.position || isDying(e)) continue;
+    const dist = e.position.distanceTo(pos);
+    if (dist > 10 || e.position.y < lid.y) continue;
+    const across = Math.hypot(e.position.x - (lid.x + 0.5), e.position.z - (lid.z + 0.5));
+    if (across > 6) continue;
+    // In the column already, its feet below the top of that cell (0.6 wide: within 0.8 of the middle).
+    if (across < 0.8 && e.position.y < lid.y + 1) return undefined;
+    if (!best || dist < best.dist) best = { lid, creeper: e, dist };
+  }
+  return best;
+}
+
+/** The bot's cell shut in all round (feet and head on four sides, and over the head): nothing on foot gets in, nor sees it. */
+export function shutIn(bot: Bot): boolean {
+  const pos = bot.entity?.position;
+  if (!pos) return false;
+  const feet = pos.floored();
+  const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  if (!seals(bot.blockAt(feet.offset(0, 2, 0)))) return false;
+  return sides.every((d) => seals(bot.blockAt(feet.plus(d))) && seals(bot.blockAt(feet.plus(d).offset(0, 1, 0))));
+}
+
+/** Put a block over the bot's head in its shaft (see shaftLid). */
+export async function shutShaft(c: ReflexCtx, lid: Vec3, why: string): Promise<string> {
+  const { bot, mcData } = c;
+  const item = coverItem(bot, mcData);
+  if (!item) return `A creeper ${why}, and nothing to shut the shaft with.`;
+  for (let t = 0; t < 3 && !seals(bot.blockAt(lid)); t++) {
+    await placeAt(skillCtx(c, 2500), item, lid).catch((err) => {
+      if (err instanceof ReflexAborted) throw err;
+      log.debug(`shaft-lid: putting ${item} at ${at(lid)} failed: ${(err as Error).message}`);
+    });
+  }
+  if (!seals(bot.blockAt(lid))) return `A creeper ${why}; could not put ${item} over the head at ${at(lid)} (${bot.blockAt(lid)?.name ?? '?'}).`;
+  noteOwnWall(bot, lid);
+  return `A creeper ${why}: shut the shaft over the head with ${item} at ${at(lid)}, out of its sight (${hp(bot)}).`;
+}
+
 /** Swim up for air, then out of the water to the nearest dry ground. */
 export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
   const { bot, mcData } = c;
@@ -3383,8 +3444,10 @@ export function boxPlan(bot: Bot, mcData: IndexedData, feet: Vec3): { ok: true; 
  */
 export function coverOrder(bot: Bot, feet: Vec3, cells: Vec3[]): Vec3[] {
   const me = feet.offset(0.5, 1, 0.5);
+  // Archers within 24 blocks too: walls on top of a hide pillar against a skeleton's arrows (see the
+  // hide reflex's pillarArcher) go up on its side first.
   const shooters = Object.values(bot.entities)
-    .filter((e) => (e.name === 'blaze' || e.name === 'ghast' || e.name === 'enderman') && e.position.distanceTo(me) < 32)
+    .filter((e) => (((e.name === 'blaze' || e.name === 'ghast' || e.name === 'enderman') && e.position.distanceTo(me) < 32) || (ARCHERS.has(e.name ?? '') && e.position.distanceTo(me) < 24)))
     .map((e) => e.position.minus(me));
   // How squarely a side (a unit step from the feet) faces the shooters: 1 straight at one.
   const facing = (dx: number, dz: number): number =>
@@ -4265,10 +4328,42 @@ async function climbDown(c: ReflexCtx, s: Shelter): Promise<string> {
     await waitUntil(c, () => bot.entity.onGround && bot.entity.position.y < y + 0.5, 1500);
   }
   if (bot.entity.position.y > s.origin.y + 0.5) {
+    // Off the side, as a player steps off: a drop of 3 costs nothing, and more only a little health.
+    // The pathfinder counts its drop limit (3) to the block landed on, not to the feet, so it never
+    // steps off a pillar three high on its own: a test bot up one from a piglin pack, with no pickaxe
+    // to dig it, went out sideways along its top instead, and the fight took over up there.
+    // And at a walk: the pathfinder sprint-jumps where a jump reaches the path, and a jump off the top
+    // made it a fall of 4, a health point, in 3 of 8 test runs.
+    const m = bot.pathfinder.movements as unknown as { maxDropDown: number; allowSprinting: boolean } | undefined;
+    const drop = Math.round(bot.entity.position.y) - s.origin.y;
+    const old = m?.maxDropDown;
+    const sprint = m?.allowSprinting;
+    if (m && old !== undefined && drop + 1 > old && (drop <= 3 || bot.health - (drop - 3) >= 12)) m.maxDropDown = drop + 1;
+    if (m) m.allowSprinting = false;
+    // No jump at all while still up there: walking, it walk-jumps where the straight line will not do,
+    // and a test bot so jumped off the top, a fall of 4.3 blocks, a health point. Its own physics-tick
+    // hook comes after the pathfinder's, so jump is off for the tick the game steps next, and so is the
+    // jump the key queued when it went down: mineflayer queues one each time the key is pressed and
+    // jumps on it even with the key let go, and with the key alone let go, 5 of 13 test bots still
+    // jumped off. Only at the top's height: down on ground higher than the pillar's foot, a step up may
+    // still want a jump.
+    const top = bot.entity.position.y;
+    const noJump = () => {
+      if (bot.entity.position.y <= top - 0.5) return;
+      bot.setControlState('jump', false);
+      (bot as unknown as { jumpQueued?: boolean }).jumpQueued = false;
+    };
+    bot.on('physicsTick', noJump);
     try {
       await gotoGoal(skillCtx(c, 15_000), new goals.GoalNear(s.origin.x, s.origin.y, s.origin.z, 2), 15_000);
     } catch (err) {
+      // Down all the same (a bolt's knock-back finished the step), the walk stopped after: say so.
+      if (bot.entity.position.y < s.origin.y + 0.5) return `Off the pillar at ${at(s.origin)}, the walk stopped on the ground (${(err as Error).message}).`;
       return `Could not get down from the pillar at ${at(s.origin)} (${(err as Error).message}).`;
+    } finally {
+      bot.removeListener('physicsTick', noJump);
+      if (m && old !== undefined) m.maxDropDown = old;
+      if (m && sprint !== undefined) m.allowSprinting = sprint;
     }
     return `Stepped down off the pillar at ${at(s.origin)}${dug ? ` (dug ${dug} of its blocks back)` : ''}; the rest of it is still standing.`;
   }

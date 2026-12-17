@@ -187,6 +187,34 @@ function isNeutralNow(bot: Bot, name: string, e: Entity): boolean {
 /** Projectiles a mob shoots at its target. */
 export const SHOTS = new Set(['arrow', 'spectral_arrow', 'trident', 'small_fireball', 'fireball', 'wind_charge', 'breeze_wind_charge']);
 
+/** Mobs that draw a bow or wind a crossbow before each shot. */
+export const DRAWERS = new Set(['skeleton', 'stray', 'bogged', 'parched', 'pillager', 'piglin']);
+
+/**
+ * Is this mob drawing its bow or winding its crossbow with its face toward a bot standing at `feet`?
+ * What a player sees before the shot: the bow pulled back, the crossbow wound, the head turned their
+ * way. A skeleton draws for a second before it lets go, and a piglin winds its crossbow for more than
+ * a second: time to raise a shield, which blocks only a quarter of a second after it goes up. The
+ * server sends the mob's hands as its living entity flags (1: an item in use) and, for a crossbow
+ * mob, a winding flag of its own; `keys` names the mob's metadata fields in order.
+ * Within 35 degrees, seen from above: one aiming at another mob is no shot at the bot.
+ */
+export function drawingAt(e: Entity, feet: Vec3, keys: readonly string[] | undefined): boolean {
+  if (!DRAWERS.has(e.name ?? '') || !keys) return false;
+  const meta = (e as unknown as { metadata?: unknown[] }).metadata;
+  if (!meta) return false;
+  const flags = keys.indexOf('living_entity_flags');
+  const winding = keys.indexOf('is_charging_crossbow');
+  const drawing = (flags >= 0 && (Number(meta[flags] ?? 0) & 1) === 1) || (winding >= 0 && meta[winding] === true);
+  if (!drawing) return false;
+  const tx = feet.x - e.position.x;
+  const tz = feet.z - e.position.z;
+  const ht = Math.hypot(tx, tz);
+  if (ht < 1.5) return true;
+  const yaw = (e as unknown as { headYaw?: number }).headYaw ?? e.yaw;
+  return (-Math.sin(yaw) * tx - Math.cos(yaw) * tz) / ht >= Math.cos((35 * Math.PI) / 180);
+}
+
 /**
  * Was a projectile that just spawned at `from`, moving along `vel`, aimed at a bot standing at `feet`?
  * Within 24 blocks, and heading (seen from above) within about 25 degrees of the bot. A projectile
