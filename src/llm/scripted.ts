@@ -332,13 +332,21 @@ export function foodPointsCarried(inventory: string): number {
   return n;
 }
 
-/** The raw meat worth cooking first in an inventory line (beef and pork fill most), if any. */
+/**
+ * The raw meat worth cooking first in an inventory line, if any: of the kinds with 3 or more (a
+ * batch worth a turn at the furnace), the one that fills most (beef and pork first); with none that
+ * many, the biggest pile. Recording 87's bot carried 2 raw mutton and 4 raw chicken, a furnace and
+ * coal down by its portal: the mutton came first by kind, was too few to cook, and the chicken went
+ * into the Nether raw.
+ */
 const RAW_MEAT = ['beef', 'porkchop', 'mutton', 'chicken', 'salmon', 'rabbit', 'cod'];
 export function rawMeatCarried(inventory: string): { name: string; count: number } | undefined {
   const counts = new Map<string, number>();
   for (const m of inventory.matchAll(/\b([a-z_]+) x(\d+)/g)) counts.set(m[1]!, (counts.get(m[1]!) ?? 0) + Number(m[2]));
-  const name = RAW_MEAT.find((r) => (counts.get(r) ?? 0) > 0);
-  return name ? { name, count: counts.get(name)! } : undefined;
+  const most = Math.max(0, ...RAW_MEAT.map((r) => counts.get(r) ?? 0));
+  if (most === 0) return undefined;
+  const name = RAW_MEAT.find((r) => (counts.get(r) ?? 0) >= Math.min(3, most))!;
+  return { name, count: counts.get(name)! };
 }
 
 /** Fuel smeltItem('auto') would burn: coal, charcoal, planks or logs (never blaze rods). */

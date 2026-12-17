@@ -677,6 +677,10 @@ test('the scripted provider cooks the raw meat it carries before the Nether', ()
   assert.equal(cook.subgoal, 'cook for the Nether');
   assert.equal(cook.code, "return await smeltItem('mutton', 'auto', 3);");
   assert.equal(plan({ inv: `${kit}, coal x15, chicken x13, furnace x1`, milestone: 'gold_helmet' }).code, "return await smeltItem('chicken', 'auto', 4);");
+  // Recording 87's bag by its portal: 4 raw chicken and 2 raw mutton, one coal. The chicken.
+  const rec87 = plan({ inv: `${kit}, chicken x4, cooked_beef x3, cooked_chicken x2, mutton x2, cooked_mutton x2, coal x1, furnace x1` });
+  assert.equal(rec87.subgoal, 'cook for the Nether');
+  assert.equal(rec87.code, "return await smeltItem('chicken', 'auto', 4);");
   // No furnace or no fuel in the bag, two raw only, in the Nether, after a failure, or after a failed cook: no.
   assert.notEqual(plan({ inv: `${kit}, coal x15, chicken x13` }).subgoal, 'cook for the Nether');
   assert.notEqual(plan({ inv: `${kit}, chicken x13, furnace x1` }).subgoal, 'cook for the Nether');

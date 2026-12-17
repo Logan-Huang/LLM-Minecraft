@@ -150,8 +150,11 @@ test('scripted: out of cooked food in the Nether with raw meat, a furnace and co
   const cook = plan(netherPrompt({ extra: ', chicken x11, furnace x1, coal x7' }));
   assert.equal(cook.subgoal, 'cook what I carry');
   assert.match(cook.code, /smeltItem\('chicken', 'auto', 4\)/);
-  // Beef before chicken; no more than there is. Raw beef counts as food, but not as cooked food.
-  assert.match(plan(netherPrompt({ extra: ', chicken x11, beef x2, furnace x1, oak_planks x6' })).code, /smeltItem\('beef', 'auto', 2\)/);
+  // Beef before chicken, a batch of 3 or more before 2 (4 cooked chicken fill 24, 2 steaks 16); no
+  // more than there is. Raw beef counts as food, but not as cooked food.
+  assert.match(plan(netherPrompt({ extra: ', chicken x11, beef x3, furnace x1, oak_planks x6' })).code, /smeltItem\('beef', 'auto', 3\)/);
+  assert.match(plan(netherPrompt({ extra: ', chicken x11, beef x2, furnace x1, oak_planks x6' })).code, /smeltItem\('chicken', 'auto', 4\)/);
+  assert.match(plan(netherPrompt({ extra: ', chicken x1, beef x2, furnace x1, oak_planks x6' })).code, /smeltItem\('beef', 'auto', 2\)/);
   // Enough cooked food already (12 points): no cooking.
   assert.notEqual(plan(netherPrompt({ extra: ', chicken x11, cooked_mutton x2, furnace x1, coal x7' })).subgoal, 'cook what I carry');
   // No furnace, or nothing to burn but blaze rods: back through the portal as before.
@@ -166,6 +169,10 @@ test('scripted: out of cooked food in the Nether with raw meat, a furnace and co
   // The helpers.
   assert.deepEqual(rawMeatCarried('cooked_chicken x2, chicken x3'), { name: 'chicken', count: 3 });
   assert.equal(rawMeatCarried('cooked_beef x2, rotten_flesh x4'), undefined);
+  // A batch of the less filling kind before too few of the more filling one (recording 87).
+  assert.deepEqual(rawMeatCarried('chicken x4, cooked_beef x3, mutton x2'), { name: 'chicken', count: 4 });
+  assert.deepEqual(rawMeatCarried('chicken x13, mutton x3'), { name: 'mutton', count: 3 });
+  assert.deepEqual(rawMeatCarried('chicken x1, mutton x2'), { name: 'mutton', count: 2 });
   assert.equal(fuelCarried('blaze_rod x2, charcoal x1'), true);
   assert.equal(fuelCarried('blaze_rod x2, stick x3'), false);
   assert.equal(fuelCarried('crimson_stem x4'), true);

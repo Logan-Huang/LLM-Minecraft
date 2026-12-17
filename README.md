@@ -896,6 +896,12 @@ kind, a furnace and fuel in the bag, it smelts them four at a time (40 s a turn)
 failure or a failed try among the last 6 actions. Recording 53 went in with 13 raw chicken and 3 raw
 mutton, a furnace and 15 coal in its bag besides 6 cooked, and ate 10 raw ones in there, 6 of them
 chicken (raw chicken can poison); a unit test gives the planner that bag and gets the mutton cooked.
+The kind cooked is the most filling of those it carries 3 or more of (beef and pork first), or the
+biggest pile when it has 3 of none, in the Nether too: recording 87's bot carried 4 raw chicken and 2
+raw mutton, a furnace and a coal down by its portal at y 0, the planner took the mutton as the more
+filling kind, found too few of it to cook, and the bot went through with the chicken raw and 48 points
+of cooked food, to be sent home for food 15 minutes later (see its row) (fixed: since the code of 17
+December 04:32; unit test, which fails on the planner before; not yet in a live run).
 And with less than 48 food points carried (three times what the way back from far off needs: the
 way there, the way back and the time at the fortress), for the way
 in or blaze rods in the Overworld, it gets food before going through wherever it is: down a mine or
