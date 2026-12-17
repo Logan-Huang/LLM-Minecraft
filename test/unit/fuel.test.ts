@@ -30,7 +30,10 @@ test('no fuel under rock: branch-mine for coal before the logs at the surface (r
 });
 
 /** getIronIngots(n) with a bag faked: mineBlock gets coal only when told there is some to branch to. */
-async function getIronIngots(bag: Record<string, number>, world: { under: boolean; coal: boolean; trees: boolean }) {
+async function getIronIngots(
+  bag: Record<string, number>,
+  world: { under: boolean; coal: boolean; trees: boolean; y?: number; dimension?: string; ironInSight?: boolean },
+) {
   const inv = new Map(Object.entries(bag));
   const calls: string[] = [];
   const add = (name: string, k: number) => inv.set(name, (inv.get(name) ?? 0) + k);
@@ -53,8 +56,12 @@ async function getIronIngots(bag: Record<string, number>, world: { under: boolea
     add('iron_ingot', n);
     return 'smelted';
   };
-  const fn = new AsyncFunction('n', 'countItem', 'inFurnace', 'smeltItem', 'mineBlock', 'inSight', 'underRock', SCRIPT_SKILLS.getIronIngots!.code);
-  await fn(3, countItem, () => 0, smeltItem, mineBlock, () => null, () => world.under).catch(() => {});
+  const bot = { entity: { position: { y: world.y ?? 20 } }, game: { dimension: world.dimension ?? 'minecraft:overworld' } };
+  const inSight = (what: string) => (world.ironInSight && what === 'iron' ? { position: {} } : null);
+  const digDown = async (y: number) => void calls.push(`digDown ${y}`);
+  const climbUp = async (y: number) => void calls.push(`climbUp ${y}`);
+  const fn = new AsyncFunction('n', 'countItem', 'inFurnace', 'smeltItem', 'mineBlock', 'inSight', 'underRock', 'bot', 'digDown', 'climbUp', SCRIPT_SKILLS.getIronIngots!.code);
+  await fn(3, countItem, () => 0, smeltItem, mineBlock, inSight, () => world.under, bot, digDown, climbUp).catch(() => {});
   return calls;
 }
 
@@ -68,4 +75,17 @@ test('getIronIngots: under rock with only the 2 planks kept for sticks, coal bef
   assert.deepEqual((await getIronIngots(bag, { under: false, coal: true, trees: true })).slice(0, 1), ['mineBlock log 2']);
   // Wood enough to burn: neither.
   assert.deepEqual(await getIronIngots({ raw_iron: 3, oak_planks: 6 }, { under: true, coal: true, trees: true }), ['smeltItem raw_iron 3']);
+});
+
+test('getIronIngots: deep in the deepslate with no iron in sight, up toward y 16 first (recording 89)', async () => {
+  // Recording 89's bot branch-mined 96 blocks at y -50 for a bucket's iron with none showing.
+  const world = { under: true, coal: false, trees: false };
+  assert.deepEqual((await getIronIngots({}, { ...world, y: -50 })).slice(0, 2), ['climbUp 16', 'mineBlock iron 3']);
+  // Not at iron level (y -20 and up), nor with iron in sight, nor in the Nether, nor with the iron carried.
+  assert.deepEqual((await getIronIngots({}, { ...world, y: -20 })).slice(0, 1), ['mineBlock iron 3']);
+  assert.deepEqual((await getIronIngots({}, { ...world, y: -50, ironInSight: true })).slice(0, 1), ['mineBlock iron 3']);
+  assert.deepEqual((await getIronIngots({}, { ...world, y: -50, dimension: 'minecraft:the_nether' })).slice(0, 1), ['mineBlock iron 3']);
+  assert.ok(!(await getIronIngots({ raw_iron: 3, coal: 1 }, { ...world, y: -50 })).some((c) => c.startsWith('climbUp')));
+  // High in the rock with none in sight: down to y 16, as before.
+  assert.deepEqual((await getIronIngots({}, { ...world, y: 64 })).slice(0, 2), ['digDown 16', 'mineBlock iron 3']);
 });

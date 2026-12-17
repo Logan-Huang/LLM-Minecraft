@@ -1312,6 +1312,14 @@ blocks north, up to y 91, and it then had to walk back to the furnace to smelt t
 for the milestone carried (3 for the iron pickaxe, 8 for the chestplate), raw or smelted, the plan
 neither explores nor digs down for more (fixed: since the code of 17 December 09:05; unit test `a
 bed with no room`, which fails on the code before; not yet in a live run).
+Deep in the deepslate, under y -24, the iron skills climb toward y 16 before branch-mining when no
+iron shows, as they dig down to it from high in the rock: the game puts only its small iron veins
+down there. Recording 89's bot, at y -50 after its diamonds, branch-mined 96 blocks there in three
+calls for a bucket's iron with none showing; a rethink then climbed it to y 9, where the branch
+mine reached iron 77 blocks on (fixed: since the code of 17 December 09:22; scenario `iron-deep
+--low`, see Testing, old 0 of 2, new 3 of 3; unit test `deep in the deepslate`, which fails on the
+code before; not yet in a live run; `iron-deep` and `iron-deep --shaft` each passed on the new code,
+1 run of each).
 Names accept families such as `"log"` or `"planks"`. `explore('random')` is not a coin toss: the bot
 keeps a trail of where it has been, and heads the way whose end point is furthest from it, keeping
 its heading unless that got stuck, so a hunt for animals covers new ground instead of walking back
@@ -3579,11 +3587,17 @@ south, east and west at y 16, none in sight from the foot of the shaft. On the c
 Position line there had no "under rock" and the skill failed "No iron in sight within 48 blocks" in
 0.6 and 1.0 s (2 runs of 2); on the new code it said "under rock", and the skill branch-mined south,
 stopped 5 blocks on as the ore showed, and had it mined and smelting before its time ran out (3 runs
-of 3).
+of 3). `--low` fills the stone from y -40 to y 22 instead, with a pocket at y -30 for the bot and the
+same four ores at y 16, and runs `makeIronPickaxe` twice, as two turns; it passes when the bot ends
+at y -24 or above with iron mined. The code before branch-mined at y -30 with none showing: once it
+ended at y -30, once it left the stone for iron it saw outside it, could not walk to it, and ended at
+y -45, with no iron either time (2 runs of 2). The new code climbed to y 16 in the first call, mined
+one of the ores and ended there with it smelted (3 runs of 3).
 
 ```bash
 npm run test:iron-deep
 npm run test:iron-deep -- --shaft
+npm run test:iron-deep -- --low
 ```
 
 A tree's logs over the head (`npm run test:tree-reach`): side run 18's first tree. It clears a pit

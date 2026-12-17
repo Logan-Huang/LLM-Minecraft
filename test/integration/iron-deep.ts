@@ -2,7 +2,7 @@
 // climbed to y 64 inside a hill, branch-mined there for iron for three calls with none showing and
 // wore out its iron pickaxe, where a player digs down to y 16, where iron is common, and mines it there.
 //
-//   npm run test:iron-deep -- [--server-cmd server/cmd.txt] [--shaft]
+//   npm run test:iron-deep -- [--server-cmd server/cmd.txt] [--shaft | --low]
 //
 // Fills a block of stone at x/z 6600 from y 8 to y 58, 41 blocks across, with a pocket two blocks high
 // at y 50 for the bot and a small room at y 16 (5 by 5, 2 high) with three iron ores in its walls,
@@ -15,6 +15,12 @@
 // then makeIronPickaxe runs, with four iron ores 6 blocks off north, south, east and west at y 16,
 // none in sight from the foot of the shaft. The code before took the foot of a shaft open to the sky
 // for out in the open: no branch mine, "No iron in sight" at once.
+//
+// --low: recording 89's bucket iron, deep in the deepslate. Stone from y -40 to y 22, a pocket at
+// y -30 for the bot and four iron ores 6 blocks off north, south, east and west at y 16, none in
+// sight; makeIronPickaxe runs twice (two turns). Passes when the bot ends at y -24 or above with iron
+// mined. Below y -24 iron comes only in small veins: recording 89's bot branch-mined 96 blocks at
+// y -50 for its bucket with none showing.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,8 +41,9 @@ import { SkillRegistry } from '../../src/skills/registry.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
 const { goals } = pathfinderPkg;
-const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' }, shaft: { type: 'boolean', default: false } } });
+const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' }, shaft: { type: 'boolean', default: false }, low: { type: 'boolean', default: false } } });
 const shaft = values.shaft!;
+const low = values.low!;
 const cmdFile = path.resolve(values['server-cmd']!);
 if (!fs.existsSync(cmdFile)) {
   console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
@@ -45,8 +52,8 @@ if (!fs.existsSync(cmdFile)) {
 const cmd = (c: string) => fs.appendFileSync(cmdFile, `${c}\n`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const C = 6600, R = 20;
-const Y = shaft ? 59 : 50;
-const ORES = shaft
+const Y = shaft ? 59 : low ? -30 : 50;
+const ORES = shaft || low
   ? [
       [C + 6, 16, C],
       [C - 6, 16, C],
@@ -67,8 +74,9 @@ const until = async (done: () => boolean, ms: number) => {
 };
 cmd(`forceload add ${C - R} ${C - R} ${C + R} ${C + R}`);
 // Three fills (a fill takes at most 32768 blocks).
-for (const [y0, y1] of [[8, 26], [27, 45], [46, 58]]) cmd(`fill ${C - R} ${y0} ${C - R} ${C + R} ${y1} ${C + R} stone`);
-if (!shaft) cmd(`fill ${C - 2} 16 ${C - 2} ${C + 2} 17 ${C + 2} air`);
+const layers = low ? [[-40, -22], [-21, -3], [-2, 16], [17, 22]] : [[8, 26], [27, 45], [46, 58]];
+for (const [y0, y1] of layers) cmd(`fill ${C - R} ${y0} ${C - R} ${C + R} ${y1} ${C + R} stone`);
+if (!shaft && !low) cmd(`fill ${C - 2} 16 ${C - 2} ${C + 2} 17 ${C + 2} air`);
 for (const [x, y, z] of ORES) cmd(`setblock ${x} ${y} ${z} iron_ore`);
 // The open sky over the shaft's top, whatever the land is there; or the pocket.
 if (shaft) cmd(`fill ${C - 2} 59 ${C - 2} ${C + 2} 319 ${C + 2} air`);
@@ -83,7 +91,7 @@ cmd(`tp ${name} ${C + 0.5} ${Y} ${C + 0.5} -90 0`);
 await Promise.race([moved, sleep(5000)]);
 await until(() => bot.entity.position.distanceTo(new Vec3(C + 0.5, Y, C + 0.5)) < 1.5, 30_000);
 await bot.waitForChunksToLoad();
-await until(() => (shaft ? bot.blockAt(new Vec3(C + 6, 16, C))?.name === 'iron_ore' : bot.blockAt(new Vec3(C, 16, C))?.name === 'air') && bot.blockAt(new Vec3(C, Y - 1, C))?.name === 'stone', 20_000);
+await until(() => (shaft || low ? bot.blockAt(new Vec3(C + 6, 16, C))?.name === 'iron_ore' : bot.blockAt(new Vec3(C, 16, C))?.name === 'air') && bot.blockAt(new Vec3(C, Y - 1, C))?.name === 'stone', 20_000);
 await sleep(1000);
 cmd(`clear ${name}`);
 cmd(`effect clear ${name}`);
@@ -114,14 +122,18 @@ if (shaft) {
   const pos = buildSnapshot(bot, mcData).split('\n').find((l) => l.startsWith('Position:'));
   log.info(`iron-deep --shaft: dig down ${d.ok ? 'OK' : 'FAILED'} → ${String((d.ok ? d.returnValue : d.error) ?? '').slice(0, 160)} | ${pos}`);
 }
-const r = await turn('return await makeIronPickaxe();');
+let r = await turn('return await makeIronPickaxe();');
+if (low) {
+  log.info(`iron-deep --low: call 1 ${r.ok ? 'OK' : 'FAILED'} in ${(r.durationMs / 1000).toFixed(1)} s → ${String((r.ok ? r.returnValue : r.error) ?? '').slice(0, 200)} | at y ${Math.floor(bot.entity.position.y)}`);
+  if (countItem(bot, 'iron_pickaxe') === 0) r = await turn('return await makeIronPickaxe();');
+}
 // Raw iron left cooking when the call ran out of time counts: it was mined down there.
 const furnaceIron = inFurnace({ bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 5000, log: () => {} }, 'raw_iron');
 const y = Math.floor(bot.entity.position.y);
 const iron = countItem(bot, 'raw_iron') + countItem(bot, 'iron_ingot') + countItem(bot, 'iron_pickaxe') * 3 + furnaceIron;
-const ok = y < 20 && iron > 0;
+const ok = (low ? y >= -24 : y < 20) && iron > 0;
 log.info(
-  `${ok ? 'PASS' : 'FAIL'} iron-deep${shaft ? ' --shaft' : ''}: ${r.ok ? 'OK' : 'FAILED'} in ${(r.durationMs / 1000).toFixed(1)} s → ${String((r.ok ? r.returnValue : r.error) ?? '').slice(0, 220)} | ended at y ${y}, iron ${iron} (raw ${countItem(bot, 'raw_iron')}, ingots ${countItem(bot, 'iron_ingot')}, pickaxes ${countItem(bot, 'iron_pickaxe')}, in the furnace ${furnaceIron}), ${Math.round((Date.now() - t0) / 1000)} s`,
+  `${ok ? 'PASS' : 'FAIL'} iron-deep${shaft ? ' --shaft' : low ? ' --low' : ''}: ${r.ok ? 'OK' : 'FAILED'} in ${(r.durationMs / 1000).toFixed(1)} s → ${String((r.ok ? r.returnValue : r.error) ?? '').slice(0, 220)} | ended at y ${y}, iron ${iron} (raw ${countItem(bot, 'raw_iron')}, ingots ${countItem(bot, 'iron_ingot')}, pickaxes ${countItem(bot, 'iron_pickaxe')}, in the furnace ${furnaceIron}), ${Math.round((Date.now() - t0) / 1000)} s`,
 );
 cmd(`clear ${name}`);
 cmd(`forceload remove ${C - R} ${C - R} ${C + R} ${C + R}`);
