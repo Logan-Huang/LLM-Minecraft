@@ -1507,6 +1507,21 @@ was tried too and dropped: on the rod-walk ground no search ended within 5 s, an
 and then dug as before. Recording 84's bot started over 47 times at changed blocks on one walk to
 diamond ore and stood stuck there 25 s; whether those were its own blocks its log does not show,
 and that walk was not reproduced.
+Reach for a walk to a block to dig is measured from the eyes. The pathfinder's look-at goal, which
+ends such a walk where a face of the block is in sight and within reach (4.5), measured from the
+cell the feet are in to a point 1.6 over the block's corner: from the feet up past the block, where
+it means the eyes to the block. A block over the head came out 3.2 blocks further off than it is,
+so a log 3 over the feet was out of reach from every cell of flat ground. Side run 18's bot, at its
+first tree, took the three logs at its feet and head, stood in the trunk's own column under the
+fourth (1.4 over its eyes) and searched 20 s for a spot to take it from ("no way" twice, 202 and 201
+plans), then gave the tree up with 3 logs of the 6 it was sent for. The test now measures from the
+eyes in the cell to the block's middle, as the skills' own reach check does, and keeps the face
+check: a ray from the eyes to the middle of a face turned toward them hits that block first, within
+reach (`src/bot/lookReach.ts`; the walks of `GoalMineAt` and of collectBlock both end on it)
+(fixed: since the code of 17 December 09:00; scenario `tree-reach`, see Testing, old 0 of 2, each 3
+logs of 6 in 51 s, new 3 of 3, each 6 of 6 in 23 to 28 s; unit test `a log 3 over the feet`, which
+fails on the code before; not yet in a live run). On the new code
+the checks `iron-deep`, `cave-logs`, `ore-beside` and `branch-mine` each passed (1 run of each).
 `mineBlock` asks `findBlocks` for up to 64 more blocks than it has already given up on, not just 64.
 `findBlocks` returns the nearest first, so 64 stone blocks on a sea bed too deep to dive for filled
 the list every time, and the stone under the sand beside recording 45's bot was never seen. This fix
@@ -1521,6 +1536,13 @@ With a stone pickaxe carried, netherrack and nylium are dug with it even when th
 pickaxe: a stone pickaxe digs netherrack in 3 ticks to diamond's 2, beside the 5-tick pause between
 blocks either way. Recording 50 wore its diamond pickaxe out tunnelling towards a spawner with a
 stone one in the bag (`src/bot/toolEconomy.ts`; a unit test covers it).
+Past the iron pickaxe the planner keeps two stone pickaxes for plain rock, not one, as a player
+carries a spare: with one, each time it broke in the middle of a call, the iron pickaxe dug the rest
+of that call's rock. Side run 17's stone pickaxe broke in the middle of a call five times in 39
+minutes, and its iron pickaxe wore out at y −50 on the diamond tunnel, with no iron left for another
+and iron rare that deep; it explored 39 blocks back up to look for some. The second is made only
+from wood beyond the first one's sticks (and the diamond pickaxe's while that is still to make)
+(fixed: since the code of 17 December 09:00; unit test; not yet in a live run).
 Walks keep out of soul fire, campfires and berry bushes too (the pathfinder's own list has only
 plain fire and lava). Each health loss goes in the debug log with what the bot could tell of its
 cause: a mob's hit, lava, burning, a fire block, a fall, no air, hunger. Recording 50 lost 9 health
@@ -3554,6 +3576,18 @@ of 3).
 ```bash
 npm run test:iron-deep
 npm run test:iron-deep -- --shaft
+```
+
+A tree's logs over the head (`npm run test:tree-reach`): side run 18's first tree. It clears a pit
+25 across at x/z 9800 down to grass at y 63, open to the sky, builds an oak there (a trunk 7 logs
+high, leaves round its top) and puts the bot 3 blocks east of the trunk with an empty bag;
+`mineBlock('log', 6)` runs once, as a turn does. Passes with 5 logs or more. On the code before,
+the bot took the three lowest logs and then searched in vain for a spot to take the ones above
+from until the call ran out: 3 logs in 51 s (2 runs of 2). On the new code it took the rest from under them in the
+trunk's column: 6 logs in 23 to 28 s (3 runs of 3).
+
+```bash
+npm run test:tree-reach
 ```
 
 Down at diamond depth with the deep dark ahead, the diamond search (`getDiamonds`) now turns its

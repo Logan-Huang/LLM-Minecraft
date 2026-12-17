@@ -21,6 +21,7 @@ import { cliffEdge, holdChaseMoves, isFlyer, lavaNear, PvpWatch, riskyFooting, s
 import { lowerShield } from '../bot/halt.js';
 import { eatHeld } from '../bot/eating.js';
 import { dropStaleCollect } from '../bot/collect.js';
+import { installLookReach } from '../bot/lookReach.js';
 import { dangerAt, geared, zonesToAvoid } from '../bot/danger.js';
 import { blockInSight, facesBot, sightOf } from '../bot/sightings.js';
 import { cooking, cookingNear } from '../bot/cooking.js';
@@ -28,6 +29,8 @@ import { launcher, shootMoving } from './end.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
+// Reach from the eyes for the look-at goal, GoalMineAt's and collectBlock's walks (see lookReach.ts).
+installLookReach();
 
 /**
  * A spot to mine a block from: where a face of it is in sight and reach, as GoalLookAtBlock, or beside

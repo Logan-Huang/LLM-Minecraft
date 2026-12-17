@@ -912,8 +912,11 @@ const demoRules: Script = (req, callIndex) => {
     }
     if (posY >= 50) return reply('Up from the mine for wood: cut some before going back down.', 'collect logs', `return await mineBlock('log', 4);`);
   }
-  // Past the iron pickaxe, keep a stone one for plain rock (see toolEconomy.ts): the iron one lasts
-  // for the ore. Cheap with the cobblestone carried anyway.
+  // Past the iron pickaxe, keep two stone ones for plain rock (see toolEconomy.ts): the iron one
+  // lasts for the ore. Cheap with the cobblestone carried anyway. Two, as a player carries: with one,
+  // each time it broke in the middle of a tunnel the iron one dug the rest of the call's rock. Side
+  // run 17's stone pickaxe broke mid-call five times in 39 minutes, and its iron pickaxe wore out at
+  // y -50 on the diamond tunnel, with no iron left for another and iron rare down there.
   const cobble = Number(/cobblestone x(\d+)/.exec(inventory)?.[1] ?? 0) + Number(/cobbled_deepslate x(\d+)/.exec(inventory)?.[1] ?? 0);
   // Enough for the two sticks: two sticks, two planks or a log. With one plank the craft failed every
   // other turn for 10 minutes in run 13, between turns on the milestone.
@@ -923,7 +926,9 @@ const demoRules: Script = (req, callIndex) => {
   // at y -9 with no wood left for the pickaxe's sticks, and drowned walking to a tree for them.
   const sticksCould = sum(/\bstick x(\d+)/g) + Math.floor(sum(/_planks x(\d+)/g) / 2) * 4 + sum(/_(?:log|stem|wood) x(\d+)/g) * 8;
   const diamondAhead = !/diamond_pickaxe x/.test(inventory) && ['iron_armor', 'water_bucket', 'bow_arrows', 'diamond_pickaxe'].includes(milestone);
-  const wood = sticksCould >= (diamondAhead ? 4 : 2);
+  const stonePicks = Number(/\bstone_pickaxe x(\d+)/.exec(inventory)?.[1] ?? 0);
+  // The second from wood to spare beyond the first's sticks (and the diamond pickaxe's).
+  const wood = sticksCould >= (diamondAhead ? 4 : 2) + (stonePicks > 0 ? 2 : 0);
   // Not once there is a diamond pickaxe: it digs everything (see toolEconomy). A spare is not worth
   // a trek either: once it has failed lately (no table about and no planks for one),
   // go on with the iron one, as a player would. Recording 26 went from the spare to the logs for a
@@ -931,7 +936,7 @@ const demoRules: Script = (req, callIndex) => {
   const spareFailed = recentActions.trim().split('\n').slice(-10).some((l) => /\[spare stone pickaxe\] FAILED/.test(l));
   if (
     ['iron_armor', 'water_bucket', 'diamond_pickaxe', 'obsidian', 'nether_portal'].includes(milestone) &&
-    inOverworld(req.prompt) && /iron_pickaxe x/.test(inventory) && !/stone_pickaxe x|diamond_pickaxe x|netherite_pickaxe x/.test(inventory) &&
+    inOverworld(req.prompt) && /iron_pickaxe x/.test(inventory) && stonePicks < 2 && !/diamond_pickaxe x|netherite_pickaxe x/.test(inventory) &&
     cobble >= 3 && wood && !spareFailed && !/stone_pickaxe|stick|planks|crafting/i.test(lastFailure)
   ) {
     return viaSkill(req, 'A stone pickaxe for the plain rock, so the iron one lasts for the ore.', 'spare stone pickaxe', S.craftStonePickaxe, 'craftStonePickaxe()');

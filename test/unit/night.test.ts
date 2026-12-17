@@ -226,6 +226,20 @@ test('scripted: no spare stone pickaxe from the sticks the diamond pickaxe needs
   assert.ok(code(p('iron_pickaxe x1, cobblestone x64, oak_log x1')).includes('craftStonePickaxe'));
 });
 
+test('scripted: a second stone pickaxe past the iron one, from wood to spare (side run 17)', () => {
+  const p = (inventory: string, milestone = 'diamond_pickaxe') =>
+    prompt({ tick: 6000, y: -50, inventory: `stone_sword x1, ${inventory}` }).replace('[milestone:iron_pickaxe]', `[milestone:${milestone}]`);
+  // One stone pickaxe and wood for the diamond pickaxe's sticks and two more: a second.
+  assert.ok(code(p('iron_pickaxe x1, stone_pickaxe x1, cobbled_deepslate x64, oak_log x1')).includes('craftStonePickaxe'));
+  assert.ok(code(p('iron_pickaxe x1, stone_pickaxe x1, cobbled_deepslate x64, stick x6')).includes('craftStonePickaxe'));
+  // Only the diamond pickaxe's sticks and one stone pickaxe's: none.
+  assert.ok(!code(p('iron_pickaxe x1, stone_pickaxe x1, cobbled_deepslate x64, stick x4')).includes('craftStonePickaxe'));
+  // Two already: none.
+  assert.ok(!code(p('iron_pickaxe x1, stone_pickaxe x2, cobbled_deepslate x64, oak_log x1')).includes('craftStonePickaxe'));
+  // Past the diamond pickaxe's sticks (obsidian stage): 4 sticks do.
+  assert.ok(code(p('iron_pickaxe x1, stone_pickaxe x1, cobbled_deepslate x64, stick x4, obsidian x2', 'obsidian')).includes('craftStonePickaxe'));
+});
+
 test('scripted: no second try at a spare stone pickaxe soon after one failed', () => {
   const spare = 'return await craftStonePickaxe();';
   const p = (recent: string, failure?: string) =>
