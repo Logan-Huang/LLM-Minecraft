@@ -14,6 +14,16 @@
 // cobblestone). Peaceful. Passes when the bot, not having fallen, stands 2 blocks or more past the
 // bridge's old end within two calls of 54 s (a turn's time); with another spawner within 128 blocks or
 // other nether bricks within 96 at y 90 or higher it gives no verdict and exits 2.
+//
+// With --walls, recording 87's stall: walls of the bot's own left standing on the bridge, cobbled
+// deepslate, as the reflexes leave them when the agent's code digs its way out (see ownWalls.ts). One
+// box round the bot at the bridge's end, every side but the east (toward the spawner) and a roof; one
+// more at x -8820, 17 blocks back, open to the east, its west side shutting the way back to the
+// cliff. The bot has 15 cobbled deepslate (all kept for pickaxes, none to build with) and an iron
+// pickaxe instead of the wooden one, and up to 3 calls; it passes when it stands 12 blocks or more
+// past the old end (more than the walls round it give back) without having fallen.
+//
+//   npx tsx test/integration/bridge-out.ts --walls [--server-cmd server/cmd.txt]
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +35,8 @@ import { log } from '../../src/log/logger.js';
 import { killBlazes, fillerCount } from '../../src/skills/nether.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
-const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' } } });
+const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' }, walls: { type: 'boolean', default: false } } });
+const WALLS = values.walls!;
 const cmdFile = path.resolve(values['server-cmd']!);
 if (!fs.existsSync(cmdFile)) {
   console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
@@ -39,6 +50,16 @@ const X = -8800, Z = -9500, F = 100;
 const END = X - 3;
 // The spawner, on its floor of bricks.
 const SP = { x: X + 41, y: F + 1, z: Z };
+// With --walls: the boxes left standing, each round the bridge cell at `x`, open to the east.
+const MID = X - 20;
+const box = (x: number) => [
+  ...[Z - 1, Z + 1].flatMap((z) => [F, F + 1, F + 2].map((y) => ({ x, y, z }))),
+  { x: x - 1, y: F + 1, z: Z },
+  { x: x - 1, y: F + 2, z: Z },
+  { x, y: F + 3, z: Z },
+];
+const PAST = WALLS ? 12 : 2;
+const CALLS = WALLS ? 3 : 2;
 
 async function main() {
   const config = loadConfig([], { ...process.env, MC_USERNAME: `Out${Math.random().toString(16).slice(2, 7)}` });
@@ -68,14 +89,32 @@ async function main() {
   nether(`fill ${X - 36} ${F} ${Z} ${END} ${F} ${Z} netherrack`);
   nether(`fill ${SP.x - 3} ${F} ${Z - 3} ${SP.x + 3} ${F} ${Z + 3} nether_bricks`);
   nether(`setblock ${SP.x} ${SP.y} ${SP.z} spawner`);
+  const walls = WALLS ? [...box(END), ...box(MID)] : [];
+  for (const w of walls) nether(`setblock ${w.x} ${w.y} ${w.z} cobbled_deepslate`);
   nether(`kill @e[type=!player,x=${X},y=${F},z=${Z},distance=..70]`);
   await sleep(1000);
   nether(`tp ${name} ${END + 0.5} ${F + 1} ${Z + 0.5} -90 0`);
   await sleep(1500);
   cmd(`effect clear ${name}`);
-  for (const it of ['bow', 'arrow 32', 'iron_sword', 'wooden_pickaxe', 'gravel 5', 'mossy_cobblestone 2', 'cooked_beef 16']) cmd(`give ${name} ${it}`);
+  const kit = ['bow', 'arrow 32', 'iron_sword', WALLS ? 'iron_pickaxe' : 'wooden_pickaxe', 'gravel 5', 'mossy_cobblestone 2', 'cooked_beef 16', ...(WALLS ? ['cobbled_deepslate 15'] : [])];
+  for (const it of kit) cmd(`give ${name} ${it}`);
   cmd(`item replace entity ${name} armor.head with golden_helmet`);
   await sleep(2500);
+  // The walls as the bot's own, as the reflexes record theirs (no such record in the code before).
+  if (WALLS) {
+    const own = await import('../../src/bot/ownWalls.js').catch(() => undefined);
+    const { Vec3 } = await import('vec3');
+    let noted = 0;
+    for (const w of walls) {
+      const v = new Vec3(w.x, w.y, w.z);
+      if (bot.blockAt(v)?.name !== 'cobbled_deepslate') log.info(`wall block at ${v} is ${bot.blockAt(v)?.name}`);
+      if (own) {
+        own.noteOwnWall(bot, v);
+        noted++;
+      }
+    }
+    log.info(`walls: ${walls.length} blocks of cobbled deepslate in 2 boxes (at x ${END} and ${MID}), ${noted} recorded as the bot's own`);
+  }
   const end = (code: number) => {
     clear();
     nether(`forceload remove ${X - 54} ${Z - 10} ${X + 52} ${Z + 10}`);
@@ -99,19 +138,19 @@ async function main() {
   let lowest = bot.entity.position.y;
   let most = 0;
   let ac = new AbortController();
-  // Until it stands 2 blocks past the old end: then the call is stopped.
+  // Until it stands PAST blocks past the old end: then the call is stopped.
   const watch = setInterval(() => {
     if (past) return;
     const p = bot.entity.position;
     lowest = Math.min(lowest, p.y);
     most = Math.max(most, fillerCount(probe));
-    if (Math.floor(p.x) >= END + 2 && bot.entity.onGround && p.y >= F + 0.9 && p.y <= F + 2.1) {
+    if (Math.floor(p.x) >= END + PAST && bot.entity.onGround && p.y >= F + 0.9 && p.y <= F + 2.1) {
       past = true;
       ac.abort(new Error('past the end'));
     }
   }, 250);
   const results: string[] = [];
-  for (let i = 1; i <= 2 && !past; i++) {
+  for (let i = 1; i <= CALLS && !past; i++) {
     ac = new AbortController();
     const ctx: SkillContext = {
       bot,
@@ -131,7 +170,7 @@ async function main() {
   const fell = lowest < F - 3;
   const ok = past && !fell;
   log.info(
-    `${ok ? 'PASS' : 'FAIL'} bridge-out: ${past ? 'bridged on past the old end' : 'never past the old end'}${fell ? `, fell to y ${Math.floor(lowest)}` : ''}; most blocks carried ${most}; ${results.length} call(s); at ${bot.entity.position.floored()}`,
+    `${ok ? 'PASS' : 'FAIL'} bridge-out${WALLS ? ' --walls' : ''}: ${past ? `bridged on ${PAST} past the old end` : `never ${PAST} past the old end`}${fell ? `, fell to y ${Math.floor(lowest)}` : ''}; most blocks carried ${most}; ${results.length} call(s); at ${bot.entity.position.floored()}`,
   );
   end(ok ? 0 : 1);
 }

@@ -30,6 +30,7 @@ import { angryPiglins, canSee, feetCell, findSafeSpots, headInWater, isDying, is
 import { noteBurn } from '../bot/burns.js';
 import { markAvoid, markDanger } from '../bot/danger.js';
 import { allowDropDig, dropIfDug, fallCost } from '../bot/digGuard.js';
+import { noteOwnWall } from '../bot/ownWalls.js';
 
 const { goals } = pathfinderPkg;
 
@@ -3548,6 +3549,9 @@ export async function boxIn(c: ReflexCtx, kind: Shelter['kind']): Promise<{ note
         }
         await placeAt(skillCtx(c, 4000), item, p);
         placed.push(p);
+        // Remembered as its own (see ownWalls.ts): walls the agent's code leaves standing are taken
+        // back when it runs short of blocks, and are no bar to its way back to rock.
+        noteOwnWall(bot, p);
         return true;
       } catch (err) {
         if (err instanceof ReflexAborted) throw err;

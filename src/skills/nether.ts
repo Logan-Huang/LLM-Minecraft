@@ -7,6 +7,7 @@ import type { Bot } from 'mineflayer';
 import { claim } from '../bot/claims.js';
 import { blockInSight } from '../bot/sightings.js';
 import { allowDropDig } from '../bot/digGuard.js';
+import { ownWallAt, ownWallsNear } from '../bot/ownWalls.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { countItem } from '../bot/inventory.js';
 import { dimensionOf } from '../goals/curriculum.js';
@@ -177,9 +178,10 @@ export async function restockFiller(ctx: SkillContext, want = 48, ms = 25_000): 
   // not again from about here. Recording 33's bot spent two whole turns there, 54 s each, walking at
   // netherrack across the lava and back, with no time left to travel on.
   const here = bot.entity.position.clone();
+  const start = fillerCount(ctx);
+  await takeWallsBack(ctx, want);
   const dry = noRock.get(bot);
   if (dry && Date.now() - dry.at < 120_000 && dry.pos.distanceTo(here) < 16) return fillerCount(ctx);
-  const start = fillerCount(ctx);
   const until = Date.now() + ms;
   const tried: Vec3[] = [];
   let floorDug = false;
@@ -248,6 +250,35 @@ export async function restockFiller(ctx: SkillContext, want = 48, ms = 25_000): 
 const noRock = new WeakMap<object, { pos: Vec3; at: number }>();
 
 /**
+ * The blocks of its own walls left standing in reach (see ownWalls.ts: the reflexes' walls that the
+ * agent's code dug its way out of and went on from), at its feet's height and over, never the
+ * shelter it is in: dug and picked up, up to `want` blocks in the bag, as a player takes back the
+ * blocks he put up before he goes for more. Recording 87's bot, walled in on its own bridge four
+ * times by ghasts and blazes in sight, left 10 to 12 blocks at each place, and its legs stopped at "a
+ * gap ahead" at the bridge's end for 8 minutes, 2 blocks of its walls got back a call. Returns how
+ * many blocks it got.
+ */
+async function takeWallsBack(ctx: SkillContext, want: number): Promise<number> {
+  const { bot } = ctx;
+  const feet = feetCell(bot);
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  const mine = ownWallsNear(bot, eye, 5)
+    .filter((p) => p.y >= feet.y && eye.distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4.3 && !shelterWall(bot, p) && digSafety(bot, p).ok)
+    .sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet));
+  const before = fillerCount(ctx);
+  if (!mine.length || before >= want) return 0;
+  const names = [...new Set(mine.map((p) => bot.blockAt(p)?.name).filter((n): n is string => !!n))];
+  for (const p of mine.slice(0, want - before)) {
+    if (timeLeft(ctx) < 10_000) break;
+    await digAt(ctx, p).catch(() => {});
+  }
+  await pickUpNearby(ctx, 5, names, { noBuild: true }).catch(() => {});
+  const got = fillerCount(ctx) - before;
+  log.debug(`restockFiller: took back ${got} blocks of its own walls round ${fmt(feet)} (${mine.length} in reach)`);
+  return got;
+}
+
+/**
  * The nearest place on foot with rock to dig for blocks: a search out over the cells the bot can
  * stand in (level, a step up, or a drop of up to 3 through open air), nearest first, for one with
  * `minRock` blocks or more of netherrack, basalt or blackstone in the 5 x 5 round it at feet height
@@ -267,7 +298,12 @@ const noRock = new WeakMap<object, { pos: Vec3; at: number }>();
 export function rockOnFoot(bot: Bot, maxCells = 3000, minRock = 6, toEdge = false): RockWay | undefined {
   const start = feetCell(bot);
   const key = (p: Vec3) => `${p.x},${p.y},${p.z}`;
-  const air = (p: Vec3) => passable(bot.blockAt(p));
+  // Its own walls left standing (see ownWalls.ts) are no bar: the walk digs through them, a block or
+  // two, as a player does through his own. Not one with water or lava against it. Recording 87's bot,
+  // out of blocks at the end of its bridge, found "no rock on foot" in the 72 cells back to the walls
+  // it had left 70 blocks back on the same bridge, the rock it had bridged from past them.
+  const wet = (p: Vec3) => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]].some(([x, y, z]) => /lava|water/.test(bot.blockAt(p.offset(x!, y!, z!))?.name ?? ''));
+  const air = (p: Vec3) => passable(bot.blockAt(p)) || (ownWallAt(bot, p) && !wet(p));
   const canStand = (p: Vec3) => air(p) && air(p.offset(0, 1, 0)) && standable(bot.blockAt(p.offset(0, -1, 0)));
   const rockNear = (c: Vec3) => {
     let n = 0;

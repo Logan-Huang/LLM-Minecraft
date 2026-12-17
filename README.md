@@ -3623,6 +3623,35 @@ nether bricks within 96 at y 90 or higher, it gives no verdict.
 npm run test:bridge-out
 ```
 
+Walls the reflexes put up round the bot, and that its code dug its way out of, are now taken back
+when it runs short of blocks, and are no bar to its way back to rock. Recording 87's bot, bridging
+west at y 78 toward a fortress's floor at (−587, 55, 67), was walled in by the hide reflex three times
+on its one-wide bridge, at (−509, 78, 76) at 64:10, at (−577, 78, 76) at 65:17 and at (−579, 78, 76)
+at 67:11, 37 blocks in all. Each time the agent's code dug out through one block of the walls, and the
+reflexes, which take walls down only when they end the shelter themselves, left the rest standing. By
+66:41 it carried 12 blocks of stone, fewer than the 15 it keeps in the Nether, so nothing to bridge
+with; every leg on stopped at "a gap ahead", and its walk back to rock for more found 2 cells (inside
+its own walls) or 71 to 76 cells ending at its first walls at (−509, 78, 76). It stood so for nine
+turns, until it turned back for food at 73:52. The reflexes now remember the walls they put up as the
+bot's own (`ownWalls`); short of blocks, `approach` first digs those of them within reach, nearest
+first (`takeWallsBack`), and the walk back to rock goes through its own walls as through air, digging
+them as it comes to them (fixed: since the code of 17 December 03:02; scenario `bridge-out --walls`,
+old 0 of 2, new 3 of 3; not yet in a live run). The `--walls` form of the check puts up, before the
+bot comes, two boxes of cobbled deepslate on the bridge as the hide reflex leaves them, open only to
+the east: one round the bot at the bridge's end and one 17 blocks back, whose west side shuts the way
+back to the cliff. It records them as the bot's own, gives it 15 cobbled deepslate (all kept, none to
+build with) and an iron pickaxe in place of the wooden one, and calls `killBlazes` up to three times;
+it passes when the bot stands 12 or more blocks past the old end without having fallen, more than the
+walls round it give back. The code before stood in its walls through all three calls both times, its
+walk back to rock ending at the walls; the new code took back 3 to 6 blocks of the walls round it,
+walked 35 to 38 blocks back to rock through the walls behind, dug 47 to 49 there, walked 37 to 42
+blocks back out and bridged 12 past the end in its second call. The plain check still passes on the
+new code (1 of 1).
+
+```bash
+npm run test:bridge-out -- --walls
+```
+
 The `bridge-far` check is the same walk back to rock with the rock out of the world the bot has
 loaded. It builds, in the Nether at x −8800, z −9800, a netherrack cliff and a one-wide netherrack
 bridge 220 blocks long east from it at y 100, open air round it, and glass walls, roof and floor (16
