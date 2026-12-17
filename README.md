@@ -1304,6 +1304,14 @@ to explore once more and it climbed back up to y 64 (fixed: since the code of 17
 scenario `iron-deep --shaft`, see Testing, old 0 of 2, each failing in a second at the foot of the
 shaft, new 3 of 3, each branch-mining south from there to the ore 6 blocks off; unit test `foot of a
 shaft`, which fails on the code before; not yet in a live run).
+A bed with no room to put it down is not iron out of range, and iron in the bag is smelted, not
+looked for. The plan read any failure saying "No … within" as nothing in range, so side run 17's
+"Could not place the bed (no spot within 12 blocks with room for a bed …)" sent it to explore for
+iron, twice, though it carried 6 raw iron and had 2 more in its furnace: the second call took it 45
+blocks north, up to y 91, and it then had to walk back to the furnace to smelt them. Now a bed failure is not read so, and with the iron
+for the milestone carried (3 for the iron pickaxe, 8 for the chestplate), raw or smelted, the plan
+neither explores nor digs down for more (fixed: since the code of 17 December 09:05; unit test `a
+bed with no room`, which fails on the code before; not yet in a live run).
 Names accept families such as `"log"` or `"planks"`. `explore('random')` is not a coin toss: the bot
 keeps a trail of where it has been, and heads the way whose end point is furthest from it, keeping
 its heading unless that got stuck, so a hunt for animals covers new ground instead of walking back

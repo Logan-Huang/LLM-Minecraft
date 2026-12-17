@@ -240,6 +240,24 @@ test('scripted: a second stone pickaxe past the iron one, from wood to spare (si
   assert.ok(code(p('iron_pickaxe x1, stone_pickaxe x1, cobbled_deepslate x64, stick x4, obsidian x2', 'obsidian')).includes('craftStonePickaxe'));
 });
 
+test('scripted: a bed with no room is not iron out of range; iron carried is smelted, not explored for (side run 17)', () => {
+  const bed = 'SkillError: Could not place the bed (no spot within 12 blocks with room for a bed (2 blocks long, dry, on solid ground)). Move to open dry ground and try again.';
+  const far = 'SkillError: No iron in sight within 48 blocks that the bot could reach (2 block(s) left be: a walk to them failed in the last 5 minutes). Try explore() first.';
+  const p = (inventory: string, failure: string, milestone = 'iron_pickaxe') =>
+    prompt({ tick: 6000, y: 38, rock: true, failure, inventory: `stone_sword x1, stone_pickaxe x1, cobblestone x30, ${inventory}` }).replace(
+      '[milestone:iron_pickaxe]',
+      `[milestone:${milestone}]`,
+    );
+  assert.ok(code(p('raw_iron x6, iron_ingot x1', bed)).includes('makeIronPickaxe'));
+  assert.ok(!code(p('dirt x3', bed)).includes('explore'));
+  // Out of range, but the iron for it is in the bag already.
+  assert.ok(code(p('raw_iron x3', far)).includes('makeIronPickaxe'));
+  assert.ok(code(p('iron_pickaxe x1, raw_iron x5, iron_ingot x3', far, 'iron_armor')).includes('makeIronArmor'));
+  // Too little of it: down to iron level for more, as before.
+  assert.equal(code(p('raw_iron x1', far)), 'return await digDown(16);');
+  assert.equal(code(p('iron_pickaxe x1, raw_iron x5', far, 'iron_armor')), 'return await digDown(16);');
+});
+
 test('scripted: no second try at a spare stone pickaxe soon after one failed', () => {
   const spare = 'return await craftStonePickaxe();';
   const p = (recent: string, failure?: string) =>

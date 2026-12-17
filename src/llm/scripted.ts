@@ -361,6 +361,13 @@ export function stoneCarried(inventory: string): number {
   return n;
 }
 
+/** Raw iron and iron ingots in the bag, from the prompt's Inventory line. */
+export function ironCarried(inventory: string): number {
+  let n = 0;
+  for (const m of inventory.matchAll(/\b(?:raw_iron|iron_ingot) x(\d+)/g)) n += Number(m[1]);
+  return n;
+}
+
 export function fuelCarried(inventory: string): boolean {
   return /\b(?:coal|charcoal|coal_block|[a-z_]+_planks|[a-z_]+_(?:log|stem)) x\d/.test(inventory);
 }
@@ -389,8 +396,12 @@ const demoRules: Script = (req, callIndex) => {
   // when the skill says it is on its way and to call it again. Recording 83's bot, 9 blocks from cave
   // water with "call fillBucket('water') again to go on" (a walk before it had "took longer"), explored
   // instead and climbed 54 blocks out of the ground.
+  // Not a bed with no room for it: that is about flat ground, not about what is in range (side run
+  // 17's "no spot within 12 blocks with room for a bed" sent it exploring for iron 45 blocks off,
+  // with 6 raw iron in its bag and 2 more in its furnace).
   const nothingNearby =
-    /No .+ (?:within|found)|gave up|took longer|timed out|could not be reached|explore to find more/i.test(lastFailure) && !/\bagain to go on\b/.test(lastFailure);
+    /No .+ (?:within|found)|gave up|took longer|timed out|could not be reached|explore to find more/i.test(lastFailure) &&
+    !/\bagain to go on\b/.test(lastFailure) && !/Could not place the bed/.test(lastFailure);
   const S = SCRIPT_SKILLS;
 
   // A warden: no gear a player makes beats it, and its boom reaches through rock. Up out of the deep
@@ -1264,12 +1275,15 @@ const demoRules: Script = (req, callIndex) => {
     inOverworld(req.prompt) && posY <= 24 && posY >= -40 && /^Position: [^\n]*, under rock\)/m.test(req.prompt) &&
     (/No (?:raw_|deepslate_)?iron(?:_ore)?\b[^\n]*within 48 blocks/.test(lastFailure) || /Action timed out/.test(lastFailure)) &&
     branchedDry < 3;
+  // The iron for the milestone in the bag already (raw or smelted): smelting it needs no ore in range,
+  // so no digging down or exploring for more.
+  const ironEnough = ironCarried(inventory) >= (milestone === 'iron_pickaxe' ? 3 : milestone === 'iron_armor' ? 8 : Infinity);
   // No iron in reach from up here (run 13: all of it under the sea): a player digs down to where
   // iron is common, y 16, rather than walk the surface looking for ore in a cliff face. Down there
   // the next search sees a 48-block ball of rock.
   if (
     /No (?:raw_|deepslate_)?iron(?:_ore)?\b[^\n]*within 48 blocks/.test(lastFailure) && inOverworld(req.prompt) && posY > 24 &&
-    /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory)
+    /(?:stone|iron|diamond|netherite)_pickaxe x/.test(inventory) && !ironEnough
   ) {
     return reply('No iron in reach from up here: dig down to iron level (y 16), where it is common, and mine it there.', 'dig down for iron', `return await digDown(16);`);
   }
@@ -1351,10 +1365,10 @@ const demoRules: Script = (req, callIndex) => {
     case 'bed':
       return viaSkill(req, 'Three wool of one colour from sheep and three planks make a bed, to sleep through the nights.', 'make a bed', S.makeBed, 'makeBed()');
     case 'iron_pickaxe':
-      if (nothingNearby && !mineOnForIron) return reply('No iron in range; explore.', 'find iron', `return await explore('random', 48);`);
+      if (nothingNearby && !mineOnForIron && !ironEnough) return reply('No iron in range; explore.', 'find iron', `return await explore('random', 48);`);
       return viaSkill(req, 'Mine and smelt iron for an iron pickaxe.', 'iron pickaxe', S.makeIronPickaxe, 'makeIronPickaxe()');
     case 'iron_armor':
-      if (nothingNearby && !mineOnForIron) return reply('No iron in range; explore.', 'find iron', `return await explore('random', 48);`);
+      if (nothingNearby && !mineOnForIron && !ironEnough) return reply('No iron in range; explore.', 'find iron', `return await explore('random', 48);`);
       return viaSkill(req, 'Iron chestplate and a shield.', 'iron armour', S.makeIronArmor, 'makeIronArmor()');
     case 'water_bucket': {
       // No water in range: back to water seen before (the turn scan saves "water (overworld)"), as a
