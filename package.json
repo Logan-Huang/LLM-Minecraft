@@ -45,6 +45,7 @@
     "test:ore-beside": "tsx test/integration/ore-beside.ts",
     "test:branch-mine": "tsx test/integration/branch-mine.ts",
     "test:iron-deep": "tsx test/integration/iron-deep.ts",
+    "test:gold-deep": "tsx test/integration/gold-deep.ts",
     "test:tree-reach": "tsx test/integration/tree-reach.ts",
     "test:sculk-turn": "tsx test/integration/sculk-turn.ts",
     "test:cave-logs": "tsx test/integration/cave-logs.ts",

@@ -1908,8 +1908,7 @@ too: the fortress is reached across the Nether's wastes, where piglins live, and
 which lost its helmet in lava at 67:14, made its pickaxe, sword, food, armour and bow again and went
 back through the portal at 98:32 in an iron chestplate alone, toward a fortress 280 blocks off. For
 that, `makeGoldHelmet` makes an iron pickaxe first when it has none (gold ore drops nothing to less),
-and with no gold ore within 48 blocks it goes to the portal, if that was cast deep down (under y 16,
-where gold is common and the way back goes anyway), or else digs down to y -16; the turns it spends
+and with no gold ore within 48 blocks it digs down to y -16, where gold is most common; the turns it spends
 with no gold ore within 32 blocks and no gold carried count toward giving it up only after 12 (unit
 tests). In two live checks (`--from blaze_rods` up on the surface with a stone pickaxe, iron armour,
 a bow and arrows and no gold, 14 turns) both bots made an iron pickaxe from iron they mined, dug
@@ -1926,13 +1925,36 @@ its bag (fixed: since the code of 17 December 08:09; scenario `nugget-helmet`, m
 Nether with 45 nuggets, a diamond pickaxe and 4 logs, old 0 of 2, each trying to dig down out of the
 Nether with the nuggets untouched, new 5 of 5, the helmet worn after 14 s, and 1 of 1 with a crafting
 table carried in place of the logs; with 27 nuggets it stops with "3 of 5 ingots carried"; unit tests
-for the set-aside and the keep; the climb from below y -40 is not yet checked on a server; not yet in
-a live run).
+for the set-aside and the keep; the climb from below y -40 was checked on a server later, with
+`gold-deep` below; not yet in a live run).
 
 ```bash
 npm run test:nugget-helmet
 npm run test:nugget-helmet -- --wood crafting_table
 npm run test:nugget-helmet -- --nuggets 27
+```
+
+Before, with no gold in sight, `makeGoldHelmet` first walked back to the portal if that was cast
+under y 16 and more than 16 blocks off, and only then dug down or climbed. Side run 18's bot, its
+portal at y -55, walked back to it at each call and branch-mined the same tunnel east from it, four
+calls with no gold showing; the helmet was set aside and the bot went into the Nether bare-headed,
+where piglins and hoglins killed it. The walk to the portal came first, so the climb from below
+y -40 never ran while the bot was more than 16 blocks from its portal. Now there is no walk to the
+portal: from above y -8 it digs down and from below y -40 it climbs, to y -16 either way (fixed:
+since the code of 17 December 10:48; scenario `gold-deep`, old 1 of 2, new 3 of 3; not yet in a
+live run). The scenario fills deepslate 41 blocks across at x/z 6450 from y -60 to y -8, with a
+pocket at y -55 for the bot and eight deepslate gold ores at y -16 and -15, 6 blocks off north,
+south, east and west, none in sight from the pocket, and a remembered portal 18 blocks east at
+y -55. It gives the bot an iron pickaxe, a furnace, coal and a crafting table and runs
+`makeGoldHelmet` up to three times, as turns, and passes when the bot ends at y -24 or above with
+gold mined. On the code before, one run branch-mined 16 blocks east at y -55, climbed to y -16 out
+of sight of the ores in its second call, walked back down toward the portal in its third and ended
+at y -41 with no gold; the other climbed in its second call and had one ore mined and in the
+furnace when it ended (2 runs). On the new code each climbed in its first call and mined two ores,
+in 57 to 58 s (3 runs of 3).
+
+```bash
+npm run test:gold-deep
 ```
 
 A milestone set aside and never done (the bow
