@@ -5083,6 +5083,75 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'wither-blaze-bridge'(c) {
+    // Recording 89's bot on a fortress bridge (three wide inside its low walls), on its way back for
+    // arrows with none left, at 15.5 health in a golden helmet and an iron chestplate with an iron
+    // sword and a shield: it fought a blaze 2 blocks off, and a wither skeleton came along the bridge,
+    // a second behind it. With the skeleton 6 blocks off the bot ran, the blaze after it, shooting;
+    // the skeleton caught it, and it was dead 5 s later. In the Nether (where the burning counts), a
+    // live blaze 2.5 blocks off, a skeleton 8 blocks along the bridge a second later, another 14
+    // blocks along 5 s after that (in recording 89 the second was 9.6 blocks off when the bot ran).
+    const x = 7300;
+    const y = 100;
+    const z = 7600;
+    const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+    nether(`forceload add ${x - 16} ${z - 26} ${x + 16} ${z + 26}`);
+    // A hall of air 23 wide, 20 high and 43 long in a netherrack shell, lit, with the bridge along it
+    // 10 blocks over its floor.
+    nether(`fill ${x - 12} ${y - 11} ${z - 22} ${x + 12} ${y + 10} ${z + 22} netherrack`);
+    nether(`fill ${x - 11} ${y - 10} ${z - 21} ${x + 11} ${y + 9} ${z + 21} air`);
+    nether(`fill ${x - 11} ${y + 9} ${z - 21} ${x + 11} ${y + 9} ${z + 21} light[level=15]`);
+    nether(`fill ${x - 2} ${y} ${z - 21} ${x + 2} ${y} ${z + 21} nether_bricks`);
+    nether(`fill ${x - 2} ${y + 1} ${z - 21} ${x - 2} ${y + 1} ${z + 21} nether_bricks`);
+    nether(`fill ${x + 2} ${y + 1} ${z - 21} ${x + 2} ${y + 1} ${z + 21} nether_bricks`);
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..40]`);
+    for (const item of ['iron_sword', 'shield', 'cooked_mutton 8', 'netherrack 32']) cmd(`give ${c.name} ${item}`);
+    cmd(`item replace entity ${c.name} armor.head with golden_helmet`);
+    cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+    await waitFor(() => countItem(c.bot, 'shield') === 1 && countItem(c.bot, 'netherrack') === 32, 3000);
+    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+    nether(`tp ${c.name} ${x + 0.5} ${y + 1} ${z + 0.5}`);
+    await Promise.race([moved, sleep(5000)]);
+    await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+    await c.bot.waitForChunksToLoad();
+    await sleep(1500);
+    // No saturation left, and food under 18, so it can't heal its way through.
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 17, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    cmd(`damage ${c.name} 4.5 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 15.6, 3000);
+    const mobs = (name: string) => Object.values(c.bot.entities).filter((e) => e.name === name).length;
+    // The lowest health from the blaze's first second on, at every change (the hits come a second apart).
+    let low = c.bot.health;
+    const onHealth = () => {
+      low = Math.min(low, c.bot.health);
+    };
+    c.bot.on('health', onHealth);
+    const t0 = Date.now();
+    nether(`summon blaze ${x + 0.5} ${y + 2.5} ${z + 2.5}`);
+    const seen = await waitFor(() => mobs('blaze') === 1, 5000);
+    await sleep(1000);
+    nether(`summon wither_skeleton ${x + 0.5} ${y + 1} ${z + 8.5}`);
+    await sleep(5000);
+    nether(`summon wither_skeleton ${x + 0.5} ${y + 1} ${z + 14.5}`);
+    let skelsSeen = 0;
+    const done = await waitFor(() => {
+      skelsSeen = Math.max(skelsSeen, mobs('wither_skeleton'));
+      return (skelsSeen === 2 && mobs('wither_skeleton') === 0) || c.host.deaths.length > 0;
+    }, 60_000);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    c.bot.removeListener('health', onHealth);
+    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const left = `${mobs('blaze')} blaze, ${mobs('wither_skeleton')} wither skeletons left`;
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..40]`);
+    nether(`forceload remove ${x - 16} ${z - 26} ${x + 16} ${z + 26}`);
+    return {
+      ok: seen && c.host.deaths.length === 0 && c.bot.health > 0,
+      detail: `${notes.join(' / ')} | ${done ? 'ended' : 'still going after 60 s'} at ${((Date.now() - t0) / 1000).toFixed(0)} s; ${left} | lowest health ${low.toFixed(1)}, now ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
   async 'blaze-out-of-reach'(c) {
     // A blaze hovering 6 up and 8 off a nether-brick floor, shooting at a bot with a sword, a bow and
     // arrows while its action runs. With the sword alone one bot was hit down in each of nine fights

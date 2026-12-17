@@ -1092,9 +1092,16 @@ export class Reflexes {
     // on the ground they come at it from all sides. Recording 49's bot, a blaze in the air near by,
     // had the pillar turned down for it, ran, was caught, and three skeletons took it from 13 health
     // to dead in 4 s. Up there it is out of their reach and the shield takes the fireballs.
-    const skelCrowd = threats.filter((t) => t.name === 'wither_skeleton' && t.dist < 8).length >= 2;
+    // One wither skeleton with one blaze as well: up all the same, walls on top for the blaze (see
+    // pillarBlaze). On the ground the blaze kept the sword off the skeleton: recording 89's bot ran
+    // from the pair on a fortress bridge and was dead 5 s later, and in the scenario made of it
+    // (`wither-blaze-bridge`) the old code, with no plan here, died in 1 run of 3: it fought on to 5
+    // health, ran, and burned to death running.
+    const skelsNear = threats.filter((t) => t.name === 'wither_skeleton' && t.dist < 8).length;
+    const skelCrowd = skelsNear >= 2;
+    const skelBlaze = skelsNear === 1 && fireballers === 1 && threats.some((t) => t.name === 'blaze' && t.dist < 24);
     const ghast = threats.some((t) => t.name === 'ghast' && t.dist < 48);
-    if ((archers && !horde) || (fireballers && !(skelCrowd && fireballers <= 2 && !ghast))) return undefined;
+    if ((archers && !horde) || (fireballers && !(((skelCrowd && fireballers <= 2) || skelBlaze) && !ghast))) return undefined;
     const pillar = pillarPlan(bot, this.mcData, feet, melee.map((t) => t.entity));
     if (pillar.ok) return { type: 'pillar', plan: pillar.plan };
     // Endermen alone, and no hole or pillar here (a huge fungus's cap, air under it and caps over
@@ -1763,10 +1770,16 @@ export class Reflexes {
           // hit of 3.9 where iron all over takes 2.5), fought two at full health, walked into them,
           // was hit from 20 to 12.5 in a second, could not build up with one in its cell, and was
           // dead 19 s later. With less armour, up at once (see pairHealth).
+          // One with a blaze about too: health counted in hits as for two, and up before it is on the
+          // bot. Recording 89's bot, at 13 health in a gold helmet and an iron chestplate (a hit of 3.9),
+          // was fighting a blaze 2 blocks off when one came along a fortress bridge; it ran, the blaze
+          // after it, shooting, the skeleton caught it, and it was dead 5 s later. Building up only once
+          // under 14 came after the first hit, with the skeleton at its side: hit once or twice more
+          // while building, down to 4.7, 0.8 and 0.1 (scenario `wither-blaze-bridge`).
           const witherPair =
             (skels >= 3 ||
               (skels >= 2 && (pairHealth(bot, s.health - s.withering) < 16 || flyers.length > 0)) ||
-              (skels >= 1 && (s.health - s.withering < 10 || (s.health - s.withering < 14 && !onSkel)))) &&
+              (skels >= 1 && (s.health - s.withering < 10 || ((flyers.length ? pairHealth(bot, s.health - s.withering) : s.health - s.withering) < 14 && !onSkel)))) &&
             (flyers.length < 2 || (skels >= 2 && flyers.length <= 2));
           if (this.shelter || this.codeCovered() || !s.onGround || s.inWater || s.inLava) return undefined;
           const ranAndFailed = this.lastFlee && s.now - this.lastFlee.at < 20_000 && !this.lastFlee.safe;
