@@ -22,7 +22,7 @@ import { placeAt } from '../skills/base.js';
 import { buildBlock, buildBlockCount, centre, digAt, digSafety, FILLER_BLOCKS, pillarStep, standable } from '../skills/progression.js';
 import { countItem } from '../bot/inventory.js';
 import type { JunkHole } from '../bot/housekeeping.js';
-import { blockedByEntity, FALLS, gotoGoal, withDrops } from '../skills/helpers.js';
+import { blockedByEntity, FALLS, gotoGoal, WALK_RESERVE_MS, withDrops } from '../skills/helpers.js';
 import type { SkillContext } from '../skills/types.js';
 import { launcher, onArrivalPlatform, ringSpot, shootMoving } from '../skills/end.js';
 import { angry } from '../bot/gaze.js';
@@ -82,6 +82,19 @@ export function guard<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
 /** A SkillContext so reflexes can reuse skill helpers (gotoGoal's drowning and stuck guards, placeAt). */
 function skillCtx(c: ReflexCtx, ms: number): SkillContext {
   return { bot: c.bot, mcData: c.mcData, signal: c.signal, deadline: Date.now() + ms, log: () => {} };
+}
+
+/**
+ * A reflex's walk of up to `ms`. gotoGoal stops WALK_RESERVE_MS (3 s) before its context's deadline,
+ * time an action keeps to report back in; a reflex reports when it ends, and with a context of only
+ * `ms` every such walk was cut 3 s short. Recording 88's bot dashed out of its walls four times for
+ * a blaze rod lying 3 blocks off and came back without it each time: its 5-s walks out had 2 s.
+ * The 3-s steps out of fire, away from lava it could not block, and onto firm ground before a
+ * fight had none at all, and never set off: 19 lava reflexes across the logs ended "could not
+ * block it or get away".
+ */
+function reflexWalk(c: ReflexCtx, goal: object, ms: number, opts?: Parameters<typeof gotoGoal>[3]): Promise<void> {
+  return gotoGoal(skillCtx(c, ms + WALK_RESERVE_MS), goal, ms, opts);
 }
 
 const at = (p: Vec3) => `(${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})`;
@@ -553,7 +566,7 @@ export async function leavePerchReach(c: ReflexCtx, top: number): Promise<string
   const spot = ringSpot(bot, new Vec3(0, top, 0), 17);
   if (!spot) return undefined;
   let why = '';
-  await gotoGoal(skillCtx(c, 7000), new goals.GoalNearXZ(Math.floor(spot.x) + 0.5, Math.floor(spot.z) + 0.5, 1), 6000).catch((err) => {
+  await reflexWalk(c, new goals.GoalNearXZ(Math.floor(spot.x) + 0.5, Math.floor(spot.z) + 0.5, 1), 6000).catch((err) => {
     if (c.signal.aborted) throw err;
     why = `: ${(err as Error).message}`;
   });
@@ -943,7 +956,7 @@ export async function leaveFire(c: ReflexCtx): Promise<string | undefined> {
     if (to) {
       const brink = cliffEdge(bot, to, 3) || cliffEdge(bot, feet, 3);
       if (brink) bot.setControlState('sneak', true);
-      await gotoGoal(skillCtx(c, 3000), new goals.GoalBlock(to.x, to.y, to.z), 3000).catch(() => {});
+      await reflexWalk(c, new goals.GoalBlock(to.x, to.y, to.z), 3000).catch(() => {});
       if (brink) setTimeout(() => bot.setControlState('sneak', false), 500);
     }
   }
@@ -1002,11 +1015,34 @@ export async function leaveHotFloor(c: ReflexCtx): Promise<string | undefined> {
   const what = hot.name.replace(/_/g, ' ');
   const to = coolSpot(bot, 3) ?? coolSpot(bot, 6);
   if (!to) return `Standing on ${what} at ${at(hot.position)}, which burns, with no cooler floor within 6 blocks (health ${start}/20).`;
-  await gotoGoal(skillCtx(c, 4000), new goals.GoalBlock(to.x, to.y, to.z), 4000).catch((e) => {
+  await reflexWalk(c, new goals.GoalBlock(to.x, to.y, to.z), 4000).catch((e) => {
     if (e instanceof ReflexAborted) throw e;
   });
   const off = !hotFloor(bot);
   return `${off ? 'Stepped off' : 'Tried to step off'} the ${what} at ${at(hot.position)} (health ${start} → ${Math.round(bot.health)}/20).`;
+}
+
+/**
+ * A short straight step to `to` (2.5 blocks or less, on the bot's level or one up): every cell the
+ * line crosses before it open at feet and head, with no lava in them and a floor under them.
+ */
+export function straightOut(bot: Bot, to: Vec3): boolean {
+  const from = bot.entity.position;
+  const feet = from.floored();
+  if (to.y < feet.y || to.y > feet.y + 1) return false;
+  const tx = to.x + 0.5;
+  const tz = to.z + 0.5;
+  const dist = Math.hypot(tx - from.x, tz - from.z);
+  if (dist > 2.5) return false;
+  for (let s = 0.25; s < dist; s += 0.25) {
+    const cell = new Vec3(Math.floor(from.x + ((tx - from.x) * s) / dist), feet.y, Math.floor(from.z + ((tz - from.z) * s) / dist));
+    if (cell.x === to.x && cell.z === to.z) break;
+    if (cell.equals(feet)) continue;
+    const b = bot.blockAt(cell);
+    const h = bot.blockAt(cell.offset(0, 1, 0));
+    if (isLava(b) || isLava(h) || !isPassable(b) || !isPassable(h) || !isStandable(bot.blockAt(cell.offset(0, -1, 0)))) return false;
+  }
+  return !isLava(bot.blockAt(to)) && !isLava(bot.blockAt(to.offset(0, 1, 0)));
 }
 
 /**
@@ -1037,15 +1073,20 @@ export async function blockLava(c: ReflexCtx): Promise<string | undefined> {
     }
   }
   const left = lavaComing(bot);
-  // Lava it could not stop, remembered so the next tunnel does not dig on into it (see burnAhead).
-  if (left.length) noteBurn(bot);
   if (!left.length) return `Put ${shut.length === 1 ? 'a block' : `${shut.length} blocks`} in the way of lava running at the bot (${shut.map(at).join(', ')}).`;
   const to = findSafeSpots(bot, 5, { avoidLava: true }, 1)[0];
   if (to) {
-    await gotoGoal(skillCtx(c, 3000), new goals.GoalBlock(to.x, to.y, to.z), 3000).catch((err) => {
+    await reflexWalk(c, new goals.GoalBlock(to.x, to.y, to.z), 3000).catch((err) => {
       if (err instanceof ReflexAborted) throw err;
     });
+    // The path search keeps clear of lava touched lately (burnStepCost, 60 a block, feet and head):
+    // every step out of a cell beside it is over its 100 and dropped, so where the bot has burned
+    // here before it finds no way at all. A step or two back over open floor, as a player takes.
+    if (lavaComing(bot).length && straightOut(bot, to)) await scramble(c, to, () => !lavaComing(bot).length && bot.entity.onGround, 1500);
   }
+  // Lava it could not stop, remembered so the next tunnel does not dig on into it (see burnAhead);
+  // noted only now, so as not to bar the step away from it (above).
+  noteBurn(bot);
   const clear = !lavaComing(bot).length;
   return `Lava running at the bot at ${left.map(at).join(', ')}: ${shut.length ? `blocked ${shut.length}, ` : ''}${clear ? `stepped away to ${at(bot.entity.position.floored())}` : 'could not block it or get away'}.`;
 }
@@ -1763,7 +1804,7 @@ export async function lootAfterFight(c: ReflexCtx, dead: Entity[], threats: () =
     }
     if (!floor || floor.name === 'lava') continue;
     let why = '';
-    await gotoGoal(skillCtx(c, 6000), new goals.GoalNear(drop.position.x, floor.position.y + 1, drop.position.z, 1), 5000).catch((e: Error) => (why = e.message));
+    await reflexWalk(c, new goals.GoalNear(drop.position.x, floor.position.y + 1, drop.position.z, 1), 5000).catch((e: Error) => (why = e.message));
     await sleep(250, c.signal);
     // Why a drop was left, for the log: recording 64's bot killed four spiders by night with the bow
     // still to make, and its log says no more of three of them than "nothing worth it".
@@ -1977,7 +2018,7 @@ export async function fight(
   // mob come (melee mobs do).
   if (riskyFooting(bot)) {
     const spot = safeFooting(bot, 5);
-    if (spot) await gotoGoal(skillCtx(c, 3000), new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch(() => {});
+    if (spot) await reflexWalk(c, new goals.GoalBlock(spot.x, spot.y, spot.z), 3000).catch(() => {});
   }
   const releaseMoves = holdChaseMoves(bot);
   if (!isFlyer(target)) void bot.pvp.attack(target).catch(() => {});
@@ -3475,14 +3516,14 @@ export async function rodSortie(c: ReflexCtx, s: Shelter, rod: Entity): Promise<
     if (door.some((p) => bot.blockAt(p)?.boundingBox === 'block')) return { note: 'the wall would not open', back: true, got: false };
     const at0 = rod.position.floored();
     if (!hurt()) {
-      await gotoGoal(skillCtx(c, 5000), new goals.GoalNear(at0.x, at0.y, at0.z, 0), 5000, { stopIf: () => (hurt() ? 'hurt' : !bot.entities[rod.id] ? 'picked up' : undefined) }).catch((err) => {
+      await reflexWalk(c, new goals.GoalNear(at0.x, at0.y, at0.z, 0), 5000, { stopIf: () => (hurt() ? 'hurt' : !bot.entities[rod.id] ? 'picked up' : undefined) }).catch((err) => {
         if (err instanceof ReflexAborted) throw err;
         log.debug(`rod-sortie: out to ${at0.x}, ${at0.y}, ${at0.z}: ${(err as Error).message} (health ${bot.health.toFixed(1)}${isOnFire(bot) ? ', alight' : ''})`);
       });
       // A moment for the pick-up to come through.
       for (let i = 0; i < 6 && bot.entities[rod.id] && !hurt(); i++) await sleep(100, c.signal);
     }
-    await gotoGoal(skillCtx(c, 5000), new goals.GoalBlock(o.x, o.y, o.z), 5000).catch((err) => {
+    await reflexWalk(c, new goals.GoalBlock(o.x, o.y, o.z), 5000).catch((err) => {
       if (err instanceof ReflexAborted) throw err;
     });
     const p = bot.entity.position;
@@ -4249,14 +4290,14 @@ export async function leaveBreath(c: ReflexCtx): Promise<string | undefined> {
   // the breath. A late-chain bot on seed 12345, its call shooting at crystals 69 blocks off, took
   // four hits there in 6 s and died; the reflex could only go round on the platform.
   if (onArrivalPlatform(bot)) {
-    await withDrops(bot, () => gotoGoal(skillCtx(c, 6000), new goals.GoalNearXZ(88, 0, 3), 6000), 3).catch(() => {});
+    await withDrops(bot, () => reflexWalk(c, new goals.GoalNearXZ(88, 0, 3), 6000), 3).catch(() => {});
   } else if (noStepOff(bot)) {
     // Up a column with nowhere to step at this height: down out of it.
     dug = await digOutOfBreath(c);
   } else {
     const from = bot.entity.position.clone();
     const to = outOfCloud(bot, cloud, 3);
-    await gotoGoal(skillCtx(c, 6000), new goals.GoalNearXZ(Math.round(to.x), Math.round(to.z), 1), 6000).catch(() => {});
+    await reflexWalk(c, new goals.GoalNearXZ(Math.round(to.x), Math.round(to.z), 1), 6000).catch(() => {});
     // No way off found (or none taken): down out of it where it stands.
     if (breathAt(bot, 0.3) && bot.entity.position.distanceTo(from) < 1) dug = await digOutOfBreath(c);
   }

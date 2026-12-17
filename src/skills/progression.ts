@@ -1763,14 +1763,54 @@ export async function getDiamonds(ctx: SkillContext, n = 3): Promise<string> {
       } catch (err) {
         checkAbort(ctx);
         parts.push(`mining: ${(err as Error).message}`);
-        parts.push(await tunnel(ctx, 'ahead', 12, names, { stopOk: oreFree(ctx) }));
+        parts.push(await branchOn(ctx, 12, names));
       }
       continue;
     }
-    parts.push(await tunnel(ctx, 'ahead', 24, names, { stopOk: oreFree(ctx) }));
+    parts.push(await branchOn(ctx, 24, names));
     if (/sculk/.test(parts.at(-1) ?? '') && timeLeft(ctx) > 20_000) parts.push(await awayFromSculk(ctx, names));
   }
   return `${parts.join('. ')}. Diamonds: ${have()}/${want}`;
+}
+
+/**
+ * The branch mine on, looking out for `names`: ahead, and where that is stopped at once (water or lava
+ * beside the next cell, a drop) a turn to the left or the right, then back along its own tunnel, as a
+ * player turns their branch mine; with every way stopped, 6 blocks down or up to mine on from there.
+ * Ahead only, side run 16's bot at y -47 to -50 (17 December, 07:11 to 07:27) tunnelled 0 blocks in
+ * 551 calls in a row, a call every 1 to 2 s, stopped by water or lava by the next cell.
+ */
+async function branchOn(ctx: SkillContext, length: number, names: string[]): Promise<string> {
+  const { bot } = ctx;
+  const first = COMPASS_ORDER.indexOf(heading.get(bot) ?? facing(bot));
+  const side = Math.random() < 0.5 ? 1 : 3;
+  const ways = [0, side, 4 - side, 2].map((k) => COMPASS_ORDER[(first + k) % 4]!);
+  const done: string[] = [];
+  for (const way of ways) {
+    const r = await tunnel(ctx, way, length, names, { stopOk: oreFree(ctx) });
+    done.push(r);
+    // On, or stopped for something other than the way (ore in sight, the time, sculk): no turn.
+    if (!/^Tunnelled [01] blocks/.test(r) || /in sight\)|time limit|sculk/.test(r) || timeLeft(ctx) < 8000) return done.join('; ');
+  }
+  // Boxed in at this depth: down a few blocks where diamonds are commoner, or else up a few.
+  const y = Math.floor(bot.entity.position.y);
+  try {
+    if (y - 6 >= -58) {
+      const r = await digDown(ctx, y - 6);
+      if (Math.floor(bot.entity.position.y) <= y - 3) return `${done.join('; ')}; every way stopped: ${r}`;
+      done.push(r);
+    }
+  } catch (err) {
+    checkAbort(ctx);
+    done.push(`down: ${(err as Error).message}`);
+  }
+  if (timeLeft(ctx) < 10_000) return done.join('; ');
+  try {
+    return `${done.join('; ')}; every way stopped: ${await climbUp(ctx, y + 6)}`;
+  } catch (err) {
+    checkAbort(ctx);
+    return `${done.join('; ')}; up: ${(err as Error).message}`;
+  }
 }
 
 /**

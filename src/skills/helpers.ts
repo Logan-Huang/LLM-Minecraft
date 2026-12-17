@@ -574,6 +574,9 @@ function pathGoto(bot: Bot, goal: Goal): Promise<void> {
   });
 }
 
+/** What a walk leaves of its action's time, to report back in (see gotoGoal). */
+export const WALK_RESERVE_MS = 3000;
+
 /**
  * Walk to a pathfinder goal. Stops 3 s before the action's deadline (SkillError) if not there yet,
  * and stops and swims up if the route runs under water and the bot is running out of air.
@@ -608,7 +611,7 @@ export async function gotoGoal(
   const barred0 = slowDigsBarred(bot);
   refreshScaffolding(bot, ctx.mcData);
   const stuckDigMs = opts.slowDigs ? 50_000 : 25_000;
-  const budget = Math.min(maxMs, timeLeft(ctx) - 3000);
+  const budget = Math.min(maxMs, timeLeft(ctx) - WALK_RESERVE_MS);
   if (budget <= 0) throw new SkillError('No time left in this action to walk anywhere; continue next turn.');
   // No blocks put down on the way (no towers, no bridges): for a walk to get blocks, not spend them.
   // Recording 59's bot, with its last 11 netherrack on its bridge over the lava sea, set off for rock

@@ -1,7 +1,7 @@
 // killBlazes at a blaze spawner against a real server, no LLM: how many rods a bot in iron gear with
 // a sword, a shield and a bow gets per turn, and what it costs in health.
 //
-//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar|bridge|walled|walkin|ledge|perch|crowd] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N] [--room N] [--way-back N] [--food N]
+//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar|bridge|walled|walkin|ledge|perch|crowd] [--far] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N] [--room N] [--way-back N] [--food N]
 //
 // Builds, in the Nether at x/z 7000 (y 70), a nether-brick floor 31 x 31 with a spawner of blazes on
 // a pedestal in the middle, as in a fortress, open to the sky (the Nether's) on every side. The bot
@@ -110,6 +110,11 @@ const { values } = parseArgs({
     'way-back': { type: 'string' },
     // N cooked beef in the kit instead of 24.
     food: { type: 'string' },
+    // The crowd case: the room on east to 120 blocks from the spawner, and a second spawner on a floor
+    // of its own 100 blocks east of the first, 55 from the bot. Passes with no death, no walk for the
+    // far spawner, and the bot back within 16 blocks of the first spawner (the crowd gone) before the
+    // end (--minutes).
+    far: { type: 'boolean', default: false },
   },
 });
 const cmdFile = path.resolve(values['server-cmd']!);
@@ -133,6 +138,10 @@ const BRIDGE = values.case === 'bridge';
 const LEDGE = values.case === 'ledge';
 const PERCH = values.case === 'perch';
 const CROWD = values.case === 'crowd';
+const FAR = CROWD && values.far === true;
+// The crowd case's east end of the room, and (--far) its second spawner's x.
+const EAST = FAR ? 120 : 72;
+const FAR_X = C + 100;
 const WALKIN = values.case === 'walkin';
 const ROOM_N = Math.max(1, Math.min(6, Number(values.room ?? 2)));
 // walled: the spawner's room walled round 5 high with fences on top and no door, the bot outside it
@@ -155,15 +164,20 @@ function build(): void {
   if (CROWD) {
     // Air over a netherrack ground from 24 west of the spawner to 72 east of it and 24 either side,
     // walled and roofed; the fortress floor at the west end, level with the ground.
-    inNether(`forceload add ${C - 32} ${C - 32} ${C + 80} ${C + 32}`);
-    for (let y = F - 6; y <= F + 17; y += 4) inNether(`fill ${C - 25} ${y} ${C - 25} ${C + 73} ${Math.min(y + 3, F + 17)} ${C + 25} netherrack`);
-    for (let y = F + 1; y <= F + 16; y += 4) inNether(`fill ${C - 24} ${y} ${C - 24} ${C + 72} ${Math.min(y + 3, F + 16)} ${C + 24} air`);
+    inNether(`forceload add ${C - 32} ${C - 32} ${C + EAST + 8} ${C + 32}`);
+    for (let y = F - 6; y <= F + 17; y += 4) inNether(`fill ${C - 25} ${y} ${C - 25} ${C + EAST + 1} ${Math.min(y + 3, F + 17)} ${C + 25} netherrack`);
+    for (let y = F + 1; y <= F + 16; y += 4) inNether(`fill ${C - 24} ${y} ${C - 24} ${C + EAST} ${Math.min(y + 3, F + 16)} ${C + 24} air`);
+    if (FAR) {
+      inNether(`fill ${FAR_X - R} ${F - 1} ${C - R} ${FAR_X + R} ${F} ${C + R} nether_bricks`);
+      inNether(`fill ${FAR_X - 1} ${F + 1} ${C - 1} ${FAR_X + 1} ${F + 1} ${C + 1} nether_bricks`);
+      inNether(`setblock ${FAR_X} ${F + 2} ${C} spawner{SpawnData:{entity:{id:"minecraft:blaze"}}}`);
+    }
     inNether(`fill ${C - R} ${F - 1} ${C - R} ${C + R} ${F} ${C + R} nether_bricks`);
     inNether(`fill ${C - 1} ${F + 1} ${C - 1} ${C + 1} ${F + 1} ${C + 1} nether_bricks`);
     inNether(`setblock ${C} ${F + 2} ${C} spawner{SpawnData:{entity:{id:"minecraft:blaze"}}}`);
     // The wall across the room between the bot and the spawner, 30 and 31 blocks east of it.
     inNether(`fill ${C + 30} ${F + 1} ${C - 24} ${C + 31} ${F + 16} ${C + 24} netherrack`);
-    inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..80]`);
+    inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..${FAR ? 130 : 80}]`);
     return;
   }
   if (BRIDGE) {
@@ -374,10 +388,14 @@ async function main() {
     if (bot.health > 0) lowest = Math.min(lowest, bot.health);
   }, 250);
   let timeUp = false;
+  // A wait for calm in camp walls can run its full 8 minutes: the end of the test's time ends it too.
+  let endWait: () => void = () => {};
+  const timeUpWait = new Promise<void>((resolve) => (endWait = resolve));
   const timer = MINUTES
     ? setTimeout(() => {
         timeUp = true;
         host.abort?.abort(new Error(`the test's ${MINUTES} minutes are up`));
+        endWait();
       }, MINUTES * 60_000)
     : undefined;
   const turns: string[] = [];
@@ -392,6 +410,12 @@ async function main() {
   // spawner's floor within 5 minutes of that with 2 blazes or more still within 32 blocks of it.
   const leftAt: number[] = CROWD ? [Date.now()] : [];
   let walksBack = 0;
+  // --far: walks set off for the far spawner, and when the bot was first back within 16 blocks of the first.
+  let farWalks = 0;
+  let homeAt: number | undefined;
+  const homeWatch = setInterval(() => {
+    if (FAR && homeAt === undefined && bot.health > 0 && spawnerAt() < 16) homeAt = Date.now();
+  }, 250);
   // The walkin case: lowest health from the walk in beside the cage to the end of that turn.
   let walkFrom: number | undefined;
   let walkLow = Infinity;
@@ -410,6 +434,8 @@ async function main() {
       for (const [dx, dy, dz] of [[2, 1, 0], [1, 2, -2], [-1, 1, 2]]) inNether(`summon blaze ${C + dx} ${F + dy} ${C + dz}`);
     }
     if (/blazes within 20 blocks: leaving|Tunnelled \d+ blocks off through the rock from [^.]*blaze|Boxed a way out \d+ steps from [^.]*blaze/.test(text)) leftAt.push(Date.now());
+    const to = /^to the spawner at \((-?\d+), (-?\d+), (-?\d+)\)/.exec(text);
+    if (FAR && to && Number(to[1]) === FAR_X) farWalks++;
     const m = /not at the fortress yet: over to its nearest floor.* at \((-?\d+), (-?\d+), (-?\d+)\)/.exec(text);
     if (m && Math.hypot(Number(m[1]) - C, Number(m[3]) - C) < 40) {
       const last = leftAt.at(-1);
@@ -423,7 +449,7 @@ async function main() {
     if (LEAVE && turn > LEAVE && spawnerAt() >= 24) break;
     if (BRIDGE && turn > 1 && spawnerAt() >= 24) break;
     // As the agent does before each turn: let the reflexes finish (a hide waits for its shelter).
-    await reflexes.waitForCalm(30_000);
+    await Promise.race([reflexes.waitForCalm(30_000), timeUpWait]);
     if (timeUp) break;
     const release = await host.control.acquire('action');
     host.acting = true;
@@ -469,17 +495,19 @@ async function main() {
   clearInterval(healthWatch);
   clearInterval(walkWatch);
   clearInterval(shortWatch);
+  clearInterval(homeWatch);
   clearInterval(noSkeletons);
   reflexes.stop();
   const rods = countItem(bot, 'blaze_rod');
   const secs = Math.round((Date.now() - t0) / 1000);
   const away = spawnerAt();
-  const ok = WALKIN && ROOM_N >= 4 ? deaths === 0 && (walkFrom === undefined || walkCrowd < 4) : WALKIN ? deaths === 0 && walkWalled && walkLow >= 12 : CROWD ? deaths === 0 && walksBack === 0 : LEDGE ? deaths === 0 && lowest >= 12 : PERCH ? deaths === 0 && rods >= 3 : PILLAR || BRIDGE || LEAVE ? deaths === 0 && away >= 16 : WAY_BACK ? deaths === 0 && away >= 16 && backFood !== undefined && backFood >= WAY_BACK / 2 : rods >= 7 && deaths === 0;
-  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : SNOW ? ' (snowballs, no bow)' : ''}${LEAVE ? `, leaving from turn ${LEAVE}` : ''}${WAY_BACK ? `, ${FOOD} cooked beef, the way back ${WAY_BACK} food points` : ''}${BLOCKS !== undefined ? `, ${BLOCKS} blocks` : ''}: ${rods} rods in ${turns.length} turns (${secs} s${timeUp ? `, stopped at ${MINUTES} minutes` : ''}), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view, ${countItem(bot, 'netherrack') + countItem(bot, 'cobblestone')} blocks left${WALKIN ? `; ${ROOM_N} blazes without AI in the room; ${walkFrom === undefined ? 'never walked in beside the cage' : `walked in beside the cage ${Math.round((walkFrom - t0) / 1000)} s in with ${walkCrowd} blazes within 20 blocks, ${walkWalled ? 'walled in by it' : 'no walls by it'}, lowest health from then to the turn's end ${walkLow.toFixed(1)}`}` : ''}${WAY_BACK ? `; ${backAt === undefined ? `never set off back (food short ${shortAt === undefined ? 'never' : `from ${Math.round((shortAt - t0) / 1000)} s`}, ${foodPoints()} points left)` : `set off back ${Math.round((backAt - t0) / 1000)} s in with ${backFood} food points${shortAt === undefined ? '' : `, ${Math.round((backAt - shortAt) / 1000)} s after its food fell short`}`}` : ''}${CROWD ? `; left a crowd ${leftAt.length} times (with the start), walked back over to the spawner's floor ${walksBack} times within 5 minutes of that with the crowd there` : ''}`);
+  const ok = WALKIN && ROOM_N >= 4 ? deaths === 0 && (walkFrom === undefined || walkCrowd < 4) : WALKIN ? deaths === 0 && walkWalled && walkLow >= 12 : FAR ? deaths === 0 && farWalks === 0 && homeAt !== undefined : CROWD ? deaths === 0 && walksBack === 0 : LEDGE ? deaths === 0 && lowest >= 12 : PERCH ? deaths === 0 && rods >= 3 : PILLAR || BRIDGE || LEAVE ? deaths === 0 && away >= 16 : WAY_BACK ? deaths === 0 && away >= 16 && backFood !== undefined && backFood >= WAY_BACK / 2 : rods >= 7 && deaths === 0;
+  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : SNOW ? ' (snowballs, no bow)' : ''}${LEAVE ? `, leaving from turn ${LEAVE}` : ''}${WAY_BACK ? `, ${FOOD} cooked beef, the way back ${WAY_BACK} food points` : ''}${BLOCKS !== undefined ? `, ${BLOCKS} blocks` : ''}: ${rods} rods in ${turns.length} turns (${secs} s${timeUp ? `, stopped at ${MINUTES} minutes` : ''}), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view, ${countItem(bot, 'netherrack') + countItem(bot, 'cobblestone')} blocks left${WALKIN ? `; ${ROOM_N} blazes without AI in the room; ${walkFrom === undefined ? 'never walked in beside the cage' : `walked in beside the cage ${Math.round((walkFrom - t0) / 1000)} s in with ${walkCrowd} blazes within 20 blocks, ${walkWalled ? 'walled in by it' : 'no walls by it'}, lowest health from then to the turn's end ${walkLow.toFixed(1)}`}` : ''}${WAY_BACK ? `; ${backAt === undefined ? `never set off back (food short ${shortAt === undefined ? 'never' : `from ${Math.round((shortAt - t0) / 1000)} s`}, ${foodPoints()} points left)` : `set off back ${Math.round((backAt - t0) / 1000)} s in with ${backFood} food points${shortAt === undefined ? '' : `, ${Math.round((backAt - shortAt) / 1000)} s after its food fell short`}`}` : ''}${CROWD ? `; left a crowd ${leftAt.length} times (with the start), walked back over to the spawner's floor ${walksBack} times within 5 minutes of that with the crowd there` : ''}${FAR ? `; set off for the far spawner ${farWalks} times; ${homeAt === undefined ? 'never back within 16 blocks of the first spawner' : `back within 16 blocks of the first spawner ${Math.round((homeAt - t0) / 1000)} s in`}` : ''}`);
   for (const n of host.interrupts) log.info(`  interrupt: ${n}`);
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
   inNether(`forceload remove ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
-  if (CROWD) inNether(`forceload remove ${C - 32} ${C - 32} ${C + 80} ${C + 32}`);
+  if (FAR) inNether(`kill @e[type=!player,x=${FAR_X},y=${F},z=${C},distance=..48]`);
+  if (CROWD) inNether(`forceload remove ${C - 32} ${C - 32} ${C + EAST + 8} ${C + 32}`);
   bot.quit();
   setTimeout(() => process.exit(ok ? 0 : 1), 300);
 }

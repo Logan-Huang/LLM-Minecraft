@@ -202,6 +202,21 @@ export function trailMissHere(bot: Bot, target: Vec3, now = Date.now()): boolean
 }
 
 /**
+ * How a walk back along the bot's own trail ended: `keep` to go on with it in the next call, `miss`
+ * to note it as not to be walked again from here (noteTrailMiss). Kept unless it got to the trail's
+ * end (within 6 blocks), reached no waypoint, or ended on waypoints missed, three in a row or any
+ * within 10 blocks of where it set off: the trail is shut there. Recording 88's bot, out of food 217
+ * to 220 blocks from its portal (17 December, 07:24 to 07:33), reached 1 to 4 waypoints of the same
+ * walk back of 327 to 332, then missed 2 or 3 and was 0 to 8 blocks on, in each of 9 calls in a row:
+ * each waypoint reached kept the walk on for the next call.
+ */
+export function trailWalkEnd(w: { toEnd: number; done: number; missed: number; moved: number }): { keep: boolean; miss: boolean } {
+  const atEnd = w.toEnd <= 6;
+  const shut = !atEnd && (w.missed >= 3 || (w.missed > 0 && w.moved < 10));
+  return { keep: !atEnd && w.done > 0 && !shut, miss: shut || (w.done === 0 && w.moved < 4) };
+}
+
+/**
  * The bot's earlier visits to the dimension it is in, newest first: each the trail from coming in to
  * leaving, cut where the dimension changes or the trail jumps (as trailThisVisit), this visit left out.
  */

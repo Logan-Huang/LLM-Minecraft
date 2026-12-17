@@ -988,6 +988,39 @@ async function pillarBlaze(c: Ctx, secs: number): Promise<{ ok: boolean; detail:
   };
 }
 
+/** Walled in from three still blazes with no bow, then a blaze rod lies `dist` blocks east on the floor. */
+async function rodOutsideWalls(c: Ctx, dist: number): Promise<{ ok: boolean; detail: string }> {
+  const y = P + 34;
+  const x = CX - 12;
+  const z = CZ - 12;
+  cmd(`fill ${x - 9} ${y} ${z - 9} ${x + 9} ${y} ${z + 9} nether_bricks`);
+  for (const item of ['iron_sword', 'shield', 'cooked_beef 16', 'netherrack 32']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await waitFor(() => countItem(c.bot, 'netherrack') === 32, 3000);
+  await tp(c, x + 0.5, y + 1, z + 0.5);
+  await sleep(500);
+  const t0 = Date.now();
+  for (const [dx, dz] of [[-5.5, 8.5], [6.5, 7.5], [0.5, -9.5]]) cmd(`summon blaze ${x + dx} ${y + 4} ${z + dz} {NoAI:1b}`);
+  const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 12_000);
+  await sleep(3500);
+  cmd(`summon item ${x + dist + 0.5} ${y + 1} ${z + 0.5} {Item:{id:"minecraft:blaze_rod",count:1}}`);
+  const got = await waitFor(() => countItem(c.bot, 'blaze_rod') >= 1, 20_000);
+  await waitFor(() => !c.reflexes.busy, 8000);
+  const p = c.bot.entity.position;
+  const backIn = c.reflexes.sheltered?.type === 'box' && Math.floor(p.x) === x && Math.floor(p.z) === z;
+  const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
+  cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
+  cmd(`kill @e[type=item,x=${x},y=${y},z=${z},distance=..20]`);
+  cmd(`fill ${x - 10} ${y} ${z - 10} ${x + 10} ${y + 8} ${z + 10} air`);
+  await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+  return {
+    ok: walled && got && backIn && c.bot.health > 0,
+    detail: `${notes.join(' / ')} | walled ${walled}, rod ${got}, back in ${backIn} after ${((Date.now() - t0) / 1000).toFixed(0)} s | health ${c.bot.health.toFixed(1)}`,
+  };
+}
+
 async function witherTrio(c: Ctx, blaze: 'none' | 'still' | 'live'): Promise<{ ok: boolean; detail: string }> {
   // Recording 49 in a fortress: a bot at full health in iron armour and a gold helmet, iron sword,
   // shield, a bow with 25 arrows and 72 blocks, two wither skeletons walking up from 5 and 7 blocks and a third a few
@@ -2678,6 +2711,39 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return {
       ok: done && alive && !inLava && health >= h0 - 1,
       detail: `${h?.note ?? h?.error ?? 'nothing'} | pocket/gap ${cells} | health ${h0} → ${health} | ${c.reflexes.history.map((q) => q.name).join(',')}`,
+    };
+  },
+
+  async 'lava-no-blocks'(c) {
+    // Lava let out two blocks from a bot on open floor with no blocks to put in its way: a player
+    // steps back from it. The step away found no way: the burn just noted (noteBurn) put every step
+    // within 2 blocks of the lava over the path search's limit. "could not block it or get away"
+    // comes up 18 times in the logs of six runs (what stopped those is not known).
+    const x = CX + 30;
+    const z = CZ - 30;
+    const y = P + 14;
+    cmd(`clear ${c.name}`);
+    cmd(`fill ${x - 6} ${y - 1} ${z - 6} ${x + 6} ${y - 1} ${z + 6} stone`);
+    cmd(`fill ${x - 6} ${y} ${z - 6} ${x + 6} ${y + 2} ${z + 6} air`);
+    for (const [dx, dz] of [[1, 0], [3, 0], [2, 1], [2, -1]]) cmd(`setblock ${x + dx} ${y} ${z + dz} stone`);
+    cmd(`setblock ${x + 2} ${y} ${z} lava`);
+    await sleep(800);
+    await tp(c, x + 0.5, y, z + 0.5);
+    await sleep(1500);
+    const h0 = c.bot.health;
+    cmd(`setblock ${x + 1} ${y} ${z} air`);
+    const done = await waitFor(() => c.reflexes.history.some((h) => h.name === 'block-lava'), 8000);
+    await sleep(4000);
+    const h = c.reflexes.history.find((q) => q.name === 'block-lava');
+    const inLava = ['lava', 'escape-lava'].some((n) => c.reflexes.history.some((q) => q.name === n));
+    const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+    const health = c.bot.health;
+    const p = c.bot.entity.position.floored();
+    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+    cmd(`fill ${x - 7} ${y - 1} ${z - 7} ${x + 7} ${y + 2} ${z + 7} air`);
+    return {
+      ok: done && alive && !inLava && health >= h0 - 1 && /stepped away/.test(h?.note ?? ''),
+      detail: `${h?.note ?? h?.error ?? 'nothing'} | health ${h0} → ${health} | at ${p} | ${c.reflexes.history.map((q) => q.name).join(',')}`,
     };
   },
 
@@ -5001,38 +5067,15 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     // window fight; then a blaze rod lies 3 blocks off on the floor. A player dashes out for it and
     // back in. Rods of blazes shot from the walls fell 2 to 9 blocks off, and with the crowd about
     // the walls never came down: a test bot had none after 10 kills and 10 turns.
-    const y = P + 34;
-    const x = CX - 12;
-    const z = CZ - 12;
-    cmd(`fill ${x - 6} ${y} ${z - 6} ${x + 6} ${y} ${z + 6} nether_bricks`);
-    for (const item of ['iron_sword', 'shield', 'cooked_beef 16', 'netherrack 32']) cmd(`give ${c.name} ${item}`);
-    for (const [slot, item] of [['head', 'iron_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
-      cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
-    }
-    await waitFor(() => countItem(c.bot, 'netherrack') === 32, 3000);
-    await tp(c, x + 0.5, y + 1, z + 0.5);
-    await sleep(500);
-    const t0 = Date.now();
-    for (const [dx, dz] of [[-5.5, 8.5], [6.5, 7.5], [0.5, -9.5]]) cmd(`summon blaze ${x + dx} ${y + 4} ${z + dz} {NoAI:1b}`);
-    const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 12_000);
-    await sleep(3500);
-    cmd(`summon item ${x + 3.5} ${y + 1} ${z + 0.5} {Item:{id:"minecraft:blaze_rod",count:1}}`);
-    const got = await waitFor(() => countItem(c.bot, 'blaze_rod') >= 1, 20_000);
-    await waitFor(() => !c.reflexes.busy, 8000);
-    const p = c.bot.entity.position;
-    const backIn = c.reflexes.sheltered?.type === 'box' && Math.floor(p.x) === x && Math.floor(p.z) === z;
-    const notes = c.reflexes.history.map((h) => `${h.name}: ${h.note ?? h.error}`);
-    cmd(`kill @e[type=blaze,x=${x},y=${y},z=${z},distance=..40]`);
-    cmd(`kill @e[type=item,x=${x},y=${y},z=${z},distance=..20]`);
-    cmd(`fill ${x - 7} ${y} ${z - 7} ${x + 7} ${y + 8} ${z + 7} air`);
-    await tp(c, CX + 0.5, P + 1, CZ + 0.5);
-    return {
-      ok: walled && got && backIn && c.bot.health > 0,
-      detail: `${notes.join(' / ')} | walled ${walled}, rod ${got}, back in ${backIn} after ${((Date.now() - t0) / 1000).toFixed(0)} s | health ${c.bot.health.toFixed(1)}`,
-    };
+    return rodOutsideWalls(c, 3);
   },
 
-
+  async 'rod-far-outside-walls'(c) {
+    // As rod-outside-walls, the rod 6 blocks off. Recording 88's bot went out of its walls twice at
+    // 07:07 for a rod 4 blocks off and gave up both walks out, 3 moves long, after 2 s: the time a
+    // reflex walk had with gotoGoal's 3 s kept back. On this open floor the walk takes under 2 s.
+    return rodOutsideWalls(c, 6);
+  },
   async 'leave-walls-by-code'(c) {
     // Walled in from three blazes (no AI), two of which then go; the agent's code digs through the
     // wall away from the third and walks off (back to the portal for food, say). The walls are the

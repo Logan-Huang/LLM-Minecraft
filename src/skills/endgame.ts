@@ -18,7 +18,7 @@ import { coverItem, ENDER_HOLDABLE, leaveWater } from '../reflex/behaviours.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { isWaterBlock } from '../bot/water.js';
 import { findSafeSpots, netherCrowd } from '../reflex/senses.js';
-import { noteTrailMiss, trailEarlier, trailEarlierVisits, trailHome, trailMissHere, trailThisVisit, trailToward } from '../bot/trail.js';
+import { noteTrailMiss, trailEarlier, trailEarlierVisits, trailHome, trailMissHere, trailThisVisit, trailToward, trailWalkEnd } from '../bot/trail.js';
 import { inPlainSight } from '../bot/sightings.js';
 import { restUp } from './survival.js';
 import { approach, backToRock, fetchDrops, fillerCount, keepPickaxe, lavaOverhead, netherLeg, outFromUnderLava, pickaxeMakings, pickaxeUsesLeft, restockFiller, towerUp } from './nether.js';
@@ -1780,7 +1780,15 @@ async function ashore(ctx: SkillContext, target: Vec3): Promise<{ at?: Vec3; not
   return { at: ok ? bot.entity.position.floored() : undefined, note: `${ok ? 'ashore' : 'not ashore'} at ${fmt(bot.entity.position.floored())}, for ${fmt(stand)}: ${steps.join('; ')}` };
 }
 
-/** Where travelTo last went back along the bot's own trail to, by bot, and when (see backAlongTrail). */
+/**
+ * Where travelTo last went back along the bot's own trail to, by bot, and when (see backAlongTrail):
+ * a walk taken because the straight way went nowhere, to keep to in the next calls. Not a walk home
+ * along a route given (trailHome's, trailEarlier's): the next call works that out afresh, from where
+ * the bot then is. Kept to, it was walked by way of trailToward, which goes back over everything
+ * since the bot came in, the way it has just walked included. Recording 88's bot, out of food at 4
+ * health 53 blocks from its portal, after a flee stopped its call, went 135 blocks back the way it
+ * had just come in the next one, by all signs so: three calls later it was 218 blocks off.
+ */
 const alongTrail = new WeakMap<object, { target: Vec3; at: number }>();
 
 /**
@@ -1793,7 +1801,7 @@ async function backAlongTrail(ctx: SkillContext, target: Vec3, given?: Vec3[]): 
   const { bot } = ctx;
   const route = given ?? trailToward(trailThisVisit(bot), bot.entity.position, target);
   if (!route) return undefined;
-  alongTrail.set(bot, { target: target.clone(), at: Date.now() });
+  if (!given) alongTrail.set(bot, { target: target.clone(), at: Date.now() });
   const from = bot.entity.position.clone();
   let done = 0;
   let missed = 0;
@@ -1813,10 +1821,11 @@ async function backAlongTrail(ctx: SkillContext, target: Vec3, given?: Vec3[]): 
     }
   }
   // At the trail's nearest point to the place: on from here as usual. Nor kept to in the next calls
-  // when not one waypoint was reached: the straight way first then.
-  if (bot.entity.position.distanceTo(route.at(-1)!) <= 6 || done === 0) alongTrail.delete(bot);
-  // Not one waypoint from where it stands: not this walk again from here (see trailMissHere).
-  if (done === 0 && bot.entity.position.distanceTo(from) < 4) noteTrailMiss(bot, target);
+  // when not one waypoint was reached, or when the trail is shut here (see trailWalkEnd): the
+  // straight way first then, and not this walk again from here (see trailMissHere).
+  const end = trailWalkEnd({ toEnd: bot.entity.position.distanceTo(route.at(-1)!), done, missed, moved: bot.entity.position.distanceTo(from) });
+  if (!end.keep) alongTrail.delete(bot);
+  if (end.miss) noteTrailMiss(bot, target);
   return { done, of: route.length };
 }
 
@@ -1886,7 +1895,7 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
   let asideMissed = 0;
   const nether = /nether/.test(String(bot.game?.dimension ?? ''));
   const sticky = alongTrail.get(bot);
-  if (!overworld && sticky && sticky.target.distanceTo(target) < 4 && Date.now() - sticky.at < 10 * 60_000 && timeLeft(ctx) > 20_000) {
+  if (!overworld && sticky && sticky.target.distanceTo(target) < 4 && Date.now() - sticky.at < 10 * 60_000 && !trailMissHere(bot, target) && timeLeft(ctx) > 20_000) {
     traced = await backAlongTrail(ctx, target);
     // No way on along this visit's trail (the walk under way is along an earlier visit's, below):
     // that one again.

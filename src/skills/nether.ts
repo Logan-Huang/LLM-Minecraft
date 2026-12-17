@@ -31,6 +31,11 @@ const { goals } = pathfinderPkg;
 const FORTRESS_BLOCKS = ['nether_bricks', 'nether_brick_fence', 'nether_brick_stairs', 'cracked_nether_bricks', 'chiseled_nether_bricks'];
 /** Farther than this from the nearest fortress floor, killBlazes is not at the fortress yet: over to it first. */
 const OFF_FORTRESS = 16;
+/**
+ * Farther than this, a spawner is not walked to with a crowd of blazes left nearer (see crowdsLeftOf):
+ * the bot waits off that crowd for it to despawn and goes back to its spawner (see killBlazes).
+ */
+export const FAR_SPAWNER = 48;
 
 function inNether(ctx: SkillContext): void {
   const dim = dimensionOf(ctx.bot);
@@ -2375,11 +2380,14 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
    * (they do with the bot 32 blocks or more off), as a player does. Returns undefined to go on: a
    * blaze came after it, the crowd is gone, or its 5 minutes are up; else the note to end the call on.
    */
-  async function waitOffCrowd(z: { p: Vec3; at: number }): Promise<string | undefined> {
+  async function waitOffCrowd(z: { p: Vec3; at: number }, mustGetOff = false): Promise<string | undefined | false> {
     if (bot.entity.position.distanceTo(z.p) < CROWD_ZONE) {
-      ctx.log(`no other spawner: off to 40 blocks from the blazes left at ${fmt(z.p)}`);
+      ctx.log(`${mustGetOff ? 'the other spawner far off' : 'no other spawner'}: off to 40 blocks from the blazes left at ${fmt(z.p)}`);
       await gotoGoal(ctx, new goals.GoalInvert(new goals.GoalNear(z.p.x, z.p.y, z.p.z, CROWD_ZONE)), Math.min(25_000, timeLeft(ctx) - 8000)).catch(() => {});
     }
+    // Under 33 blocks from them still (no way off found), they never despawn: no use waiting there.
+    // With `mustGetOff`, false then, for the caller to go elsewhere.
+    if (mustGetOff && bot.entity.position.distanceTo(z.p) < 33 && !pickBlaze()) return false;
     const until = z.at + SPAWNER_MISS_MS;
     const held = () => crowdsLeftOf(bot).includes(z);
     while (Date.now() < until && held() && timeLeft(ctx) > 10_000 && !pickBlaze()) await sleepCtx(ctx, 500);
@@ -2643,6 +2651,8 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   async function blazeLoop(): Promise<string> {
     const retreatedAt = () => lastRetreat.get(bot) ?? 0;
     let restocked = 0;
+    // No way found 33 blocks or more off a crowd left (see waitOffCrowd): on to the far spawner.
+    let cannotWaitOff = false;
     while (got() < want) {
       checkAbort(ctx);
       if (timeLeft(ctx) < 10_000) {
@@ -3007,6 +3017,42 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
       }
       const me = bot.entity.position;
       const spawner = pickSpawner(128);
+      // A crowd of blazes left less than 5 minutes ago nearer than the spawner picked, that one 48
+      // blocks or more off: off to 40 blocks from the crowd and wait there for it to despawn (see
+      // waitOffCrowd), then back to its spawner, as a player who knows the way there does, rather than
+      // set off across the Nether for the far one. Recording 88's bot, by two spawners 105 blocks
+      // apart, twice left a crowd at one and set off for the other, 101 and 73 blocks off; 3 and 5
+      // minutes later, the crowd gone, it was sent back to the first, 77 and 88 blocks off by then.
+      // Over five runs and two benches, 11 of 14 such walks never came within 16 blocks of the far
+      // spawner.
+      if (spawner && !cannotWaitOff && spawner.distanceTo(me) > FAR_SPAWNER) {
+        const far = spawner.distanceTo(me);
+        const zone = crowdsLeftOf(bot)
+          // Near enough to tell when they are gone (see crowdGone): within 48 blocks once off them.
+          .filter((z) => z.p.distanceTo(me) < far && z.p.distanceTo(me) < 52)
+          .sort((a, b) => a.p.distanceTo(me) - b.p.distanceTo(me))[0];
+        if (zone) {
+          ctx.log(`the spawner at ${fmt(spawner)} is ${Math.round(far)} blocks off: waiting off the blazes left at ${fmt(zone.p)} for them to despawn instead`);
+          const waited = await waitOffCrowd(zone, true);
+          if (waited === false) {
+            cannotWaitOff = true;
+            ctx.log(`no way found 32 blocks or more from the blazes left at ${fmt(zone.p)}: on to the spawner at ${fmt(spawner)}`);
+            continue;
+          }
+          if (waited) {
+            note = waited;
+            break;
+          }
+          // Gone: their spawner, passed over while they were there, is the one to go back to.
+          if (!crowdsLeftOf(bot).includes(zone)) {
+            for (const p of bot.findBlocks({ matching: blockIds(ctx, ['spawner']), maxDistance: 128, count: 8 })) {
+              if (p.distanceTo(zone.p) < 8 && farSpawners.delete(p.toString())) ctx.log(`the blazes left at ${fmt(zone.p)} are gone: back to the spawner at ${fmt(p)}`);
+            }
+          }
+          await sleepCtx(ctx, 250);
+          continue;
+        }
+      }
       if (!spawner) {
         // Walk on through the fortress: to its far end, where the corridors go on.
         // Corridor floors (bricks with room to stand) near its own level, not a wall across the lava.

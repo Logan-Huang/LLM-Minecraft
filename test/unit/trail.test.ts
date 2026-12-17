@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vec3 } from 'vec3';
-import { noteTrailMiss, recordTrail, routeBack, trailBefore, trailEarlier, trailEarlierVisits, trailHome, trailMissHere, trailThisVisit, trailToward } from '../../src/bot/trail.js';
+import { noteTrailMiss, recordTrail, routeBack, trailBefore, trailEarlier, trailEarlierVisits, trailHome, trailMissHere, trailThisVisit, trailToward, trailWalkEnd } from '../../src/bot/trail.js';
 import { CROWD_ZONE, crowdGone, crowdToLeave, nearCrowdLeft } from '../../src/skills/nether.js';
 import { roundCrowd } from '../../src/skills/endgame.js';
 
@@ -171,6 +171,24 @@ test('trailToward: of the times it passed by the place, the latest', () => {
   const trail = path(new Vec3(0, 50, 0), new Vec3(60, 50, 0), new Vec3(0, 50, 1), new Vec3(-90, 50, 1));
   const route = trailToward(trail, new Vec3(-90, 50, 1), new Vec3(0, 50, 0))!;
   assert.ok(route.every((w) => w.x <= 1), `never out east: ${route.map((w) => w.x.toFixed(0)).join(',')}`);
+});
+
+test('a walk home 53 blocks from the portal: trailHome goes straight, trailToward back the way it just came (recording 88)', () => {
+  // Out from the portal east, then round north-west to a fortress 600 blocks off; home along that
+  // trail as far as (-184, -171), then straight for the portal, to 53 blocks from it at (-114, -6).
+  const portal = new Vec3(-77, 44, 31);
+  const out = path(portal, new Vec3(-40, 44, -60), new Vec3(-184, 44, -171), new Vec3(-184, 44, -560));
+  const home = path(new Vec3(-184, 44, -560), new Vec3(-184, 44, -171), new Vec3(-114, 44, -6)).slice(1);
+  const trail = [...out, ...home];
+  const at = new Vec3(-114, 44, -6);
+  assert.ok(Math.abs(at.distanceTo(portal) - 53) < 1);
+  // Worked out afresh, no way home along the trail (it is much the longer way): straight on.
+  assert.equal(trailHome(trail, at, portal), undefined);
+  // trailToward (for when the straight way goes nowhere) goes back over the straight walk first.
+  const back = trailToward(trail, at, portal)!;
+  assert.ok(back, 'a way along the trail');
+  assert.ok(back[3]!.distanceTo(portal) > at.distanceTo(portal) + 10, `its first steps go away from the portal: ${back[3]}`);
+  assert.ok(back.length * 6 > 4 * at.distanceTo(portal), `${back.length} waypoints for 53 blocks`);
 });
 
 test('trailThisVisit: only the trail since the bot came into this dimension, cut at a jump', () => {
@@ -362,4 +380,23 @@ test('roundCrowd: aside from a crowd left on the way on, then straight on past i
   // On the other side of them, east of the way: aside east.
   const east = roundCrowd({ x: 85, z: -472 }, 85, 36, [crowd]);
   assert.ok(east && east.dx > 0.9, `east (${east?.dx.toFixed(2)})`);
+});
+
+test('trailWalkEnd: a walk back that reached a waypoint or two and then missed is not kept to (recording 88)', () => {
+  // Recording 88's calls from 07:24 to 07:33: 1 to 4 waypoints of 327 to 332 reached, then 2 or 3
+  // missed, 0 to 8 blocks on, some 300 waypoints still to go.
+  for (const [done, missed, moved] of [[3, 3, 8], [2, 3, 4], [1, 3, 0], [1, 2, 0], [1, 2, 1], [1, 3, 6], [4, 3, 7], [1, 3, 2], [1, 2, 5]]) {
+    const end = trailWalkEnd({ toEnd: 200, done: done!, missed: missed!, moved: moved! });
+    assert.deepEqual(end, { keep: false, miss: true }, `${done} reached, ${missed} missed, ${moved} blocks on`);
+  }
+  // A walk that went on well and ran out of time (a waypoint missed as it did, 40 blocks on): kept to.
+  assert.deepEqual(trailWalkEnd({ toEnd: 90, done: 41, missed: 1, moved: 40 }), { keep: true, miss: false });
+  assert.deepEqual(trailWalkEnd({ toEnd: 90, done: 20, missed: 0, moved: 30 }), { keep: true, miss: false });
+  // Three in a row missed far along: shut there too.
+  assert.deepEqual(trailWalkEnd({ toEnd: 90, done: 30, missed: 3, moved: 50 }), { keep: false, miss: true });
+  // At the trail's end: done with it, no miss.
+  assert.deepEqual(trailWalkEnd({ toEnd: 4, done: 12, missed: 3, moved: 2 }), { keep: false, miss: false });
+  // No waypoint reached: not kept; a miss only from about where it set off (as before).
+  assert.deepEqual(trailWalkEnd({ toEnd: 90, done: 0, missed: 3, moved: 1 }), { keep: false, miss: true });
+  assert.deepEqual(trailWalkEnd({ toEnd: 90, done: 0, missed: 0, moved: 12 }), { keep: false, miss: false });
 });

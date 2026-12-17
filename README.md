@@ -3363,6 +3363,40 @@ once and kills the piglin from its pillar without being hit (3 of 3).
 npm run test:reflexes -- --only piglin-low
 ```
 
+The reflexes' walks get their whole time (`reflexWalk`). `gotoGoal` keeps 3 s of a skill's time
+back for what comes after the walk (`WALK_RESERVE_MS`), so a reflex that gave its walk 5 s gave it
+2. Recording 88's bot, walled in by a blaze spawner, went out for a blaze rod 4 blocks off twice at
+07:07 and gave up both walks out after 2 s ("Walking there took longer than 2s", a path of 3
+moves). Now the walks of the perch reach, fire, hot floor, lava, loot after a fight, fight footing,
+rod sortie out and back, and breath reflexes are given their time and the 3 s on top. The
+`rod-far-outside-walls` scenario is `rod-outside-walls` with the rod 6 blocks off. It passes on the
+code before too (2 of 2) as on the new (3 of 3): on its open floor the walk out takes under 2 s, so
+it does not show the recording's loss.
+
+When lava runs at the bot and it has no block to put in the way, the block-lava reflex steps away to
+dry ground. It noted the burn (`noteBurn`) before that step, and the path search's cost for cells
+within 2 blocks of lava touched lately, 60 a block at the feet and 60 at the head, is over the 100 a
+step it takes: it found no step at all ("no way … searched 1"), and the reflex ended "could not block
+it or get away". That line comes up 18 times in the logs of six runs (what stopped those walks is
+not known). Now the burn is noted after the step, and if lava still comes at the bot after the walk,
+it steps straight to the spot with the movement keys when that is 2.5 blocks or less over open,
+floored cells with no lava. The `lava-no-blocks` scenario lets lava out two blocks east of the bot
+on a stone floor, the bot with nothing in its bag. It passes when the reflex stepped away, the bot
+is alive, never in lava, and lost at most 1 health. The code before failed it (health 20 to 5 and 9,
+2 of 2), and so did the walk with its whole time alone (health 20 to 8 or 9, 3 of 3); with the burn
+noted after the step it stepped west, away from the lava, and lost no health (3 of 3). The lava-pocket, lava-escape, lava-lip,
+lavafall-by-bridge, standing-in-fire, magma-floor and rod-far-outside-walls scenarios passed with it,
+one run each (fixed: since the code of 17 December 07:42; scenario `lava-no-blocks`, old 0 of 2, new 3 of 3; not yet in a live
+run).
+
+```bash
+npm run test:reflexes -- --only lava-no-blocks
+```
+
+```bash
+npm run test:reflexes -- --only rod-far-outside-walls
+```
+
 The stalactite check builds a block of stone in the sky at x/z 6700 with a cave 22 blocks deep in
 it and a stalactite hanging from the cave's roof under the bot, and has `digDown` take the bot down
 to the cave's floor level. It passes when the bot never enters the cave and the stalactite is still
@@ -3455,6 +3489,31 @@ kept off round the sculk, ran out after 10 s before it dug the ore from where it
 
 ```bash
 npm run test:sculk-turn
+```
+
+Where the way ahead is stopped in its first block, `getDiamonds` now turns its branch mine
+(`branchOn`), as a player does: ahead, then left or right (picked at random), then the other side,
+then back along its own tunnel; with every way stopped in its first block it digs 6 blocks down (not
+below y −58), or else climbs 6 up, and mines on from there. It used to tunnel ahead only: side run
+16's bot, on the code of 17 December 04:16, at y −47 to −50 tunnelled 0 blocks in 551 calls in a row
+from 07:11 to 07:27, a call every 1 to 2 s, stopped by water or lava by the next cell. `--case water`
+puts a water source 2 blocks east of the pocket, on the mine's line, and deepslate diamond ore at head
+height 6 blocks north and 6 south; it calls `getDiamonds(3)` again and again for 60 s, as the planner
+would, and passes with a diamond and the bot never above y −45. `--case boxed` puts water 2 blocks off
+on every side and no ore, and passes with the bot 3 blocks or more from the start and never above
+y −40. The code before made 40 to 45 calls in each 60 s and moved 0 blocks. The new code tunnelled 0
+blocks east, turned north and stopped after 6 blocks for the diamond in sight, or, boxed in, dug down
+6 and tunnelled on south, 25 to 53 blocks from the start (fixed: since the code of 17 December 07:42;
+scenario `sculk-turn --case water`, old 0 of 2, new 2 of 3, the third got its diamond and then a
+zombie killed it in the tunnel, with no reflexes in the check; scenario `sculk-turn --case boxed`, old
+0 of 1, new 3 of 3; not yet in a live run).
+
+```bash
+npm run test:sculk-turn -- --case water
+```
+
+```bash
+npm run test:sculk-turn -- --case boxed
 ```
 
 The fortress sight bench starts a bot in the Nether at four spots 3000 blocks apart in a world not
@@ -4443,6 +4502,29 @@ tunnel and arrived in its first call, 31 s each time, breaking nothing, in 3 of 
 npm run test:trail-home
 ```
 
+A walk `travelTo` takes back along the bot's own trail because the straight way went nowhere is kept
+to in the calls after it, so that a call cut short does not turn the bot round. A walk home along a
+route that `trailHome` or `trailEarlier` gave was kept to the same way, and the next call walked it
+by way of `trailToward`, which goes back over everything since the bot came in, the way it has just
+walked included. Recording 88's bot, out of food at 4 health 53 blocks from its portal in the
+Nether, after a flee stopped its call, by all signs went 135 blocks back the way it had just come in
+the next call, and three calls later was 218 blocks off at 3.7 health. Now only a walk taken because
+the straight way went nowhere is kept to; a route given is worked out afresh in the next call, from
+where the bot then is. On a trail laid like that bot's (out east, round north-west to the fortress,
+home along it and then straight), 53 blocks from the portal `trailHome` goes straight on, while
+`trailToward` first goes away from the portal, back along the straight walk (fixed: since the code
+of 17 December 07:42; unit test; not yet in a live run).
+
+A walk back along the trail was kept to in the next call whenever it reached one waypoint, however
+it ended. The same bot, 217 to 220 blocks from its portal from 07:24 to 07:33, reached 1 to 4
+waypoints of the same walk back (of 327 to 332), then missed 2 or 3, and ended 0 to 8 blocks from
+where it set off, in each of 9 calls in a row, 50 s a call. Now a walk that ends on waypoints
+missed, three in a row or any within 10 blocks of where it set off, is not kept to, and is noted as
+a miss there (`trailMissHere`): the next call goes the straight way, and no trail walk from that
+spot for 10 minutes. A walk that ran out of time 40 blocks on, a waypoint missed as it did, is still
+kept to (fixed: since the code of 17 December 07:42; unit test `trailWalkEnd`; not yet in a live
+run).
+
 The deep-climb check (`test/integration/deep-climb.ts`) is for recording 83's climb out of the rock
 with no pickaxe. By day with nothing hostile about, it clears a cell 1 by 2 at a spot in the rock
 and stands the bot in it with what that bot had to climb with: a stone axe and a stone sword, 9
@@ -4855,6 +4937,29 @@ in; it has not been shown to get more rods.
 
 ```bash
 npm run test:blaze-spawner -- --case crowd --turns 14 --minutes 10
+```
+
+With a crowd of blazes just left at one spawner, `killBlazes` picked the nearest other spawner and
+set off for it, however far. Recording 88's bot, by two spawners 105 blocks apart, twice left a crowd
+at one and set off for the other, 101 and 73 blocks off; 3 and 5 minutes later, the crowd gone, it
+was sent back to the first, 77 and 88 blocks off by then. Over five runs and two benches (jobs 1024,
+1043, 1172, 1208, 1276, 1388 and 1421), 11 of 14 such walks never came within 16 blocks of the far
+spawner. Now, when the spawner picked is more than 48 blocks off (`FAR_SPAWNER`) and a crowd left in
+the last 5 minutes is nearer and under 52 blocks off, the bot goes 40 blocks off that crowd, waits
+there for it to despawn (it does with the bot 32 blocks or more off), and then goes back to its
+spawner, as a player who knows the way there does. If it finds no way 33 blocks or more off them, it
+goes on to the far spawner as before. `--far` adds to the `crowd` case a second spawner on a floor of
+its own 100 blocks east of the first, 55 from the bot, the room run on east to it. It passes with no
+death, no walk set off for the far spawner, and the bot back within 16 blocks of the first spawner
+before the time is up. The check's `--minutes` now also ends a wait for calm that would run past it.
+The code before set off for the far spawner 55 blocks off in its first turn (by its log; that
+copy of the check had no `--minutes` fix and gave no result line). The new code waited off the crowd
+instead, was back within 16 blocks of the first spawner 139 s in, never set off for the far one, and
+got 6 rods in 11 turns with no death (fixed: since the code of 17 December 07:42; scenario `crowd
+--far`, old 0 of 1, new 1 of 1, more runs under way; not yet in a live run).
+
+```bash
+npm run test:blaze-spawner -- --case crowd --far --turns 14 --minutes 8
 ```
 
 The fortress-trail check runs `findFortress('west')` for 150 s at the end of its own tunnel, as
