@@ -1784,6 +1784,46 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'chicken-jockey'(c) {
+    // Recording 88's second death: a baby zombie riding a chicken hit the bot from full health to
+    // dead in 25 s, and no reflex fought or fled it until the last 4 s. A server sends a rider's
+    // turns but not its position, so the zombie stood, for the bot, where it got on; the nearest
+    // mob at each hit was the chicken. Here the jockey starts 16 blocks off (out of the fight
+    // reflex's reach as it gets on) and runs at a bot in an iron chestplate with an iron sword.
+    cmd(`give ${c.name} iron_sword`);
+    cmd(`item replace entity ${c.name} armor.chest with iron_chestplate`);
+    await sleep(500);
+    let died = false;
+    const onDeath = () => {
+      died = true;
+    };
+    c.bot.on('death', onDeath);
+    let low = c.bot.health;
+    const watch = setInterval(() => {
+      if (c.bot.health > 0) low = Math.min(low, c.bot.health);
+    }, 50);
+    const action = await c.host.startAction();
+    cmd(`summon chicken ${CX + 0.5} ${P + 1} ${CZ + 16.5} {Passengers:[{id:"minecraft:zombie",IsBaby:1b}]}`);
+    const zombie = () => Object.values(c.bot.entities).find((e) => e.name === 'zombie');
+    const seen = await waitFor(() => Boolean(zombie()), 5000);
+    const t0 = Date.now();
+    const reason = await Promise.race([action.interrupted, sleep(30_000).then(() => '')]);
+    action.stop();
+    const gone = await waitFor(() => died || !zombie(), 30_000);
+    clearInterval(watch);
+    const secs = (Date.now() - t0) / 1000;
+    await waitFor(() => !c.reflexes.busy, 5000);
+    c.bot.removeListener('death', onDeath);
+    const alive = !died && c.bot.health > 0 && c.host.deaths.length === 0;
+    const notes = c.reflexes.history.filter((h) => ['fight', 'flee', 'hide', 'eat'].includes(h.name) && (h.note ?? h.error)).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    cmd(`kill @e[type=zombie,x=${CX},y=${P},z=${CZ},distance=..40]`);
+    cmd(`kill @e[type=chicken,x=${CX},y=${P},z=${CZ},distance=..40]`);
+    return {
+      ok: seen && alive && gone && !zombie() && /zombie/.test(reason),
+      detail: `interrupt="${reason}" | ${notes.join(' / ') || 'no fight'} | health lowest ${low.toFixed(1)}, ${alive ? `now ${c.bot.health.toFixed(1)}` : 'dead'}; zombie ${zombie() ? 'still there' : 'gone'} after ${secs.toFixed(0)} s`,
+    };
+  },
+
   async 'three-zombies-sword'(c) {
     // With a sword, up to three is a fight; no saturation, so no fast regeneration to hide damage.
     cmd(`give ${c.name} stone_sword`);
