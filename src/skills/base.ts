@@ -190,15 +190,30 @@ export function deepInRock(bot: Bot): boolean {
   return light !== undefined && light < 8 && underRock(bot, 8);
 }
 
-/** Solid blocks over the bot's head, `n` or more of the 30 above it (3: under rock, not under a roof or leaves). */
+/**
+ * Solid blocks over the bot's head, `n` or more of the 30 above it (3: under rock, not under a roof or
+ * leaves); or, at the foot of a shaft one block wide open to the sky (nothing solid straight up),
+ * rock (6 or more solid blocks over) on three or four sides. Recording 89's bot, having dug straight down from y 102 to y 16 for
+ * iron, was taken for out in the open there: no branch mine with none in sight, and it was sent to
+ * explore and climbed back up to y 64.
+ */
 export function underRock(bot: Pick<Bot, 'blockAt' | 'entity'>, n = 3): boolean {
   const p = bot.entity.position.floored();
-  let solid = 0;
-  for (let dy = 2; dy <= 30 && solid < n; dy++) {
-    const b = bot.blockAt(p.offset(0, dy, 0));
-    if (b?.boundingBox === 'block' && !TREE.test(b.name)) solid++;
-  }
-  return solid >= n;
+  const over = (q: Vec3, need: number) => {
+    let solid = 0;
+    for (let dy = 2; dy <= 30 && solid < need; dy++) {
+      const b = bot.blockAt(q.offset(0, dy, 0));
+      if (b?.boundingBox === 'block' && !TREE.test(b.name)) solid++;
+    }
+    return solid;
+  };
+  const own = over(p, n);
+  if (own >= n) return true;
+  // Open straight up (the shaft), not a roof or an overhang with some rock over the head.
+  if (own > 0) return false;
+  let walls = 0;
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) if (over(p.offset(dx, 0, dz), Math.max(n, 6)) >= Math.max(n, 6)) walls++;
+  return walls >= 3;
 }
 /**
  * A tree is not rock: recording 47's bot, at the foot of the trunk it was cutting with two logs and

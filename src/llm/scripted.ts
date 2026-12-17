@@ -563,7 +563,13 @@ const demoRules: Script = (req, callIndex) => {
   // pickaxes wore out on netherrack in 34 minutes, and with a stick, 3 cobbled deepslate and 2
   // diamonds left it dug on with a stone axe, some 10 blocks a turn, 50 blocks over its portal.
   const netherBound = ['bow_arrows', 'diamond_pickaxe', 'obsidian', 'nether_portal', 'gold_helmet', 'enter_nether', 'blaze_rods'].includes(milestone);
-  const woodWanted = netherBound ? NETHER_WOOD : 12;
+  // Down a mine: 12 for sticks, and the wood for what is still to make down there on top: the shield
+  // (6 planks) before the armour is done, a table (4) if none is carried. Recording 89's bot went
+  // down with 12 planks' worth, made its shield, a second table for the one left behind when an action
+  // timed out, an axe and four stone pickaxes, and at y 16 the last one wore out with no stick left:
+  // 8 minutes to dig up to the trees by hand.
+  const shieldToCome = ['torches', 'bed', 'iron_pickaxe', 'iron_armor'].includes(milestone) && !/\bshield\b/.test(`${inventory} ${equipped}`);
+  const woodWanted = netherBound ? NETHER_WOOD : 12 + (shieldToCome ? 6 : 0) + (/crafting_table x/.test(inventory) ? 0 : 4);
   // With next to none (under 8 planks' worth: a table and two pickaxes' sticks), bound for the Nether:
   // to a tree further off too, as mineBlock looks out to the skyline. Recording 77's bot made a bow
   // from its last log up on a mountain at y 94, no tree in its 16 blocks, dug down to its portal and

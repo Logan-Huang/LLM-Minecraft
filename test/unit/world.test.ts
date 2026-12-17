@@ -834,11 +834,19 @@ test('the scripted provider takes a few logs from a tree close by before going d
     `[milestone:${o.milestone ?? 'iron_pickaxe'}]\nPosition: x=-3300255 y=${o.y ?? 100} z=6100435 (overworld, standing on grass_block)\nTime: ${(o.time ?? 6000) >= 13000 ? 'night' : 'day'} (${o.time ?? 6000}/24000)\nEquipped: hand=stone_pickaxe, offhand=empty, armor=${o.armor ?? 'none'}\nInventory (6 kinds): ${o.inv}\nNearest notable blocks: stone (-3300255, 99, 6100437) 2m; ${o.tree ?? 'oak_log (-3300259, 101, 6100433) 5m'}\nEntities within 32: none\n${o.failure ? `LAST ACTION FAILED: ${o.failure}\n` : ''}${o.recent ? `\n# Recent actions (oldest first)\n${o.recent}\n` : ''}\n# Your learned skills\nNone yet.`;
   const plan = (o: Parameters<typeof p>[0]) => JSON.parse(demoScript(req(p(o)), 8)) as { subgoal: string; code: string };
   // Side run 6 at y 100, about to dig down for the night: a log, 2 sticks, a stone pickaxe.
-  const kit = 'stone_pickaxe x1, stone_sword x1, stone_axe x1, cobblestone x30, torch x6, iron_ingot x3';
+  const kit = 'stone_pickaxe x1, stone_sword x1, stone_axe x1, cobblestone x30, torch x6, iron_ingot x3, crafting_table x1, shield x1';
   const short = plan({ inv: `${kit}, oak_log x1, stick x2`, time: 14000 });
   assert.equal(short.subgoal, 'wood to take down');
   assert.equal(short.code, "return await mineBlock('log', 2);");
   assert.equal(plan({ inv: `${kit}, oak_planks x1` }).code, "return await mineBlock('log', 3);");
+  // The wood for what is still to make down there on top (recording 89): the shield's 6 planks before
+  // the armour is done, a table's 4 if none is carried.
+  const bare = kit.replace(', crafting_table x1, shield x1', '');
+  assert.equal(plan({ inv: `${bare}, crafting_table x1, oak_log x3` }).code, "return await mineBlock('log', 2);");
+  assert.equal(plan({ inv: `${bare}, oak_log x3` }).code, "return await mineBlock('log', 3);");
+  assert.equal(plan({ inv: `${bare}, shield x1, oak_log x3` }).code, "return await mineBlock('log', 2);");
+  assert.notEqual(plan({ inv: `${bare}, crafting_table x1, oak_log x5` }).subgoal, 'wood to take down');
+  assert.notEqual(plan({ inv: `${bare}, crafting_table x1, oak_log x3`, milestone: 'water_bucket', armor: 'iron_chestplate' }).subgoal, 'wood to take down');
   // Three logs' worth carried, no tree close (far, or well below), down a mine, after a failure or a
   // failed trip, with a diamond pickaxe, or at night with no armour for a stage it waits out: no.
   assert.notEqual(plan({ inv: `${kit}, oak_log x3` }).subgoal, 'wood to take down');
@@ -861,8 +869,8 @@ test('the scripted provider takes a few logs from a tree close by before going d
   assert.equal(plan({ inv: `${r69}, diamond_pickaxe x1`, milestone: 'obsidian', armor: 'iron_chestplate' }).subgoal, 'wood for the Nether');
   assert.notEqual(plan({ inv: `${r69}, birch_log x3`, milestone: 'diamond_pickaxe', armor: 'iron_chestplate' }).subgoal, 'wood for the Nether');
   assert.notEqual(plan({ inv: r69, milestone: 'diamond_pickaxe', armor: 'iron_chestplate', recent: "Turn 20 [wood for the Nether] FAILED in 30.0s → SkillError: Could not mine any log" }).subgoal, 'wood for the Nether');
-  // Not bound there yet: 12 is enough for a mine.
-  assert.notEqual(plan({ inv: r69, milestone: 'iron_armor', armor: 'iron_chestplate' }).subgoal, 'wood to take down');
+  // Not bound there yet: 12 is enough for a mine once the shield is made.
+  assert.notEqual(plan({ inv: `${r69}, crafting_table x1, shield x1`, milestone: 'iron_armor', armor: 'iron_chestplate' }).subgoal, 'wood to take down');
   // Next to none (under 8 planks' worth), bound there: to a tree further off too. Recording 77's bot,
   // up a mountain with a stick and no tree in its 16 blocks, went down to its portal and through.
   const r77 = 'diamond_pickaxe x1, iron_sword x1, bow x1, arrow x40, stick x2, crafting_table x1, cooked_mutton x4, cooked_chicken x2, cooked_beef x2, cobbled_deepslate x20';

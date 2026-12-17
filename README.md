@@ -805,7 +805,13 @@ waits out in a hole. Side run 6's bot (unrecorded) dug down for the night with a
 its stone pickaxe wore out on the way, the new one at y 51 took the log and the sticks, and the iron
 pickaxe then had 1 plank for its 2 sticks; the logs it went for, 13 and 16 blocks over its head, were not got
 in 30 s. Side run 5's pickaxe wore out at y -40 with 1 plank, and it climbed up for wood. Checked by
-the unit tests only, not yet in a run.
+the unit tests only, not yet in a run. To the 12 it adds the wood for what is still to make down
+there: 6 planks for the shield before the armour is done, and 4 for a table if none is carried.
+Recording 89's bot went down with 12 planks' worth and spent it on its shield, a second table (the
+first was left in the mine when an action timed out), an iron pickaxe and four stone pickaxes; at
+y 16 its last stone pickaxe wore out with no stick left to make another, and it was 8 minutes before
+it had one again, dug up to the trees at y 92 (fixed: since the code of 17 December 08:39; unit test;
+not yet in a live run).
 
 Wood for the Nether: from the bow to the blaze rods, the same rule takes logs up to 24 planks' worth
 (`wood for the Nether`), with a diamond pickaxe too, as nothing grows in the Nether to cut but the
@@ -1287,6 +1293,17 @@ came in sight, and with no wood left for sticks it went on climbing out by hand,
 (fixed: since the code of 17 December 08:23; scenario `iron-deep`, see Testing, old 0 of 2, each
 branch-mined at y 50 with none showing, new 3 of 3, down to y 17 with 2 iron mined there in the one
 call; unit test `recording 89`, which fails on the code before; not yet in a live run).
+The foot of a shaft dug straight down counts as under rock as well. Both checks, the "under rock"
+on the prompt's Position line and the skills' `underRock()`, looked only at the bot's own column,
+which a shaft one block wide leaves open to the sky; now, with nothing solid straight up, rock over
+three or four of the columns beside the bot (6 or more solid blocks) counts too. A hole two deep, a
+roof or an overhang is judged as before. Recording 89's bot, sent to explore, which left it at y 102, dug
+straight down from there to y 16 in two calls; at y 39 and again at y 16 its iron skills failed "No
+iron in sight within 48 blocks" within a second, with no branch mine, and from y 16 the plan sent it
+to explore once more and it climbed back up to y 64 (fixed: since the code of 17 December 08:39;
+scenario `iron-deep --shaft`, see Testing, old 0 of 2, each failing in a second at the foot of the
+shaft, new 3 of 3, each branch-mining south from there to the ore 6 blocks off; unit test `foot of a
+shaft`, which fails on the code before; not yet in a live run).
 Names accept families such as `"log"` or `"planks"`. `explore('random')` is not a coin toss: the bot
 keeps a trail of where it has been, and heads the way whose end point is furthest from it, keeping
 its heading unless that got stuck, so a hunt for animals covers new ground instead of walking back
@@ -3524,10 +3541,19 @@ furnace, a crafting table and sticks. It runs the scripted plan's `makeIronPicka
 does (60 s), and passes when the bot ends below y 20 with iron mined there (raw, smelted or in the
 furnace). The code before branch-mined at y 50, east to the water past the stone's edge and then
 south, with none showing, and failed with "iron ingots so far: 0 of 3" (2 runs of 2); the new code
-dug down to y 17, reaching the first ore under 30 s in, and mined 2 of the ores before its time ran out (3 runs of 3).
+dug down to y 17, reaching the first ore under 30 s in, and mined 2 of the ores before its time ran out (3 runs of 3;
+once more with the shaft change below, 2 raw iron at y 17). `--shaft` has no pocket and no room: the
+bot stands on top of the stone under the open sky, digs straight down to y 16 in one call (as the
+plan's `dig down for iron`), and then `makeIronPickaxe` runs, with four iron ores 6 blocks off north,
+south, east and west at y 16, none in sight from the foot of the shaft. On the code before, the
+Position line there had no "under rock" and the skill failed "No iron in sight within 48 blocks" in
+0.6 and 1.0 s (2 runs of 2); on the new code it said "under rock", and the skill branch-mined south,
+stopped 5 blocks on as the ore showed, and had it mined and smelting before its time ran out (3 runs
+of 3).
 
 ```bash
 npm run test:iron-deep
+npm run test:iron-deep -- --shaft
 ```
 
 Down at diamond depth with the deep dark ahead, the diamond search (`getDiamonds`) now turns its

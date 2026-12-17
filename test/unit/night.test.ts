@@ -354,6 +354,31 @@ test('"under rock" in a mountain, not in a hole dug to wait out the night', asyn
   assert.equal(underRock(botWith(0), at), false, 'open sky');
 });
 
+test('"under rock" at the foot of a shaft dug straight down from the open sky (recording 89)', async () => {
+  const observe = await import('../../src/bot/observe.js');
+  const base = await import('../../src/skills/base.js');
+  // Rock up to y `top` all round; the shaft (x 0, z 0) open from y 16 up, or a ravine one wide along z.
+  const world = (top: number, open: (x: number, z: number) => boolean) => ({
+    entity: { position: new Vec3(0.5, 16, 0.5) },
+    blockAt: (p: Vec3) => {
+      const x = Math.floor(p.x), z = Math.floor(p.z);
+      const solid = p.y < 16 || (p.y <= top && !open(x, z));
+      return { name: solid ? 'stone' : 'air', boundingBox: solid ? 'block' : 'empty', position: p, skyLight: solid ? 0 : 15 };
+    },
+  }) as never;
+  const shaft = world(102, (x, z) => x === 0 && z === 0);
+  const hole = world(17, (x, z) => x === 0 && z === 0);
+  const ravine = world(102, (x) => x === 0);
+  const at = new Vec3(0.5, 16, 0.5);
+  assert.equal(observe.underRock(shaft, at), true, 'prompt: a shaft 86 deep');
+  assert.equal(base.underRock(shaft), true, 'skills: a shaft 86 deep');
+  assert.equal(base.underRock(shaft, 1), true, 'skills: a shaft 86 deep, any rock over');
+  assert.equal(observe.underRock(hole, at), false, 'prompt: a hole two deep');
+  assert.equal(base.underRock(hole), false, 'skills: a hole two deep');
+  assert.equal(observe.underRock(ravine, at), false, 'prompt: a ravine one wide');
+  assert.equal(base.underRock(ravine), false, 'skills: a ravine one wide');
+});
+
 test('scripted: a bow with feathers and flint carried crafts the arrows first, whatever the stage', () => {
   const at = (m: string, inv: string, failure?: string) =>
     code(prompt({ tick: 6000, armour: 'iron_chestplate,iron_leggings,iron_boots', inventory: inv, failure, dim: m === 'blaze_rods' ? 'the_nether' : 'overworld' }).replace('[milestone:iron_pickaxe]', `[milestone:${m}]`));

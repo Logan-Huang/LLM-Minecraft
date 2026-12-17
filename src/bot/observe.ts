@@ -133,10 +133,19 @@ export interface SnapshotOptions {
  */
 export function underRock(bot: Pick<Bot, 'blockAt'>, pos: Vec3): boolean {
   const sky = (bot.blockAt(pos.offset(0, 1, 0)) as unknown as { skyLight?: number } | null)?.skyLight;
-  if (sky === undefined || sky >= 4) return false;
-  let solid = 0;
-  for (let dy = 2; dy <= 25 && solid < 6; dy++) if (bot.blockAt(pos.offset(0, dy, 0))?.boundingBox === 'block') solid++;
-  return solid >= 6;
+  if (sky === undefined) return false;
+  const over = (q: Vec3) => {
+    let solid = 0;
+    for (let dy = 2; dy <= 25 && solid < 6; dy++) if (bot.blockAt(q.offset(0, dy, 0))?.boundingBox === 'block') solid++;
+    return solid;
+  };
+  const own = over(pos);
+  if (own > 0) return sky < 4 && own >= 6;
+  // At the foot of a shaft one block wide, dug straight down from the open sky (recording 89's, from
+  // y 102 to y 16): nothing solid straight up and the sky shows, but rock on three or four sides.
+  let walls = 0;
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) if (over(pos.offset(dx, 0, dz)) >= 6) walls++;
+  return walls >= 3;
 }
 
 export function buildSnapshot(bot: Bot, mcData: IndexedData, opts: SnapshotOptions = {}): string {
