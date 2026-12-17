@@ -162,7 +162,6 @@ export function dragonFirst(dragonDist: number | undefined, endermanDist: number
 
 const REACH_UP = new Set([...CLIMBERS, 'phantom', 'vex', 'bee', 'enderman', 'slime', 'magma_cube', 'breeze', 'wither', 'ender_dragon']);
 
-/** Melee by kind, but they shoot too: a piglin's crossbow, a drowned's trident. */
 /**
  * Health counted in hits of 2.5 (a wither skeleton's through iron all over on Easy, where the rules
  * on a pair of them were tried out): the same health in less armour, or on a harder difficulty, is
@@ -173,6 +172,7 @@ export function pairHealth(bot: Bot, health: number): number {
   return health * Math.min(1, 2.5 / Math.max(0.1, hitThroughArmour(bot, witherSkeletonHit(bot))));
 }
 
+/** Melee by kind, but they shoot too: a piglin's crossbow, a drowned's trident. */
 const SHOOTS_TOO = new Set(['piglin', 'drowned']);
 
 /**
@@ -389,8 +389,15 @@ export class Reflexes {
   private readonly attackers = new Map<number, number>();
   /** What each attacker was, kept after it dies (a blaze shot dead is no melee hit). */
   private readonly attackerNames = new Map<number, string>();
+  /**
+   * Hits from more than 4 blocks off (when each attacker's last such hit came): a shot, whatever
+   * the mob (a piglin's crossbow bolt is no blow from below; see meleeHitWithin).
+   */
+  private readonly farHits = new Map<number, number>();
   /** When raise-pillar last put a block on (hits before then are dealt with). */
   private pillarRaisedAt = 0;
+  /** dig-out is getting the bot down off its pillar from a ghast or a blaze in sight of it. */
+  private downForShooter = false;
   /** Whether crouchOnPillar holds sneak down. */
   private crouching = false;
   /** Strikes ghast fireballs back at the ghast. */
@@ -495,7 +502,10 @@ export class Reflexes {
     });
     bot.on('entityHurt', (e: Entity, source?: Entity) => {
       if (e === bot.entity && source && source !== bot.entity) {
-        this.attackers.set(source.id, Date.now());
+        const at = Date.now();
+        this.attackers.set(source.id, at);
+        if (source.position.distanceTo(bot.entity.position) > 4) this.farHits.set(source.id, at);
+        if (this.farHits.size > 200) this.farHits.delete(this.farHits.keys().next().value!);
         noteHitBy(bot, source);
         if (source.name) this.attackerNames.set(source.id, source.name);
         if (this.attackerNames.size > 200) this.attackerNames.delete(this.attackerNames.keys().next().value!);
@@ -873,17 +883,22 @@ export class Reflexes {
     return `holding ${this.holdingPillar()}, in shelter ${this.inShelter()}, at ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)}, hits: ${hits.join(', ') || 'none'}`;
   }
 
-  /** The nearest archer in sight that has shot at the bot in the last 4 s. */
+  /**
+   * The nearest archer in sight that has shot at the bot in the last 4 s: a skeleton, or any mob
+   * whose shot this was (a piglin's crossbow, a drowned's trident).
+   */
   private shootingArcher(now = Date.now()): Threat | undefined {
     return this.threatsNow()
-      .filter((t) => ARCHERS.has(t.name) && t.visible && t.dist < 24 && (this.shooters.get(t.entity.id) ?? 0) > now - 4000)
+      .filter((t) => (ARCHERS.has(t.name) || SHOOTS_TOO.has(t.name)) && t.visible && t.dist < 24 && (this.shooters.get(t.entity.id) ?? 0) > now - 4000)
       .sort((a, b) => a.dist - b.dist)[0];
   }
 
   /**
-   * What to shoot at from the pillar with a bow and arrows: a blaze that shot at the bot lately,
-   * first, then wither skeletons (and the like) round it out of sword reach. Nothing while anything
-   * is in sword reach, from the middle of the top or its edge: the sword is quicker (hit-from-pillar).
+   * What to shoot at from the pillar with a bow and arrows: a mob that shot at the bot lately (a
+   * blaze, a skeleton, a piglin's crossbow), first, then wither skeletons (and the like) round it out
+   * of sword reach. Nothing while anything is in sword reach, from the middle of the top or its edge:
+   * the sword is quicker (hit-from-pillar). Side run 15's bot, up its pillar with a bow and 46 arrows,
+   * was shot about 15 times in 20 s by piglins' crossbows 5 to 7 blocks off, ate twice, and died.
    */
   private pillarShots(now = Date.now()): Threat[] {
     const bot = this.bot;
@@ -891,13 +906,18 @@ export class Reflexes {
     if (!items.some((i) => i.name === 'bow' || i.name === 'crossbow') || !items.some((i) => i.name === 'arrow')) return [];
     const threats = this.threatsNow();
     if (inReachBelow(bot, threats, 2.9, true).length || inReachBelow(bot, threats, 2.9, false, true).length) return [];
-    const shooting = (t: Threat) => t.name === 'blaze' && (this.shooters.get(t.entity.id) ?? 0) > now - 6000;
+    const shooting = (t: Threat) => (this.shooters.get(t.entity.id) ?? 0) > now - 6000;
     // One at the pillar's foot is out of sight behind its top block until the bot leans out to it.
     const me = bot.entity.position;
     const atFoot = (t: Threat) => t.entity.position.y < me.y - 2 && Math.hypot(t.entity.position.x - me.x, t.entity.position.z - me.z) < 2;
     return threats
       .filter((t) => (t.visible || atFoot(t)) && ((HARD_HITTERS.has(t.name) && t.dist < 16) || (shooting(t) && t.dist < 24)))
       .sort((a, b) => Number(shooting(b)) - Number(shooting(a)) || a.dist - b.dist);
+  }
+
+  /** Something to shoot from the pillar that is itself shooting at the bot (see pillarShots). */
+  private shootBack(now = Date.now()): boolean {
+    return this.pillarShots(now).some((t) => (this.shooters.get(t.entity.id) ?? 0) > now - 6000);
   }
 
   /**
@@ -938,6 +958,10 @@ export class Reflexes {
     const now = Date.now();
     for (const [id, at] of this.attackers) {
       if (now - at > ms || at < after) continue;
+      // From more than 4 blocks off: a shot, not a blow. Side run 15's bot, up its hide pillar five
+      // high from four piglins, read each crossbow bolt from one 5 to 7 blocks off as a piglin
+      // jumping at it: the pillar was raised twice, and no reflex took the piglins for archers.
+      if (this.farHits.get(id) === at) continue;
       // One that has died since: what it was when it hit (a blaze shot dead from a window read as a
       // melee hit, and the bot was let out of its walls to fight the rest).
       const name = this.bot.entities[id]?.name ?? this.attackerNames.get(id);
@@ -1854,6 +1878,9 @@ export class Reflexes {
         maxMs: 20_000,
         check: (s) => {
           if (!this.holdingPillar() || bot.inventory.slots[45]?.name !== 'shield') return undefined;
+          // With a bow and arrows for the mob shooting, the bow (shoot-from-pillar): a shield faces one
+          // way, and the shots keep coming until it is dead.
+          if (this.shootBack(s.now)) return undefined;
           const a = this.shootingArcher(s.now);
           return a ? `${a.name} shooting at the pillar` : undefined;
         },
@@ -1862,7 +1889,7 @@ export class Reflexes {
           try {
             while (this.holdingPillar()) {
               const a = this.shootingArcher();
-              if (!a) break;
+              if (!a || this.shootBack()) break;
               guard.raise(a.entity);
               await sleep(150, c.signal);
             }
@@ -2515,6 +2542,10 @@ export class Reflexes {
       {
         name: 'dig-out',
         priority: 25,
+        // Down off a pillar from a ghast or a blaze in sight (see run): not stopped for a bite. Eat
+        // took over 2 s into the get-down in the pillar-ghast check, left the bot on a stub of its
+        // pillar with its shelter gone, and nothing got it into cover in the 45 s after.
+        priorityNow: () => (this.downForShooter ? 55 : 25),
         urgent: false,
         maxMs: 45_000,
         check: (s) => {
@@ -2617,6 +2648,7 @@ export class Reflexes {
             return undefined;
           }
           sh.leaving = true;
+          this.downForShooter = sh.type === 'pillar' && /sees the pillar/.test(reason ?? '');
           let next: typeof this.shelter;
           try {
             const out = await digOut(c, sh);
@@ -2643,6 +2675,7 @@ export class Reflexes {
             return out;
           } finally {
             this.shelter = next;
+            this.downForShooter = false;
           }
         },
       },

@@ -3441,6 +3441,86 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'pillar-crossbow'(c) {
+    // Side run 15's bot, up its hide pillar five high in the Nether from four piglins (no gold on),
+    // with a bow, 46 arrows and a shield, was shot about 15 times in 20 s by crossbows 5 to 7 blocks
+    // off, ate twice, and died; no reflex answered the shots (each read as a piglin jumping at it,
+    // and the pillar was raised). Here it goes up its pillar from two zombies at 4 health (as
+    // pillar-ghast), in iron but for the helmet, a shield in its off hand; up there it is given food,
+    // and three piglins with crossbows are put 6 blocks round the pillar's foot. It should shoot them
+    // and live.
+    const x = 8300;
+    const y = 100;
+    const z = 8300;
+    const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+    nether(`forceload add ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+    // A room of air 57 across and 20 high on a netherrack floor 3 thick (in slabs, as pillar-piglin-blaze).
+    nether(`fill ${x - 28} ${y - 3} ${z - 28} ${x + 28} ${y - 1} ${z + 28} netherrack`);
+    for (let y0 = y; y0 <= y + 19; y0 += 5) nether(`fill ${x - 28} ${y0} ${z - 28} ${x + 28} ${y0 + 4} ${z + 28} air`);
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
+    for (const item of ['iron_pickaxe', 'iron_sword', 'cobblestone 32', 'bow', 'arrow 46']) cmd(`give ${c.name} ${item}`);
+    for (const [slot, item] of [['armor.chest', 'iron_chestplate'], ['armor.legs', 'iron_leggings'], ['armor.feet', 'iron_boots'], ['weapon.offhand', 'shield']]) cmd(`item replace entity ${c.name} ${slot} with ${item}`);
+    await sleep(500);
+    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+    nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
+    await Promise.race([moved, sleep(5000)]);
+    await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+    await c.bot.waitForChunksToLoad();
+    await sleep(1500);
+    // Food under 18 and none carried, so it goes up rather than eat (as pillar-ghast).
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 17, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    cmd(`damage ${c.name} 16 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 4, 3000);
+    nether(`summon zombie ${x + 3.5} ${y} ${z + 0.5}`);
+    nether(`summon zombie ${x - 2.5} ${y} ${z + 0.5}`);
+    const up = await waitFor(() => c.reflexes.sheltered?.type === 'pillar' && !c.reflexes.busy, 20_000);
+    nether(`kill @e[type=zombie,x=${x},y=${y},z=${z},distance=..60]`);
+    cmd(`give ${c.name} cooked_mutton 8`);
+    await sleep(1000);
+    const top = c.bot.entity.position.y;
+    const px = Math.floor(c.bot.entity.position.x);
+    const pz = Math.floor(c.bot.entity.position.z);
+    const h0 = c.bot.health;
+    const piglins = () => Object.values(c.bot.entities).filter((e) => e.name === 'piglin' && e.isValid && e.position.distanceTo(c.bot.entity.position) < 40);
+    for (const [dx, dz] of [[6, 0], [-4, 4], [-4, -4]]) {
+      nether(`summon piglin ${px + 0.5 + dx!} ${y} ${pz + 0.5 + dz!} {IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:"minecraft:crossbow",count:1}},drop_chances:{mainhand:0.0f}}`);
+    }
+    await waitFor(() => piglins().length === 3, 5000);
+    const arrows0 = c.bot.inventory.items().filter((i) => i.name === 'arrow').reduce((n, i) => n + i.count, 0);
+    const t0 = Date.now();
+    let lowest = h0;
+    // Its own death watch: the reflexes record a death only after the respawn, too late for the
+    // check below (the old code's deaths here passed it).
+    let diedAt = 0;
+    const onDeath = () => {
+      diedAt ||= Date.now();
+    };
+    c.bot.on('death', onDeath);
+    await waitFor(() => {
+      if (!diedAt && c.bot.health > 0) lowest = Math.min(lowest, c.bot.health);
+      return diedAt > 0 || c.bot.health <= 0 || piglins().length === 0;
+    }, 45_000);
+    const secs = ((diedAt || Date.now()) - t0) / 1000;
+    // Counted before anything else: once dead and respawned, the piglins are out of sight and the
+    // arrows gone with the rest of the bag.
+    const left = piglins().length;
+    const arrows1 = c.bot.inventory.items().filter((i) => i.name === 'arrow').reduce((n, i) => n + i.count, 0);
+    await waitFor(() => !c.reflexes.busy, 5000);
+    c.bot.removeListener('death', onDeath);
+    const died = diedAt > 0 || c.bot.health <= 0;
+    const names = ['shoot-from-pillar', 'shield-on-pillar', 'raise-pillar', 'hit-from-pillar', 'hide', 'dig-out'];
+    const ran = names.map((n) => `${n} ${c.reflexes.history.filter((h) => h.name === n).length}`).join(', ');
+    const notes = c.reflexes.history.filter((h) => names.includes(h.name) && h.note).map((h) => `${h.name}: ${h.note}`);
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
+    nether(`forceload remove ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+    return {
+      ok: up && !died && left <= 1,
+      detail: `${notes.slice(-3).join(' / ')} | ran: ${ran} | top y=${top.toFixed(1)}; health ${h0.toFixed(1)} when the piglins came, lowest ${lowest.toFixed(1)}, ${died ? `died ${secs.toFixed(0)} s after they came` : `now ${c.bot.health.toFixed(1)}; ${3 - left} of 3 piglins dead after ${secs.toFixed(0)} s; ${arrows0 - arrows1} arrows shot`}`,
+    };
+  },
+
   async 'pillar-piglin-blaze'(c) {
     // Side run 13's bot, up its hide pillar by a fortress from angry zombified piglins, was taken down
     // off it twice for a blaze 24 and 26 blocks off that could see it (dig-out: "sees the pillar: down
