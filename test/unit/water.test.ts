@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { Bot } from 'mineflayer';
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
-import { isWaterBlock, readAir, sunkWater, trackAir } from '../../src/bot/water.js';
+import { headUnderWater, isWaterBlock, readAir, sunkWater, trackAir, waterHeight } from '../../src/bot/water.js';
 import { rankSources, scoopAim } from '../../src/skills/advanced.js';
 import { Vec3 } from 'vec3';
 
@@ -250,4 +250,87 @@ test('water under rock is sunk; water with air over it, or no water, is not (rec
   assert.equal(sunkWater(cell, new Vec3(0, 31, 0)), false, 'not water');
   assert.equal(sunkWater(cell, new Vec3(2, 10, 0)), true);
   assert.equal(sunkWater(cell, new Vec3(2, 30, 0)), false);
+});
+
+test('eyes under water as the game counts it: by how high the water stands at them', () => {
+  const water = (level: number) => Block.fromProperties('water', { level }, 0);
+  const air = Block.fromProperties('air', {}, 0);
+  // A bot standing on y 58: eyes at 59.62, the game's check a ninth of a block lower.
+  const botIn = (cells: Record<number, unknown>, y = 58) =>
+    ({ entity: { position: new Vec3(0.5, y, 0.5) }, blockAt: (p: Vec3) => (cells[p.y] ?? air) as never }) as unknown as Bot;
+  // Side run 19: water run in from the side, level 5 (3/9 high) at its head, air over it: its air
+  // stayed full, so its eyes were out.
+  assert.equal(headUnderWater(botIn({ 58: water(5), 59: water(5) })), false);
+  // Still water (a source) at the head, air over it: 8/9 high, over the eyes.
+  assert.equal(headUnderWater(botIn({ 58: water(0), 59: water(0) })), true);
+  // Water just off a source, level 1: 7/9 high, still over the eyes.
+  assert.equal(headUnderWater(botIn({ 59: water(1) })), true);
+  // Thin water with more water over it is a full block.
+  assert.equal(headUnderWater(botIn({ 59: water(6), 60: water(0) })), true);
+  // Swimming at the top of still water: under at y 58.3, its eyes out at y 58.4.
+  assert.equal(headUnderWater(botIn({ 58: water(0), 59: water(0) }, 58.3)), true);
+  assert.equal(headUnderWater(botIn({ 58: water(0), 59: water(0) }, 58.4)), false);
+  // Seagrass holds still water.
+  assert.ok(Math.abs(waterHeight(Block.fromProperties('seagrass', {}, 0), air) - 8 / 9) < 1e-9);
+  assert.equal(headUnderWater(botIn({})), false);
+});
+
+test('water running in over the head from beside it: the gap to block (recording 90)', async () => {
+  const { plugBeside } = await import('../../src/reflex/behaviours.js');
+  const water = (level: number) => Block.fromProperties('water', { level }, 0);
+  const stone = Block.fromProperties('stone', {}, 0);
+  // Recording 90's pocket, the bot's feet at (0, 18, 0): falling water there, level 2 at its head, fed
+  // through a one-wide gap to the south (level 1) from the pool behind it (a source); rock all round,
+  // the way out east one block high.
+  const pocket = (): Map<string, unknown> =>
+    new Map<string, unknown>([
+      ['0,18,0', water(8)],
+      ['0,19,0', water(2)],
+      ['0,19,1', water(1)],
+      ['0,19,2', water(0)],
+      ['1,18,0', water(1)],
+    ]);
+  const botIn = (cells: Map<string, unknown>) =>
+    ({
+      entity: { position: new Vec3(0.5, 18, 0.5) },
+      blockAt: (p: Vec3) => (cells.get(`${p.x},${p.y},${p.z}`) ?? stone) as never,
+    }) as unknown as Bot;
+  assert.deepEqual(plugBeside(botIn(pocket()))?.map(String), [new Vec3(0, 19, 1).toString()]);
+  // Water at the head's own level beside it: a wide flow, which a block or two would not stop.
+  const river = pocket();
+  river.set('-1,19,0', water(2));
+  assert.equal(plugBeside(botIn(river)), undefined);
+  // Water over the head: that is plugOverHead's.
+  const under = pocket();
+  under.set('0,20,0', water(0));
+  assert.equal(plugBeside(botIn(under)), undefined);
+  // The head in a source (a lake): nothing to plug.
+  const lake = pocket();
+  lake.set('0,19,0', water(0));
+  assert.equal(plugBeside(botIn(lake)), undefined);
+  // Seagrass beside the head holds water no block can go into.
+  const grass = pocket();
+  grass.set('0,19,-1', Block.fromProperties('seagrass', {}, 0));
+  assert.equal(plugBeside(botIn(grass)), undefined);
+  // A cell the head feeds (a higher level) dries with it.
+  const fed = pocket();
+  fed.set('-1,19,0', water(3));
+  assert.deepEqual(plugBeside(botIn(fed))?.map(String), [new Vec3(0, 19, 1).toString()]);
+});
+
+test('banks tried lately without getting out go last, for 3 minutes (sea-cliff, recording 90)', async () => {
+  const { freshBanksFirst, noteTriedBank } = await import('../../src/reflex/behaviours.js');
+  noteTriedBank(undefined);
+  const near = new Vec3(77, 63, -86);
+  const other = new Vec3(76, 63, -90);
+  const far = new Vec3(70, 63, -86);
+  const t0 = 1_000_000;
+  assert.deepEqual(freshBanksFirst([near, other, far], t0), [near, other, far]);
+  noteTriedBank(near, t0);
+  assert.deepEqual(freshBanksFirst([near, other, far], t0 + 30_000), [other, far, near]);
+  noteTriedBank(other, t0 + 30_000);
+  assert.deepEqual(freshBanksFirst([near, other, far], t0 + 60_000), [far, near, other]);
+  // Three minutes on, the first is fresh again.
+  assert.deepEqual(freshBanksFirst([near, other, far], t0 + 3 * 60_000 + 1), [near, far, other]);
+  noteTriedBank(undefined);
 });

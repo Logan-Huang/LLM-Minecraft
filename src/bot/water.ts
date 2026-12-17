@@ -35,9 +35,34 @@ export function sunkWater(cell: (x: number, y: number, z: number) => 'water' | '
   return true;
 }
 
-/** The block at the bot's eyes holds water. */
+/**
+ * How high water stands in its block (0 to 1), as the game measures it for eyes in water: a full
+ * block with more water over it, 8/9 for a still block (a source, falling water, a plant or block
+ * holding water), and less the further water has run: level 1 (just off a source) 7/9 down to level
+ * 7 at 1/9.
+ */
+export function waterHeight(b: Block | null | undefined, above: Block | null | undefined): number {
+  if (!isWaterBlock(b)) return 0;
+  if (isWaterBlock(above)) return 1;
+  if (b!.name !== 'water') return 8 / 9;
+  const props = (b as unknown as { getProperties?: () => Record<string, unknown> }).getProperties?.();
+  const level = Number(props?.level ?? 0);
+  return (level >= 1 && level <= 7 ? 8 - level : 8) / 9;
+}
+
+/**
+ * The bot's eyes are under water, as the game counts it for its air: water at a point a ninth of a
+ * block under the eyes, standing higher than that point. The block at the eyes alone said so in a thin
+ * run of water too: side run 19's bot, out of a lake bed in water run in from the side, its air full
+ * (20/20) for 90 s, was "under water" all that while, and its leave-water reflex tried to get it out
+ * three times over.
+ */
 export function headUnderWater(bot: Bot): boolean {
-  return isWaterBlock(bot.blockAt(bot.entity.position.offset(0, 1.62, 0)));
+  const p = bot.entity.position.offset(0, 1.62 - 1 / 9, 0);
+  const at = p.floored();
+  const b = bot.blockAt(at);
+  if (!isWaterBlock(b)) return false;
+  return at.y + waterHeight(b, bot.blockAt(at.offset(0, 1, 0))) > p.y;
 }
 
 const AIR_TICKS = 300;

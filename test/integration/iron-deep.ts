@@ -2,7 +2,7 @@
 // climbed to y 64 inside a hill, branch-mined there for iron for three calls with none showing and
 // wore out its iron pickaxe, where a player digs down to y 16, where iron is common, and mines it there.
 //
-//   npm run test:iron-deep -- [--server-cmd server/cmd.txt] [--shaft | --low]
+//   npm run test:iron-deep -- [--server-cmd server/cmd.txt] [--shaft | --low | --sunk]
 //
 // Fills a block of stone at x/z 6600 from y 8 to y 58, 41 blocks across, with a pocket two blocks high
 // at y 50 for the bot and a small room at y 16 (5 by 5, 2 high) with three iron ores in its walls,
@@ -21,6 +21,16 @@
 // sight; makeIronPickaxe runs twice (two turns). Passes when the bot ends at y -24 or above with iron
 // mined. Below y -24 iron comes only in small veins: recording 89's bot branch-mined 96 blocks at
 // y -50 for its bucket with none showing.
+//
+// --sunk: recording 90's loop, at y 18 under a lake (y 35 to 39 there). Stone from y 0 to y 37 with
+// water in it from y 31 to y 36 (a lake 6 deep, 13 blocks over the bot's head). A pocket at y 18
+// opens west onto a flooded pit (3 by 3, water from y 12 to y 17) with an iron ore at its bottom,
+// 6 blocks under water: in sight, too deep to dive for. Iron ores 6 blocks off north and south at
+// y 18, and east a vein of three (one on the line east, two beside it), none in sight. The code
+// before took every ore there for a dive (the lake within 32 blocks over each), stopped each branch
+// leg at once for the ore in the pit ("Tunnelled 0 blocks (stopped: iron_ore in sight)") and gave up:
+// "No iron in sight ... (1 more deep under water, too far down to dive for)". Passes when the bot
+// ends below y 22 with 3 iron or more (the east vein, mined as ore, not only dug through).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,9 +51,10 @@ import { SkillRegistry } from '../../src/skills/registry.js';
 import type { SkillContext } from '../../src/skills/types.js';
 
 const { goals } = pathfinderPkg;
-const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' }, shaft: { type: 'boolean', default: false }, low: { type: 'boolean', default: false } } });
+const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' }, shaft: { type: 'boolean', default: false }, low: { type: 'boolean', default: false }, sunk: { type: 'boolean', default: false } } });
 const shaft = values.shaft!;
 const low = values.low!;
+const sunk = values.sunk!;
 const cmdFile = path.resolve(values['server-cmd']!);
 if (!fs.existsSync(cmdFile)) {
   console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
@@ -52,8 +63,17 @@ if (!fs.existsSync(cmdFile)) {
 const cmd = (c: string) => fs.appendFileSync(cmdFile, `${c}\n`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const C = 6600, R = 20;
-const Y = shaft ? 59 : low ? -30 : 50;
-const ORES = shaft || low
+const Y = shaft ? 59 : low ? -30 : sunk ? 18 : 50;
+const ORES = sunk
+  ? [
+      [C - 3, 11, C],
+      [C + 6, 18, C],
+      [C + 6, 18, C + 1],
+      [C + 6, 19, C + 1],
+      [C, 18, C + 6],
+      [C, 18, C - 6],
+    ]
+  : shaft || low
   ? [
       [C + 6, 16, C],
       [C - 6, 16, C],
@@ -74,9 +94,16 @@ const until = async (done: () => boolean, ms: number) => {
 };
 cmd(`forceload add ${C - R} ${C - R} ${C + R} ${C + R}`);
 // Three fills (a fill takes at most 32768 blocks).
-const layers = low ? [[-40, -22], [-21, -3], [-2, 16], [17, 22]] : [[8, 26], [27, 45], [46, 58]];
+const layers = low ? [[-40, -22], [-21, -3], [-2, 16], [17, 22]] : sunk ? [[0, 15], [16, 30], [31, 37]] : [[8, 26], [27, 45], [46, 58]];
 for (const [y0, y1] of layers) cmd(`fill ${C - R} ${y0} ${C - R} ${C + R} ${y1} ${C + R} stone`);
-if (!shaft && !low) cmd(`fill ${C - 2} 16 ${C - 2} ${C + 2} 17 ${C + 2} air`);
+if (!shaft && !low && !sunk) cmd(`fill ${C - 2} 16 ${C - 2} ${C + 2} 17 ${C + 2} air`);
+if (sunk) {
+  // The pit west of the pocket: water from y 12 to y 17, air over it to the pocket's height.
+  cmd(`fill ${C - 3} 12 ${C - 1} ${C - 1} 17 ${C + 1} water`);
+  cmd(`fill ${C - 3} 18 ${C - 1} ${C - 1} 19 ${C + 1} air`);
+  // The lake over it all, held in by the stone round it and over it.
+  cmd(`fill ${C - R + 1} 31 ${C - R + 1} ${C + R - 1} 36 ${C + R - 1} water`);
+}
 for (const [x, y, z] of ORES) cmd(`setblock ${x} ${y} ${z} iron_ore`);
 // The open sky over the shaft's top, whatever the land is there; or the pocket.
 if (shaft) cmd(`fill ${C - 2} 59 ${C - 2} ${C + 2} 319 ${C + 2} air`);
@@ -91,7 +118,7 @@ cmd(`tp ${name} ${C + 0.5} ${Y} ${C + 0.5} -90 0`);
 await Promise.race([moved, sleep(5000)]);
 await until(() => bot.entity.position.distanceTo(new Vec3(C + 0.5, Y, C + 0.5)) < 1.5, 30_000);
 await bot.waitForChunksToLoad();
-await until(() => (shaft || low ? bot.blockAt(new Vec3(C + 6, 16, C))?.name === 'iron_ore' : bot.blockAt(new Vec3(C, 16, C))?.name === 'air') && bot.blockAt(new Vec3(C, Y - 1, C))?.name === 'stone', 20_000);
+await until(() => (sunk ? bot.blockAt(new Vec3(C - 3, 11, C))?.name === 'iron_ore' && bot.blockAt(new Vec3(C - 2, 17, C))?.name === 'water' && bot.blockAt(new Vec3(C, 33, C))?.name === 'water' : shaft || low ? bot.blockAt(new Vec3(C + 6, 16, C))?.name === 'iron_ore' : bot.blockAt(new Vec3(C, 16, C))?.name === 'air') && bot.blockAt(new Vec3(C, Y - 1, C))?.name === 'stone', 20_000);
 await sleep(1000);
 cmd(`clear ${name}`);
 cmd(`effect clear ${name}`);
@@ -131,9 +158,9 @@ if (low) {
 const furnaceIron = inFurnace({ bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 5000, log: () => {} }, 'raw_iron');
 const y = Math.floor(bot.entity.position.y);
 const iron = countItem(bot, 'raw_iron') + countItem(bot, 'iron_ingot') + countItem(bot, 'iron_pickaxe') * 3 + furnaceIron;
-const ok = (low ? y >= -24 : y < 20) && iron > 0;
+const ok = (low ? y >= -24 : y < (sunk ? 22 : 20)) && iron >= (sunk ? 3 : 1);
 log.info(
-  `${ok ? 'PASS' : 'FAIL'} iron-deep${shaft ? ' --shaft' : low ? ' --low' : ''}: ${r.ok ? 'OK' : 'FAILED'} in ${(r.durationMs / 1000).toFixed(1)} s → ${String((r.ok ? r.returnValue : r.error) ?? '').slice(0, 220)} | ended at y ${y}, iron ${iron} (raw ${countItem(bot, 'raw_iron')}, ingots ${countItem(bot, 'iron_ingot')}, pickaxes ${countItem(bot, 'iron_pickaxe')}, in the furnace ${furnaceIron}), ${Math.round((Date.now() - t0) / 1000)} s`,
+  `${ok ? 'PASS' : 'FAIL'} iron-deep${shaft ? ' --shaft' : low ? ' --low' : sunk ? ' --sunk' : ''}: ${r.ok ? 'OK' : 'FAILED'} in ${(r.durationMs / 1000).toFixed(1)} s → ${String((r.ok ? r.returnValue : r.error) ?? '').slice(0, 220)} | ended at y ${y}, iron ${iron} (raw ${countItem(bot, 'raw_iron')}, ingots ${countItem(bot, 'iron_ingot')}, pickaxes ${countItem(bot, 'iron_pickaxe')}, in the furnace ${furnaceIron}), ${Math.round((Date.now() - t0) / 1000)} s`,
 );
 cmd(`clear ${name}`);
 cmd(`forceload remove ${C - R} ${C - R} ${C + R} ${C + R}`);

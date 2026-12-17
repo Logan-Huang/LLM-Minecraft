@@ -34,6 +34,7 @@ import { trackTrail } from './trail.js';
 import { deepDropAt, guardEdges, guardJumps } from './edge.js';
 import { installStepUp, type PhysicsLike } from './stepUp.js';
 import { endSearchOnArrival } from './halt.js';
+import { fixPackedSpeeds } from './velocity.js';
 import { lavaRunsIn } from './lavaFlow.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
@@ -520,6 +521,8 @@ export async function createAgentBot(config: Config): Promise<AgentBot> {
     ...(config.mc.version ? { version: config.mc.version } : {}),
     checkTimeoutInterval: 60_000,
   });
+  // Entity speeds, the bot's own knock-back with them, at the scale 26.1 sends (see velocity.ts).
+  fixPackedSpeeds(bot);
   trackAir(bot);
   clearEffectsOnDeath(bot);
   trackRiders(bot);

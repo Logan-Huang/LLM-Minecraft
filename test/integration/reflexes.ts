@@ -2094,6 +2094,44 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async knockback(c) {
+    // A hit knocks a player back. On 26.1 mineflayer read the knock (as every entity speed the server
+    // sends) 8000 times too small, so the bot was never knocked back: a probe bot hit by a zombie was
+    // carried 0.00 blocks. Here a zombie walks up to the bot (empty-handed) and hits it: in the half
+    // second after the hit the bot should be carried back from the zombie, as a player is. The zombie
+    // takes no harm (else the bot's own hits keep it at arm's length and it may never land one).
+    let hurtAt = 0;
+    let p0: Vec3 | undefined;
+    let from: Vec3 | undefined;
+    const onHurt = (e: { id: number }) => {
+      if (e.id !== c.bot.entity.id || hurtAt) return;
+      hurtAt = Date.now();
+      p0 = c.bot.entity.position.clone();
+      from = Object.values(c.bot.entities).find((z) => z.name === 'zombie')?.position.clone();
+    };
+    c.bot.on('entityHurt', onHurt);
+    cmd(`summon zombie ${CX + 3.5} ${P + 1} ${CZ + 0.5} {Invulnerable:1b}`);
+    let away = 0;
+    try {
+      await waitFor(() => hurtAt > 0, 20_000);
+      while (hurtAt && p0 && from && Date.now() - hurtAt < 500) {
+        const d = c.bot.entity.position.minus(p0);
+        const dir = new Vec3(p0.x - from.x, 0, p0.z - from.z);
+        const len = Math.hypot(dir.x, dir.z) || 1;
+        away = Math.max(away, (d.x * dir.x + d.z * dir.z) / len);
+        await sleep(25);
+      }
+    } finally {
+      c.bot.removeListener('entityHurt', onHurt);
+      cmd(`kill @e[type=zombie,x=${CX},y=${P},z=${CZ},distance=..30]`);
+    }
+    await waitFor(() => !c.reflexes.busy, 10_000);
+    return {
+      ok: hurtAt > 0 && away >= 0.3,
+      detail: `hit ${hurtAt > 0} | carried ${away.toFixed(2)} blocks back from the zombie in the 0.5 s after the hit | health ${c.bot.health.toFixed(1)}`,
+    };
+  },
+
   async 'chicken-jockey'(c) {
     // Recording 88's second death: a baby zombie riding a chicken hit the bot from full health to
     // dead in 25 s, and no reflex fought or fled it until the last 4 s. A server sends a rider's
@@ -3196,6 +3234,53 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     }
   },
 
+  async 'side-spill'(c) {
+    // Recording 90: the bot filled its bucket from a pool beside its branch mine at y 18 and was left
+    // in a one-block pocket with the pool running in over its head through a one-wide gap (the head
+    // level 2, the gap level 1), rock over its head and the way out east one block high. Leave-water
+    // and surface ran 14 times in 8 minutes, 30 s each, and never got it out. It has to block the gap
+    // (it carries cobblestone), and the water over its head runs dry.
+    const x0 = CX + 80;
+    const z0 = CZ + 140;
+    const y0 = P + 30;
+    cmd(`forceload add ${x0 - 16} ${z0 - 16} ${x0 + 16} ${z0 + 16}`);
+    cmd(`fill ${x0 - 3} ${y0 - 3} ${z0 - 2} ${x0 + 3} ${y0 + 4} ${z0 + 6} stone`);
+    cmd(`fill ${x0 - 2} ${y0} ${z0 + 2} ${x0} ${y0 + 1} ${z0 + 4} water`);
+    cmd(`fill ${x0 - 2} ${y0 + 2} ${z0 + 2} ${x0} ${y0 + 3} ${z0 + 4} air`);
+    cmd(`fill ${x0} ${y0} ${z0} ${x0} ${y0 + 1} ${z0} air`);
+    cmd(`setblock ${x0 + 1} ${y0} ${z0} air`);
+    cmd(`setblock ${x0 + 1} ${y0 - 1} ${z0} air`);
+    cmd(`give ${c.name} cobblestone 16`);
+    await sleep(1000);
+    await tp(c, x0 + 0.5, y0, z0 + 0.5);
+    await sleep(1500);
+    const before = c.reflexes.history.length;
+    let minAir = 20;
+    let low = c.bot.health;
+    const watch = setInterval(() => {
+      minAir = Math.min(minAir, readAir(c.bot));
+      low = Math.min(low, c.bot.health);
+    }, 100);
+    try {
+      cmd(`setblock ${x0} ${y0 + 1} ${z0 + 1} air`);
+      const ran = await waitFor(() => c.reflexes.history.slice(before).some((h) => h.name === 'leave-water' || h.name === 'surface'), 40_000);
+      await waitFor(() => !c.reflexes.busy, 35_000);
+      await sleep(3000); // a death is only recorded a moment after it happens; the water runs dry
+      const notes = c.reflexes.history.slice(before).filter((h) => h.name === 'leave-water' || h.name === 'surface').map((h) => `${h.name}: ${h.note ?? h.error}`);
+      const alive = c.host.deaths.length === 0 && c.bot.health > 0;
+      const dry = !headUnderWater(c.bot);
+      return {
+        ok: ran && alive && dry && low >= 18 && notes.some((n) => /in the gap/.test(n)),
+        detail: `${notes.slice(-2).join(' / ') || 'no water reflex'} | ${notes.length} water reflex runs, lowest air ${minAir}, lowest health ${low.toFixed(1)}, ${alive ? 'alive' : 'dead'}, head ${dry ? 'dry' : 'in water'} at ${c.bot.entity.position.floored()}`,
+      };
+    } finally {
+      clearInterval(watch);
+      await tp(c, CX + 0.5, P + 1, CZ + 0.5);
+      cmd(`fill ${x0 - 3} ${y0 - 3} ${z0 - 2} ${x0 + 3} ${y0 + 4} ${z0 + 6} air`);
+      cmd(`forceload remove ${x0 - 16} ${z0 - 16} ${x0 + 16} ${z0 + 16}`);
+    }
+  },
+
   async 'bucket-dive'(c) {
     // Recording 48: the only water in reach of fillBucket lay at the end of a flooded passage, and
     // the bot swam in for it 15 turns running; each time the surface reflex called the action off at
@@ -4142,28 +4227,59 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     return perchCalm(c, 'edge');
   },
 
+  async 'bridge-ghast-above'(c) {
+    // Recording 89's end: on its own bridge one block wide by a fortress, it was walled in 13 times in
+    // 14 minutes for ghasts 17 to 64 blocks off, the agent's code digging out after each 30 s wait, and
+    // not one fireball came its way. A ghast takes a player for its target only within 4 blocks of its
+    // own height (see ghast-target). The agent's code walks 18 blocks along such a bridge with a ghast
+    // (no AI) 14 above it and about 33 off, in sight: it should walk on, not be walled in.
+    return bridgeGhast(c, 14);
+  },
+
+  async 'bridge-ghast-below'(c) {
+    // As bridge-ghast-above, the ghast 12 below the bridge, over the lava.
+    return bridgeGhast(c, -12);
+  },
+
+  async 'bridge-ghast-level'(c) {
+    // As bridge-ghast-above, the ghast 2 above the bridge, where it can take the bot for its target:
+    // walls, as before.
+    return bridgeGhast(c, 2);
+  },
+
+  async 'ghast-target'(c) {
+    // The game's rule the bridge checks rest on, with a live ghast (it cannot be hurt, and is put back
+    // in its place each second): 30 blocks off the bot on a platform, first 10 above it for 45 s, then
+    // 1 above for 25 s, then 10 above again for 30 s. Expected: no fireball the first 45 s; fireballs
+    // once it is level; and, as it keeps a target it sees, more when it is back up. Each fireball
+    // at the bot should come from a ghast the reflexes had seen level with it (ghastSeenLevel).
+    return ghastTarget(c);
+  },
+
   async 'tower-ghast'(c) {
     // The tower of tower-blaze with a ghast 32 blocks off in sight and no blaze: the hide's rules for
     // walls counted fireballers within 24 blocks only, so on a perch with a ghast further off the hide
     // was called and then turned down for want of a plan (a stage bot on a bridge one wide, a ghast 51
     // blocks off, walked on along it). And walls on a perch stay up while the ghast is within 64 (a
     // stage bot's came down at full health 30 s in with a ghast 23 blocks off; it was hit a second
-    // later and fell 38 blocks into the lava). A ghast without AI: it neither moves nor shoots.
-    return towerGhast(c, [22, 8, 22]);
+    // later and fell 38 blocks into the lava). A ghast without AI: it neither moves nor shoots. 3 above
+    // the bot, where a ghast can take it for its target (8 above until the code of 17 December, when
+    // the walls stopped going up for ghasts that cannot: see bridge-ghast-above).
+    return towerGhast(c, [22, 3, 22]);
   },
 
   async 'tower-ghast-ahead'(c) {
-    // As tower-ghast, the ghast straight off one side of the perch (21 blocks off), as recording 55's
+    // As tower-ghast, the ghast straight off one side of the perch (20 blocks off), as recording 55's
     // was when its walls came and went five times in 3.5 minutes (that ghast hovered 41 to 64 blocks
     // off, past the room this one has cleared).
-    return towerGhast(c, [0, 6, -20]);
+    return towerGhast(c, [0, 3, -20]);
   },
 
   async 'tower-ghast-gone'(c) {
     // As tower-ghast, the ghast gone 8 s after the walls went up: they stay up 20 s after it was last
     // in range, not just while it is. Recording 55's came down 4 to 27 s after they went up, five
     // times in 3.5 minutes, a ghast hovering 41 to 64 blocks off, and went up again as it came back.
-    return towerGhast(c, [22, 8, 22], 8000);
+    return towerGhast(c, [22, 3, 22], 8000);
   },
 
   async 'perch-walls-twice'(c) {
@@ -4203,7 +4319,7 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     const sideCells = () => [[0, 1], [0, -1]].flatMap(([dx, dz]) => [-1, 0, 1].map((dy) => new Vec3(x + dx!, y + dy, z + dz!))).filter((p) => c.bot.blockAt(p)?.boundingBox === 'block').length;
     for (let i = 0; i < 2; i++) {
       const guarded = sideCells() === 6;
-      nether(`summon ghast ${x + 22} ${y + 8} ${z + 22} {NoAI:1b}`);
+      nether(`summon ghast ${x + 22} ${y + 3} ${z + 22} {NoAI:1b}`);
       const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 15_000);
       const placed = c.reflexes.sheltered?.placed?.length ?? 0;
       await sleep(4000);
@@ -4264,7 +4380,7 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
       if (e.name === 'ghast') ghastDied = true;
     };
     c.bot.on('entityDead', onDead as never);
-    nether(`summon ghast ${x + 18} ${y + 8} ${z + 16}`);
+    nether(`summon ghast ${x + 18} ${y + 3} ${z + 16}`);
     const walled = await waitFor(() => c.reflexes.sheltered?.type === 'box', 15_000);
     const t0 = Date.now();
     const gone = await waitFor(() => ghastDied || !Object.values(c.bot.entities).some((e) => e.name === 'ghast'), 90_000);
@@ -6602,6 +6718,140 @@ async function perchCalm(c: Ctx, mode: 'hide' | 'view' | 'edge'): Promise<Check>
   return {
     ok,
     detail: `${notes.slice(-5).join(' / ')} | walled ${walled} (for the perch ${perch}); walls stood ${downAt ? `${stood} s` : `${stood} s and more`}; the next turn ${waited} s after the walls (${calm ? 'calm' : 'planning anyway'}), ${busy ? `${busy} running` : 'no reflex running'}; walls ${up ? 'up' : 'down'}; blaze ${blaze ? 'still there' : 'gone'}; window fights ${fights.length}; lowest ${(low - y).toFixed(1)} from the top; ${died ? 'died' : `health ${h1.toFixed(1)}`}`,
+  };
+}
+
+/** See bridge-ghast-above: the agent's code walks a bridge one wide 26 over lava, a ghast (no AI) `dy` above it. */
+async function bridgeGhast(c: Ctx, dy: number): Promise<Check> {
+  const x = 7600;
+  const y = 100;
+  const z = 7600;
+  const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+  nether(`forceload add ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+  nether(`fill ${x - 36} ${y - 27} ${z - 36} ${x + 36} ${y - 27} ${z + 36} lava`);
+  for (let y0 = y - 26; y0 <= y + 22; y0 += 6) nether(`fill ${x - 36} ${y0} ${z - 36} ${x + 36} ${Math.min(y + 22, y0 + 5)} ${z + 36} air`);
+  nether(`fill ${x - 10} ${y - 1} ${z} ${x + 10} ${y - 1} ${z} nether_bricks`);
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
+  for (const item of ['iron_sword', 'stone_pickaxe', 'shield', 'netherrack 64', 'cooked_beef 16']) cmd(`give ${c.name} ${item}`);
+  for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  await waitFor(() => countItem(c.bot, 'netherrack') === 64, 3000);
+  const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  nether(`tp ${c.name} ${x - 8.5} ${y} ${z + 0.5}`);
+  await Promise.race([moved, sleep(5000)]);
+  await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+  await c.bot.waitForChunksToLoad();
+  await sleep(1500);
+  let low = c.bot.entity.position.y;
+  const track = setInterval(() => (low = Math.min(low, c.bot.entity.position.y)), 50);
+  nether(`summon ghast ${x + 4} ${y + dy} ${z + 32} {NoAI:1b}`);
+  await waitFor(() => Object.values(c.bot.entities).some((e) => e.name === 'ghast'), 5000);
+  await sleep(1000);
+  const ghast = Object.values(c.bot.entities).find((e) => e.name === 'ghast');
+  const seen = ghast ? canSeeFrom(c.bot, ghast.position.offset(0, 3.2, 0)) : false;
+  // The agent's code: along the bridge to its far end.
+  const ac = new AbortController();
+  const a = await c.host.startAction();
+  void a.interrupted.then(() => ac.abort());
+  const sc: SkillContext = { bot: c.bot, mcData: c.mcData, signal: ac.signal, deadline: Date.now() + 45_000, log: (m) => log.info(`  ${m}`) };
+  const walk = await gotoGoal(sc, new goals.GoalBlock(x + 9, y, z), 40_000).then(
+    () => 'reached the far end',
+    (e: Error) => e.message,
+  );
+  const interrupt = await Promise.race([a.interrupted, sleep(10).then(() => '')]);
+  a.stop();
+  await sleep(3000);
+  clearInterval(track);
+  const walled = c.reflexes.history.some((h) => h.name === 'hide' && /perch/.test(h.reason));
+  const p = c.bot.entity.position.clone();
+  const died = c.host.deaths.length > 0;
+  const notes = c.reflexes.history.filter((h) => ['hide', 'dig-out'].includes(h.name)).map((h) => `${h.name}: ${(h.reason ?? '').slice(0, 90)}`);
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
+  nether(`fill ${x - 10} ${y - 1} ${z - 1} ${x + 10} ${y + 3} ${z + 1} air`);
+  nether(`forceload remove ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+  const reached = p.x >= x + 8.5 && p.y > y - 0.5;
+  const level = Math.abs(dy) <= 4;
+  return {
+    ok: (level ? walled : !walled && reached) && seen && !died && low > y - 2,
+    detail: `ghast ${Math.abs(dy)} ${dy > 0 ? 'above' : 'below'}, ${ghast ? Math.round(ghast.position.distanceTo(c.bot.entity.position)) : '?'} off, in sight ${seen} | walk: ${walk.slice(0, 70)}${interrupt ? ` (interrupted: ${interrupt.slice(0, 70)})` : ''} | walled ${walled}; at ${p.floored()}; ${notes.slice(-2).join(' / ')} | lowest ${(low - y).toFixed(1)}; ${died ? 'died' : `health ${c.bot.health.toFixed(1)}`}`,
+  };
+}
+
+/** Can the bot's eyes see this point (no full block in between)? */
+function canSeeFrom(bot: Bot, target: Vec3): boolean {
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  const dist = eye.distanceTo(target);
+  const hit = (bot.world as unknown as { raycast: (from: Vec3, dir: Vec3, range: number) => unknown }).raycast(eye, target.minus(eye).normalize(), dist);
+  return !hit;
+}
+
+/** See ghast-target: when a live ghast shoots at the bot, by its height. */
+async function ghastTarget(c: Ctx): Promise<Check> {
+  const x = 7600;
+  const y = 100;
+  const z = 7600;
+  const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+  nether(`forceload add ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+  for (let y0 = y - 26; y0 <= y + 22; y0 += 6) nether(`fill ${x - 36} ${y0} ${z - 36} ${x + 36} ${Math.min(y + 22, y0 + 5)} ${z + 36} air`);
+  nether(`fill ${x - 2} ${y - 1} ${z - 2} ${x + 2} ${y - 1} ${z + 2} nether_bricks`);
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..70]`);
+  for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
+    cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
+  }
+  cmd(`give ${c.name} cooked_beef 16`);
+  const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+  nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
+  await Promise.race([moved, sleep(5000)]);
+  await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+  await c.bot.waitForChunksToLoad();
+  // Nothing of the fireballs that get through hurts it (the guard strikes most back).
+  cmd(`effect give ${c.name} resistance 200 4 true`);
+  cmd(`effect give ${c.name} fire_resistance 200 0 true`);
+  cmd(`effect give ${c.name} slow_falling 200 0 true`);
+  await sleep(1500);
+  const gx = x + 30;
+  let gy = y + 10;
+  nether(`summon ghast ${gx} ${gy} ${z} {Invulnerable:1b,PersistenceRequired:1b}`);
+  const hold = setInterval(() => nether(`tp @e[type=ghast,x=${x},y=${y},z=${z},distance=..80] ${gx} ${gy} ${z}`), 1000);
+  const phases = [0, 0, 0];
+  let phase = 0;
+  let unflagged = 0;
+  const shots: string[] = [];
+  const client = (c.bot as unknown as { _client: { on: (ev: string, f: (p: { entityId: number; type: number; objectData?: number }) => void) => void; removeListener: (ev: string, f: unknown) => void } })._client;
+  const onSpawn = (packet: { entityId: number; type: number; objectData?: number }) => {
+    const name = (c.mcData.entities as Record<number, { name: string } | undefined>)[packet.type]?.name;
+    if (name !== 'fireball' || !packet.objectData) return;
+    const owner = c.bot.entities[packet.objectData];
+    const shot = c.bot.entities[packet.entityId];
+    if (!owner || owner.name !== 'ghast' || !shot || !aimedAt(shot.position, shot.velocity, c.bot.entity.position, 64)) return;
+    phases[phase]!++;
+    const flagged = c.reflexes.ghastSeenLevel(owner.id);
+    if (!flagged) unflagged++;
+    shots.push(`${phase + 1}:${Math.round(owner.position.y - c.bot.entity.position.y)}${flagged ? '' : '!'}`);
+  };
+  client.on('spawn_entity', onSpawn);
+  try {
+    await sleep(45_000);
+    phase = 1;
+    gy = y + 1;
+    await sleep(25_000);
+    phase = 2;
+    gy = y + 10;
+    await sleep(30_000);
+  } finally {
+    clearInterval(hold);
+    client.removeListener('spawn_entity', onSpawn);
+  }
+  const struck = c.reflexes.fireballs.struck;
+  const died = c.host.deaths.length > 0;
+  nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..80]`);
+  nether(`fill ${x - 2} ${y - 1} ${z - 2} ${x + 2} ${y - 1} ${z + 2} air`);
+  nether(`forceload remove ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+  cmd(`effect clear ${c.name}`);
+  return {
+    ok: phases[0] === 0 && phases[1]! >= 1 && unflagged === 0 && !died,
+    detail: `fireballs at the bot: ${phases[0]} with the ghast 10 above (45 s), ${phases[1]} with it 1 above (25 s), ${phases[2]} with it 10 above again (30 s); ${unflagged} from a ghast not seen level; shots (phase:height, ! not flagged) ${shots.join(' ') || 'none'}; struck back ${struck}; ${died ? 'died' : `health ${c.bot.health.toFixed(1)}`}`,
   };
 }
 

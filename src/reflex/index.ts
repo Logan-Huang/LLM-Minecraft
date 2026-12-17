@@ -97,7 +97,7 @@ import { DONT_HIT } from '../skills/end.js';
 import { DeathTracker } from './deaths.js';
 import { FallGuard } from './fall.js';
 import { FireballGuard } from '../bot/deflect.js';
-import { aimedAt, angryPiglins, canSee, clearFireFlag, DRAWERS, drawingAt, feetCell, heavyNeutralNear, isDying, lavaComing, netherCrowd, noteHitBy, OUTRUN, seals, senseAll, senseThreats, SHOTS, smallCube, swimRoute, threatWeight, tridentThrower, type Sense, type Threat } from './senses.js';
+import { aimedAt, angryPiglins, canSee, clearFireFlag, DRAWERS, drawingAt, feetCell, ghastCharging, heavyNeutralNear, isDying, lavaComing, netherCrowd, noteHitBy, OUTRUN, seals, senseAll, senseThreats, SHOTS, smallCube, swimRoute, threatWeight, tridentThrower, type Sense, type Threat } from './senses.js';
 
 /** What the reflexes need from the agent. The Agent class implements it. */
 export interface ReflexHost {
@@ -202,6 +202,17 @@ export function belowPillarWalls(bot: Bot, sh: Shelter | undefined, t: { name: s
   return t.entity.position.y + (t.entity.height ?? 2) < bot.entity.position.y - 0.25;
 }
 const TICK_MS = 250;
+/**
+ * A ghast takes a player for its target only within 4 blocks of its own height (the game's rule for
+ * ghasts: their feet no more than 4 apart up or down) and in its sight; then it keeps that target
+ * while it sees the player, up to 100 blocks off, and drops it about 3 s out of sight. It shoots only
+ * at its target. Here a block's margin on the height and 5 s on the sight.
+ */
+const GHAST_LEVEL_DY = 5;
+const GHAST_FORGET_MS = 5000;
+const GHAST_FOLLOW = 100;
+/** A ghast seen charging at the bot, or one whose fireball came its way, counts as after it this long. */
+const GHAST_SHOT_MS = 30_000;
 /** The shelter the reflexes put each bot in, if it is in one. */
 const shelters = new WeakMap<object, Shelter | undefined>();
 
@@ -422,6 +433,8 @@ export class Reflexes {
   readonly fireballs: FireballGuard;
   /** Mobs whose arrows or fireballs were aimed at the bot, hit or miss (when the last one was shot). */
   private readonly shooters = new Map<number, number>();
+  /** Ghasts by id, when one last shot at the bot from up to 64 blocks off (shooters counts 24). */
+  private readonly ghastShots = new Map<number, number>();
   /** When each mob was last seen drawing a bow or winding a crossbow at the bot (for the log only). */
   private readonly drawSeen = new Map<number, number>();
   /** A shield left raised at the end of one shield-on-pillar run for the next (see there). */
@@ -544,6 +557,8 @@ export class Reflexes {
       const owner = bot.entities[packet.objectData];
       const shot = bot.entities[packet.entityId];
       if (!owner || !shot || owner === bot.entity || owner.type === 'player' || !bot.entity) return;
+      // A ghast shoots from as far as 64 blocks: its shot marks it as after the bot (see ghastMayTarget).
+      if (owner.name === 'ghast' && aimedAt(shot.position, shot.velocity, bot.entity.position, 64)) this.ghastShots.set(owner.id, Date.now());
       if (!aimedAt(shot.position, shot.velocity, bot.entity.position)) return;
       this.pruneShooters();
       this.shooters.set(owner.id, Date.now());
@@ -612,6 +627,7 @@ export class Reflexes {
       this.hpSamples = [];
       this.attackers.clear();
       this.shooters.clear();
+      this.ghastShots.clear();
     });
     // The server doesn't always resend the "on fire" flag after a respawn: it would read as burning.
     bot.on('spawn', () => clearFireFlag(bot));
@@ -751,6 +767,7 @@ export class Reflexes {
     this.deaths.sample();
     if (!this.enabled) return;
     this.keepDigListener();
+    this.watchGhasts(Date.now());
     // In bed the bot lies in the bed's cell with its eyes by the wall beside it: no reflex makes
     // sense there (one dug out the wall, sure it was buried), and a hit wakes it anyway.
     if (bot.isSleeping) return;
@@ -1194,10 +1211,64 @@ export class Reflexes {
     return undefined;
   }
 
-  /** A ghast within 64 blocks or a blaze within 32, in sight or not. */
+  /**
+   * A ghast within 64 blocks that could have the bot for its target on coming out (level with it, or
+   * after it: see ghastMayTarget), or a blaze within 32, in sight or not. A ghast far above or below
+   * the walls has lost the bot (out of its sight) and cannot take it again from there.
+   */
   private perchShooterNear(): boolean {
     const me = this.bot.entity.position;
-    return Object.values(this.bot.entities).some((e) => (e.name === 'ghast' && e.position.distanceTo(me) <= 64) || (e.name === 'blaze' && e.position.distanceTo(me) <= 32));
+    return Object.values(this.bot.entities).some(
+      (e) =>
+        (e.name === 'ghast' && e.position.distanceTo(me) <= 64 && (Math.abs(e.position.y - me.y) <= GHAST_LEVEL_DY || this.ghastMayTarget(e))) ||
+        (e.name === 'blaze' && e.position.distanceTo(me) <= 32),
+    );
+  }
+
+  /** Ghasts in range, whether each was seen level with the bot (see GHAST_LEVEL_DY) and when last seen. */
+  private readonly ghastWatch = new Map<number, { level: boolean; seenAt: number }>();
+  /** When the perch rule last noted a ghast in sight that is not after the bot (for the log). */
+  private ghastPassNoted = 0;
+
+  /**
+   * Keep up, each tick, which ghasts could have taken the bot for their target: one seen in its sight
+   * within GHAST_LEVEL_DY of its height (and GHAST_FOLLOW blocks) could, and keeps it while in sight,
+   * until GHAST_FORGET_MS out of it. One seen charging at the bot counts as shooting at it.
+   */
+  private watchGhasts(now: number): void {
+    const bot = this.bot;
+    const me = bot.entity.position;
+    const here = new Set<number>();
+    for (const e of Object.values(bot.entities)) {
+      if (e.name !== 'ghast' || e.position.distanceTo(me) > GHAST_FOLLOW) continue;
+      here.add(e.id);
+      const w = this.ghastWatch.get(e.id) ?? { level: false, seenAt: 0 };
+      if (canSee(bot, e)) {
+        w.seenAt = now;
+        if (Math.abs(e.position.y - me.y) <= GHAST_LEVEL_DY) w.level = true;
+        if (ghastCharging(bot, e)) this.ghastShots.set(e.id, now);
+      } else if (now - w.seenAt > GHAST_FORGET_MS) w.level = false;
+      this.ghastWatch.set(e.id, w);
+    }
+    for (const id of [...this.ghastWatch.keys()]) if (!here.has(id)) this.ghastWatch.delete(id);
+    for (const [id, at] of [...this.ghastShots]) if (!here.has(id) && now - at > GHAST_SHOT_MS) this.ghastShots.delete(id);
+  }
+
+  /** Whether this ghast was last seen level with the bot and in its sight since (see watchGhasts). */
+  ghastSeenLevel(id: number): boolean {
+    return this.ghastWatch.get(id)?.level ?? false;
+  }
+
+  /**
+   * Could this ghast have the bot for its target (see GHAST_LEVEL_DY)? Seen level with it, and in its
+   * sight since; or charging at it or shooting its way lately. Recording 89's bot, on its own bridge
+   * one block wide by a fortress, was walled in 13 times in 14 minutes for ghasts 17 to 64 blocks off,
+   * dug out by the agent's code after each 30 s wait, and not one fireball came its way: a ghast well
+   * above or below a player never takes it for a target.
+   */
+  private ghastMayTarget(e: Entity, now = Date.now()): boolean {
+    if (this.ghastWatch.get(e.id)?.level) return true;
+    return now - Math.max(this.shooters.get(e.id) ?? 0, this.ghastShots.get(e.id) ?? 0) < GHAST_SHOT_MS || ghastCharging(this.bot, e);
   }
 
   /**
@@ -1294,11 +1365,24 @@ export class Reflexes {
     const bot = this.bot;
     if (!perchDrop(bot)) return undefined;
     const me = bot.entity.position;
+    // Ghasts only if they could be after the bot (see ghastMayTarget): one well above or below it
+    // never shoots at it.
     const near = Object.values(bot.entities)
-      .filter((e) => (e.name === 'ghast' && e.position.distanceTo(me) <= 64) || (e.name === 'blaze' && e.position.distanceTo(me) <= 32))
+      .filter((e) => (e.name === 'ghast' && e.position.distanceTo(me) <= 64 && this.ghastMayTarget(e)) || (e.name === 'blaze' && e.position.distanceTo(me) <= 32))
       .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
     const shooter = near.find((e) => canSee(bot, e));
-    if (!shooter) return undefined;
+    if (!shooter) {
+      const now = Date.now();
+      if (now - this.ghastPassNoted > 15_000) {
+        const pass = Object.values(bot.entities).find((e) => e.name === 'ghast' && e.position.distanceTo(me) <= 64 && canSee(bot, e));
+        if (pass) {
+          this.ghastPassNoted = now;
+          const dy = Math.round(pass.position.y - me.y);
+          log.debug(`perch: a ghast ${Math.round(pass.position.distanceTo(me))} blocks off in sight, ${Math.abs(dy)} ${dy > 0 ? 'above' : 'below'}, not after the bot (no walls)`);
+        }
+      }
+      return undefined;
+    }
     // Blazes only: not for a fall onto firm ground it lands from (see safePerchFall).
     const ghast = shooter.name === 'ghast' || near.some((e) => e.name === 'ghast' && canSee(bot, e));
     const drop = ghast ? perchDrop(bot) : perchDrop(bot, safePerchFall(bot.health));

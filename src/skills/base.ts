@@ -418,11 +418,15 @@ const NEIGHBOURS = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 1, 0), ne
  * blocks of rock still means a shaft that floods or a swim down to dig: a bot drowned going for iron
  * 20 blocks under a lake bed when this looked only 16 up). 0 if none. 4 or more is a dive the bot
  * can't finish on one breath. A shallow stream far above is no matter.
+ *
+ * Only water below `ceiling` (a y) counts: water over the bot's own head is no matter for a block the
+ * bot gets to without going up through it. Recording 90's bot, at y 18 under a lake at y 35 to 39,
+ * took every iron ore round it, the one in sight among them, for a dive, and gave up on all of them.
  */
-export function waterAbove(ctx: SkillContext, p: Vec3): number {
+export function waterAbove(ctx: SkillContext, p: Vec3, ceiling = Infinity): number {
   let top = 0;
   let water = 0;
-  for (let dy = 1; dy <= 32; dy++) {
+  for (let dy = 1; dy <= 32 && p.y + dy < ceiling; dy++) {
     const n = ctx.bot.blockAt(p.offset(0, dy, 0))?.name;
     if (n === 'water' || n === 'bubble_column' || n === 'seagrass' || n === 'tall_seagrass' || n === 'kelp' || n === 'kelp_plant') {
       water++;
@@ -612,7 +616,10 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         for (const w of [way, COMPASS_ORDER[(k + 1) % 4]!, COMPASS_ORDER[(k + 3) % 4]!]) {
           if (timeLeft(ctx) < 15_000) break;
           const from = bot.entity.position.clone();
-          const r = await tunnel(ctx, w, 16, names).catch((e: Error) => (checkAbort(ctx), e.message));
+          // Not stopped by ore given up on (deep under water, a walk that failed): recording 90's bot, at
+          // y 18 by a flooded pit with iron at its bottom, too deep to dive for, saw every leg stop at
+          // once, "Tunnelled 0 blocks (stopped: iron_ore in sight)", 14 calls running.
+          const r = await tunnel(ctx, w, 16, names, { stopOk: (p) => !failed.has(p.toString()) && !deep.has(p.toString()) }).catch((e: Error) => (checkAbort(ctx), e.message));
           moved = Math.round(bot.entity.position.distanceTo(from));
           log.debug(`mineBlock: no ${name} in sight; branch ${w}: ${r}`);
           if (moved >= 2) break;
@@ -663,7 +670,7 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         // A snow layer on a tree's crown: a player does not climb trees for snow.
         const b = bot.blockAt(p);
         if (b && !b.shapes.length && /_leaves$/.test(bot.blockAt(p.offset(0, -1, 0))?.name ?? '')) return false;
-        if (!dives.has(p.toString()) && waterAbove(ctx, p) < 4) return true;
+        if (!dives.has(p.toString()) && waterAbove(ctx, p, Math.floor(me.y) + 2) < 4) return true;
         deep.add(p.toString());
         return false;
       })
@@ -675,7 +682,7 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       continue;
     }
     const block = bot.blockAt(scored[0]!.p);
-    log.debug(`mineBlock: ${block?.name} at ${scored[0]!.p} (cost ${scored[0]!.cost.toFixed(1)}, water above ${waterAbove(ctx, scored[0]!.p)}, ${deep.size} skipped as deep)`);
+    log.debug(`mineBlock: ${block?.name} at ${scored[0]!.p} (cost ${scored[0]!.cost.toFixed(1)}, water above ${waterAbove(ctx, scored[0]!.p, Math.floor(me.y) + 2)}, ${deep.size} skipped as deep)`);
     if (!block) {
       failed.add(scored[0]!.p.toString());
       continue;

@@ -6,7 +6,7 @@ import type { Block } from 'prismarine-block';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import { isHostile } from '../bot/observe.js';
-import { isWaterBlock, readAir } from '../bot/water.js';
+import { headUnderWater, isWaterBlock, readAir } from '../bot/water.js';
 
 export type ThreatKind = 'melee' | 'ranged' | 'explosive' | 'avoid';
 
@@ -74,9 +74,9 @@ export interface Sense {
   withering: number;
 }
 
+/** The eyes are under water, as the game counts it for air (see headUnderWater). */
 export function headInWater(bot: Bot): boolean {
-  const head = bot.blockAt(bot.entity.position.offset(0, 1.62, 0));
-  return isWater(head);
+  return headUnderWater(bot);
 }
 
 /** Water, water plants (seagrass, kelp) and waterlogged blocks. */
@@ -216,15 +216,27 @@ export function drawingAt(e: Entity, feet: Vec3, keys: readonly string[] | undef
 }
 
 /**
- * Was a projectile that just spawned at `from`, moving along `vel`, aimed at a bot standing at `feet`?
- * Within 24 blocks, and heading (seen from above) within about 25 degrees of the bot. A projectile
- * spawned with no speed yet (some versions send it a tick later) counts if it is that close.
+ * A ghast showing its shooting face: charging a fireball, which it does only at a target in its sight
+ * (the last half second before the shot), as a player sees it.
  */
-export function aimedAt(from: Vec3, vel: Vec3, feet: Vec3): boolean {
+export function ghastCharging(bot: Bot, e: Entity): boolean {
+  if (e.name !== 'ghast') return false;
+  const keys = (bot.registry?.entitiesByName?.ghast as { metadataKeys?: string[] } | undefined)?.metadataKeys;
+  const i = keys?.indexOf('is_charging') ?? -1;
+  return ((e.metadata ?? []) as unknown[])[i >= 0 ? i : 16] === true;
+}
+
+/**
+ * Was a projectile that just spawned at `from`, moving along `vel`, aimed at a bot standing at `feet`?
+ * Within `range` blocks (24 unless said: arrows and blaze charges), and heading (seen from above)
+ * within about 25 degrees of the bot. A projectile spawned with no speed yet (some versions send it
+ * a tick later) counts if it is that close.
+ */
+export function aimedAt(from: Vec3, vel: Vec3, feet: Vec3, range = 24): boolean {
   const tx = feet.x - from.x;
   const tz = feet.z - from.z;
   const ty = feet.y + 1 - from.y;
-  if (Math.hypot(tx, ty, tz) > 24) return false;
+  if (Math.hypot(tx, ty, tz) > range) return false;
   const hv = Math.hypot(vel.x, vel.z);
   const ht = Math.hypot(tx, tz);
   if (hv < 1e-3 || ht < 1.5) return true;
@@ -426,7 +438,7 @@ export function senseAll(
     inLava: Boolean(e.isInLava) || isLava(feet) || isLava(head) || touchingLava(bot),
     onFire: isOnFire(bot),
     inWater: Boolean(e.isInWater) || isWater(feet),
-    headInWater: isWater(head),
+    headInWater: headUnderWater(bot),
     onGround: e.onGround,
     threats,
     engaged: threats.filter((t) => t.engage),

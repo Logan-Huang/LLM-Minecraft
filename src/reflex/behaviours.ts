@@ -1146,6 +1146,52 @@ export function plugOverHead(bot: Bot): Vec3 | undefined {
 }
 
 /**
+ * Water running into the bot's head cell from beside it, through one or two cells: those cells to
+ * put blocks in, which cut it off (the head's water, fed by nothing then, runs dry in a moment), as a
+ * player blocks the gap they opened. The head is running water (not a source, and not falling: that
+ * is plugOverHead's), with no water over it; a cell beside it whose water runs into it (a source,
+ * falling water or a lower level) is a feeder, and one with a higher level is fed by the head and
+ * dries with it; one at the head's own level means a wide flow, such as a river, where a block or two
+ * leaves the head wet, so none of those. Water plants and waterlogged blocks beside the head can
+ * not be plugged, so none of those. Each feeder is clear of the bot's body with something solid by
+ * it to put the block against.
+ * Recording 90's bot filled its bucket from a pool by its branch mine at y 18 and was left in a
+ * one-block pocket, the pool running in over its head through a one-wide gap (head level 2, the gap
+ * level 1), rock over its head and the way out east one block high: leave-water and surface ran 14
+ * times in 8 minutes, 30 s each, never out, its air going down to 13 and back while it bobbed, until
+ * a call for arrows, after gravel, walked it out onto the pool's bank.
+ */
+export function plugBeside(bot: Bot): Vec3[] | undefined {
+  const pos = bot.entity?.position;
+  if (!pos) return undefined;
+  const head = pos.offset(0, 1.62, 0).floored();
+  const lv = waterLevel(bot.blockAt(head));
+  if (lv === undefined || lv === 0 || lv >= 8) return undefined;
+  if (isWater(bot.blockAt(head.offset(0, 1, 0)))) return undefined;
+  const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+  const feeders: Vec3[] = [];
+  for (const f of sides) {
+    const cell = head.plus(f);
+    const b = bot.blockAt(cell);
+    if (!isWater(b)) continue;
+    const n = waterLevel(b);
+    if (n === undefined) return undefined;
+    if (n === 0 || n >= 8 || n < lv) feeders.push(cell);
+    // Water at the head's own level beside it: a wide flow (a river), not a gap; the head stays wet.
+    else if (n === lv) return undefined;
+  }
+  if (feeders.length === 0 || feeders.length > 2) return undefined;
+  const w = 0.3;
+  for (const cell of feeders) {
+    const inBody = cell.x < pos.x + w && cell.x + 1 > pos.x - w && cell.z < pos.z + w && cell.z + 1 > pos.z - w && cell.y < pos.y + 1.8 && cell.y + 1 > pos.y;
+    if (inBody) return undefined;
+    const by = [new Vec3(0, 1, 0), new Vec3(0, -1, 0), ...sides].some((f) => isSolidBlock(bot.blockAt(cell.plus(f))));
+    if (!by) return undefined;
+  }
+  return feeders;
+}
+
+/**
  * A creeper over the one-wide shaft the bot stands in: the cell over its head to shut, as a player
  * digging straight down shuts the hole over them when one comes. The shaft: solid all round the bot
  * at its feet and head, the cell over its head open (air, not water or lava) with something solid
@@ -1206,6 +1252,31 @@ export async function shutShaft(c: ReflexCtx, lid: Vec3, why: string): Promise<s
   return `A creeper ${why}: shut the shaft over the head with ${item} at ${at(lid)}, out of its sight (${hp(bot)}).`;
 }
 
+/**
+ * Banks leave-water went for lately without getting out (key: the bank's cell; value: when): tried
+ * last for 3 minutes. A bank can look fine and be out of reach all the same (rock over the water by
+ * it), and each run went for the nearest again: the sea-cliff spot's bot pushed and dug at a bank
+ * beside an overhang five runs running, 30 s each, and never tried the two other banks it had found
+ * (5 and 7 blocks off); recording 90's bot did the same at a bank behind a one-high gap. A run the
+ * reflex stops for its time (as those were) counts too: the bank is marked when the try begins.
+ */
+const triedBanks = new Map<string, number>();
+const TRIED_BANK_MS = 3 * 60_000;
+const bankKey = (p: Vec3) => `${p.x},${p.y},${p.z}`;
+
+/** Near banks first, with those tried lately (see triedBanks) put after the rest. */
+export function freshBanksFirst(spots: Vec3[], now = Date.now()): Vec3[] {
+  for (const [k, t] of triedBanks) if (now - t > TRIED_BANK_MS) triedBanks.delete(k);
+  const tried = (p: Vec3) => triedBanks.has(bankKey(p));
+  return [...spots.filter((p) => !tried(p)), ...spots.filter(tried)];
+}
+
+/** For tests: mark a bank as tried at `when`, or forget all. */
+export function noteTriedBank(p: Vec3 | undefined, when = Date.now()): void {
+  if (!p) triedBanks.clear();
+  else triedBanks.set(bankKey(p), when);
+}
+
 /** Swim up for air, then out of the water to the nearest dry ground. */
 export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
   const { bot, mcData } = c;
@@ -1222,6 +1293,22 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
     while (Date.now() < end && headInWater(bot)) await sleep(100, c.signal);
     if (!headInWater(bot)) return `Put ${plugItem} over its head at ${at(plug)} to stop the water falling on it (${why}); the water ran dry, at ${at(bot.entity.position.floored())} (air ${readAir(bot)}/20, ${hp(bot)}).`;
     log.debug(`leave-water: plugged ${at(plug)}, head still in water at ${at(bot.entity.position.floored())}`);
+  }
+  // 0b. Water running in over the head from beside it: block the gap it runs in through.
+  const gaps = !plug ? plugBeside(bot) : undefined;
+  const gapItem = gaps && coverItem(bot, mcData);
+  if (gaps && gapItem) {
+    for (const g of gaps) {
+      await placeAt(skillCtx(c, 2500), gapItem, g).catch((err) => {
+        if (err instanceof ReflexAborted) throw err;
+        log.debug(`leave-water: could not put ${gapItem} in the gap at ${at(g)}: ${(err as Error).message}`);
+      });
+    }
+    const end = Date.now() + 2500;
+    while (Date.now() < end && headInWater(bot)) await sleep(100, c.signal);
+    const where = gaps.map(at).join(' and ');
+    if (!headInWater(bot)) return `Put ${gapItem} in the gap at ${where} to stop the water running in over its head (${why}); the water ran dry, at ${at(bot.entity.position.floored())} (air ${readAir(bot)}/20, ${hp(bot)}).`;
+    log.debug(`leave-water: blocked ${where}, head still in water at ${at(bot.entity.position.floored())}`);
   }
   // 1. Air first: straight up, unless rock or ice roofs the water over the bot (then 4 s of jumping
   // at the roof only spends the breath the way back needs).
@@ -1295,7 +1382,7 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
   const near = findSafeSpots(bot, 12, { dry: true, up: 5 }, 40)
     .filter((p) => !own(p))
     .filter((p, i, all) => all.findIndex((q) => q.distanceTo(p) < 2) === i);
-  const spots = [...near.filter(climbable), ...near.filter((p) => !climbable(p))].slice(0, 3);
+  const spots = freshBanksFirst([...near.filter(climbable), ...near.filter((p) => !climbable(p))]).slice(0, 3);
   // Pushing in at a bank costs breath where the bank overhangs the water: back up for air before it
   // runs low, rather than at 0.
   const shortOfAir = () => headInWater(bot) && (bot.oxygenLevel ?? 20) <= 8;
@@ -1304,6 +1391,7 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
   let problem = spots.length ? '' : ', no dry ground within 12 blocks';
   log.debug(`leave-water: banks ${spots.map((p) => at(p)).join(' ') || 'none'}, at ${bot.entity.position.floored()} (surfaced ${surfaced}, air ${bot.oxygenLevel ?? 20}/20)`);
   for (const spot of spots) {
+    noteTriedBank(spot);
     try {
       // The way to the bank goes along the bottom: fill up on air at the surface first, as a player
       // treads water, or it runs out half way (a bot that had just come up for air went straight
@@ -1330,7 +1418,10 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
       landed = await scramble(c, spot, steadyOn(bot, spot), 5000, shortOfAir);
       if (!landed && shortOfAir()) await breathe(c);
       log.debug(`leave-water: scramble onto ${at(spot)}: ${landed ? 'out' : `not out, at ${bot.entity.position.floored()}`} (air ${bot.oxygenLevel ?? 20}/20)`);
-      if (landed) break;
+      if (landed) {
+        triedBanks.delete(bankKey(spot));
+        break;
+      }
       // The bank is too high to jump onto from the water (the pathfinder won't dig its way out of a
       // pool either): dig steps into it at the water line and climb them, as a player does.
       if (wet() && !dug && (bot.oxygenLevel ?? 20) > 8) {
@@ -1338,6 +1429,7 @@ export async function leaveWater(c: ReflexCtx, why: string): Promise<string> {
         landed = await digStepsOut(c, spot);
         log.debug(`leave-water: steps dug towards ${at(spot)}: ${landed ? 'out' : `not out, at ${bot.entity.position.floored()}`}`);
         if (landed) {
+          triedBanks.delete(bankKey(spot));
           problem = '';
           break;
         }
