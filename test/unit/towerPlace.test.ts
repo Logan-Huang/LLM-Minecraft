@@ -146,7 +146,7 @@ test('installTowerPlace: a refused placement logs what was in hand when it went 
     removeListener: () => undefined,
     blockAt: () => ({ name: 'air' }),
     _genericPlace: async () => undefined,
-    placeBlock: async function (this: unknown) {
+    placeBlock: async function (this: unknown, ..._args: unknown[]) {
       await bot._genericPlace();
       bot.heldItem = { name: 'stone_pickaxe' };
       throw new Error('Server refused to place stone_pickaxe at (3, 63, 0): the block is still air');

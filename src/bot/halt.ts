@@ -41,6 +41,10 @@ export function haltBot(bot: Bot, opts: { keepShield?: boolean } = {}): void {
   }
   if (!opts.keepShield) lowerShield(bot);
   bot.clearControlStates();
+  // mineflayer queues a jump each time the jump key goes down and makes it at the next physics step
+  // even with the key let go: a walk that pressed it in the tick before the stop jumped after it, on
+  // with the speed it had, where on the ground that speed dies in a few ticks.
+  if (!airborne) (bot as unknown as { jumpQueued?: boolean }).jumpQueued = false;
   if (airborne) finishJump(bot, sprinting);
 }
 

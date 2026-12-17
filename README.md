@@ -1701,6 +1701,14 @@ have come down on a floor, now leaves it where it was too (`holdEdge`, `landsWit
 shaft-lip check, see Testing; old 0 of 2, both down the shaft, new 3 of 3, on the step;
 recentre-edge, portal-hole's halt and step-shaft passed with it, and portal-hole's door 2 of 3, as
 the code before did 1 of 2 on the same busy machine).
+A jump the walk had pressed was still made after the stop. mineflayer queues a jump each time the
+jump key goes down and makes it at the next physics step even with the key let go (getting down
+off a pillar, 5 of 13 test bots so jumped off its top with the key let go), and the pathfinder
+presses its keys just after a step, so a stop made between steps, as every reflex's is, left the
+jump pressed in the last step to be made after it, on with the walk's speed, which on the ground
+dies in a few ticks. The full stop now drops a queued jump too, on the ground; a jump already in
+the air is carried on to its landing as before (fixed: since the code of 17 December 13:20; unit
+test; not yet in a live run).
 And a walk whose last plan the pathfinder
 had cut short for a tick (a "partial" plan) left that search going after the goal was reached: each
 tick it handed back the goal's point, the bot was "there" within 0.35 of it, and the pathfinder
