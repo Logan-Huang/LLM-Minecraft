@@ -2278,6 +2278,15 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
   const misses = missesOf(bot);
   /** Rods already run over for (one that could not be reached is not tried again). */
   const dashed = new Set<number>();
+  /** Walks set out on to each death spot's rod (see the deaths loop in blazeLoop). */
+  const rodWalks = new Map<Vec3, number>();
+  /** A blaze rod still lying where a blaze died at `at`, as fetchDrops looks for it. */
+  const rodLiesAt = (at: Vec3) =>
+    Object.values(bot.entities).some((e) => {
+      if (e.name !== 'item' || Math.hypot(e.position.x - at.x, e.position.z - at.z) > 5 || e.position.y > at.y + 2 || e.position.y < at.y - 24) return false;
+      const item = (e as unknown as { getDroppedItem?: () => { name: string } | null }).getDroppedItem?.();
+      return item?.name === 'blaze_rod';
+    });
   const unreachable = new Set<string>();
   // Worth a try: not yet missed twice, or close enough now to hit (3 blocks, a sword's reach).
   // Recording 69's bot, its arrows used up, fought the same blazes hovering 3.4 blocks off, a block
@@ -2950,6 +2959,17 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
           continue;
         }
         await walkUntil(ctx, () => Boolean(pickBlaze()), (c) => fetchDrops(c, at, ['blaze_rod'])).catch(() => checkAbort(ctx));
+        // Cut short by a blaze come into view, the rod still lying there and not near its 5 minutes:
+        // kept to walk on to after that fight, as a player does, three walks at most. Side run 19's
+        // bot shot a blaze dead 18 blocks off, set out for its rod, stopped for another blaze 8 blocks
+        // off that it could not reach, and with the spot off its list went 40 blocks away to wait out
+        // a crowd, the rod left lying.
+        const tries = (rodWalks.get(at) ?? 0) + 1;
+        rodWalks.set(at, tries);
+        if (pickBlaze() && tries < 3 && rodLiesAt(at) && Date.now() - (diedAt.get(at) ?? Date.now()) < 270_000) {
+          log.debug(`killBlazes: the walk to the drop at ${at.floored()} was cut short by a blaze, the rod still lying there: back to it after the fight`);
+          deaths.unshift(at);
+        }
       }
       // With a bow, any one in sight up to 32 blocks off: fightEntity shoots it. With only a sword (or
       // snowballs, which fightEntity throws at it till it is in reach), one it can walk up to.
