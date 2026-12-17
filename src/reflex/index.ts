@@ -1272,9 +1272,9 @@ export class Reflexes {
       // Nor with less food left than the way back to the portal takes (see campHolds): sat out in
       // there, the rest goes too. Recording 88's bot, 600 blocks from its portal with the 48 points
       // the way takes, camped by a spawner and ate it all in its walls in 4 minutes, fighting from them.
-      const starving =
-        /nether/.test(String(this.bot.game?.dimension ?? '')) &&
-        ((this.bot.food < 18 && !bestFood(this.bot, this.mcData) && !mildBadFood(this.bot, this.mcData)) || Boolean(this.host.shortOfFoodForTheWay?.()));
+      const nether = /nether/.test(String(this.bot.game?.dimension ?? ''));
+      const noHeal = nether && this.bot.food < 18 && !bestFood(this.bot, this.mcData) && !mildBadFood(this.bot, this.mcData);
+      const starving = nether && (noHeal || Boolean(this.host.shortOfFoodForTheWay?.()));
       // Walled or dug in from a crowd of blazes and healed to 16: 20 s, then the agent's code can
       // tunnel off through the rock (slipAway) before the reflexes open the shelter on them.
       const offAway = (this.shelter?.type === 'box' || this.shelter?.type === 'hole') && this.bot.health >= 16 && this.blazeCrowd();
@@ -1294,8 +1294,13 @@ export class Reflexes {
       // Low on health, or after the last few actions were all cut short, a mob still prowling in
       // sight comes straight back once code starts, and the reflex that follows wastes the model
       // call: wait until none is near, for up to two minutes (one when healthy).
-      const weak = s.health <= 6 && !this.inShelter();
-      const harried = this.interruptedAt.filter((t) => s.now - t < 90_000).length >= 3 && !this.inShelter();
+      // Not when health cannot come back (the Nether, nothing to eat, food under 18): waiting gives
+      // the mob time to come, and the next code is the way out (back through the portal for food,
+      // tunnelling through the rock at low health). Recording 88's bot, at 3.7 health with nothing
+      // to eat 143 blocks from its portal, its last walk turned into the rock by two mobs about,
+      // stood 64 s in its own tunnel before its next turn, until a piglin came and killed it.
+      const weak = s.health <= 6 && !this.inShelter() && !noHeal;
+      const harried = this.interruptedAt.filter((t) => s.now - t < 90_000).length >= 3 && !this.inShelter() && !noHeal;
       if (weak || harried) end = Math.max(end, start + (weak ? 120_000 : 60_000));
       const prowling = (weak || harried) && this.threatsNow().some((t) => t.dist < 16 && (t.visible || t.dist < 8) && this.worthEngaging(t, s.now));
       // Nor while falling: in recording 42 the fall reflex cut a dig short 24 blocks up, the next turn

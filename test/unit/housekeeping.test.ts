@@ -74,7 +74,21 @@ test('junk: what a fortress and a mine leave in the bag, with nothing the agent 
   const usual = Object.fromEntries(junk(botWith(bag)).map((j) => [j.name, j.count]));
   assert.deepEqual(usual, { nether_brick_fence: 15, redstone: 13, lapis_lazuli: 7 });
   const tight = Object.fromEntries(junk(botWith(bag), true).map((j) => [j.name, j.count]));
-  assert.deepEqual(tight, { nether_brick_fence: 15, redstone: 13, gold_nugget: 7, lapis_lazuli: 7, black_wool: 7, bone: 4, raw_copper: 3, rotten_flesh: 1, stone_sword: 1 });
+  // No golden helmet in this bag: the nuggets are kept toward one (see the test below).
+  assert.deepEqual(tight, { nether_brick_fence: 15, redstone: 13, lapis_lazuli: 7, black_wool: 7, bone: 4, raw_copper: 3, rotten_flesh: 1, stone_sword: 1 });
+  const helmeted = Object.fromEntries(junk(botWith(bag, { 5: 'golden_helmet' }), true).map((j) => [j.name, j.count]));
+  assert.equal(helmeted.gold_nugget, 7, 'a golden helmet worn: the nuggets are junk when the bag is tight');
+});
+
+test('junk: gold nuggets kept toward a golden helmet while none is had, up to 45 (recording 88)', () => {
+  // Recording 88's bot picked up 23 nuggets from the Nether's gold ore and went back in with no helmet.
+  const tight = (stacks: Array<[string, number]>, worn: Record<number, string> = {}) =>
+    Object.fromEntries(junk(botWith(stacks, worn), true).map((j) => [j.name, j.count]));
+  assert.equal(tight([['gold_nugget', 23]]).gold_nugget, undefined, 'none junk with no helmet');
+  assert.equal(tight([['gold_nugget', 50]]).gold_nugget, 5, 'over 45: the rest is junk');
+  assert.equal(tight([['gold_nugget', 23], ['golden_helmet', 1]]).gold_nugget, 23, 'a helmet carried');
+  assert.equal(tight([['gold_nugget', 23]], { 5: 'golden_helmet' }).gold_nugget, 23, 'a helmet worn');
+  assert.equal(Object.fromEntries(junk(botWith([['gold_nugget', 23]])).map((j) => [j.name, j.count])).gold_nugget, undefined, 'not junk when the bag has room');
 });
 
 test('junk: snowballs over four stacks, two when tight; snow blocks and mushrooms (recording 85)', () => {

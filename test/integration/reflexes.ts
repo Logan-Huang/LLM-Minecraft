@@ -4429,6 +4429,62 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
     };
   },
 
+  async 'nether-starving-calm'(c) {
+    // Recording 88's bot, in the Nether at 3.7 health with nothing to eat, stood 64 s in its own
+    // tunnel before its next turn, the agent waiting for calm (up to two minutes at 6 health or
+    // less while a mob is about), until a piglin came and killed it. Health cannot come back there:
+    // the wait only gives the mob time. A piglin that does not move (no AI) 12 blocks off in plain
+    // sight, the bot at 5 health with food under 18 and nothing to eat: the agent's wait for calm
+    // has to end within 10 s.
+    const x = 7460;
+    const y = 100;
+    const z = 7400;
+    const nether = (s: string) => cmd(`execute in minecraft:the_nether run ${s}`);
+    nether(`forceload add ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+    nether(`fill ${x - 20} ${y - 3} ${z - 20} ${x + 20} ${y - 1} ${z + 20} netherrack`);
+    nether(`fill ${x - 20} ${y} ${z - 20} ${x + 20} ${y + 13} ${z + 20} air`);
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+    cmd(`give ${c.name} stone_sword`);
+    cmd(`give ${c.name} stone_pickaxe`);
+    cmd(`give ${c.name} netherrack 32`);
+    await sleep(500);
+    const moved = once(c.bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+    nether(`tp ${c.name} ${x + 0.5} ${y} ${z + 0.5}`);
+    await Promise.race([moved, sleep(5000)]);
+    await waitFor(() => /nether/.test(String(c.bot.game?.dimension ?? '')), 10_000);
+    await c.bot.waitForChunksToLoad();
+    await sleep(1500);
+    cmd(`effect give ${c.name} hunger 10 255 true`);
+    await waitFor(() => c.bot.food <= 17, 10_000);
+    cmd(`effect clear ${c.name} hunger`);
+    cmd(`damage ${c.name} 15 minecraft:generic`);
+    await waitFor(() => c.bot.health <= 5, 3000);
+    nether(`summon piglin ${x + 12.5} ${y} ${z + 0.5} {NoAI:1b,PersistenceRequired:1b}`);
+    const seen = await waitFor(
+      () => Object.values(c.bot.entities).some((e) => e.name === 'piglin' && e.position.distanceTo(new Vec3(x + 12.5, y, z + 0.5)) < 2),
+      5000,
+    );
+    await sleep(1000);
+    const t0 = Date.now();
+    const calm = await Promise.race([c.reflexes.waitForCalm(30_000).then(() => true), sleep(40_000).then(() => false)]);
+    const took = (Date.now() - t0) / 1000;
+    // The nearest piglin: the Nether's own may be in the bot's list too, further off.
+    const near = Object.values(c.bot.entities)
+      .filter((e) => e.name === 'piglin' && c.bot.entity)
+      .map((e) => e.position.distanceTo(c.bot.entity.position))
+      .sort((a, b) => a - b)[0];
+    const dist = near === undefined ? 'none' : near.toFixed(1);
+    const notes = c.reflexes.history.slice(-3).map((h) => `${h.name}: ${h.note ?? h.error}`);
+    const health = c.bot.health;
+    const food = c.bot.food;
+    nether(`kill @e[type=!player,x=${x},y=${y},z=${z},distance=..60]`);
+    nether(`forceload remove ${x - 40} ${z - 40} ${x + 40} ${z + 40}`);
+    return {
+      ok: seen && calm && took <= 10 && c.host.deaths.length === 0,
+      detail: `${notes.join(' / ') || 'no reflex'} | piglin ${seen ? `seen, ${dist} blocks off` : 'never seen'}; the wait for calm ${calm ? `ended after ${took.toFixed(1)} s` : 'still going after 40 s'}; health ${health.toFixed(1)}, food ${food}`,
+    };
+  },
+
   async 'rotten-flesh-to-heal'(c) {
     // Recording 43's bot sat at 6 health and food 17 (too low for health to come back) for 9 minutes
     // with 2 rotten flesh in its bag. A player eats it in a pinch: food goes to 18 or more and health

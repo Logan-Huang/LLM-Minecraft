@@ -175,6 +175,7 @@ const TIGHT_KEEP: Record<string, number> = {
   // The 32 that stand in for a bow's arrows (the bow-and-arrows milestone), not more.
   snowball: 32,
   raw_copper: 0,
+  // Kept toward a gold helmet while none is had (see junk): 45 make one.
   gold_nugget: 0,
   // Nothing the agent makes uses them (no leather armour, no books).
   rabbit_hide: 0,
@@ -227,9 +228,14 @@ export function junk(bot: Bot, tight = false): Array<{ name: string; type: numbe
     // Wart blocks beside the netherrack kept: one kind to build with is enough.
     if ((totals.get('netherrack')?.count ?? 0) >= 32) for (const n of ['nether_wart_block', 'warped_wart_block']) superseded.add(n);
   }
+  // Gold nuggets toward a gold helmet, while none is worn or carried: 45 make one, and the Nether's
+  // gold ore drops them a few at a time on the way through it.
+  const goldHelmet = totals.has('golden_helmet') || bot.inventory.slots[5]?.name === 'golden_helmet';
   for (const [name, t] of totals) {
     const keep =
-      ALWAYS_JUNK.has(name) || superseded.has(name)
+      name === 'gold_nugget' && !goldHelmet
+        ? 45
+        : ALWAYS_JUNK.has(name) || superseded.has(name)
         ? 0
         : isFlowerOrSapling(name)
           ? name.endsWith('_sapling')

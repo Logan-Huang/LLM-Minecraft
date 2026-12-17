@@ -225,7 +225,8 @@ function wearsAtLeast(c: CheckContext, part: keyof CheckContext['worn'], tier: s
  * the furnace, went into the Nether bare-headed and died to the piglins there.
  */
 function goldInHand(c: CheckContext): number {
-  return c.count('raw_gold') + c.count('gold_ingot') + cookingNear(c.bot, 'raw_gold');
+  // Nine nuggets make an ingot: the Nether's gold ore drops them, a few at a time.
+  return c.count('raw_gold') + c.count('gold_ingot') + cookingNear(c.bot, 'raw_gold') + Math.floor(c.count('gold_nugget') / 9);
 }
 
 /** Gold ore (either kind) within `radius` blocks. */
@@ -527,11 +528,15 @@ export const CURRICULUM: Milestone[] = [
       // where the gold is: its turns on the way there count only after 12. Taken up the first time, gold
       // is always in reach (put off at once otherwise, see putOffWhen).
       lookHere: (c) => goldOreNear(c, 32) || c.count('golden_helmet') > 0 || goldInHand(c) >= 5,
-      resumeWhen: (c) => c.dimension === 'overworld' && beforeTheNether(c) && (goldOreNear(c, 12) || c.count('golden_helmet') > 0 || goldInHand(c) >= 5),
+      // In the Nether too once the gold for it is carried (nuggets from its gold ore, picked up on the
+      // way): the helmet is made there, as a player does. Recording 88's bot went back into the Nether
+      // with none, the gold helmet set aside twice for no gold ore within reach, and a piglin killed
+      // it there with 23 gold nuggets in its bag.
+      resumeWhen: (c) =>
+        beforeTheNether(c) && (c.count('golden_helmet') > 0 || goldInHand(c) >= 5 || (c.dimension === 'overworld' && goldOreNear(c, 12))),
       putOffWhen: (c) =>
-        c.dimension !== 'overworld' ||
         !beforeTheNether(c) ||
-        (c.count('golden_helmet') === 0 && goldInHand(c) < 5 && !goldOreNear(c, 32)),
+        (c.count('golden_helmet') === 0 && goldInHand(c) < 5 && (c.dimension !== 'overworld' || !goldOreNear(c, 32))),
       putOffWhy: 'no gold ore near here',
     },
   },

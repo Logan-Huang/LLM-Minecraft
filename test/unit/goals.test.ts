@@ -400,6 +400,21 @@ test('the gold helmet: worn gold counts; taken up only where gold ore is close, 
   assert.equal(back(ctx({ raw_gold: 6 })), true, 'the gold is carried: no ore needed');
 });
 
+test('the gold helmet: nuggets count nine to an ingot, and with five ingots carried it is made in the Nether too', () => {
+  // Recording 88's bot went back into the Nether bare-headed with 23 nuggets from its gold ore in the bag.
+  const gold = M('gold_helmet').setAside!;
+  const nether = { dimension: 'the_nether' } as const;
+  assert.equal(gold.putOffWhen!(ctx({ gold_nugget: 45 }, [], nether)), false, '45 nuggets: five ingots');
+  assert.equal(gold.resumeWhen(ctx({ gold_nugget: 45 }, [], nether)), true);
+  assert.equal(gold.putOffWhen!(ctx({ gold_nugget: 44 }, [], nether)), true, 'four ingots and 8 nuggets: not enough');
+  assert.equal(gold.resumeWhen(ctx({ gold_nugget: 44 }, [], nether)), false);
+  assert.equal(gold.resumeWhen(ctx({ gold_nugget: 18, gold_ingot: 3 }, [], nether)), true, 'nuggets and ingots together');
+  assert.equal(gold.resumeWhen(ctx({ gold_nugget: 45, blaze_rod: 1 }, [], nether)), false, 'the rods had: no use now');
+  // Gold ore in sight in the Nether is not enough: its ore drops nuggets, a few at a time.
+  assert.equal(gold.resumeWhen(ctx({}, ['gold_ore'], nether)), false);
+  assert.equal(gold.putOffWhen!(ctx({ gold_nugget: 27 }, ['gold_ore'])), false, 'in the Overworld, ore near');
+});
+
 test('the gold helmet: gold left cooking in a furnace near by counts as in hand', () => {
   // Side run 15: 4 gold ingots carried and the fifth still in the furnace, set aside for "no gold ore
   // near here"; into the Nether bare-headed, and killed by piglins 90 s later.
