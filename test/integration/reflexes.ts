@@ -991,13 +991,15 @@ async function witherTrio(c: Ctx, blaze: 'none' | 'still' | 'live'): Promise<{ o
   // seconds later, a blaze hovering 6 blocks over the fortress near by. It fought, ran, was caught
   // ("still cornered", 13 health) and fought the three from there to dead in 4 s, its hits spread
   // over all of them. A player builds up out of their reach and hits them from there.
+  // An iron pickaxe too, as any bot in a fortress carries: without one, the walls it puts up on its
+  // pillar for the blaze (see pillarBlaze) took 18 s to open a window in and 43 s to take down, by hand.
   const y = P + 24;
   const x = CX + 30;
   const z = CZ + 30;
   // A walled yard of nether bricks, open to the sky, so that nobody falls off it running.
   cmd(`fill ${x - 6} ${y} ${z - 11} ${x + 6} ${y + 4} ${z + 11} nether_bricks hollow`);
   cmd(`fill ${x - 5} ${y + 4} ${z - 10} ${x + 5} ${y + 4} ${z + 10} air`);
-  for (const item of ['iron_sword', 'shield', 'cobbled_deepslate 60', 'cooked_chicken 5', 'bow', 'arrow 25']) cmd(`give ${c.name} ${item}`);
+  for (const item of ['iron_sword', 'iron_pickaxe', 'shield', 'cobbled_deepslate 60', 'cooked_chicken 5', 'bow', 'arrow 25']) cmd(`give ${c.name} ${item}`);
   for (const [slot, item] of [['head', 'golden_helmet'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['feet', 'iron_boots']]) {
     cmd(`item replace entity ${c.name} armor.${slot} with ${item}`);
   }
@@ -1005,7 +1007,7 @@ async function witherTrio(c: Ctx, blaze: 'none' | 'still' | 'live'): Promise<{ o
   cmd(`effect give ${c.name} hunger 10 255 true`);
   await waitFor(() => c.bot.food <= 17, 10_000);
   cmd(`effect clear ${c.name} hunger`);
-  await waitFor(() => countItem(c.bot, 'cobbled_deepslate') === 60 && countItem(c.bot, 'shield') === 1, 3000);
+  await waitFor(() => countItem(c.bot, 'cobbled_deepslate') === 60 && countItem(c.bot, 'shield') === 1 && countItem(c.bot, 'iron_pickaxe') === 1, 3000);
   await tp(c, x + 0.5, y + 1, z + 0.5);
   await sleep(500);
   const mobs = (name: string) => Object.values(c.bot.entities).filter((e) => e.name === name).length;

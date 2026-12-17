@@ -161,6 +161,22 @@ export function dragonFirst(dragonDist: number | undefined, endermanDist: number
 }
 
 const REACH_UP = new Set([...CLIMBERS, 'phantom', 'vex', 'bee', 'enderman', 'slime', 'magma_cube', 'breeze', 'wither', 'ender_dragon']);
+
+/** Melee by kind, but they shoot too: a piglin's crossbow, a drowned's trident. */
+const SHOOTS_TOO = new Set(['piglin', 'drowned']);
+
+/**
+ * A mob on foot below walls put up on top of the bot's own pillar (see pillarBlaze) that neither
+ * climbs nor shoots, its head under the bot's feet: it cannot hit through a window up there (a mob's
+ * reach is its own box grown sideways, not up), so it keeps no window shut. Recording 49's fortress
+ * with a blaze held still near by (scenario `wither-trio-blaze`): up 4 blocks from three wither
+ * skeletons at full health, the bot walled in for the blaze in sight, then kept its window shut for
+ * the skeletons below and sat there, the blaze and all three alive after 80 s.
+ */
+export function belowPillarWalls(bot: Bot, sh: Shelter | undefined, t: { name: string; kind: string; entity: Entity }): boolean {
+  if (!sh?.pillar || t.kind !== 'melee' || REACH_UP.has(t.name) || SHOOTS_TOO.has(t.name)) return false;
+  return t.entity.position.y + (t.entity.height ?? 2) < bot.entity.position.y - 0.25;
+}
 const TICK_MS = 250;
 /** The shelter the reflexes put each bot in, if it is in one. */
 const shelters = new WeakMap<object, Shelter | undefined>();
@@ -2418,7 +2434,7 @@ export class Reflexes {
           // down and put up again five times), with a bow and 25 arrows, opened no window while 3
           // blazes became 15; its world saved halfway through had a skeleton 12 blocks off, a hoglin
           // 10.5 and a wither skeleton 14.
-          const walker = threats.find((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < COVER_WALKER && !smallCube(t.entity));
+          const walker = threats.find((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < COVER_WALKER && !smallCube(t.entity) && !belowPillarWalls(bot, sh, t));
           if (walker) {
             if (s.now - this.coverHeldNoted > 20_000) {
               this.coverHeldNoted = s.now;
@@ -2434,7 +2450,7 @@ export class Reflexes {
         run: async (c) => {
           const sh = this.shelter;
           if (!sh) return undefined;
-          const note = await fightFromCover(c, sh, 60_000, () => this.threatsNow().map((t) => t.entity));
+          const note = await fightFromCover(c, sh, 60_000, () => this.threatsNow().filter((t) => !belowPillarWalls(bot, sh, t)).map((t) => t.entity));
           // Closed to heal: a few seconds before opening up again. None in view from it: let the
           // walls come down as usual rather than open windows again at once.
           if (/closed the window/.test(note)) this.cooldown.set('cover-fight', Date.now() + 5000);
@@ -2460,7 +2476,7 @@ export class Reflexes {
           // in reach and shut none of them, and burned to death in its walls (see strikeFromCover).
           if (!coverItem(bot, this.mcData)) return undefined;
           // Not a tiny or small magma cube (see smallCube): that is hit through a window too.
-          const walker = this.threatsNow().find((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < COVER_WALKER && !smallCube(t.entity));
+          const walker = this.threatsNow().find((t) => !FIREBALLERS.has(t.name) && t.kind !== 'avoid' && t.dist < COVER_WALKER && !smallCube(t.entity) && !belowPillarWalls(bot, sh, t));
           const t = strikeTarget(bot, sh);
           if (!t) return undefined;
           if (walker) {
@@ -2475,7 +2491,7 @@ export class Reflexes {
         run: async (c) => {
           const sh = this.shelter;
           if (!sh) return undefined;
-          const note = await strikeFromCover(c, sh, 60_000, () => this.threatsNow().map((t) => t.entity));
+          const note = await strikeFromCover(c, sh, 60_000, () => this.threatsNow().filter((t) => !belowPillarWalls(bot, sh, t)).map((t) => t.entity));
           if (/no blaze within/.test(note)) this.cooldown.set('cover-strike', Date.now() + 5000);
           return note;
         },

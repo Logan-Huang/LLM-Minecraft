@@ -5,7 +5,8 @@ import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { PvpWatch, staleChase } from '../../src/bot/combat.js';
 import { clearStuckDig } from '../../src/bot/digWatch.js';
-import { dragonFirst, enderUpon } from '../../src/reflex/index.js';
+import { belowPillarWalls, dragonFirst, enderUpon } from '../../src/reflex/index.js';
+import type { Shelter } from '../../src/reflex/behaviours.js';
 
 function fakeBot(targetAt: Vec3) {
   const bot = new EventEmitter() as EventEmitter & Record<string, unknown>;
@@ -629,4 +630,23 @@ test('dragonFirst: no digging in from a far enderman with the dragon close', () 
   assert.equal(dragonFirst(5.4, 7), false);
   assert.equal(dragonFirst(30, 13), false);
   assert.equal(dragonFirst(undefined, 13), false);
+});
+
+test('belowPillarWalls: a mob on foot under walls on a pillar keeps no window shut', () => {
+  // Walls on top of a 4-block pillar: the bot's feet at 229, the mobs at the pillar's foot at 225.
+  const bot = { entity: { position: new Vec3(5030.5, 229, 5031.5) } } as unknown as Bot;
+  const pillar = { type: 'pillar' } as Shelter;
+  const walls = { type: 'box', pillar } as Shelter;
+  const mob = (name: string, kind: string, y = 225, height = 2.4) => ({ name, kind, entity: { position: new Vec3(5031, y, 5032), height } as never });
+  assert.equal(belowPillarWalls(bot, walls, mob('wither_skeleton', 'melee')), true);
+  assert.equal(belowPillarWalls(bot, walls, mob('zombie', 'melee', 225, 1.95)), true);
+  // Walls on the ground: as before, it keeps the window shut.
+  assert.equal(belowPillarWalls(bot, { type: 'box' } as Shelter, mob('wither_skeleton', 'melee')), false);
+  // Up beside the walls, its head over the bot's feet: it reaches the window.
+  assert.equal(belowPillarWalls(bot, walls, mob('wither_skeleton', 'melee', 227)), false);
+  // Ones that climb or shoot reach it from below.
+  assert.equal(belowPillarWalls(bot, walls, mob('spider', 'melee')), false);
+  assert.equal(belowPillarWalls(bot, walls, mob('skeleton', 'ranged', 225, 1.99)), false);
+  assert.equal(belowPillarWalls(bot, walls, mob('piglin', 'melee', 225, 1.95)), false);
+  assert.equal(belowPillarWalls(bot, walls, mob('creeper', 'explosive', 225, 1.7)), false);
 });

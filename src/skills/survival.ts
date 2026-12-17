@@ -15,7 +15,7 @@ import { SkillError, type SkillContext, type SkillDef } from './types.js';
 import { dangerAt, geared, noGearHelps } from '../bot/danger.js';
 import { FOOD_ANIMALS, forgetSighting, nearestSighting } from '../bot/sightings.js';
 import { candidateSpots, shelterPlan } from '../reflex/behaviours.js';
-import { isOnFire } from '../reflex/senses.js';
+import { isDying, isOnFire, netherCrowd } from '../reflex/senses.js';
 import { digDown, enterPortal } from './progression.js';
 
 const { goals } = pathfinderPkg;
@@ -146,6 +146,22 @@ async function stopgapPickaxe(ctx: SkillContext): Promise<string> {
   }
 }
 
+/**
+ * In the reflexes' walls or covered hole with danger still about outside: a crowd (blazes, wither
+ * skeletons and the like, see netherCrowd) the size that walls are kept up against, or a blaze within
+ * 24 blocks with the bot alight or under 16 health. What holds it in, for the note; undefined if
+ * nothing does. Side run 13's bot, walled in 2 blocks from where it had died by a blaze spawner,
+ * shooting blazes from its window, was sent back for its items: the walk dug the roof off its walls
+ * as the window shut at 14 health, alight. A blaze hit it at once, a wither skeleton came, and it was
+ * dead 14 s later.
+ */
+export function heldInCover(kind: string | undefined, crowd: number, crowdBar: number, blazes: number, health: number, alight: boolean): string | undefined {
+  if (kind !== 'box' && kind !== 'hole') return undefined;
+  if (crowd >= crowdBar) return `${crowd} blazes, wither skeletons and the like within 20 blocks`;
+  if (blazes > 0 && (alight || health < 16)) return `${blazes === 1 ? 'a blaze' : `${blazes} blazes`} within 24 blocks (health ${Math.round(health)}/20${alight ? ', alight' : ''})`;
+  return undefined;
+}
+
 export async function recoverItems(ctx: SkillContext): Promise<string> {
   const { bot } = ctx;
   const spot = deathSpot(bot);
@@ -200,6 +216,21 @@ export async function recoverItems(ctx: SkillContext): Promise<string> {
         ? `The items are in the ${dimName(spot.dimension)}; you are in the ${dimName(dim)}. Their 5 minutes stand still while you are away: go back to the portal (recall('nether portal (${dim})')), then call recoverItems() by it`
         : `The items are in the ${dimName(spot.dimension)}; you are in the ${dimName(dim)}`,
     );
+  }
+  // In the reflexes' walls or hole with what killed it still about: they wait, as a player waits in
+  // a bunker, shooting from its window, before going out for the gear (see heldInCover).
+  {
+    const { shelterOf } = await import('../reflex/index.js');
+    const { crowdToLeaveUnderCover } = await import('./nether.js');
+    const kind = shelterOf(bot)?.type;
+    const me = bot.entity.position;
+    const blazes = Object.values(bot.entities).filter((e) => e.name === 'blaze' && !isDying(e) && e.position.distanceTo(me) <= 24).length;
+    const held = heldInCover(kind, netherCrowd(bot), crowdToLeaveUnderCover(bot.health), blazes, bot.health, isOnFire(bot));
+    if (held) {
+      throw new SkillError(
+        `In the reflexes' ${kind === 'hole' ? 'hole' : 'walls'} with ${held}: not out for the items now, among what you died to. They have about ${Math.round(left / 1000)} s left; call recoverItems() again once those are dead or gone (the reflexes shoot blazes from a window in the walls).`,
+      );
+    }
   }
   const before = inventoryCounts(bot);
   const where = `(${Math.floor(spot.pos.x)}, ${Math.floor(spot.pos.y)}, ${Math.floor(spot.pos.z)})`;

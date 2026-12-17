@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Vec3 } from 'vec3';
 import { markAvoid, markDanger } from '../../src/bot/danger.js';
 import { deathSpot, setDeathSpot } from '../../src/bot/deathSpot.js';
-import { recoverItems } from '../../src/skills/survival.js';
+import { heldInCover, recoverItems } from '../../src/skills/survival.js';
 
 function overworldBot(items: string[] = []) {
   return {
@@ -78,4 +78,16 @@ test('recoverItems: a dangerous place on the far side of the portal, no gear: ke
   const ready = overworldBot(['iron_sword', 'iron_chestplate', 'golden_helmet']);
   setDeathSpot(ready, { at: Date.now(), pos, dimension: 'the_nether', items: { diamond_pickaxe: 1 }, danger: 'swarmed by 2 wither skeletons and a blaze' });
   await assert.rejects(recoverItems(ctx(ready)), /looked for the portal/);
+});
+
+test('heldInCover: no walk out of the reflexes\' walls for the items with blazes about', () => {
+  // Side run 13: walled in, the window just shut at 14 health, alight, a blaze 20 blocks off.
+  assert.match(heldInCover('box', 3, 4, 2, 14.4, true) ?? '', /2 blazes within 24 blocks \(health 14\/20, alight\)/);
+  // A crowd the size walls are kept up against, at full health.
+  assert.match(heldInCover('hole', 5, 4, 3, 20, false) ?? '', /5 blazes, wither skeletons/);
+  // Healed, not alight, a blaze or two off and no crowd: out for them.
+  assert.equal(heldInCover('box', 2, 4, 1, 20, false), undefined);
+  // Not in the reflexes' walls or hole: the walk itself sees to danger on the way.
+  assert.equal(heldInCover(undefined, 6, 4, 3, 10, true), undefined);
+  assert.equal(heldInCover('pillar', 6, 4, 3, 10, true), undefined);
 });
