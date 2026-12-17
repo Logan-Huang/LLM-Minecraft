@@ -17,12 +17,13 @@
 //   goal!" (no way in 96 places without digging rock by hand): its last 339 turns, under 5 minutes.
 // cavex: the cave under a plain of stone 40 blocks each way (a hill top to walk off on), with up to
 //   six calls to explore instead: out on top, alive.
-// ore: the same pocket with a stone pickaxe, an iron ore shut in the stone 5 blocks east and 3
-//   south at the bot's feet (--far: 10 and 8), and a call to mine it. Recording 40's walk looked
+// ore: the same pocket with a stone pickaxe, an iron ore 5 blocks east at the bot's feet (--far: 10),
+//   seen down a slot one block high at eye level, and a call to mine it. Recording 40's walk looked
 //   for a spot that saw such an ore now, found none in the rock, and spent 30 s digging two blocks
-//   a plan toward it.
-// vein: the same pocket with a stone pickaxe, five iron ores touching 2 to 4 blocks east, one more
-//   on its own 6 blocks west, and a call for 2 iron. Recording 40 mined the iron it lacked and left
+//   a plan toward it. (Until the code of 17 December the ore was shut in the stone 5 east and 3
+//   south, 10 and 8 with --far, found through the rock; ore is now looked for only in sight.)
+// vein: the same pocket one block longer to the east, with a stone pickaxe, five iron ores touching 2
+//   to 4 blocks east (the first in sight in the pocket's end), one more on its own 6 blocks west, and a call for 2 iron. Recording 40 mined the iron it lacked and left
 //   two more ores touching it, then came back for them 3 minutes later.
 // lavafuel: the same pocket with a stone pickaxe, a furnace, an empty bucket, one raw iron and
 //   nothing to burn, a way 2 blocks east to a lava source in a hole, and a call to smelt the iron.
@@ -104,8 +105,9 @@ const VEIN = [[2, 0, 0], [3, 0, 0], [3, 1, 0], [3, 0, 1], [4, -1, 1]];
 const OTHER = [-5, 0, -3];
 // ore: rock on all sides as far as a search goes in 10 s (a lump 6 blocks round ran out of places to
 // look and the walk dug on toward the ore anyway, as in no real mine).
-// ore: where the ore is from the bot (--far: 10 east and 8 south, 13 blocks, as in recording 40).
-const [OX, OZ] = values.far ? [10, 8] : [5, 3];
+// ore: where the ore is from the bot (--far: 10 east; until the code of 17 December 10 east and 8
+// south, 13 blocks, as in recording 40, which the slot cannot show).
+const [OX, OZ] = values.far ? [10, 0] : [5, 0];
 const C = 7600, FEET = 172, TOP = tower ? FEET + 7 : lake || cave ? FEET + 8 : FEET + 4, R = ore || lake ? 16 : down ? 8 : 6;
 const BOTTOM = down ? FEET - 64 : ore ? FEET - 10 : FEET - 2;
 // cavex: one layer of stone level with the top, 40 blocks each way; the chunks under it kept loaded.
@@ -139,10 +141,12 @@ async function main() {
   if (cave) cmd(`fill ${C - 2} ${FEET} ${C - 2} ${C + 2} ${FEET + 2} ${C + 2} air`);
   if (ore) {
     cmd(`give ${name} stone_pickaxe 1`);
+    cmd(`fill ${C + 1} ${FEET + 1} ${C} ${C + OX} ${FEET + 1} ${C} air`);
     cmd(`setblock ${C + OX} ${FEET} ${C + OZ} iron_ore`);
   }
   if (vein) {
     cmd(`give ${name} stone_pickaxe 1`);
+    cmd(`fill ${C + 1} ${FEET} ${C} ${C + 1} ${FEET + 1} ${C} air`);
     for (const [x, y, z] of [...VEIN, OTHER]) cmd(`setblock ${C + x!} ${FEET + y!} ${C + z!} iron_ore`);
   }
   if (lavafuel) {

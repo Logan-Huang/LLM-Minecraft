@@ -43,6 +43,7 @@
     "test:endermen": "tsx test/integration/endermen.ts",
     "test:deep-ore": "tsx test/integration/deep-ore.ts",
     "test:ore-beside": "tsx test/integration/ore-beside.ts",
+    "test:branch-mine": "tsx test/integration/branch-mine.ts",
     "test:cave-logs": "tsx test/integration/cave-logs.ts",
     "test:dig-towards": "tsx test/integration/dig-towards.ts",
     "test:climb-gravel": "tsx test/integration/climb-gravel.ts",

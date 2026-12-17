@@ -7,7 +7,8 @@
 //
 // --until sets the last milestone of the run (default stone_pickaxe).
 //
-// --tp "x y z" starts every run at that spot instead (to replay a hard start).
+// --tp "x y z" starts every run at that spot instead (to replay a hard start); with --nether, that
+// spot in the Nether (to start two versions of the code at the same spot).
 // --from <milestone> starts at a later milestone (the earlier ones count as done), and
 // --give "iron_pickaxe, torch 32, cooked_beef 16" hands the bot items first: to test one late
 // milestone without playing up to it.
@@ -200,7 +201,7 @@ for (let i = 0; i < runs; i++) {
           fs.appendFileSync(cmdFile, `execute in minecraft:the_end run forceload remove ${area}\n`);
           await new Promise((r) => setTimeout(r, 500));
         }
-        if (tp) await teleport(bot, `tp ${bot.username} ${tp}`);
+        if (tp) await teleport(bot, values.nether ? `execute in minecraft:the_nether run tp ${bot.username} ${tp}` : `tp ${bot.username} ${tp}`);
         else if (values.end && values['end-platform']) {
           // Where a player coming through an End portal arrives: the obsidian platform the game
           // makes at (100, 48, 0), five by five, three blocks of air cleared over it, facing west

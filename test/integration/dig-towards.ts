@@ -1,5 +1,6 @@
-// digTowards against a real server, no LLM: iron ore sealed in solid stone, 8 blocks east, 3 south
-// and 3 down from the bot. It mines a way there (tunnel steps across, stair steps down) until the ore
+// digTowards against a real server, no LLM: iron ore in the floor of a cave in solid stone, 8 blocks
+// east, 3 south and 3 down from the bot (until the code of 17 December it was shut in the stone, with
+// no cave: mineBlock now takes only ore in sight, so the bot has to see it when it gets there). It mines a way there (tunnel steps across, stair steps down) until the ore
 // is within reach, then mineBlock takes it. The fallback mineBlock uses when a walk to a block close
 // by times out (run 18 gave up on iron 7 blocks off, twice, after 30 s each).
 //
@@ -40,6 +41,7 @@ async function main() {
   cmd(`fill ${C - 10} ${TOP + 1} ${C - 10} ${C + 10} ${TOP + 4} ${C + 10} stone`);
   // A 1x2 pocket for the bot, sealed all round.
   cmd(`fill ${C} ${TOP + 1} ${C} ${C} ${TOP + 2} ${C} air`);
+  cmd(`fill ${ORE.x - 2} ${ORE.y + 1} ${ORE.z - 2} ${ORE.x + 2} ${ORE.y + 3} ${ORE.z + 2} air`);
   cmd(`setblock ${ORE.x} ${ORE.y} ${ORE.z} iron_ore`);
   cmd(`gamemode survival ${name}`);
   cmd(`clear ${name}`);

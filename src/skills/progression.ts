@@ -18,6 +18,7 @@ import { explore, mineBlock, placeAt } from './base.js';
 import { markAvoid, zonesToAvoid } from '../bot/danger.js';
 import { abortable, abortableWithin, checkAbort, FALLS, fallsSettled, gotoGoal, headUnderWater, resolveBlockNames, blockIds, sleepCtx, surface, swimOver, timeLeft, watchPlans } from './helpers.js';
 import { isWaterBlock, readAir } from '../bot/water.js';
+import { blockInSight, sightOf } from '../bot/sightings.js';
 import { lavaRunsIn } from '../bot/lavaFlow.js';
 import { burnAhead } from '../bot/burns.js';
 import { feetCell } from '../reflex/senses.js';
@@ -1487,7 +1488,9 @@ export async function tunnel(ctx: SkillContext, direction = 'ahead', length = 16
       note = ' (stopped to stay within the time limit)';
       break;
     }
-    if (ids.length && bot.findBlock({ matching: ids, maxDistance: 6 })) {
+    // Ore in sight as a player sees it (see blockInSight), within 10 blocks: until the code of 17
+    // December any within 6 blocks, through the rock.
+    if (ids.length && blockInSight(bot, ids, 10, { count: 40, tries: 40 })) {
       note = ` (stopped: ${stopNear!.join('/')} in sight)`;
       break;
     }
@@ -1628,9 +1631,11 @@ function reachableOres(ctx: SkillContext, names: string[], range: number): Vec3[
   const { bot } = ctx;
   const me = bot.entity.position;
   const keepOff = zonesToAvoid(bot).filter((z) => z.always);
+  const ids = blockIds(ctx, names);
   return bot
-    .findBlocks({ matching: blockIds(ctx, names), maxDistance: range, count: 64 })
-    .filter((p) => digSafety(bot, p).ok && !keepOff.some((z) => z.pos.distanceTo(p) <= z.radius))
+    .findBlocks({ matching: ids, maxDistance: range, count: 64 })
+    // Only ore in sight (see sightOf): until the code of 17 December any within range, through rock.
+    .filter((p) => sightOf(bot, p, ids)?.equals(p) && digSafety(bot, p).ok && !keepOff.some((z) => z.pos.distanceTo(p) <= z.radius))
     .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
 }
 

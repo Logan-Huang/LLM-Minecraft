@@ -22,7 +22,7 @@ import { lowerShield } from '../bot/halt.js';
 import { eatHeld } from '../bot/eating.js';
 import { dropStaleCollect } from '../bot/collect.js';
 import { dangerAt, geared, zonesToAvoid } from '../bot/danger.js';
-import { blockInSight } from '../bot/sightings.js';
+import { blockInSight, facesBot, sightOf } from '../bot/sightings.js';
 import { launcher, shootMoving } from './end.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -544,6 +544,15 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
   const vein = names.every((n) => n.endsWith('_ore') && !n.startsWith('nether_'));
   const mined: Vec3[] = [];
   let veinTaken = 0;
+  // Ore only where a player would see it (see sightOf): a face open to the air toward the bot and a
+  // clear line to it, or next to ore dug this call (the player looks into the hole). findBlocks finds
+  // ore through rock, and the bot dug straight to ore no player could see. With none in sight under
+  // rock, it branch-mines on, as a player does, and looks again as the walls open.
+  const ore = names.every((n) => /_ore$|^ancient_debris$/.test(n));
+  const byDug = (p: Vec3) => mined.some((m) => Math.abs(m.x - p.x) <= 1 && Math.abs(m.y - p.y) <= 1 && Math.abs(m.z - p.z) <= 1);
+  let branched = 0;
+  let branchLegs = 0;
+  let branchNote = '';
 
   for (;;) {
     const inVein = got() >= want;
@@ -558,19 +567,49 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
     // them. Recording 45's bot, by the sea in a desert after a death, was told "no stone within 48
     // blocks" four turns running with stone under the sand round it.
     let positions = bot
-      .findBlocks({ matching: ids, maxDistance: 48, count: Math.min(2048, 64 + failed.size) })
+      .findBlocks({
+        matching: ids,
+        maxDistance: 48,
+        count: Math.min(2048, 64 + failed.size),
+        // Ore: only those with a face open toward the bot, or by ore dug (the nearest 64 through
+        // rock would leave out those in sight farther off).
+        ...(ore ? { useExtraInfo: (b: { position: Vec3 }) => byDug(b.position) || facesBot(bot, b.position) } : {}),
+      })
       .filter((p) => !failed.has(p.toString()));
+    if (ore) positions = positions.filter((p) => byDug(p) || sightOf(bot, p, ids)?.equals(p));
     if (inVein) {
       positions = veinNext(positions, mined, bot.entity.position);
       if (!positions.length) break;
     }
     if (!positions.length) {
+      if (ore && branchLegs < 4 && timeLeft(ctx) > 20_000 && underRock(bot)) {
+        // Down a mine with none in sight: a branch on, 16 blocks a leg, stopping when ore shows in the
+        // walls; a quarter turn where a leg got nowhere (lava, water, a drop ahead).
+        branchLegs++;
+        const { tunnel, heading, facing, COMPASS_ORDER } = await import('./progression.js');
+        const way = heading.get(bot) ?? facing(bot);
+        const k = COMPASS_ORDER.indexOf(way);
+        let moved = 0;
+        for (const w of [way, COMPASS_ORDER[(k + 1) % 4]!, COMPASS_ORDER[(k + 3) % 4]!]) {
+          if (timeLeft(ctx) < 15_000) break;
+          const from = bot.entity.position.clone();
+          const r = await tunnel(ctx, w, 16, names).catch((e: Error) => (checkAbort(ctx), e.message));
+          moved = Math.round(bot.entity.position.distanceTo(from));
+          log.debug(`mineBlock: no ${name} in sight; branch ${w}: ${r}`);
+          if (moved >= 2) break;
+        }
+        branched += moved;
+        if (moved >= 2) continue;
+      }
+      if (branched) branchNote = ` (branch-mined ${branched} blocks at y ${Math.floor(bot.entity.position.y)} and none showed)`;
       if (got() === 0) {
         // None within 48 blocks: a player looks further, to trees on the skyline. Run 15 started 32
         // blocks from a forest, saw "no log within 48 blocks", and explored the other way out to sea.
         // Not from down a mine: no skyline is seen from there. Recording 58's bot, at y -35 by the lava
         // with raw iron to smelt, set off for a log 117 blocks off on the surface, 97 blocks over it.
-        const seen = !walkedFar && timeLeft(ctx) > 15_000 ? farInSight(bot, ids, 48, 128, failed) : undefined;
+        let seen = !walkedFar && timeLeft(ctx) > 15_000 ? farInSight(bot, ids, 48, 128, failed) : undefined;
+        // Ore on a far hillside: only with a clear line to it (see sightOf).
+        if (seen && ore && !sightOf(bot, seen, ids)?.equals(seen)) seen = undefined;
         const far = seen && skylineSeen(bot, seen) ? seen : undefined;
         if (seen && !far) log.debug(`mineBlock: ${name} at ${seen} not in sight from down here (${Math.round(seen.y - bot.entity.position.y)} blocks up)`);
         if (far) {
@@ -592,7 +631,7 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         }
         const under = deep.size ? ` (${deep.size} more deep under water, too far down to dive for)` : '';
         const leftNote = passed ? ` (${passed} block(s) left be: a walk to them failed in the last 5 minutes)` : '';
-        throw new SkillError(`No ${name} within 48 blocks${failed.size ? ' that the bot could reach' : ''}${under}${leftNote}${farNote}. Try explore() first.`);
+        throw new SkillError(`No ${name}${ore ? ' in sight' : ''} within 48 blocks${failed.size ? ' that the bot could reach' : ''}${under}${leftNote}${farNote}${branchNote}. Try explore() first.`);
       }
       stoppedEarly = ` (no more ${name} nearby)`;
       break;

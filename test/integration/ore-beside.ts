@@ -1,12 +1,17 @@
-// mineBlock against a real server, no LLM: a coal ore 2 blocks down and 1 across from where the bot
-// stands, in dirt. The way to it is down through the dirt under the bot's feet, and the ore is mined
-// from the cell beside it. Side run 13's bot dropped into that cell, put a block back in it to stand
-// on, dug it out again, and went on so for the whole walk, twice.
+// mineBlock against a real server, no LLM: a coal ore 4 blocks down and 2 across from where the bot
+// stands, in dirt, at the bottom of a hole 3 deep and 2 long beside it (in sight from the rim, out of
+// reach; one right under the rim is not: the line from the eyes goes through the corner of the block
+// under the bot's feet).
+// The way to it is down, into the hole or through the dirt under the bot's feet. Side run 13's bot
+// dropped into the cell beside such an ore, put a block back in it to stand on, dug it out again,
+// and went on so for the whole walk, twice. (Until the code of 17 December the coal was 2 down,
+// shut in the dirt with no hole: the bot found it through the dirt. Ore is now looked for only in
+// sight.)
 //
 //   npm run test:ore-beside -- [--server-cmd server/cmd.txt] [--runs 3]
 //
-// Builds a block of dirt in the sky at x/z 6300 (y 150 to 170) with one coal ore at y 169, 1 block
-// east of the bot's column, and gives the bot a stone pickaxe and 16 dirt. Passes with coal in 20 s.
+// Builds a block of dirt in the sky at x/z 6300 (y 150 to 170) with one coal ore at y 167, 2 blocks
+// east of the bot's column, the hole over it and the cell west of that, and gives the bot a stone pickaxe and 16 dirt. Passes with coal in 20 s.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +32,7 @@ if (!fs.existsSync(cmdFile)) {
 }
 const cmd = (c: string) => fs.appendFileSync(cmdFile, `${c}\n`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const C = 6300, TOP = 170, ORE = { x: C + 1, y: TOP - 1, z: C };
+const C = 6300, TOP = 170, ORE = { x: C + 2, y: TOP - 3, z: C };
 
 async function main() {
   const config = loadConfig([], { ...process.env, MC_USERNAME: `Ore${Math.random().toString(16).slice(2, 7)}` });
@@ -44,6 +49,7 @@ async function main() {
     await Promise.race([moved, sleep(5000)]);
     cmd(`fill ${C - 6} 150 ${C - 6} ${C + 6} ${TOP} ${C + 6} dirt`);
     cmd(`fill ${C - 6} ${TOP + 1} ${C - 6} ${C + 6} ${TOP + 4} ${C + 6} air`);
+    cmd(`fill ${ORE.x - 1} ${ORE.y + 1} ${ORE.z} ${ORE.x} ${TOP} ${ORE.z} air`);
     cmd(`setblock ${ORE.x} ${ORE.y} ${ORE.z} coal_ore`);
     cmd(`kill @e[type=item,x=${C},y=${TOP},z=${C},distance=..12]`);
     cmd(`clear ${name}`);
@@ -79,7 +85,7 @@ async function main() {
     const coal = countItem(bot, 'coal');
     const ok = coal >= 1 && secs <= 20;
     if (ok) passed++;
-    log.info(`${ok ? 'PASS' : 'FAIL'} run ${run}: mineBlock('coal_ore') beside the cell under the feet: ${result.slice(0, 300)} | coal ${coal}, ${secs.toFixed(1)} s, ${refilled} blocks put back where dug, at ${bot.entity.position.floored()}`);
+    log.info(`${ok ? 'PASS' : 'FAIL'} run ${run}: mineBlock('coal_ore') down a hole beside the bot: ${result.slice(0, 300)} | coal ${coal}, ${secs.toFixed(1)} s, ${refilled} blocks put back where dug, at ${bot.entity.position.floored()}`);
   }
   log.info(`${passed} of ${runs} passed`);
   cmd(`forceload remove ${C - 12} ${C - 12} ${C + 12} ${C + 12}`);

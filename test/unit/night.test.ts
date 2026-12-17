@@ -255,6 +255,8 @@ test('scripted: torches or the bed to make at night: down a mine; down there, ir
   assert.match(at('bed', { tick: 6000, y: 48, inventory: inv }), /makeBed\(\)/);
   // Nothing in reach down there at night: a tunnel on, not explore (which climbs out into the night).
   assert.equal(at('torches', { tick: 15000, y: 48, inventory: inv, failure: 'SkillError: No coal_ore within 48 blocks' }), "return await tunnel('ahead', 16);");
+  // Ore is now looked for only in sight (the code of 17 December): the same.
+  assert.equal(at('torches', { tick: 15000, y: 48, inventory: inv, failure: 'SkillError: No coal_ore in sight within 48 blocks (branch-mined 32 blocks at y 48 and none showed). Try explore() first.' }), "return await tunnel('ahead', 16);");
   // With an iron pickaxe already: the bed's plan.
   assert.match(at('bed', { tick: 15000, y: 48, inventory: `${inv}, iron_pickaxe x1` }), /makeBed\(\)/);
 });
