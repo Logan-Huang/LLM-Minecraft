@@ -31,6 +31,24 @@ test('no way down with water on every side: climb out and dig down somewhere els
   assert.match(plan(prompt(CAVE, [stuck])).code, /explore\('random', 48\)/);
 });
 
+test('water on every side counts "water at" and "water below" sides too (side run 16, y 55)', () => {
+  // Side run 16 (17 December, 06:30): one side's cell was water itself and one had water below; the
+  // tunnel on went 0 blocks, and 700 turns of dig down, tunnel on and iron went by in 15 minutes.
+  const side16 =
+    'SkillError: No safe way down from (-4099778, 56, 5299853) (south: water next to (-4099778, 57, 5299854); west: water at (-4099779, 55, 5299853); ' +
+    'east: water next to (-4099777, 55, 5299853); north: water next to (-4099778, 55, 5299852)). Move a few blocks away and try again.';
+  assert.match(plan(prompt(side16)).code, /explore\('random', 48\)/);
+  const below =
+    'SkillError: No safe way down from (-4099784, 55, 5299850) (east: water next to (-4099783, 55, 5299850); south: water at (-4099784, 56, 5299851); ' +
+    'north: water next to (-4099784, 55, 5299849); west: water below). Move a few blocks away and try again.';
+  assert.match(plan(prompt(below)).code, /explore\('random', 48\)/);
+  // Three sides water and one a drop: tunnel on a few blocks, as before.
+  const three =
+    'SkillError: No safe way down from (1, 55, 1) (south: water next to (1, 56, 2); west: water at (0, 55, 1); ' +
+    'east: water next to (2, 55, 1); north: a deep drop). Move a few blocks away and try again.';
+  assert.match(plan(prompt(three)).code, /tunnel\('ahead', 6\)/);
+});
+
 test('no dry ground but by a way down found flooded: further off (ore bench, iron spot 1)', () => {
   // digDown keeps away from where a way down was flooded; with nothing else near, it says so.
   const r = plan(prompt('SkillError: No dry ground within 48 blocks but by the flooded way down at x 695, z 1152; explore() away from the water first'));

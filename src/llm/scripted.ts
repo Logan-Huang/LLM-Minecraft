@@ -1212,7 +1212,10 @@ const demoRules: Script = (req, callIndex) => {
   // somewhere else, as a player leaves a spot like that. The ore bench's first iron spot, on a frozen
   // sea, went down through the ice into packed ice with the sea all round, and spent all 12 turns of
   // its run on that dig down, a tunnel "on to solid rock" that went 0 blocks, and the dig down again.
-  const wateryWayDown = /No safe way down/.test(lastFailure) && (lastFailure.match(/: water next to/g) ?? []).length >= 4;
+  // A side's water is "water next to", "water at" (in the cell to dig), "bubble_column at" or "water
+  // below" (see stairStep): side run 16's bot, down in a flooded cave at y 55, had one side "water at"
+  // and so a tunnel on first, which went 0 blocks, then the loop again.
+  const wateryWayDown = /No safe way down/.test(lastFailure) && (lastFailure.match(/: (?:water next to|water at|bubble_column at|water below)\b/g) ?? []).length >= 4;
   const tunnelGotNowhere = recentActions.split('\n').slice(-6).some((l) => /\[move on\][^\n]*Tunnelled 0 blocks/.test(l));
   if (/No safe way down/.test(lastFailure) && inOverworld(req.prompt) && (wateryWayDown || tunnelGotNowhere)) {
     return reply('Water on every side down here, or nowhere to tunnel on to: climb out and dig down somewhere else.', 'move on', `return await explore('random', 48);`);
