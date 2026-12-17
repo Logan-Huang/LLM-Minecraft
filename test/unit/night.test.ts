@@ -175,8 +175,9 @@ test('scripted: no iron in reach on the surface digs down to iron level; deep do
 });
 
 test('scripted: no spare stone pickaxe with one plank and no sticks or logs', () => {
+  // A sword in the bag throughout: with none, one is made first (recording 87).
   const p = (inventory: string) =>
-    prompt({ tick: 6000, y: 30, inventory }).replace('[milestone:iron_pickaxe]', '[milestone:nether_portal]');
+    prompt({ tick: 6000, y: 30, inventory: `stone_sword x1, ${inventory}` }).replace('[milestone:iron_pickaxe]', '[milestone:nether_portal]');
   const spare = 'return await craftStonePickaxe();';
   assert.notEqual(code(p('iron_pickaxe x1, cobblestone x64, spruce_planks x1, obsidian x10')), spare);
   assert.ok(code(p('iron_pickaxe x1, cobblestone x64, spruce_planks x2, obsidian x10')).includes('craftStonePickaxe'));
@@ -186,7 +187,8 @@ test('scripted: no spare stone pickaxe with one plank and no sticks or logs', ()
 });
 
 test('scripted: no spare stone pickaxe from the sticks the diamond pickaxe needs', () => {
-  const p = (inventory: string) => prompt({ tick: 6000, y: 30, inventory }).replace('[milestone:iron_pickaxe]', '[milestone:diamond_pickaxe]');
+  const p = (inventory: string) =>
+    prompt({ tick: 6000, y: 30, inventory: `stone_sword x1, ${inventory}` }).replace('[milestone:iron_pickaxe]', '[milestone:diamond_pickaxe]');
   const spare = 'return await craftStonePickaxe();';
   // Two sticks: those are the diamond pickaxe's.
   assert.notEqual(code(p('iron_pickaxe x1, cobblestone x64, stick x2, crafting_table x1')), spare);
@@ -201,7 +203,7 @@ test('scripted: no spare stone pickaxe from the sticks the diamond pickaxe needs
 test('scripted: no second try at a spare stone pickaxe soon after one failed', () => {
   const spare = 'return await craftStonePickaxe();';
   const p = (recent: string, failure?: string) =>
-    prompt({ tick: 6000, y: 30, inventory: 'iron_pickaxe x1, cobblestone x64, stick x4', failure })
+    prompt({ tick: 6000, y: 30, inventory: 'stone_sword x1, iron_pickaxe x1, cobblestone x64, stick x4', failure })
       .replace('[milestone:iron_pickaxe]', '[milestone:iron_armor]')
       .replace('# Observation', `# Recent actions (oldest first)\n${recent}\n\n# Observation`);
   const failed = 'Turn 26 [spare stone pickaxe] FAILED in 0.1s → SkillError: This recipe needs a crafting table | inventory: no change';
@@ -212,7 +214,7 @@ test('scripted: no second try at a spare stone pickaxe soon after one failed', (
 
 test('scripted: a log short for planks cuts logs, rather than call the same skill again', () => {
   const failure = 'SkillError: Missing ingredients for 8 oak_planks: 1 more oak_log (need 2, have 1)';
-  const p = prompt({ tick: 6000, y: 70, failure, inventory: 'iron_pickaxe x1, iron_chestplate x1, iron_ingot x3, oak_log x1' }).replace(
+  const p = prompt({ tick: 6000, y: 70, failure, inventory: 'stone_sword x1, iron_pickaxe x1, iron_chestplate x1, iron_ingot x3, oak_log x1' }).replace(
     '[milestone:iron_pickaxe]',
     '[milestone:iron_armor]',
   );

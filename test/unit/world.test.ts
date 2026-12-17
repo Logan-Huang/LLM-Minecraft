@@ -379,8 +379,8 @@ test('the scripted provider makes an iron pickaxe, not another stone one, for or
   const p = (inv: string, fail: string) =>
     `[milestone:gold_helmet]\nPosition: x=10 y=-50 z=10 (overworld)\nEquipped: hand=stone_pickaxe, offhand=shield, armor=\nInventory (5 kinds): ${inv}\nLAST ACTION FAILED: ${fail}\n# Your learned skills\nNone yet.`;
   const gold = 'SkillError: deepslate_gold_ore drops nothing without the right tool (e.g. iron_pickaxe). Craft one first.';
-  // Recording 40 ended up with six stone pickaxes so.
-  const stone = JSON.parse(demoScript(req(p('stone_pickaxe x2, cobbled_deepslate x40, stick x4', gold)), 8));
+  // Recording 40 ended up with six stone pickaxes so. (A sword in the bag: with none, one is made first.)
+  const stone = JSON.parse(demoScript(req(p('stone_sword x1, stone_pickaxe x2, cobbled_deepslate x40, stick x4', gold)), 8));
   assert.equal(stone.subgoal, 'iron pickaxe');
   assert.match(stone.code, /makeIronPickaxe\(\)/);
   // With no pickaxe at all, or for stone a wooden one won't mine, still the stone one first.

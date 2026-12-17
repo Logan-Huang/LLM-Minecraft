@@ -642,6 +642,48 @@ const demoRules: Script = (req, callIndex) => {
       ].join('\n'),
     );
   }
+  // What the bag holds, by kind.
+  const carried = (re: RegExp) => [...inventory.matchAll(re)].reduce((n, m) => n + Number(m[1]), 0);
+  const toolStone = carried(/\b(?:cobblestone|cobbled_deepslate|blackstone) x(\d+)/g);
+  // Logs and stems count too: one makes four planks, eight sticks. Side run 8's three pickaxes wore
+  // out tunnelling for a fortress (the last two in one call, the diamond one after some 1,500 blocks
+  // in 32 minutes); with a log, a stem pair, 14 stone and 4 diamonds in the bag but no sticks or
+  // planks to speak of, it dug on by hand at a block every 4 s, netherrack giving nothing.
+  const stickMakings = carried(/\bstick x(\d+)/g) + Math.floor(carried(/_planks x(\d+)/g) / 2) * 4 + carried(/_(?:log|stem) x(\d+)/g) * 8;
+  // No weapon left (worn out, or lost) once the stone sword has been made, with the makings of one in
+  // the bag: make it now, wherever the bot is, as a player would. Recording 87's iron sword wore out
+  // at 138:18 as the bot dug soul soil with it in hand in a soul sand valley, and its stone axe in
+  // fights with skeletons at 175:56. With cobblestone and sticks in the bag no rule made another
+  // weapon, and 11 of its next 18 turns, half of them back for food, were cut short by "skeleton
+  // shooting and no weapon". Stone first while iron is
+  // still wanted for tools, armour and the bucket; iron after that when two ingots are carried.
+  // Before going back for food (each such walk was cut short). Not where the re-arm rule below takes
+  // the bot back through the portal for armour: the sword is made over there. Nor with no pickaxe at
+  // all: that one is made first (down a mine it is the way out), the sword the turn after.
+  // The re-arm rule's test (see there).
+  const bareFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[back to re-arm\] FAILED/.test(l));
+  const chestplate = /\b(?:iron|diamond|netherite)_chestplate\b/.test(`${inventory} ${equipped}`);
+  const unarmouredForBlazes = milestone === 'blaze_rods' && !chestplate;
+  const reArm = dimHere === 'the_nether' && ((armour === 0 && !goodWeapon) || unarmouredForBlazes) && portalHere && !bareFailed;
+  const ingots = carried(/\biron_ingot x(\d+)/g);
+  const remakeSwordFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[remake sword\] FAILED/.test(l));
+  const ironWanted = ['furnace', 'food', 'torches', 'bed', 'iron_pickaxe', 'iron_armor', 'water_bucket'].includes(milestone);
+  if (
+    inventory !== '' && !goodWeapon && !reArm && !noPickaxe && !['wood', 'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'stone_sword'].includes(milestone) &&
+    (toolStone >= 2 || ingots >= 2) && stickMakings >= 1 && !remakeSwordFailed
+  ) {
+    const kind = ingots >= 2 && (toolStone < 2 || !ironWanted) ? 'iron' : 'stone';
+    return reply(
+      `No weapon left (worn out or lost), and I carry the makings of a ${kind} sword: make it now.`,
+      'remake sword',
+      [
+        `if (countItem('stick') < 1) await craftItem('stick', 4);`,
+        `await craftItem('${kind}_sword', 1);`,
+        `await equipBest('weapon');`,
+        `return 'swords: ' + bot.inventory.items().filter((i) => i.name.endsWith('_sword')).map((i) => i.name).join(', ');`,
+      ].join('\n'),
+    );
+  }
   // Out of food in the Nether, with health or hunger down: nothing to hunt there, and health comes
   // back only on a nearly full stomach. Back through the portal to eat, as a player goes home for
   // food. Recording 43 ran out at a blaze spawner and waited in a hole for 8 minutes at 6 health and
@@ -723,10 +765,7 @@ const demoRules: Script = (req, callIndex) => {
   // stand at a spawner unarmoured. Side run 2's bot, killed by 12 blazes and with its iron chestplate
   // and shield lying among them, came back through the portal with a stone sword, failed to reach the
   // spot, and set off for the same spawner in no armour.
-  const bareFailed = recentActions.trim().split('\n').slice(-6).some((l) => /\[back to re-arm\] FAILED/.test(l));
-  const chestplate = /\b(?:iron|diamond|netherite)_chestplate\b/.test(`${inventory} ${equipped}`);
-  const unarmouredForBlazes = milestone === 'blaze_rods' && !chestplate;
-  if (dimHere === 'the_nether' && ((armour === 0 && !goodWeapon) || unarmouredForBlazes) && portalHere && !bareFailed) {
+  if (reArm) {
     return reply(
       unarmouredForBlazes && goodWeapon
         ? 'In the Nether for blazes with no chestplate: back through the portal to make armour again before going near a spawner.'
@@ -752,13 +791,6 @@ const demoRules: Script = (req, callIndex) => {
   // after another as it dug round a Nether fortress (the diamond one after some 1,300 blocks in 42
   // minutes); with 13 cobblestone, 3 sticks and a crafting table carried it went on without one for
   // 15 minutes, its walks there timing out where the way needed digging.
-  const carried = (re: RegExp) => [...inventory.matchAll(re)].reduce((n, m) => n + Number(m[1]), 0);
-  const toolStone = carried(/\b(?:cobblestone|cobbled_deepslate|blackstone) x(\d+)/g);
-  // Logs and stems count too: one makes four planks, eight sticks. Side run 8's three pickaxes wore
-  // out tunnelling for a fortress (the last two in one call, the diamond one after some 1,500 blocks
-  // in 32 minutes); with a log, a stem pair, 14 stone and 4 diamonds in the bag but no sticks or
-  // planks to speak of, it dug on by hand at a block every 4 s, netherrack giving nothing.
-  const stickMakings = carried(/\bstick x(\d+)/g) + Math.floor(carried(/_planks x(\d+)/g) / 2) * 4 + carried(/_(?:log|stem) x(\d+)/g) * 8;
   const diamonds = carried(/\bdiamond x(\d+)/g);
   const pickCount = carried(/_pickaxe x(\d+)/g);
   const lastPickLeft = Number(/Wearing out: [^\n]*?_pickaxe \((\d+)\//.exec(req.prompt)?.[1] ?? Infinity);

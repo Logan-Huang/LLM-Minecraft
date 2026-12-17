@@ -137,6 +137,36 @@ test('with a stone pickaxe at hand, plain rock is dug with it and the iron one k
   assert.equal(bot.pathfinder.bestHarvestTool(granite as never), iron);
 });
 
+test('a tool that digs a block no faster than a bare hand is not used on it (recording 87 sword)', async () => {
+  const { installToolEconomy, offToolPenalty } = await import('../../src/bot/toolEconomy.js');
+  // Soul soil: a bare hand, a block of cobblestone and a sword all take 0.75 s; a shovel 0.4 s.
+  const sword = { name: 'iron_sword', type: 10, maxDurability: 250 };
+  const pick = { name: 'stone_pickaxe', type: 11, maxDurability: 131 };
+  const cobble = { name: 'cobblestone', type: 12 };
+  const shovel = { name: 'stone_shovel', type: 13, maxDurability: 131 };
+  const soil = { name: 'soul_soil', digTime: (type: number | null) => (type === 13 ? 0.4 : 0.75) };
+  const items: Array<{ name: string; type: number; maxDurability?: number }> = [sword, pick, cobble];
+  const t = (i: { type: number } | null) => soil.digTime(i ? i.type : null);
+  const bot = {
+    entity: { position: new Vec3(0, 64, 0) },
+    entities: {},
+    inventory: { items: () => items },
+    tool: { getDigTime: (_b: unknown, i: { type: number } | null) => t(i) },
+    pathfinder: { bestHarvestTool: (_b: unknown): { name: string; type: number } | null => sword },
+  };
+  installToolEconomy(bot as never);
+  assert.equal(bot.pathfinder.bestHarvestTool(soil as never), cobble);
+  assert.ok(bot.tool.getDigTime(soil as never, sword) > bot.tool.getDigTime(soil as never, cobble));
+  assert.ok(bot.tool.getDigTime(soil as never, pick) > bot.tool.getDigTime(soil as never, null));
+  // A shovel speeds it up: the shovel.
+  items.push(shovel);
+  assert.equal(bot.pathfinder.bestHarvestTool(soil as never), shovel);
+  // Cobwebs: the sword cuts them faster than a hand, so the sword.
+  assert.equal(offToolPenalty(sword, 0.4, 20), 1);
+  assert.equal(offToolPenalty(sword, 0.75, 0.75), 1.5);
+  assert.equal(offToolPenalty(cobble, 0.75, 0.75), 1);
+});
+
 test("a warden's ground is kept away from even in full iron", () => {
   const armed = fakeBot(['iron_sword'], { 5: 'iron_helmet', 6: 'iron_chestplate', 7: 'iron_leggings', 8: 'iron_boots' });
   markDanger(armed, new Vec3(0, 60, 30), 'swarmed by 3 skeletons');

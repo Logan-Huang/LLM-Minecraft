@@ -12,7 +12,9 @@ import { once } from 'node:events';
 import type { Bot } from 'mineflayer';
 import type { Window } from 'prismarine-windows';
 import type { Block } from 'prismarine-block';
+import type { Item } from 'prismarine-item';
 import { log } from '../log/logger.js';
+import { junk } from './housekeeping.js';
 
 export interface CraftRecipe {
   result: { id: number; count: number };
@@ -26,6 +28,8 @@ const LEFT = 0;
 const RIGHT = 1;
 const MODE_CLICK = 0;
 const MODE_SHIFT = 1;
+/** The slot number of a click outside the window: it throws out what the cursor holds. */
+const OUTSIDE = -999;
 const MODE_THROW = 4; // the drop key over a slot; with button 1, the whole stack
 
 interface RawClient {
@@ -163,15 +167,44 @@ function firstEmpty(window: Window): number | null {
   return null;
 }
 
-/** Put whatever the cursor holds back into the inventory. */
+/**
+ * Put whatever the cursor holds back into the inventory, on a stack of its kind with room or in an
+ * empty slot (a full stack of its kind takes none of it, and the click left it on the cursor). With
+ * no room at all, a junk stack in the bag is thrown out from the window to make a slot, as a player
+ * presses the drop key over the cobblestone; with no junk either, what the cursor holds is thrown out
+ * of the window (a click outside it), as mineflayer's own put-back does.
+ * Side run 15's bot, deep down with a full bag, had a stack on the cursor (how it got there is not
+ * known): its stone pickaxe was not made, and four turns after, in three seconds, failed at once on
+ * "Inventory is full; cannot put the held item back", until a climb used up blocks and made room.
+ */
 async function dropCursor(bot: Bot, window: Window, preferSlot?: number): Promise<void> {
   const held = window.selectedItem;
   if (!held) return;
-  const target =
-    preferSlot !== undefined && (!window.slots[preferSlot] || window.slots[preferSlot]!.type === held.type)
-      ? preferSlot
-      : (findSource(window, held.type, null)?.slot ?? firstEmpty(window));
-  if (target == null) throw new Error('Inventory is full; cannot put the held item back');
+  const takes = (it: Item | null | undefined) => !it || (it.type === held.type && it.count < it.stackSize);
+  let target: number | null = preferSlot !== undefined && takes(window.slots[preferSlot]) ? preferSlot : null;
+  for (let s = window.inventoryStart; target == null && s < window.inventoryEnd; s++) {
+    if (window.slots[s] && takes(window.slots[s])) target = s;
+  }
+  target ??= firstEmpty(window);
+  if (target == null) {
+    const spare = junk(bot, true);
+    let worst: { slot: number; name: string; count: number } | undefined;
+    if (!spare.some((j) => j.name === held.name)) {
+      for (let s = window.inventoryStart; s < window.inventoryEnd; s++) {
+        const it = window.slots[s];
+        const may = it && spare.find((j) => j.name === it.name);
+        if (it && may && it.count <= may.count && (!worst || it.count < worst.count)) worst = { slot: s, name: it.name, count: it.count };
+      }
+    }
+    if (!worst) {
+      log.warn(`no room in the bag for the ${held.count} ${held.name} on the cursor: thrown out of the window`);
+      await confirmedClick(bot, window, OUTSIDE, LEFT, MODE_CLICK);
+      return;
+    }
+    log.warn(`no room in the bag for the ${held.count} ${held.name} on the cursor: ${worst.count} ${worst.name} thrown out to make a slot`);
+    await confirmedClick(bot, window, worst.slot, RIGHT, MODE_THROW);
+    target = worst.slot;
+  }
   await confirmedClick(bot, window, target, LEFT, MODE_CLICK);
 }
 

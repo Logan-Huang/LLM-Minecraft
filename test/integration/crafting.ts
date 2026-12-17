@@ -51,6 +51,8 @@ const CASES: Array<{
   stayWithin?: number;
   /** A furnace beside the platform opened just before, and left open. */
   strayFurnace?: boolean;
+  /** One of the bag's stacks of its second item picked up onto the cursor, and the slot it left filled again. */
+  cursorStack?: boolean;
 }> = [
   // Two oak planks and a dark oak log: no third oak plank, so make a full set of dark oak planks.
   { name: 'mixed wood, no log of the short kind', give: [['oak_planks', 2], ['dark_oak_log', 1], ['stick', 2]], craft: ['wooden_pickaxe', 1], expect: { wooden_pickaxe: 1 } },
@@ -155,6 +157,11 @@ const CASES: Array<{
     expect: { iron_ingot: 11, furnace: 3 },
   },
   // The same cut short: what is left in each of the three is collected by the next call.
+  // A full bag and a stack on the cursor (side run 15: every craft failed at once on "Inventory is
+  // full; cannot put the held item back", four turns in three seconds). With junk in the bag, the
+  // craft makes room before it starts; with none, the cursor's stack is thrown out.
+  { name: 'a stack on the cursor and a full bag of junk', give: [['oak_log', 1], ['dirt', 35 * 64]], craft: ['oak_planks', 4], cursorStack: true, expect: { oak_planks: 4 } },
+  { name: 'a stack on the cursor and a full bag, no junk', give: [['oak_log', 1], ['raw_iron', 35 * 64]], craft: ['oak_planks', 4], cursorStack: true, expect: { oak_planks: 4, raw_iron: 35 * 64 } },
   {
     name: 'a big batch past the time limit, then collect from every furnace',
     give: [['furnace', 3], ['stone_pickaxe', 1], ['raw_iron', 11], ['coal', 5]],
@@ -207,6 +214,16 @@ async function main() {
       await opened;
       log.info(`  open before the craft: ${bot.currentWindow ? String(bot.currentWindow.type) : 'nothing'}`);
     }
+    if (c.cursorStack) {
+      const filler = c.give[1]![0];
+      const stack = bot.inventory.items().find((i) => i.name === filler);
+      if (stack) await bot.clickWindow(stack.slot, 0, 0).catch(() => {});
+      await sleep(500);
+      cmd(`give ${name} ${filler} 64`);
+      await sleep(1000);
+      const held = (bot.inventory as unknown as { selectedItem?: { count: number; name: string } | null }).selectedItem;
+      log.info(`  before the craft: ${held ? `${held.count} ${held.name}` : 'nothing'} on the cursor, ${bot.inventory.emptySlotCount()} slots free`);
+    }
     const ctx: SkillContext = { bot, mcData, signal: new AbortController().signal, deadline: Date.now() + (c.limitMs ?? 60_000), log: () => {} };
     let result: string;
     try {
@@ -233,6 +250,11 @@ async function main() {
     const inv = bot.inventory.items().map((i) => `${i.count} ${i.name}`).join(', ');
     log.info(`${ok ? 'PASS' : 'FAIL'} ${c.name}: ${result} | inventory: ${inv}`);
     if (c.strayFurnace) cmd(`setblock ${X - 2} ${Y + 1} ${Z} air`);
+    if (c.cursorStack) {
+      // The thrown stack, before the next case's bag picks it up.
+      cmd(`kill @e[type=item,x=${X},y=${Y},z=${Z},distance=..16]`);
+      await sleep(500);
+    }
     if (c.smelt) {
       // Furnaces left standing (with something still in them, say): gone before the next case.
       cmd(`fill ${X - 4} ${Y + 1} ${Z - 4} ${X + 4} ${Y + 4} ${Z + 4} air replace furnace`);

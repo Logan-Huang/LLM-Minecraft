@@ -305,3 +305,37 @@ test('scripted: find lava goes elsewhere when every tunnel stops at the deep dar
   const other = await run(() => 'Tunnelled 0 blocks (stopped: lava next to (1, 2, 3))');
   assert.ok(!other.calls.some((c) => c.startsWith('explore')));
 });
+
+test('scripted: no weapon left, with the makings of one: make it before going back for food (recording 87)', () => {
+  const plan = (p: string) => JSON.parse(demoScript(req(p), 0)) as { subgoal: string; code: string };
+  // Recording 87's iron sword wore out digging soul soil; it carried stone and wood, and its back-for-food
+  // walks were cut short by skeletons for 50 minutes.
+  const bare = (extra: string) => netherPrompt({ extra }).replace('iron_sword x1, ', '');
+  const stone = plan(bare(', stick x3'));
+  assert.equal(stone.subgoal, 'remake sword');
+  assert.match(stone.code, /craftItem\('stone_sword', 1\)/);
+  assert.match(stone.code, /equipBest\('weapon'\)/);
+  // Two iron ingots and iron no longer wanted: an iron one.
+  assert.match(plan(bare(', stick x3, iron_ingot x2')).code, /craftItem\('iron_sword', 1\)/);
+  // Planks or logs for the stick do as well.
+  assert.equal(plan(bare(', oak_planks x2')).subgoal, 'remake sword');
+  // Nothing to make a stick from: back for food as before.
+  assert.equal(plan(bare('')).subgoal, 'back for food');
+  // A sword still carried: no new one.
+  assert.equal(plan(netherPrompt({ extra: ', stick x3' })).subgoal, 'back for food');
+  // No chestplate for the blazes either: back through the portal as before (for food first here),
+  // the sword made over there.
+  const unarmoured = bare(', stick x3').replace(/armor=[^\n]*/, 'armor=golden_helmet');
+  assert.equal(plan(unarmoured).subgoal, 'back for food');
+  assert.equal(plan(unarmoured.replace('Health: 12/20  Food: 15/20', 'Health: 20/20  Food: 20/20') + ', cooked_beef x20').subgoal, 'back to re-arm');
+  // No pickaxe at all: that one first.
+  assert.notEqual(plan(bare(', stick x3').replace(', diamond_pickaxe x1', '')).subgoal, 'remake sword');
+  // Failed lately: not again straight away.
+  const failed = bare(', stick x3') + '\n# Recent actions (oldest first)\nTurn 9 [remake sword] FAILED in 2.0s → Error: no crafting table | inventory: \n';
+  assert.notEqual(plan(failed).subgoal, 'remake sword');
+  // In the Overworld while iron is still wanted for armour: stone, the ingots kept.
+  const home = bare(', stick x3, iron_ingot x4').replace('[milestone:blaze_rods]', '[milestone:iron_armor]').replace('(the_nether,', '(overworld,');
+  assert.match(plan(home).code, /craftItem\('stone_sword', 1\)/);
+  // Before the stone sword milestone the curriculum makes the first one.
+  assert.notEqual(plan(home.replace('[milestone:iron_armor]', '[milestone:stone_pickaxe]')).subgoal, 'remake sword');
+});

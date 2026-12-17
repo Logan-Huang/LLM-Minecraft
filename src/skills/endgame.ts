@@ -143,7 +143,8 @@ export function seaSpan(bot: Bot, dx: number, dz: number, max = 160): { last: nu
 /**
  * Walk up to `blocks` along a unit direction, tunnelling where there is no walking route. `seen.wet`
  * is set when water stopped it: the walk turned down for a long swim under water, or the tunnel
- * stopped at water; `seen.restocked` when it went back along its bridge over the lava sea for blocks.
+ * stopped at water; `seen.restocked` when it went back along its bridge over the lava sea for blocks,
+ * or dug 8 or more at the shore for a lava sea ahead.
  */
 /**
  * A walk leg's goal in the Nether: as GoalXZ, but each block below the lava sea's top (y 31) counts 2
@@ -212,6 +213,7 @@ async function travel(ctx: SkillContext, dx: number, dz: number, blocks: number,
         // the way out are no reason to stop at the shore and dig again.
         const now = await restockFiller(ctx, need + 16, Math.max(10_000, Math.min(45_000, timeLeft(ctx) - 15_000))).catch(() => (checkAbort(ctx), fillerCount(ctx)));
         got = `; ${now - had} blocks dug at the shore for ${need + 16} (now ${now})`;
+        if (now - had >= 8) seen.restocked = true;
       } else if (had < 8 && span.under && timeLeft(ctx) > 25_000) {
         const r = await backToRock(ctx, need, Math.max(10_000, Math.min(45_000, timeLeft(ctx) - 15_000))).catch((e: Error) => (checkAbort(ctx), e.message));
         got = `; ${r ?? 'out of blocks, no rock on foot'}`;
@@ -306,12 +308,18 @@ const HEADINGS: Array<[number, number, string]> = [
  * A leg stopped with the whole action (a reflex) ends the search there: in a pearls bench run the
  * bot, its walk stopped by a perch-walls reflex, logged "no way on" for all four ways in the same
  * second and turned full circle. `leg` is the walk for one heading (travel; a stand-in in tests).
+ * The ways are tried on, right, left and back, the way back last: turning right twice in a row sent
+ * side run 15's pearl hunt back over the ground it had just crossed, between lava seas in a crimson
+ * forest, and it went to and fro over some 300 blocks for 18 calls. A leg that dug blocks at the
+ * shore for a lava sea ahead got somewhere too (the next leg crosses): that one turned away at once,
+ * the blocks dug for nothing.
  */
 export async function searchOn(
   ctx: SkillContext,
   blocks: number,
   seen: () => boolean,
-  leg: (c: SkillContext, dx: number, dz: number, blocks: number) => Promise<number> = travel,
+  leg: (c: SkillContext, dx: number, dz: number, blocks: number, seen: { wet?: boolean; restocked?: boolean }) => Promise<number> = (c, dx, dz, b, s) =>
+    travel(c, dx, dz, b, undefined, s),
 ): Promise<number> {
   const { bot } = ctx;
   let h = searchHeading.get(bot) ?? Math.floor(Math.random() * 4);
@@ -321,11 +329,15 @@ export async function searchOn(
   const blocked = (i: number) => keepOff.some((z) => segmentNear(me, HEADINGS[i]![0], HEADINGS[i]![1], blocks, z.pos, z.radius));
   for (let i = 0; i < 4 && blocked(h); i++) h = (h + 1) % 4;
   let moved = 0;
+  const h0 = h;
+  const legSeen: { wet?: boolean; restocked?: boolean } = {};
   for (let tries = 0; tries < 4 && timeLeft(ctx) > 12_000; tries++) {
     const [dx, dz, name] = HEADINGS[h]!;
-    await walkUntil(ctx, seen, async (c) => (moved = await leg(c, dx, dz, blocks))).catch(() => checkAbort(ctx));
-    if (seen() || moved >= 4) break;
-    h = (h + 1) % 4;
+    legSeen.restocked = false;
+    await walkUntil(ctx, seen, async (c) => (moved = await leg(c, dx, dz, blocks, legSeen))).catch(() => checkAbort(ctx));
+    if (seen() || moved >= 4 || legSeen.restocked) break;
+    // On, then right, left and back (HEADINGS go round to the right).
+    h = (h0 + [1, 3, 2, 0][tries]!) % 4;
     ctx.log(`no way on ${name}: turning ${HEADINGS[h]![2]}`);
   }
   searchHeading.set(bot, h);
@@ -2007,7 +2019,8 @@ export async function travelTo(ctx: SkillContext, x: unknown, y: unknown, z: unk
     }
     const moved = await travel(ctx, (tx - me.x) / d, (tz - me.z) / d, Math.min(span, d - 16), ty, leg);
     // A leg turned back by water is no stall while a way over it is still to be tried, nor one that
-    // went back along its bridge over the lava sea for blocks.
+    // went back along its bridge over the lava sea for blocks or dug 8 or more at the shore for one
+    // (the next leg has the blocks to cross).
     stalls = moved < 4 && !(leg.wet && overworld && ashored < 2) && !leg.restocked ? stalls + 1 : 0;
     if (stalls >= 2 && !overworld && !tracedTried && !trailMissHere(bot, target) && timeLeft(ctx) > 20_000) {
       tracedTried = true;
