@@ -109,7 +109,19 @@ export function installTowerPlace(bot: Bot | PlaceBot): void {
   // recording 84's walks in a mine started over 57 to 164 times a walk on "place error" with nothing
   // to say what the error was. One line in 3 s at most, with the count of the rest.
   const failed = { n: 0, at: 0 };
+  // What was in hand as the placement went out: the error is read later, and recording 89's lines
+  // named a pickaxe at that point (27 of 33 such lines) with no way to tell whether it was held
+  // when the packet was sent or equipped since (the pathfinder starts a dig once its path resets).
+  let sentWith: string | undefined;
+  const genericPlace = (b as { _genericPlace?: (...a: unknown[]) => Promise<unknown> })._genericPlace;
+  if (genericPlace) {
+    (b as { _genericPlace?: (...a: unknown[]) => Promise<unknown> })._genericPlace = (...a: unknown[]) => {
+      sentWith = b.heldItem?.name ?? 'nothing';
+      return genericPlace.apply(b, a);
+    };
+  }
   b.placeBlock = async (ref: unknown, face: Vec3) => {
+    sentWith = undefined;
     try {
       return await place(ref, face);
     } catch (err) {
@@ -120,7 +132,7 @@ export function installTowerPlace(bot: Bot | PlaceBot): void {
         const there = b.blockAt?.(cell)?.name ?? '?';
         const more = failed.n > 1 ? ` (and ${failed.n - 1} more since the last such line)` : '';
         log.debug(
-          `placeBlock: ${b.heldItem?.name ?? 'nothing'} into ${cell} (${there}) from (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) failed: ${String((err as Error)?.message ?? err).slice(0, 120)}${more}`,
+          `placeBlock: ${sentWith ?? 'not sent'} (now ${b.heldItem?.name ?? 'nothing'}) into ${cell} (${there}) from (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) failed: ${String((err as Error)?.message ?? err).slice(0, 120)}${more}`,
         );
         failed.at = Date.now();
         failed.n = 0;

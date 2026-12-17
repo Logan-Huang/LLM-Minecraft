@@ -133,3 +133,37 @@ test('installTowerPlace: jump let go on the ground, or feet that never clear the
   await q;
   assert.equal(b.calls.length, 0);
 });
+
+test('installTowerPlace: a refused placement logs what was in hand when it went out, and what is now (recording 89)', async () => {
+  // The pathfinder equips the block, the placement goes out, and by the server's answer a dig has
+  // put the pickaxe back in hand: the line names both.
+  const held = { name: 'netherrack' };
+  const bot = {
+    entity: { position: new Vec3(0.5, 64, 0.5), onGround: true },
+    heldItem: held as { name: string } | null,
+    getControlState: () => false,
+    once: () => undefined,
+    removeListener: () => undefined,
+    blockAt: () => ({ name: 'air' }),
+    _genericPlace: async () => undefined,
+    placeBlock: async function (this: unknown) {
+      await bot._genericPlace();
+      bot.heldItem = { name: 'stone_pickaxe' };
+      throw new Error('Server refused to place stone_pickaxe at (3, 63, 0): the block is still air');
+    },
+  };
+  installTowerPlace(bot as never);
+  const lines: string[] = [];
+  const was = process.env.DEBUG;
+  process.env.DEBUG = '1';
+  const orig = console.log;
+  console.log = (s: string) => void lines.push(String(s));
+  try {
+    await assert.rejects(bot.placeBlock({ position: new Vec3(3, 62, 0) } as never, new Vec3(0, 1, 0)));
+  } finally {
+    console.log = orig;
+    if (was === undefined) delete process.env.DEBUG;
+    else process.env.DEBUG = was;
+  }
+  assert.ok(lines.some((l) => /placeBlock: netherrack \(now stone_pickaxe\) into \(3, 63, 0\)/.test(l)), lines.join('\n'));
+});
