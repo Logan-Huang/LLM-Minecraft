@@ -877,6 +877,18 @@ export class Reflexes {
     return over && p.y >= sh.cover.y + 0.9 && !this.meleeHitWithin(3000, sh.since, (n) => REACH_UP.has(n) && !CLIMBERS.has(n));
   }
 
+  /**
+   * Hit in the last 3 s by something other than what the running action's own fight is after. That
+   * fight is no reason for the reflexes to stand by then, as a player turns on what is biting them.
+   * Side run 16's bot, after a spider for string at night, was shot by a skeleton once and bitten
+   * five times in 5 s (19 to 8.9 health) while its hunt kept on, and died 10 s later.
+   */
+  private hitByOther(now = Date.now()): boolean {
+    const target = (this.bot as unknown as { pvp?: { target?: Entity } }).pvp?.target;
+    for (const [id, at] of this.attackers) if (now - at < 3000 && id !== target?.id) return true;
+    return false;
+  }
+
   /** What hit the bot lately on its pillar, for the debug log: why it does not count as holding it. */
   private pillarHits(): string {
     const now = Date.now();
@@ -1971,7 +1983,7 @@ export class Reflexes {
         maxMs: 15_000,
         check: (s) => {
           if (this.inShelter() || this.holdingPillar()) return undefined;
-          if (s.pvpBusy && s.acting && s.health > 6) return undefined;
+          if (s.pvpBusy && s.acting && s.health > 6 && !this.hitByOther(s.now)) return undefined;
           // Not off the top of its pillar from mobs that can't get up there: down among them is what
           // it went up from (test bots on top with wither skeletons below ran off at 2 and 3 health).
           if (this.onPillar() && !s.engaged.some((t) => REACH_UP.has(t.name))) {
@@ -2016,7 +2028,8 @@ export class Reflexes {
         check: (s) => {
           if (this.inShelter() || this.holdingPillar()) return undefined; // mobs on the roof can't get in; don't dig out to them
           if (this.lullToEat(s)) return undefined;
-          if (s.pvpBusy && s.acting) return undefined; // the LLM's code is already fighting
+          // The LLM's code is already fighting: let it, unless something else is hitting the bot.
+          if (s.pvpBusy && s.acting && !this.hitByOther(s.now)) return undefined;
           const ch = this.combatChoice(s);
           // On top of its pillar, nothing that can't get up there: the fight walks (to shoot, or to close
           // in) and up there a step goes over the edge. A test bot on its pillar four high, a blaze

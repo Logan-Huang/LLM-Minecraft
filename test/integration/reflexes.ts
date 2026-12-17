@@ -38,6 +38,7 @@ import { angry, safeInNook, travelTo } from '../../src/skills/endgame.js';
 import { explore } from '../../src/skills/base.js';
 import { gotoGoal } from '../../src/skills/helpers.js';
 import { leaveCrowdUnderCover, slipAway } from '../../src/skills/nether.js';
+import { getString } from '../../src/skills/ranged.js';
 import type { SkillContext } from '../../src/skills/types.js';
 import pathfinderPkg from 'mineflayer-pathfinder';
 
@@ -1381,6 +1382,126 @@ async function lowCrowdTravel(c: Ctx): Promise<Check> {
   };
 }
 
+/** See 'string-hunt': getString at night against a spider 25 blocks off (and a skeleton by it). */
+async function stringHunt(c: Ctx, skeleton: boolean): Promise<Check> {
+  cmd('time set 18000');
+  cmd(`clear ${c.name} string`);
+  cmd(`give ${c.name} stone_sword`);
+  await sleep(500);
+  const h0 = c.bot.health;
+  let low = h0;
+  let bites = 0;
+  let swings = 0;
+  const onHurt = (e: { name?: string; id: number }) => {
+    if (e.id === c.bot.entity.id) bites++;
+    else if (e.name === 'spider' || e.name === 'skeleton') swings++;
+  };
+  c.bot.on('entityHurt', onHurt);
+  const watch = setInterval(() => {
+    if (c.bot.health > 0) low = Math.min(low, c.bot.health);
+  }, 50);
+  cmd(`summon spider ${CX + 0.5} ${P + 1} ${CZ - 24.5} {PersistenceRequired:1b}`);
+  if (skeleton) cmd(`summon skeleton ${CX + 3.5} ${P + 1} ${CZ - 24.5} {PersistenceRequired:1b,HandItems:[{id:"minecraft:bow",count:1}]}`);
+  await waitFor(() => Object.values(c.bot.entities).some((e) => e.name === 'spider'), 5000);
+  const t0 = Date.now();
+  const action = await c.host.startAction();
+  const ac = new AbortController();
+  void action.interrupted.then(() => ac.abort());
+  let note = '';
+  try {
+    const ctx: SkillContext = { bot: c.bot, mcData: c.mcData, signal: ac.signal, deadline: Date.now() + 60_000, log: (m) => log.info(`  ${m}`) };
+    note = await getString(ctx, 1);
+  } catch (e) {
+    note = `error "${(e as Error).message}"`;
+  } finally {
+    action.stop();
+  }
+  const reason = c.host.interrupts.at(-1) ?? '';
+  // Whatever the code left: the reflexes see off the rest (or not) before the count ends.
+  await waitFor(() => !Object.values(c.bot.entities).some((e) => (e.name === 'spider' || e.name === 'skeleton') && e.position.distanceTo(c.bot.entity.position) < 16) || c.host.deaths.length > 0, 20_000);
+  await waitFor(() => !c.reflexes.busy, 5000);
+  clearInterval(watch);
+  c.bot.removeListener('entityHurt', onHurt);
+  const secs = ((Date.now() - t0) / 1000).toFixed(0);
+  const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+  const spider = Object.values(c.bot.entities).some((e) => e.name === 'spider');
+  const notes = c.reflexes.history.filter((h) => ['fight', 'flee', 'hide', 'eat'].includes(h.name)).map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 80)}`);
+  cmd(`kill @e[type=spider,x=${CX},y=${P},z=${CZ},distance=..60]`);
+  cmd(`kill @e[type=skeleton,x=${CX},y=${P},z=${CZ},distance=..60]`);
+  cmd('time set 6000');
+  return {
+    ok: alive && !spider && low >= 10,
+    detail: `getString: "${note.slice(0, 120)}" interrupt "${reason}" | ${notes.join(' / ') || 'no reflex'} | bitten/shot ${bites} times, ${swings} hits landed; health ${h0.toFixed(1)}, lowest ${low.toFixed(1)}, ${alive ? `now ${c.bot.health.toFixed(1)}` : 'dead'}; spider ${spider ? 'still there' : 'gone'} after ${secs} s`,
+  };
+}
+
+/**
+ * See 'string-hunt-bitten': getString's own fight is on a spider it cannot get at (in a glass cage 8
+ * blocks off) when a zombie comes up behind the bot and bites.
+ */
+async function stringHuntBitten(c: Ctx): Promise<Check> {
+  cmd('time set 18000');
+  cmd(`clear ${c.name} string`);
+  cmd(`give ${c.name} stone_sword`);
+  const box = `${CX - 2} ${P + 1} ${CZ - 10} ${CX + 2} ${P + 4} ${CZ - 6}`;
+  cmd(`fill ${box} glass hollow`);
+  await sleep(500);
+  const h0 = c.bot.health;
+  let low = h0;
+  let bites = 0;
+  let firstBite = 0;
+  let reflexAt = 0;
+  const onHurt = (e: { id: number }) => {
+    if (e.id !== c.bot.entity.id) return;
+    bites++;
+    if (!firstBite) firstBite = Date.now();
+  };
+  c.bot.on('entityHurt', onHurt);
+  const watch = setInterval(() => {
+    if (c.bot.health > 0) low = Math.min(low, c.bot.health);
+    if (!reflexAt && c.reflexes.busy) reflexAt = Date.now();
+  }, 50);
+  cmd(`summon spider ${CX + 0.5} ${P + 2} ${CZ - 7.5} {PersistenceRequired:1b}`);
+  await waitFor(() => Object.values(c.bot.entities).some((e) => e.name === 'spider'), 5000);
+  const zombie = () => Object.values(c.bot.entities).find((e) => e.name === 'zombie' && e.position.distanceTo(c.bot.entity.position) < 40);
+  const t0 = Date.now();
+  const action = await c.host.startAction();
+  const ac = new AbortController();
+  void action.interrupted.then(() => ac.abort());
+  // The zombie only once the hunt's own fight is on (pvp has a target), so the reflexes do not meet it first.
+  const pvpOn = () => Boolean((c.bot as unknown as { pvp?: { target?: unknown } }).pvp?.target);
+  void waitFor(pvpOn, 15_000).then(() => cmd(`summon zombie ${CX + 0.5} ${P + 1} ${CZ + 12.5} {PersistenceRequired:1b}`));
+  let note = '';
+  try {
+    const ctx: SkillContext = { bot: c.bot, mcData: c.mcData, signal: ac.signal, deadline: Date.now() + 60_000, log: (m) => log.info(`  ${m}`) };
+    note = await getString(ctx, 1);
+  } catch (e) {
+    note = `error "${(e as Error).message}"`;
+  } finally {
+    action.stop();
+  }
+  const reason = c.host.interrupts.at(-1) ?? '';
+  await waitFor(() => !zombie() || c.host.deaths.length > 0, 20_000);
+  await waitFor(() => !c.reflexes.busy, 5000);
+  clearInterval(watch);
+  c.bot.removeListener('entityHurt', onHurt);
+  const secs = ((Date.now() - t0) / 1000).toFixed(0);
+  const alive = c.bot.health > 0 && c.host.deaths.length === 0;
+  const left = Boolean(zombie());
+  const notes = c.reflexes.history.filter((h) => ['fight', 'flee', 'hide', 'eat'].includes(h.name)).map((h) => `${h.name}: ${(h.note ?? h.error ?? '').slice(0, 80)}`);
+  cmd(`kill @e[type=spider,x=${CX},y=${P},z=${CZ},distance=..60]`);
+  cmd(`kill @e[type=zombie,x=${CX},y=${P},z=${CZ},distance=..60]`);
+  cmd(`fill ${box} air`);
+  cmd('time set 6000');
+  const after = firstBite && reflexAt >= firstBite ? `${((reflexAt - firstBite) / 1000).toFixed(1)} s after the first bite` : reflexAt ? 'before any bite' : 'never';
+  // A reflex within 2 s of the first bite (or before it), as a player turns on what bites them.
+  const quick = reflexAt > 0 && (!firstBite || reflexAt - firstBite <= 2000);
+  return {
+    ok: alive && !left && low >= 12 && quick,
+    detail: `getString: "${note.slice(0, 100)}" interrupt "${reason}" | ${notes.join(' / ') || 'no reflex'} | reflex ${after}; bitten ${bites} times; health ${h0.toFixed(1)}, lowest ${low.toFixed(1)}, ${alive ? `now ${c.bot.health.toFixed(1)}` : 'dead'}; zombie ${left ? 'still there' : 'gone'} after ${secs} s`,
+  };
+}
+
 /**
  * Side run 13's last death: a blaze's fire under the bot as three blazes shot at it. The hide reflex,
  * which outranks leave-fire, walled it in where it stood, in the fire, and it burned from 11 health to
@@ -1822,6 +1943,24 @@ const scenarios: Record<string, (c: Ctx) => Promise<Check>> = {
       ok: seen && alive && gone && !zombie() && /zombie/.test(reason),
       detail: `interrupt="${reason}" | ${notes.join(' / ') || 'no fight'} | health lowest ${low.toFixed(1)}, ${alive ? `now ${c.bot.health.toFixed(1)}` : 'dead'}; zombie ${zombie() ? 'still there' : 'gone'} after ${secs.toFixed(0)} s`,
     };
+  },
+
+  // Side run 16's death at 06:22: out for string at night, the bot walked 15 s to a spider 45
+  // blocks off and was bitten from 19 health to 9 in 5 s with no swing of its own, a skeleton
+  // shooting too, then fled and died. Here the code is getString(1) with a stone sword, a spider 25
+  // blocks off at night (and a skeleton by it in 'string-hunt-skeleton').
+  async 'string-hunt'(c) {
+    return stringHunt(c, false);
+  },
+  async 'string-hunt-skeleton'(c) {
+    return stringHunt(c, true);
+  },
+  // The same death, as it now reads: the hunt's own fight was on a spider while a skeleton's shot
+  // and bites (from a second spider, or the same one) took the bot from 19 to 8.9 in 5 s, and the
+  // fight and flee reflexes stood by because the code was fighting. Here that fight is on a spider
+  // in a glass cage, and a zombie comes up behind and bites.
+  async 'string-hunt-bitten'(c) {
+    return stringHuntBitten(c);
   },
 
   async 'three-zombies-sword'(c) {
