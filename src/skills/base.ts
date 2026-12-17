@@ -22,6 +22,7 @@ import { lowerShield } from '../bot/halt.js';
 import { eatHeld } from '../bot/eating.js';
 import { dropStaleCollect } from '../bot/collect.js';
 import { dangerAt, geared, zonesToAvoid } from '../bot/danger.js';
+import { blockInSight } from '../bot/sightings.js';
 import { launcher, shootMoving } from './end.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
@@ -2204,6 +2205,16 @@ function findBlocks(ctx: SkillContext, name: string, maxDistance = 32, count = 1
     .sort((a, b) => a.distance - b.distance);
 }
 
+/**
+ * The nearest block of a type in plain sight from where the bot stands (see blockInSight): a face open
+ * to the air turned toward it, nothing solid in between. findBlocks finds blocks through rock.
+ */
+function inSight(ctx: SkillContext, name: string, maxDistance = 64): { x: number; y: number; z: number; distance: number } | null {
+  const ids = blockIds(ctx, resolveBlockNames(ctx, name));
+  const p = blockInSight(ctx.bot, ids, Math.min(Number(maxDistance) || 64, 96));
+  return p ? { x: p.x, y: p.y, z: p.z, distance: Math.round(p.distanceTo(ctx.bot.entity.position) * 10) / 10 } : null;
+}
+
 // ---------------------------------------------------------------- registry entries
 
 export const BASE_SKILLS: SkillDef[] = [
@@ -2310,5 +2321,13 @@ export const BASE_SKILLS: SkillDef[] = [
     keywords: ['find', 'locate', 'search', 'block'],
     source: 'base',
     run: findBlocks,
+  },
+  {
+    name: 'inSight',
+    signature: 'inSight(name, maxDistance = 64)',
+    description: 'The nearest block of a type you can see from here (not through rock, as findBlocks does): {x, y, z, distance}, or null.',
+    keywords: ['see', 'sight', 'visible', 'spot', 'find', 'block'],
+    source: 'base',
+    run: inSight,
   },
 ];

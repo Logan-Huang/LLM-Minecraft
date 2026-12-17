@@ -15,7 +15,10 @@ import { log } from '../log/logger.js';
 import { describeSightings } from '../bot/sightings.js';
 import { deathSpot, itemTimeLeft, TICK_RANGE, worthFetching } from '../bot/deathSpot.js';
 import { geared } from '../bot/danger.js';
-import { inPlainSight } from '../bot/sightings.js';
+import { blockInSight, inPlainSight } from '../bot/sightings.js';
+
+/** Fortress blocks, as the fortress search looks for them. */
+const FORTRESS_NAMES = ['nether_bricks', 'nether_brick_fence', 'nether_brick_stairs', 'cracked_nether_bricks', 'chiseled_nether_bricks'];
 import { isUnreachable } from '../skills/helpers.js';
 
 const MAX_NOTES = 30;
@@ -113,11 +116,16 @@ export class WorldMemory {
           this.host.note(`Found the stronghold's End portal frame at ${fmt(frame.position)}; saved under "Places you know".`);
         }
       }
-      if (dim === 'the_nether' && !this.st.places['nether fortress']) {
-        const bricks = find('nether_bricks', 32);
-        if (bricks) {
-          this.savePlace('nether fortress', bricks.position, dim, 'auto');
-          this.host.note(`Found nether fortress bricks at ${fmt(bricks.position)}; blazes spawn in fortresses. Saved under "Places you know".`);
+      if (dim === 'the_nether') {
+        // Only a fortress in plain sight, as a player sees one across a cavern (until the code of 17
+        // December, bricks within 32 blocks through rock). A second fortress seen far from the one
+        // saved takes its place: the plans go back to the fortress saved.
+        const known = this.st.places['nether fortress'];
+        const ids = FORTRESS_NAMES.map((n) => this.mcData.blocksByName[n]?.id).filter((id): id is number => id !== undefined);
+        const bricks = !known || known.dimension !== 'the_nether' || vec(known).distanceTo(bot.entity.position) > 96 ? blockInSight(bot, ids, 96) : undefined;
+        if (bricks && (!known || known.dimension !== 'the_nether' || bricks.distanceTo(vec(known)) > 96)) {
+          this.savePlace('nether fortress', bricks, dim, 'auto');
+          this.host.note(`Saw nether fortress bricks at ${fmt(bricks)}; blazes spawn in fortresses. Saved under "Places you know".`);
         }
       }
       if (dim !== 'the_end') {

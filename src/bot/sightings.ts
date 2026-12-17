@@ -62,6 +62,80 @@ export function inPlainSight(bot: Bot, e: { position: Vec3; height?: number }): 
   return false;
 }
 
+/** What a player sees across: air, and the fluids and fires the Nether's caverns are full of. */
+const OPEN_CELL = /^(air|cave_air|void_air|lava|water|fire|soul_fire)$/;
+const FACES = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 1, 0), new Vec3(0, -1, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+
+/**
+ * The nearest of these blocks that a player standing where the bot is would see: one with a face open
+ * to the air (or lava, or fire) turned toward the bot's eyes, and nothing solid between the eyes and
+ * that face. Leaves and glass are seen through. bot.findBlocks finds blocks through rock, as no
+ * player can: recording 86's bot had a fortress "in sight" 103 blocks off behind netherrack.
+ *
+ * `keep` filters the blocks looked at (say, not those by ground already walked). Up to `tries` of
+ * them are looked for, the nearest half first, then the rest spread over those farther off.
+ */
+export function blockInSight(
+  bot: Bot,
+  ids: number[],
+  range: number,
+  opts: { count?: number; tries?: number; keep?: (p: Vec3) => boolean } = {},
+): Vec3 | undefined {
+  const me = bot.entity?.position;
+  if (!me) return undefined;
+  const eye = me.offset(0, 1.62, 0);
+  const raycast = (bot.world as unknown as { raycast?: Raycast } | undefined)?.raycast;
+  /** The open face of `p` turned most toward the eyes, if any. */
+  const face = (p: Vec3): Vec3 | undefined => {
+    const toEye = eye.minus(p.offset(0.5, 0.5, 0.5));
+    let best: Vec3 | undefined;
+    let bestDot = 0;
+    for (const n of FACES) {
+      const dot = n.x * toEye.x + n.y * toEye.y + n.z * toEye.z;
+      if (dot <= bestDot) continue;
+      const b = bot.blockAt(p.plus(n));
+      if (b && OPEN_CELL.test(b.name)) {
+        best = n;
+        bestDot = dot;
+      }
+    }
+    return best;
+  };
+  const found = bot
+    .findBlocks({
+      matching: ids,
+      maxDistance: range,
+      count: opts.count ?? 300,
+      useExtraInfo: (b: { position: Vec3 }) => (!opts.keep || opts.keep(b.position)) && face(b.position) !== undefined,
+    })
+    .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
+  if (!found.length) return undefined;
+  if (typeof raycast !== 'function') return found[0];
+  const tries = opts.tries ?? 48;
+  const near = Math.min(found.length, Math.ceil(tries / 2));
+  const order = found.slice(0, near);
+  const rest = found.slice(near);
+  const spread = Math.min(rest.length, tries - near);
+  for (let i = 0; i < spread; i++) order.push(rest[Math.floor((i * rest.length) / spread)]!);
+  const solid = (b: Shaped, it: Iter) => !/leaves|glass|_pane$/.test(b.name) && !!it.intersect(b.shapes, b.position);
+  for (const p of order) {
+    const n = face(p);
+    if (!n) continue;
+    // Just inside the open face: the ray reaches it through that face or not at all.
+    const target = p.offset(0.5 + n.x * 0.45, 0.5 + n.y * 0.45, 0.5 + n.z * 0.45);
+    const dist = eye.distanceTo(target);
+    try {
+      const hit = raycast.call(bot.world, eye, target.minus(eye).normalize(), dist + 0.5, solid) as { position?: Vec3; type?: number } | null;
+      if (hit?.position && hit.position.equals(p)) return p;
+      // The ray caught another of these blocks first, the edge of the wall in front: that one is seen.
+      if (hit?.position && hit.type !== undefined && ids.includes(hit.type)) return hit.position.floored();
+    } catch {
+      return p;
+    }
+  }
+  return undefined;
+}
+
 export function dimensionName(bot: Bot): string {
   return String((bot.game as { dimension?: string } | undefined)?.dimension ?? 'overworld').replace(/^minecraft:/, '');
 }

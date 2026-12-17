@@ -5,6 +5,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Entity } from 'prismarine-entity';
 import type { Bot } from 'mineflayer';
 import { claim } from '../bot/claims.js';
+import { blockInSight } from '../bot/sightings.js';
 import { allowDropDig } from '../bot/digGuard.js';
 import { zonesToAvoid } from '../bot/danger.js';
 import { countItem } from '../bot/inventory.js';
@@ -35,17 +36,24 @@ function inNether(ctx: SkillContext): void {
   if (dim !== 'the_nether') throw new SkillError(`Only in the Nether (you are in the ${dim}); go through a nether portal first`);
 }
 
-/** The nearest fortress block within sight (loaded chunks reach about 128 blocks). */
-function fortressInSight(ctx: SkillContext, range = 128) {
+/**
+ * How far a player sees in the Nether: its fog closes in at half the view distance, and at most at 96
+ * blocks however far the view is set.
+ */
+export const NETHER_SIGHT = 96;
+
+/**
+ * The nearest fortress block in plain sight (see blockInSight). Until the code of 17 December this
+ * took the nearest fortress block within 128 blocks, through rock: a player cannot see a fortress
+ * inside the netherrack, and recording 86's bot set off for one "in sight" 103 blocks off.
+ */
+function fortressInSight(ctx: SkillContext, range = NETHER_SIGHT) {
   const { bot } = ctx;
-  const me = bot.entity.position;
   // Not the parts already walked over without finding a spawner (see killBlazes): finding those
   // again, findFortress stopped at once and killBlazes failed at once, turn after turn.
   const walked = walkedOf(bot).map((w) => w.p);
-  const fresh = (b: { position: Vec3 }) => !walked.some((w) => w.distanceTo(b.position) < 20);
-  return bot
-    .findBlocks({ matching: blockIds(ctx, FORTRESS_BLOCKS), maxDistance: range, count: 24, ...(walked.length ? { useExtraInfo: fresh } : {}) })
-    .sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+  const fresh = (p: Vec3) => !walked.some((w) => w.distanceTo(p) < 20);
+  return blockInSight(bot, blockIds(ctx, FORTRESS_BLOCKS), range, walked.length ? { keep: fresh } : {});
 }
 
 

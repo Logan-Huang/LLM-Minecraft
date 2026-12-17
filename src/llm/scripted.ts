@@ -1349,7 +1349,7 @@ const demoRules: Script = (req, callIndex) => {
           `}`,
           `const need = Math.max(1, 7 - countItem('blaze_rod'));`,
           `// A fortress (its blaze spawners sit among nether bricks; a bastion's spawners hold magma cubes).`,
-          `if (findBlocks('nether_bricks', 64, 1).length) return await killBlazes(need);`,
+          `if (inSight('nether_bricks', 64)) return await killBlazes(need);`,
           ...(roundingFortress
             ? []
             : [
