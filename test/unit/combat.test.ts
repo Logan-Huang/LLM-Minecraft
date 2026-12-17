@@ -5,7 +5,8 @@ import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { PvpWatch, staleChase } from '../../src/bot/combat.js';
 import { clearStuckDig } from '../../src/bot/digWatch.js';
-import { belowPillarWalls, dragonFirst, enderUpon } from '../../src/reflex/index.js';
+import { belowPillarWalls, dragonFirst, enderUpon, pairHealth } from '../../src/reflex/index.js';
+import { hitThroughArmour } from '../../src/bot/gear.js';
 import type { Shelter } from '../../src/reflex/behaviours.js';
 
 function fakeBot(targetAt: Vec3) {
@@ -649,4 +650,26 @@ test('belowPillarWalls: a mob on foot under walls on a pillar keeps no window sh
   assert.equal(belowPillarWalls(bot, walls, mob('skeleton', 'ranged', 225, 1.99)), false);
   assert.equal(belowPillarWalls(bot, walls, mob('piglin', 'melee', 225, 1.95)), false);
   assert.equal(belowPillarWalls(bot, walls, mob('creeper', 'explosive', 225, 1.7)), false);
+});
+
+test('pairHealth: two wither skeletons counted in hits through the armour worn', () => {
+  const worn = (pieces: string[], difficulty = 'easy') => {
+    const slots: Array<{ name: string } | null> = new Array(46).fill(null);
+    pieces.forEach((name, i) => (slots[5 + i] = name ? { name } : null));
+    return { inventory: { slots }, game: { difficulty } } as unknown as Bot;
+  };
+  const iron = worn(['iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots']);
+  assert.equal(hitThroughArmour(iron, 5), 2.5);
+  assert.equal(pairHealth(iron, 16), 16);
+  // Recording 86's gold helmet counts as much as iron's.
+  assert.equal(pairHealth(worn(['golden_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots']), 20), 20);
+  // Side run 13's chestplate and boots: 3.9 a hit, so full health is under the pair's 16.
+  const light = worn(['', 'iron_chestplate', '', 'iron_boots']);
+  assert.ok(Math.abs(hitThroughArmour(light, 5) - 3.9) < 0.01);
+  assert.ok(pairHealth(light, 20) < 16);
+  // No helmet (recording 86's later kit): still a fight at full health.
+  assert.ok(pairHealth(worn(['', 'iron_chestplate', 'iron_leggings', 'iron_boots']), 20) >= 16);
+  // Diamond counts no higher than iron; iron on Normal is fewer hits.
+  assert.equal(pairHealth(worn(['diamond_helmet', 'diamond_chestplate', 'diamond_leggings', 'diamond_boots']), 10), 10);
+  assert.ok(pairHealth(worn(['iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'], 'normal'), 20) < 16);
 });

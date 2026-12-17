@@ -98,7 +98,8 @@ test('a skill that claims a mob (killBlazes) keeps the fight and flee reflexes o
     on: noop,
     _client: { on: noop },
     game: { dimension: 'the_nether' },
-    inventory: { items: () => [{ name: 'iron_sword' }, { name: 'shield' }], slots: [] },
+    // Iron all over (slots 5 to 8): the pair rules are set for it.
+    inventory: { items: () => [{ name: 'iron_sword' }, { name: 'shield' }], slots: [null, null, null, null, null, { name: 'iron_helmet' }, { name: 'iron_chestplate' }, { name: 'iron_leggings' }, { name: 'iron_boots' }] },
   };
   const host = { control: new ControlLock(), isActing: () => true, isPaused: () => false, interruptAction: noop, note: noop, turnNumber: () => 1, recordDeath: noop };
   const reflexes = new Reflexes(bot as never, mcData as never, host as never);
@@ -130,6 +131,15 @@ test('a skill that claims a mob (killBlazes) keeps the fight and flee reflexes o
     assert.equal(choose(sense({ engaged: [skeleton, skeleton2], health: 18 }))?.action, 'fight');
     assert.equal(choose(sense({ engaged: [skeleton, skeleton2], health: 11 }))?.action, 'flee', 'a pair at 11 health is not a fight');
     assert.equal(choose(sense({ engaged: [skeleton, skeleton2], health: 16, withering: 4 }))?.action, 'flee', 'withering counts');
+    // In a chestplate and boots only (side run 13), a hit takes 3.9: a pair at full health is not a fight.
+    const slots = bot.inventory.slots;
+    bot.inventory.slots = [null, null, null, null, null, null, { name: 'iron_chestplate' }, null, { name: 'iron_boots' }];
+    try {
+      assert.equal(choose(sense({ engaged: [skeleton, skeleton2], health: 20 }))?.action, 'flee', 'a pair in light armour');
+      assert.equal(choose(sense({ engaged: [skeleton], health: 20 }))?.action, 'fight', 'one is still a fight');
+    } finally {
+      bot.inventory.slots = slots;
+    }
   } finally {
     release();
   }

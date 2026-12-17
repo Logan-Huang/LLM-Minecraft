@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Bot } from 'mineflayer';
+import { armorPoints } from '../bot/gear.js';
 
 /**
  * How an item is drawn in a slot. `flat`: one picture (tools, food, a torch, a flower). `cube`: a
@@ -46,25 +47,7 @@ export interface HudState {
   icons: Record<string, Icon>;
 }
 
-/** Armour points of each piece (as the game counts them), by material and slot. */
-const ARMOR_POINTS: Record<string, [number, number, number, number]> = {
-  leather: [1, 3, 2, 1],
-  chainmail: [2, 5, 4, 1],
-  iron: [2, 6, 5, 2],
-  golden: [2, 5, 3, 1],
-  diamond: [3, 8, 6, 3],
-  netherite: [3, 8, 6, 3],
-};
-const PIECES = ['helmet', 'chestplate', 'leggings', 'boots'];
-
-/** Armour points of one worn piece, 0 for anything that is not armour. */
-export function armorPoints(name: string | undefined): number {
-  if (!name) return 0;
-  if (name === 'turtle_helmet') return 2;
-  const m = /^(\w+?)_(helmet|chestplate|leggings|boots)$/.exec(name);
-  const pts = m ? ARMOR_POINTS[m[1]] : undefined;
-  return pts ? pts[PIECES.indexOf(m![2])] : 0;
-}
+export { armorPoints };
 
 /** Textures as prismarine-viewer ships them: folder of one version, and its block models. */
 export class Textures {

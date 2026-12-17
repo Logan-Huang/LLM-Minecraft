@@ -13,6 +13,53 @@ export const ARMOR_SLOTS: Array<[string, 'head' | 'torso' | 'legs' | 'feet']> = 
   ['boots', 'feet'],
 ];
 
+/** Armour points of each piece (as the game counts them), by material and slot. */
+const ARMOR_POINTS: Record<string, [number, number, number, number]> = {
+  leather: [1, 3, 2, 1],
+  chainmail: [2, 5, 4, 1],
+  iron: [2, 6, 5, 2],
+  golden: [2, 5, 3, 1],
+  diamond: [3, 8, 6, 3],
+  netherite: [3, 8, 6, 3],
+};
+const PIECES = ['helmet', 'chestplate', 'leggings', 'boots'];
+/** Armour toughness of each piece, by material (the rest have none). */
+const TOUGHNESS: Record<string, number> = { diamond: 2, netherite: 3 };
+
+/** Armour points of one worn piece, 0 for anything that is not armour. */
+export function armorPoints(name: string | undefined): number {
+  if (!name) return 0;
+  if (name === 'turtle_helmet') return 2;
+  const m = /^(\w+?)_(helmet|chestplate|leggings|boots)$/.exec(name);
+  const pts = m ? ARMOR_POINTS[m[1]!] : undefined;
+  return pts ? pts[PIECES.indexOf(m![2]!)]! : 0;
+}
+
+/**
+ * What a hit of `damage` takes through the armour worn (slots 5 to 8), as the game counts it:
+ * points less a share the hit's size takes off them, toughness making up for it. Enchantments are
+ * not counted. Recording 86's iron helmet, chestplate, leggings and boots (15 points) halve a
+ * wither skeleton's 5 on Easy; side run 13's chestplate and boots alone (8 points) let 3.9 through.
+ */
+export function hitThroughArmour(bot: Bot, damage: number): number {
+  let points = 0;
+  let tough = 0;
+  for (const slot of [5, 6, 7, 8]) {
+    const name = bot.inventory?.slots[slot]?.name;
+    points += armorPoints(name);
+    if (name && armorPoints(name) > 0) tough += TOUGHNESS[name.split('_')[0]!] ?? 0;
+  }
+  points = Math.min(20, points);
+  const cut = Math.min(20, Math.max(points / 5, points - damage / (2 + tough / 4))) / 25;
+  return damage * (1 - cut);
+}
+
+/** A wither skeleton's hit (stone sword) by difficulty, before armour. */
+export function witherSkeletonHit(bot: Bot): number {
+  const d = String(bot.game?.difficulty ?? 'easy');
+  return d === 'hard' ? 12 : d === 'normal' ? 8 : 5;
+}
+
 /** Best item named "<tier>_<suffix>", e.g. bestOf(items, 'pickaxe', TIERS). */
 export function bestOf(items: Item[], suffix: string, tiers: string[]): Item | undefined {
   return items

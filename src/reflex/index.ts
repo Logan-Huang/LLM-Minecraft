@@ -16,7 +16,7 @@ import type { ControlLock } from '../agent/control.js';
 import { breathAt } from '../bot/breath.js';
 import { claimed } from '../bot/claims.js';
 import { clearOfHead, dragonPhase, fountainTop, inPerchReach, LANDING, SITTING } from '../bot/dragon.js';
-import { bestFood, bestWeapon, mildBadFood } from '../bot/gear.js';
+import { bestFood, bestWeapon, hitThroughArmour, mildBadFood, witherSkeletonHit } from '../bot/gear.js';
 import { ShieldGuard, standNear } from '../bot/combat.js';
 import { haltBot } from '../bot/halt.js';
 import { ageDeathSpot } from '../bot/deathSpot.js';
@@ -163,6 +163,16 @@ export function dragonFirst(dragonDist: number | undefined, endermanDist: number
 const REACH_UP = new Set([...CLIMBERS, 'phantom', 'vex', 'bee', 'enderman', 'slime', 'magma_cube', 'breeze', 'wither', 'ender_dragon']);
 
 /** Melee by kind, but they shoot too: a piglin's crossbow, a drowned's trident. */
+/**
+ * Health counted in hits of 2.5 (a wither skeleton's through iron all over on Easy, where the rules
+ * on a pair of them were tried out): the same health in less armour, or on a harder difficulty, is
+ * fewer hits from dead. Better armour counts no higher than iron (the withering each hit brings goes
+ * through any armour).
+ */
+export function pairHealth(bot: Bot, health: number): number {
+  return health * Math.min(1, 2.5 / Math.max(0.1, hitThroughArmour(bot, witherSkeletonHit(bot))));
+}
+
 const SHOOTS_TOO = new Set(['piglin', 'drowned']);
 
 /**
@@ -1372,9 +1382,11 @@ export class Reflexes {
     // Two at once is another matter: they come at it from two sides, so the shield takes only one,
     // and a bot at 11 health went down to 3 in five seconds fighting a pair. Below 14 health it gets
     // out of their reach instead (the hide reflex builds up where it can; else it runs).
+    // The 14 is for iron all over (a hit of 2.5 on Easy); with less armour each hit takes more, and
+    // the health it takes to see the pair off is higher (see pairHealth).
     const skels = engaged.filter((t) => t.name === 'wither_skeleton' && t.dist <= 6);
     const witherSkel = skels[0];
-    if (witherSkel && armed && s.health > 6 && engaged.length <= 2 && (skels.length < 2 || s.health - s.withering - burn >= 14)) {
+    if (witherSkel && armed && s.health > 6 && engaged.length <= 2 && (skels.length < 2 || pairHealth(this.bot, s.health - s.withering - burn) >= 14)) {
       return { action: 'fight', why: `wither_skeleton ${Math.round(witherSkel.dist)} blocks away`, target: witherSkel };
     }
     if (skels.length >= 2) return { action: 'flee', why: `${skels.length} wither skeletons`, target: witherSkel! };
@@ -1694,9 +1706,13 @@ export class Reflexes {
           // dead. Recording 86's bot, at 10 with no helmet, turned to fight one 4 blocks off; a second
           // came, and it was dead 3 s later. Once the fight is on, it is finished (from 10 down, up).
           const onSkel = this.current?.reflex.name === 'fight' && this.duelling !== undefined && this.bot.entities[this.duelling]?.name === 'wither_skeleton';
+          // The 16 is for iron all over: side run 13's bot, in an iron chestplate and boots only (a
+          // hit of 3.9 where iron all over takes 2.5), fought two at full health, walked into them,
+          // was hit from 20 to 12.5 in a second, could not build up with one in its cell, and was
+          // dead 19 s later. With less armour, up at once (see pairHealth).
           const witherPair =
             (skels >= 3 ||
-              (skels >= 2 && (s.health - s.withering < 16 || flyers.length > 0)) ||
+              (skels >= 2 && (pairHealth(bot, s.health - s.withering) < 16 || flyers.length > 0)) ||
               (skels >= 1 && (s.health - s.withering < 10 || (s.health - s.withering < 14 && !onSkel)))) &&
             (flyers.length < 2 || (skels >= 2 && flyers.length <= 2));
           if (this.shelter || this.codeCovered() || !s.onGround || s.inWater || s.inLava) return undefined;
