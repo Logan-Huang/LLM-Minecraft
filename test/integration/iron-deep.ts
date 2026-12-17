@@ -1,0 +1,104 @@
+// The scripted plans' iron skills high up in the rock with no iron in sight: recording 89's bot,
+// climbed to y 64 inside a hill, branch-mined there for iron for three calls with none showing and
+// wore out its iron pickaxe, where a player digs down to y 16, where iron is common, and mines it there.
+//
+//   npm run test:iron-deep -- [--server-cmd server/cmd.txt]
+//
+// Fills a block of stone at x/z 6600 from y 8 to y 58, 41 blocks across, with a pocket two blocks high
+// at y 50 for the bot and a small room at y 16 (5 by 5, 2 high) with three iron ores in its walls,
+// none of which shows from the pocket. The bot has a stone pickaxe, coal, a furnace, a crafting table
+// and sticks. makeIronPickaxe runs once, as a turn does (the sandbox, 60 s). Passes when the bot ends
+// below y 20 with iron mined there (raw, smelted or in the furnace).
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { once } from 'node:events';
+import pathfinderPkg from 'mineflayer-pathfinder';
+import { Vec3 } from 'vec3';
+import { createAgentBot } from '../../src/bot/createBot.js';
+import { haltBot } from '../../src/bot/halt.js';
+import { countItem } from '../../src/bot/inventory.js';
+import { loadConfig } from '../../src/config.js';
+import { SCRIPT_SKILLS } from '../../src/llm/scripted.js';
+import { log } from '../../src/log/logger.js';
+import { runSandboxed } from '../../src/sandbox/runner.js';
+import { inFurnace } from '../../src/skills/base.js';
+import { SkillRegistry } from '../../src/skills/registry.js';
+import type { SkillContext } from '../../src/skills/types.js';
+
+const { goals } = pathfinderPkg;
+const { values } = parseArgs({ options: { 'server-cmd': { type: 'string', default: 'server/cmd.txt' } } });
+const cmdFile = path.resolve(values['server-cmd']!);
+if (!fs.existsSync(cmdFile)) {
+  console.error(`Needs the server console pipe at ${cmdFile} (see README, Testing).`);
+  process.exit(2);
+}
+const cmd = (c: string) => fs.appendFileSync(cmdFile, `${c}\n`);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const C = 6600, Y = 50, R = 20;
+const ORES = [
+  [C + 3, 16, C],
+  [C + 3, 17, C + 1],
+  [C - 3, 16, C - 1],
+];
+
+const config = loadConfig([], { ...process.env, MC_USERNAME: `Iron${Math.random().toString(16).slice(2, 7)}` });
+const { bot, mcData } = await createAgentBot(config);
+const name = bot.username;
+const until = async (done: () => boolean, ms: number) => {
+  for (const end = Date.now() + ms; !done() && Date.now() < end; ) await sleep(250);
+};
+cmd(`forceload add ${C - R} ${C - R} ${C + R} ${C + R}`);
+// Three fills (a fill takes at most 32768 blocks).
+for (const [y0, y1] of [[8, 26], [27, 45], [46, 58]]) cmd(`fill ${C - R} ${y0} ${C - R} ${C + R} ${y1} ${C + R} stone`);
+cmd(`fill ${C - 2} 16 ${C - 2} ${C + 2} 17 ${C + 2} air`);
+for (const [x, y, z] of ORES) cmd(`setblock ${x} ${y} ${z} iron_ore`);
+cmd(`fill ${C} ${Y} ${C} ${C} ${Y + 1} ${C} air`);
+cmd(`kill @e[type=!player,x=${C},y=${Y},z=${C},distance=..60]`);
+cmd(`gamemode survival ${name}`);
+cmd(`difficulty peaceful`);
+cmd(`time set day`);
+await sleep(1500);
+const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
+cmd(`tp ${name} ${C + 0.5} ${Y} ${C + 0.5} -90 0`);
+await Promise.race([moved, sleep(5000)]);
+await until(() => bot.entity.position.distanceTo(new Vec3(C + 0.5, Y, C + 0.5)) < 1.5, 30_000);
+await bot.waitForChunksToLoad();
+await until(() => bot.blockAt(new Vec3(C, 16, C))?.name === 'air' && bot.blockAt(new Vec3(C, Y - 1, C))?.name === 'stone', 20_000);
+await sleep(1000);
+cmd(`clear ${name}`);
+cmd(`effect clear ${name}`);
+await sleep(500);
+for (const [item, n] of [['stone_pickaxe', 1], ['stone_sword', 1], ['coal', 6], ['furnace', 1], ['crafting_table', 1], ['stick', 4], ['bread', 4]] as const) cmd(`give ${name} ${item} ${n}`);
+await until(() => countItem(bot, 'bread') > 0 && countItem(bot, 'stick') === 4, 20_000);
+await sleep(1000);
+const skills = new SkillRegistry();
+const t0 = Date.now();
+const learned = ['getIronIngots', 'makeIronPickaxe'].map((n) => {
+  const s = SCRIPT_SKILLS[n as keyof typeof SCRIPT_SKILLS];
+  return { name: s.name, params: s.params, body: s.code };
+});
+const r = await runSandboxed({
+  code: 'return await makeIronPickaxe();',
+  timeoutMs: 60_000,
+  globals: (rt) => {
+    const ctx: SkillContext = { bot, mcData, signal: rt.signal, deadline: rt.deadline, log: rt.log };
+    const bound = skills.bind(ctx);
+    return { ...bound, skills: bound, bot, mcData, Vec3, goals, recall: () => undefined };
+  },
+  learned: { skills: learned },
+  onFinish: () => haltBot(bot),
+});
+// Raw iron left cooking when the call ran out of time counts: it was mined down there.
+const furnaceIron = inFurnace({ bot, mcData, signal: new AbortController().signal, deadline: Date.now() + 5000, log: () => {} }, 'raw_iron');
+const y = Math.floor(bot.entity.position.y);
+const iron = countItem(bot, 'raw_iron') + countItem(bot, 'iron_ingot') + countItem(bot, 'iron_pickaxe') * 3 + furnaceIron;
+const ok = y < 20 && iron > 0;
+log.info(
+  `${ok ? 'PASS' : 'FAIL'} iron-deep: ${r.ok ? 'OK' : 'FAILED'} in ${(r.durationMs / 1000).toFixed(1)} s → ${String((r.ok ? r.returnValue : r.error) ?? '').slice(0, 220)} | ended at y ${y}, iron ${iron} (raw ${countItem(bot, 'raw_iron')}, ingots ${countItem(bot, 'iron_ingot')}, pickaxes ${countItem(bot, 'iron_pickaxe')}, in the furnace ${furnaceIron}), ${Math.round((Date.now() - t0) / 1000)} s`,
+);
+cmd(`clear ${name}`);
+cmd(`forceload remove ${C - R} ${C - R} ${C + R} ${C + R}`);
+bot.quit();
+setTimeout(() => process.exit(ok ? 0 : 1), 300);

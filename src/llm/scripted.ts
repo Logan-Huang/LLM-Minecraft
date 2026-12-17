@@ -171,7 +171,7 @@ export const SCRIPT_SKILLS = {
     params: 'n',
     description: 'Make sure there are n iron ingots: mine iron ore (stone pickaxe or better) and smelt the raw iron. Throws if it runs out of time first.',
     keywords: ['iron', 'ingot', 'ore', 'smelt', 'raw'],
-    code: `if (countItem('iron_ingot') >= n) return countItem('iron_ingot');\n// Raw iron left cooking last time (10 s an ingot outlasts one action): collect it before mining more.\nif (inFurnace('raw_iron') > 0) await smeltItem('raw_iron', 'auto', 0);\nif (countItem('iron_ingot') >= n) return countItem('iron_ingot');\nconst missing = n - countItem('iron_ingot') - countItem('raw_iron') - inFurnace('raw_iron');\nif (missing > 0) await mineBlock('iron', missing);\n// Fuel for the furnace: coal close by before the wood (burnt, it left no planks for sticks), else logs.\nif (countItem('raw_iron') > 0 && countItem('coal') + countItem('charcoal') === 0) {\n  if (inSight('coal_ore', 24)) await mineBlock('coal_ore', 2).catch(() => {});\n  else if (countItem('planks') + 4 * countItem('log') <= 2) {\n    // The last 2 planks stay for sticks, unburnt. Under rock, coal before logs: mineBlock branch-mines\n    // for it, and the trees are up at the surface (recording 88's bot, under a hill's rock\n    // with 2 planks, went for logs it could not reach for 9 turns).\n    if (underRock()) await mineBlock('coal', 2).catch(() => {});\n    if (countItem('coal') === 0) await mineBlock('log', 2).catch(() => {});\n  }\n}\n// Nothing to cut here (deep underground): smeltItem burns a spare wooden tool or lava bucket, or says what it lacks.\nif (countItem('raw_iron') > 0) await smeltItem('raw_iron', 'auto', Math.max(0, Math.min(countItem('raw_iron'), n - countItem('iron_ingot') - inFurnace('raw_iron'))));\nif (countItem('iron_ingot') < n) throw new Error('iron ingots so far: ' + countItem('iron_ingot') + ' of ' + n + ' (raw iron ' + countItem('raw_iron') + ', ' + inFurnace('raw_iron') + ' more in the furnace)');\nreturn countItem('iron_ingot');`,
+    code: `if (countItem('iron_ingot') >= n) return countItem('iron_ingot');\n// Raw iron left cooking last time (10 s an ingot outlasts one action): collect it before mining more.\nif (inFurnace('raw_iron') > 0) await smeltItem('raw_iron', 'auto', 0);\nif (countItem('iron_ingot') >= n) return countItem('iron_ingot');\nconst missing = n - countItem('iron_ingot') - countItem('raw_iron') - inFurnace('raw_iron');\n// None in sight high up in the rock: down to y 16 first, where iron is common, as a player does\n// (recording 89's bot branch-mined at y 64 for three calls with none showing, wearing out its pickaxe).\nif (missing > 0 && bot.entity.position.y > 40 && /overworld/.test(String(bot.game.dimension)) && underRock() && !inSight('iron', 48)) await digDown(16);\nif (missing > 0) await mineBlock('iron', missing);\n// Fuel for the furnace: coal close by before the wood (burnt, it left no planks for sticks), else logs.\nif (countItem('raw_iron') > 0 && countItem('coal') + countItem('charcoal') === 0) {\n  if (inSight('coal_ore', 24)) await mineBlock('coal_ore', 2).catch(() => {});\n  else if (countItem('planks') + 4 * countItem('log') <= 2) {\n    // The last 2 planks stay for sticks, unburnt. Under rock, coal before logs: mineBlock branch-mines\n    // for it, and the trees are up at the surface (recording 88's bot, under a hill's rock\n    // with 2 planks, went for logs it could not reach for 9 turns).\n    if (underRock()) await mineBlock('coal', 2).catch(() => {});\n    if (countItem('coal') === 0) await mineBlock('log', 2).catch(() => {});\n  }\n}\n// Nothing to cut here (deep underground): smeltItem burns a spare wooden tool or lava bucket, or says what it lacks.\nif (countItem('raw_iron') > 0) await smeltItem('raw_iron', 'auto', Math.max(0, Math.min(countItem('raw_iron'), n - countItem('iron_ingot') - inFurnace('raw_iron'))));\nif (countItem('iron_ingot') < n) throw new Error('iron ingots so far: ' + countItem('iron_ingot') + ' of ' + n + ' (raw iron ' + countItem('raw_iron') + ', ' + inFurnace('raw_iron') + ' more in the furnace)');\nreturn countItem('iron_ingot');`,
   },
   makeIronPickaxe: {
     name: 'makeIronPickaxe',
@@ -1239,6 +1239,20 @@ const demoRules: Script = (req, callIndex) => {
     return reply('No fortress around here after all: travel on until one comes into sight.', 'find a nether fortress', `return await findFortress();`);
   }
 
+  // Down a mine at iron level with none in sight, or the last call out of time (smelting the iron it
+  // mined): a player mines on (mineBlock branch-mines when none shows) rather than climb out to look
+  // round. Recording 89's bot, at y 8 with iron mined there a turn before, explored on "timed out"
+  // and then on "no iron in sight", climbing to y 35 and then y 64, and branch-mined at y 64 for four
+  // calls with none showing. Not after three calls in a row branch-mined with none showing.
+  const branchedDry = recentActions
+    .trim()
+    .split('\n')
+    .slice(-3)
+    .filter((l) => /branch-mined \d+ blocks at y -?\d+ and none showed/.test(l)).length;
+  const mineOnForIron =
+    inOverworld(req.prompt) && posY <= 24 && posY >= -40 && /^Position: [^\n]*, under rock\)/m.test(req.prompt) &&
+    (/No (?:raw_|deepslate_)?iron(?:_ore)?\b[^\n]*within 48 blocks/.test(lastFailure) || /Action timed out/.test(lastFailure)) &&
+    branchedDry < 3;
   // No iron in reach from up here (run 13: all of it under the sea): a player digs down to where
   // iron is common, y 16, rather than walk the surface looking for ore in a cliff face. Down there
   // the next search sees a 48-block ball of rock.
@@ -1326,10 +1340,10 @@ const demoRules: Script = (req, callIndex) => {
     case 'bed':
       return viaSkill(req, 'Three wool of one colour from sheep and three planks make a bed, to sleep through the nights.', 'make a bed', S.makeBed, 'makeBed()');
     case 'iron_pickaxe':
-      if (nothingNearby) return reply('No iron in range; explore.', 'find iron', `return await explore('random', 48);`);
+      if (nothingNearby && !mineOnForIron) return reply('No iron in range; explore.', 'find iron', `return await explore('random', 48);`);
       return viaSkill(req, 'Mine and smelt iron for an iron pickaxe.', 'iron pickaxe', S.makeIronPickaxe, 'makeIronPickaxe()');
     case 'iron_armor':
-      if (nothingNearby) return reply('No iron in range; explore.', 'find iron', `return await explore('random', 48);`);
+      if (nothingNearby && !mineOnForIron) return reply('No iron in range; explore.', 'find iron', `return await explore('random', 48);`);
       return viaSkill(req, 'Iron chestplate and a shield.', 'iron armour', S.makeIronArmor, 'makeIronArmor()');
     case 'water_bucket': {
       // No water in range: back to water seen before (the turn scan saves "water (overworld)"), as a
@@ -1344,7 +1358,7 @@ const demoRules: Script = (req, callIndex) => {
           `return await explore('random', 48);`,
         ].join('\n'));
       }
-      if (nothingNearby) return reply('No iron or water in range; explore.', 'explore', `return await explore('random', 48);`);
+      if (nothingNearby && !mineOnForIron) return reply('No iron or water in range; explore.', 'explore', `return await explore('random', 48);`);
       return viaSkill(req, 'A bucket of water for falls and obsidian.', 'water bucket', S.makeWaterBucket, 'makeWaterBucket()');
     }
     case 'diamond_pickaxe':

@@ -174,6 +174,32 @@ test('scripted: no iron in reach on the surface digs down to iron level; deep do
   assert.notEqual(code(prompt({ tick: 6000, failure, inventory: 'stone_sword x1, dirt x12' })), 'return await digDown(16);');
 });
 
+test('scripted: down at iron level under rock, no iron in sight or out of time: mine on, not explore up (recording 89)', () => {
+  const noIron = 'SkillError: No iron in sight within 48 blocks. Try explore() first.';
+  const timeout = 'ActionTimeoutError: Action timed out after 60s and was stopped. Split the work into smaller steps.';
+  const at = (milestone: string, o: Parameters<typeof prompt>[0], recent: string[] = []) => {
+    let p = prompt(o).replace('[milestone:iron_pickaxe]', `[milestone:${milestone}]`);
+    if (recent.length) p = p.replace('LAST ACTION FAILED', `# Recent actions (oldest first)\n${recent.join('\n')}\nLAST ACTION FAILED`);
+    return code(p);
+  };
+  const dry = (n: number) =>
+    `Turn ${n} [iron armour] FAILED in 50.0s → SkillError: No iron in sight within 48 blocks (branch-mined 32 blocks at y 8 and none showed). Try explore() first. | inventory: +40 cobblestone`;
+  for (const [milestone, skill] of [['iron_pickaxe', 'makeIronPickaxe'], ['iron_armor', 'makeIronArmor'], ['water_bucket', 'makeWaterBucket']]) {
+    for (const failure of [noIron, timeout]) {
+      // Recording 89's bot at y 8, iron mined there a turn before: the skill again (it branch-mines when none shows).
+      assert.equal(at(milestone, { tick: 6000, y: 8, rock: true, failure }), `return await ${skill}();`, `${milestone}: ${failure}`);
+      assert.equal(at(milestone, { tick: 6000, y: 8, rock: true, failure }, [dry(1), dry(2)]), `return await ${skill}();`);
+    }
+    // Three calls in a row branch-mined with none showing: look somewhere else.
+    assert.equal(at(milestone, { tick: 6000, y: 8, rock: true, failure: noIron }, [dry(1), dry(2), dry(3)]), `return await explore('random', 48);`);
+    // Not under rock, or down among the lava and the deep dark: as before.
+    assert.equal(at(milestone, { tick: 6000, y: 8, failure: noIron }), `return await explore('random', 48);`);
+    assert.equal(at(milestone, { tick: 6000, y: -50, rock: true, failure: noIron }), `return await explore('random', 48);`);
+    // High up in the rock: down to iron level, as before.
+    assert.equal(at(milestone, { tick: 6000, y: 30, rock: true, failure: noIron }), 'return await digDown(16);');
+  }
+});
+
 test('scripted: no spare stone pickaxe with one plank and no sticks or logs', () => {
   // A sword in the bag throughout: with none, one is made first (recording 87).
   const p = (inventory: string) =>
