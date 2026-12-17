@@ -15,6 +15,7 @@ import { craftRecipe, enoughWithAnyPlanks, type CraftRecipe } from '../bot/craft
 import { ARMOR_SLOTS, ARMOR_TIERS, bestFood as bestFoodFor, bestOf, TIERS } from '../bot/gear.js';
 import { isHostile, isNotableBlock, scanBlocks } from '../bot/observe.js';
 import { slowDigsBarred, withSlowDigs } from '../bot/slowDigs.js';
+import { guardingPiglin } from '../bot/piglinGuard.js';
 import { abortable, abortableWithin, blockedByEntity, blockIds, checkAbort, FALLS, fallsSettled, findGround, findPlacementSpots, goNear, gotoGoal, have, isPlaceableAt, isSolid, nearestBlock, resolveBlockNames, resolveItemName, sleepCtx, stopMotion, surface, timeLeft, toVec3, watchDeath, watchPlans } from './helpers.js';
 import { headUnderWater, readAir } from '../bot/water.js';
 import { cliffEdge, holdChaseMoves, isFlyer, lavaNear, PvpWatch, riskyFooting, safeFooting, ShieldGuard, shotInSight, standNear, startCriticalHits, unsafeToChase, vantage } from '../bot/combat.js';
@@ -576,6 +577,8 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
   let branched = 0;
   let branchLegs = 0;
   let branchNote = '';
+  // Blocks left be because piglins were about (see below).
+  const guardedSeen = new Set<string>();
 
   for (;;) {
     const inVein = got() >= want;
@@ -600,12 +603,22 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
       })
       .filter((p) => !failed.has(p.toString()));
     if (ore) positions = positions.filter((p) => byDug(p) || sightOf(bot, p, ids)?.equals(p));
+    // Gold ore with a piglin about: left be, as breaking it turns every piglin within 16 blocks on the
+    // bot, seen or not (see piglinGuard.ts). Looked at afresh each time round: piglins wander off.
+    positions = positions.filter((p) => {
+      if (!guardingPiglin(bot, p, 4.5)) return true;
+      guardedSeen.add(p.toString());
+      return false;
+    });
     if (inVein) {
       positions = veinNext(positions, mined, bot.entity.position);
       if (!positions.length) break;
     }
     if (!positions.length) {
-      if (ore && branchLegs < 4 && timeLeft(ctx) > 20_000 && underRock(bot)) {
+      // Not when the ore is in sight and only piglins keep the bot off it: a branch on finds more ore
+      // with the same piglins about (the first check's bot branch-mined 44 blocks over 43 s, and came
+      // back with the same answer). Better told at once, to do something else or come back later.
+      if (ore && !guardedSeen.size && branchLegs < 4 && timeLeft(ctx) > 20_000 && underRock(bot)) {
         // Down a mine with none in sight: a branch on, 16 blocks a leg, stopping when ore shows in the
         // walls; a quarter turn where a leg got nowhere (lava, water, a drop ahead).
         branchLegs++;
@@ -619,7 +632,7 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
           // Not stopped by ore given up on (deep under water, a walk that failed): recording 90's bot, at
           // y 18 by a flooded pit with iron at its bottom, too deep to dive for, saw every leg stop at
           // once, "Tunnelled 0 blocks (stopped: iron_ore in sight)", 14 calls running.
-          const r = await tunnel(ctx, w, 16, names, { stopOk: (p) => !failed.has(p.toString()) && !deep.has(p.toString()) }).catch((e: Error) => (checkAbort(ctx), e.message));
+          const r = await tunnel(ctx, w, 16, names, { stopOk: (p) => !failed.has(p.toString()) && !deep.has(p.toString()) && !guardingPiglin(bot, p, 4.5) }).catch((e: Error) => (checkAbort(ctx), e.message));
           moved = Math.round(bot.entity.position.distanceTo(from));
           log.debug(`mineBlock: no ${name} in sight; branch ${w}: ${r}`);
           if (moved >= 2) break;
@@ -657,9 +670,12 @@ export async function mineBlock(ctx: SkillContext, name: string, count = 1): Pro
         }
         const under = deep.size ? ` (${deep.size} more deep under water, too far down to dive for)` : '';
         const leftNote = passed ? ` (${passed} block(s) left be: a walk to them failed in the last 5 minutes)` : '';
-        throw new SkillError(`No ${name}${ore ? ' in sight' : ''} within 48 blocks${failed.size ? ' that the bot could reach' : ''}${under}${leftNote}${farNote}${branchNote}. Try explore() first.`);
+        const pigNote = guardedSeen.size
+          ? ` (${guardedSeen.size} left be with piglins within 16 blocks: breaking gold ore turns every piglin about on you, seen or not; mine it once they are gone, or elsewhere)`
+          : '';
+        throw new SkillError(`No ${name}${ore ? ' in sight' : ''} within 48 blocks${failed.size ? ' that the bot could reach' : ''}${under}${leftNote}${pigNote}${farNote}${branchNote}. Try explore() first.`);
       }
-      stoppedEarly = ` (no more ${name} nearby)`;
+      stoppedEarly = guardedSeen.size ? ` (the rest left be: piglins within 16 blocks of it, and breaking it angers them)` : ` (no more ${name} nearby)`;
       break;
     }
     // Nearest first, adjusted for how hard the block is to get to: one in the canopy means towering

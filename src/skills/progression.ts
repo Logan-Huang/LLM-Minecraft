@@ -22,6 +22,7 @@ import { blockInSight, sightOf } from '../bot/sightings.js';
 import { lavaRunsIn } from '../bot/lavaFlow.js';
 import { burnAhead } from '../bot/burns.js';
 import { feetCell } from '../reflex/senses.js';
+import { guardingPiglin } from '../bot/piglinGuard.js';
 import { SkillError, type SkillContext, type SkillDef } from './types.js';
 
 const { goals } = pathfinderPkg;
@@ -77,6 +78,10 @@ export function digSafety(bot: Bot, p: Vec3, opts: { water?: boolean } = {}): { 
   if (!b) return { ok: false, why: `${fmt(p)} is not loaded` };
   if (FLUIDS.has(b.name)) return { ok: false, why: `${b.name} at ${fmt(p)}` };
   if (UNBREAKABLE.has(b.name)) return { ok: false, why: `${b.name} at ${fmt(p)} cannot be dug` };
+  // Gold ore (and gold blocks, gilded blackstone, chests) with a piglin within 16 blocks: breaking it
+  // turns every piglin round about on the bot, seen or not (see piglinGuard.ts).
+  const pig = guardingPiglin(bot, p, 2, b.name);
+  if (pig) return { ok: false, why: `${b.name} at ${fmt(p)} with a piglin ${pig.position.distanceTo(p).toFixed(0)} blocks off (breaking it angers them)` };
   for (const d of SIX) {
     const n = nameAt(bot, p.plus(d));
     if (n === 'lava') return { ok: false, why: `lava next to ${fmt(p)}` };

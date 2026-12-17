@@ -27,6 +27,7 @@ import { burnStepCost, isSwim } from './burns.js';
 import { pileStepCost } from './housekeeping.js';
 import { installToolEconomy } from './toolEconomy.js';
 import { scaffoldIds } from './scaffold.js';
+import { GUARDED_BY_PIGLINS, guardingPiglin } from './piglinGuard.js';
 import { guardDive, headUnderWater, isWaterBlock, sunkWater, trackAir } from './water.js';
 import { slowDigCost } from './slowDigs.js';
 import { trackSightings } from './sightings.js';
@@ -176,6 +177,11 @@ export function configureMovements(bot: Bot, mcData: IndexedData): InstanceType<
   // Rock too slow to dig with what the bot carries is no way through (see slowDigs.ts).
   const breaks = (m as unknown as { exclusionAreasBreak: Array<(b: Block) => number> }).exclusionAreasBreak;
   breaks.push(slowDigCost(bot));
+  // Nor gold ore, gold blocks or gilded blackstone with piglins about: breaking one turns every piglin
+  // within 16 blocks on the bot, seen or not (see piglinGuard.ts). 100 is "cannot break" to the
+  // pathfinder. The block ids first, so the piglin scan runs only for those few blocks.
+  const guarded = new Set(Object.values(mcData.blocksByName).filter((b) => GUARDED_BY_PIGLINS.test(b.name)).map((b) => b.id));
+  breaks.push((b) => (b?.position && guarded.has(b.type) && guardingPiglin(bot, b.position, 2, b.name) ? 100 : 0));
   // Never through a lit portal's frame: one obsidian block of it gone puts the portal out. A walk
   // let into slow digs when there is no other way (gotoGoal) would take it, 9.4 s with a diamond pickaxe.
   const portal = mcData.blocksByName.nether_portal?.id;

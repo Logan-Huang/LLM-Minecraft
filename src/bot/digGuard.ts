@@ -4,6 +4,7 @@
 
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
+import { GUARDED_BY_PIGLINS, piglinInAngerBox } from './piglinGuard.js';
 
 type BlockLike = { name: string; boundingBox: string } | null;
 
@@ -65,6 +66,18 @@ export function installDigGuard(bot: Bot): void {
     if (drop > 3 && !(ok && ok.until > Date.now() && ok.key === keyOf(block.position))) {
       const what = drop >= 99 ? 'lava or a long drop' : `a drop of ${drop} blocks`;
       return Promise.reject(new Error(`Not digging the ${block.name} the bot stands on: ${what} below it. Dig it from the side.`));
+    }
+    // Gold ore, gold blocks, gilded blackstone, chests: not with a piglin within 16 blocks, which
+    // breaking one turns on the bot, every one of them, seen or not (see piglinGuard.ts). Here as a
+    // last word for every dig (collectBlock's, the pathfinder's, the reflexes'); walks, tunnels and
+    // mineBlock keep off such blocks before they get this far.
+    if (GUARDED_BY_PIGLINS.test(block.name)) {
+      const pig = piglinInAngerBox(bot);
+      if (pig) {
+        return Promise.reject(
+          new Error(`Not breaking the ${block.name}: a piglin ${bot.entity.position.distanceTo(pig.position).toFixed(0)} blocks off, and breaking it turns every piglin within 16 blocks on the bot`),
+        );
+      }
     }
     return (dig as (...a: unknown[]) => Promise<void>)(block, ...rest);
   }) as typeof bot.dig;

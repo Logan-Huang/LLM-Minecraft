@@ -2331,8 +2331,11 @@ adult piglin is in plain sight within 16 blocks, in the blaze-rod and ender-pear
 prompt tells the model the same. No skill drinks a fire resistance potion yet. Breaking gold ore near
 piglins turns every idle piglin within 16 blocks on the player, seen or not (the server's
 `Block.playerWillDestroy` calls `PiglinAi.angerNearbyPiglins` with no sight check for gold ores, gold
-blocks, gilded blackstone and chests); the bot's walks and tunnels do not yet keep off gold ore near
-piglins.
+blocks, gilded blackstone and chests). So the bot leaves those blocks be while a piglin is that
+close: its walks go round them, its tunnels count one as a block in the way, `mineBlock` passes
+them over and, when they are all it sees, says so at once rather than branch-mining for more, and a
+last check on every dig turns one down (`src/bot/piglinGuard.ts`; fixed: since the code of 17
+December 16:31; scenario `piglin-gold`, old 0 of 4, new 6 of 6; not yet in a live run).
 
 ### Ideas from Wurst
 
@@ -2380,7 +2383,7 @@ src/
                      flyers, the shield), the dragon's breath, the last death spot, aiming shots, not
                      staring at endermen, fast block searches, unsticking mineflayer-pvp and the
                      pathfinder, keeping the pathfinder's blocks out of the cells the bot stands in,
-                     putting back digs the server dropped
+                     putting back digs the server dropped, keeping off gold ore near piglins
   goals/             curriculum and milestone checks, progress store
   viewer/            prismarine-viewer with 26.1 → 1.21.4 translation, chase camera
   log/               console logger, JSONL turn log
@@ -3540,6 +3543,35 @@ npm run test:barter
 
 ```bash
 npm run test:barter -- --plan
+```
+
+The `piglin-gold` check builds a glass room 19 by 19 and 4 high with a netherrack floor in the
+Nether, and pens a piglin in glass in one corner, 9 blocks from the bot, where it can neither get
+out nor reach the bot. The bot wears a golden helmet and holds a diamond pickaxe. Whether the piglin
+turned angry is asked of the server (its `angry_at` memory) every 3 s and at the end. `--case mine`
+sets three nether gold ore in the floor 3 to 4 blocks from the bot, in plain sight, and runs
+`mineBlock('nether_gold_ore', 2)`; it passes when the piglin stays calm and the ore is still there.
+`--case walk` builds a wall of nether gold ore across the room, floor to ceiling, with a one-block
+gap at one end, and walks to 4 blocks past it: 8 blocks straight through, about 20 round by the
+gap. It passes when the bot gets there, the piglin stays calm and the wall is whole. With
+`--no-piglin` no piglin is summoned; the mine case then passes on 2 or more gold nuggets and the walk
+on getting there. On the code before, every run turned the piglin on the bot: the mine case mined
+the ore in 3.5 s (0 of 2), and the walk dug through two ore of the wall in 3.5 s (0 of 2). Now the
+walk goes round by the gap (3 of 3, 6.8 s each, the wall whole) and `mineBlock` leaves the ore and
+says why at once (3 of 3, in 3.6 to 4.1 s; before that change it branch-mined 44 blocks over 43 s
+first). Without the piglin the ore is mined (2.1 and 2.2 s) and the walk goes straight through (2.8
+s), as before.
+
+```bash
+npm run test:piglin-gold
+```
+
+```bash
+npm run test:piglin-gold -- --case walk
+```
+
+```bash
+npm run test:piglin-gold -- --case mine --no-piglin
 ```
 
 The `slip-away-travel-low` reflex scenario is recording 71's last hole. A floor of netherrack 5

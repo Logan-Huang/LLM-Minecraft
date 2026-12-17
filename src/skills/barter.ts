@@ -10,8 +10,9 @@
 // none), walk up to a piglin it can see, hold out an ingot and use it on the piglin (right click),
 // one ingot to one piglin at a time. Babies take gold and give nothing back; a piglin holding gold in
 // its off hand is still looking one over and takes no more. Never hit one: one blow and every piglin
-// about turns on the player. Nothing is dug here; breaking gold ore or opening a chest near piglins
-// angers them too (see piglinsMind in createBot's walk costs).
+// about turns on the player. Nothing is dug here: breaking gold ore near piglins angers every one
+// within 16 blocks, seen or not, and the bot's walks, tunnels and digs keep off it (src/bot/piglinGuard.ts);
+// opening a chest or barrel angers those that see it.
 
 import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Bot } from 'mineflayer';
