@@ -1203,6 +1203,16 @@ const demoRules: Script = (req, callIndex) => {
       'return r;',
     ].join('\n'));
   }
+  // No way down with water on every side (the stairs went into the sea, or into a flooded cave), or a
+  // tunnel on that got nowhere lately: a tunnel cannot get it out of there. Climb out and dig down
+  // somewhere else, as a player leaves a spot like that. The ore bench's first iron spot, on a frozen
+  // sea, went down through the ice into packed ice with the sea all round, and spent all 12 turns of
+  // its run on that dig down, a tunnel "on to solid rock" that went 0 blocks, and the dig down again.
+  const wateryWayDown = /No safe way down/.test(lastFailure) && (lastFailure.match(/: water next to/g) ?? []).length >= 4;
+  const tunnelGotNowhere = recentActions.split('\n').slice(-6).some((l) => /\[move on\][^\n]*Tunnelled 0 blocks/.test(l));
+  if (/No safe way down/.test(lastFailure) && inOverworld(req.prompt) && (wateryWayDown || tunnelGotNowhere)) {
+    return reply('Water on every side down here, or nowhere to tunnel on to: climb out and dig down somewhere else.', 'move on', `return await explore('random', 48);`);
+  }
   if (/No wall nearby to dig a mould|No room for a portal here|No safe way down/i.test(lastFailure)) {
     return reply('Not a good spot for this; tunnel a few blocks on to solid rock and try again.', 'move on', `return await tunnel('ahead', 6);`);
   }
