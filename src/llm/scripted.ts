@@ -331,6 +331,10 @@ export function foodPointsCarried(inventory: string): number {
   for (const m of inventory.matchAll(/\b([a-z_]+) x(\d+)/g)) n += (FOOD_POINTS[m[1]!] ?? 0) * Number(m[2]);
   return n;
 }
+/** The same, of the items themselves (see foodPointsCarried). */
+export function foodPointsOfItems(items: Array<{ name: string; count: number }>): number {
+  return items.reduce((n, i) => n + (FOOD_POINTS[i.name] ?? 0) * i.count, 0);
+}
 
 /**
  * The raw meat worth cooking first in an inventory line, if any: of the kinds with 3 or more (a

@@ -23,6 +23,7 @@ import { runSandboxed, type RunResult } from '../sandbox/runner.js';
 import type { SkillRegistry } from '../skills/registry.js';
 import { SkillLibrary } from '../skills/library.js';
 import { isNightTime } from '../skills/survival.js';
+import { foodPointsOfItems, wayBackFood, WAY_BACK_FAR } from '../llm/scripted.js';
 import { describeSpawner, refundSpawnerTry, spawnerChoice, spawnersNear } from '../skills/spawners.js';
 import type { SkillContext } from '../skills/types.js';
 import { parseAction, type Action } from './parse.js';
@@ -155,6 +156,20 @@ export class Agent {
   /** The reflex layer says whether the bot is in a shelter it made (see Reflexes.sheltered). */
   setShelterProbe(fn: () => boolean): void {
     this.shelterProbe = fn;
+  }
+
+  /**
+   * In the Nether, over WAY_BACK_FAR blocks (xz) from the portal known on this side, with less food
+   * carried than the way back takes (see wayBackFood): what the planner sends the bot home for while
+   * it still has some ("back for food"). The reflexes end camp walls on it (see campHolds).
+   */
+  shortOfFoodForTheWay(): boolean {
+    const { bot } = this.d;
+    if (dimensionOf(bot) !== 'the_nether' || !bot.entity) return false;
+    const p = this.world.recall('nether portal (the_nether)') as { x: number; z: number; dimension?: string } | undefined;
+    if (!p || typeof p !== 'object' || p.dimension !== 'the_nether') return false;
+    const dist = Math.hypot(p.x - bot.entity.position.x, p.z - bot.entity.position.z);
+    return dist > WAY_BACK_FAR && foodPointsOfItems(bot.inventory.items()) < wayBackFood(dist);
   }
 
   turnNumber(): number {

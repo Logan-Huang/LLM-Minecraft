@@ -1,7 +1,7 @@
 // killBlazes at a blaze spawner against a real server, no LLM: how many rods a bot in iron gear with
 // a sword, a shield and a bow gets per turn, and what it costs in health.
 //
-//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar|bridge|walled|walkin|ledge|perch|crowd] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N] [--room N]
+//   npm run test:blaze-spawner -- [--server-cmd server/cmd.txt] [--turns 10] [--case open|room|below|pillar|bridge|walled|walkin|ledge|perch|crowd] [--sword | --snowballs] [--leave N] [--blocks N] [--minutes N] [--room N] [--way-back N] [--food N]
 //
 // Builds, in the Nether at x/z 7000 (y 70), a nether-brick floor 31 x 31 with a spawner of blazes on
 // a pedestal in the middle, as in a fortress, open to the sky (the Nether's) on every side. The bot
@@ -101,6 +101,15 @@ const { values } = parseArgs({
     // most 6). Four or more are a crowd: it passes then with no death and no walk in beside the cage
     // with four or more blazes within 20 blocks of the bot.
     room: { type: 'string' },
+    // The food points the way back to the portal takes (as Agent.shortOfFoodForTheWay counts them,
+    // the bot far from its portal): with less carried, the reflexes are told so, and the next turn
+    // goes 60 blocks off instead of killBlazes, as the planner sends a bot back for food. Passes with
+    // no death, 16 or more blocks from the spawner at the end, having set off with half the way's
+    // food or more. Recording 88's bot, 600 blocks from its portal, camped by a spawner and ate all it
+    // had there before it was let go.
+    'way-back': { type: 'string' },
+    // N cooked beef in the kit instead of 24.
+    food: { type: 'string' },
   },
 });
 const cmdFile = path.resolve(values['server-cmd']!);
@@ -138,6 +147,8 @@ const SWORD = Boolean(values.sword);
 const SNOW = Boolean(values.snowballs);
 const BLOCKS = values.blocks === undefined ? undefined : Math.max(0, Number(values.blocks) || 0);
 const MINUTES = values.minutes ? Math.max(1, Number(values.minutes) || 1) : 0;
+const WAY_BACK = values['way-back'] ? Math.max(1, Number(values['way-back']) || 1) : 0;
+const FOOD = values.food === undefined ? 24 : Math.max(0, Number(values.food) || 0);
 
 function build(): void {
   inNether(`forceload add ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);
@@ -268,6 +279,11 @@ class Host implements ReflexHost {
   recordDeath(d: DeathRecord) {
     this.deaths.push(d);
   }
+  /** See --way-back. */
+  short?: () => boolean;
+  shortOfFoodForTheWay() {
+    return this.short?.() ?? false;
+  }
 }
 
 async function main() {
@@ -287,7 +303,7 @@ async function main() {
   // bot shot 5 blazes so and had none), and the crowd grows as it did there.
   for (const item of [
     'iron_sword', 'shield', ...(PILLAR || BRIDGE || LEDGE || SWORD || SNOW ? [] : ['bow', 'arrow 64']), ...(SNOW ? ['snowball 32'] : []), 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots',
-    'cooked_beef 24', ...(BRIDGE ? ['netherrack 24'] : BLOCKS === undefined ? ['cobblestone 64', 'netherrack 64'] : BLOCKS ? [`netherrack ${BLOCKS}`] : []), 'iron_pickaxe',
+    `cooked_beef ${FOOD}`, ...(BRIDGE ? ['netherrack 24'] : BLOCKS === undefined ? ['cobblestone 64', 'netherrack 64'] : BLOCKS ? [`netherrack ${BLOCKS}`] : []), 'iron_pickaxe',
   ]) cmd(`give ${name} ${item}`);
   const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
   inNether(BELOW ? `tp ${name} ${C + 21.5} ${F - 11} ${C + 0.5}` : PERCH ? `tp ${name} ${C - 9.5} ${F + 4} ${C + 0.5}` : BRIDGE ? `tp ${name} ${C - 9.5} ${F - 6} ${C - 2.5}` : PILLAR ? `tp ${name} ${C - 3.5} ${F + 2} ${C - 3.5}` : LEDGE ? `tp ${name} ${C + 9.5} ${F + 7} ${C + 0.5}` : CROWD ? `tp ${name} ${C + 45.5} ${F + 1} ${C + 0.5}` : `tp ${name} ${C + 10.5} ${F + 1} ${C + 0.5}`);
@@ -304,6 +320,9 @@ async function main() {
   if (shield) await bot.equip(shield, 'off-hand').catch(() => {});
 
   const host = new Host();
+  // The kit's only food: 8 points a piece.
+  const foodPoints = () => countItem(bot, 'cooked_beef') * 8;
+  if (WAY_BACK) host.short = () => foodPoints() < WAY_BACK;
   const reflexes = new Reflexes(bot, mcData, host);
   reflexes.start();
   let deaths = 0;
@@ -362,6 +381,13 @@ async function main() {
       }, MINUTES * 60_000)
     : undefined;
   const turns: string[] = [];
+  // --way-back: when the food carried first fell short of the way, and when and with what it set off back.
+  let shortAt: number | undefined;
+  let backAt: number | undefined;
+  let backFood: number | undefined;
+  const shortWatch = setInterval(() => {
+    if (WAY_BACK && shortAt === undefined && bot.health > 0 && foodPoints() < WAY_BACK) shortAt = Date.now();
+  }, 250);
   // The crowd case: when it left a crowd (marked so at the start), and its walks back over to the
   // spawner's floor within 5 minutes of that with 2 blazes or more still within 32 blocks of it.
   const leftAt: number[] = CROWD ? [Date.now()] : [];
@@ -392,7 +418,8 @@ async function main() {
     }
   };
   for (let turn = 1; turn <= TURNS; turn++) {
-    if ((!LEAVE && countItem(bot, 'blaze_rod') >= 7) || deaths || timeUp) break;
+    if ((!LEAVE && !WAY_BACK && countItem(bot, 'blaze_rod') >= 7) || deaths || timeUp) break;
+    if (backAt !== undefined && spawnerAt() >= 24) break;
     if (LEAVE && turn > LEAVE && spawnerAt() >= 24) break;
     if (BRIDGE && turn > 1 && spawnerAt() >= 24) break;
     // As the agent does before each turn: let the reflexes finish (a hide waits for its shelter).
@@ -413,9 +440,14 @@ async function main() {
       },
     };
     const before = countItem(bot, 'blaze_rod');
+    if (WAY_BACK && backAt === undefined && foodPoints() < WAY_BACK) {
+      backAt = Date.now();
+      backFood = foodPoints();
+      log.info(`back for food: ${backFood} food points, short of the way's ${WAY_BACK}${shortAt === undefined ? '' : ` for ${Math.round((backAt - shortAt) / 1000)} s`}`);
+    }
     let result: string;
     try {
-      result = String(LEAVE && turn >= LEAVE ? await travel.run(ctx, C + 60, F + 1, C) : await kill.run(ctx, 7 - before));
+      result = String((LEAVE && turn >= LEAVE) || backAt !== undefined ? await travel.run(ctx, C + 60, F + 1, C) : await kill.run(ctx, Math.max(1, 7 - before)));
     } catch (err) {
       result = `threw: ${(err as Error).message}`;
     } finally {
@@ -436,13 +468,14 @@ async function main() {
   clearTimeout(timer);
   clearInterval(healthWatch);
   clearInterval(walkWatch);
+  clearInterval(shortWatch);
   clearInterval(noSkeletons);
   reflexes.stop();
   const rods = countItem(bot, 'blaze_rod');
   const secs = Math.round((Date.now() - t0) / 1000);
   const away = spawnerAt();
-  const ok = WALKIN && ROOM_N >= 4 ? deaths === 0 && (walkFrom === undefined || walkCrowd < 4) : WALKIN ? deaths === 0 && walkWalled && walkLow >= 12 : CROWD ? deaths === 0 && walksBack === 0 : LEDGE ? deaths === 0 && lowest >= 12 : PERCH ? deaths === 0 && rods >= 3 : PILLAR || BRIDGE || LEAVE ? deaths === 0 && away >= 16 : rods >= 7 && deaths === 0;
-  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : SNOW ? ' (snowballs, no bow)' : ''}${LEAVE ? `, leaving from turn ${LEAVE}` : ''}${BLOCKS !== undefined ? `, ${BLOCKS} blocks` : ''}: ${rods} rods in ${turns.length} turns (${secs} s${timeUp ? `, stopped at ${MINUTES} minutes` : ''}), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view, ${countItem(bot, 'netherrack') + countItem(bot, 'cobblestone')} blocks left${WALKIN ? `; ${ROOM_N} blazes without AI in the room; ${walkFrom === undefined ? 'never walked in beside the cage' : `walked in beside the cage ${Math.round((walkFrom - t0) / 1000)} s in with ${walkCrowd} blazes within 20 blocks, ${walkWalled ? 'walled in by it' : 'no walls by it'}, lowest health from then to the turn's end ${walkLow.toFixed(1)}`}` : ''}${CROWD ? `; left a crowd ${leftAt.length} times (with the start), walked back over to the spawner's floor ${walksBack} times within 5 minutes of that with the crowd there` : ''}`);
+  const ok = WALKIN && ROOM_N >= 4 ? deaths === 0 && (walkFrom === undefined || walkCrowd < 4) : WALKIN ? deaths === 0 && walkWalled && walkLow >= 12 : CROWD ? deaths === 0 && walksBack === 0 : LEDGE ? deaths === 0 && lowest >= 12 : PERCH ? deaths === 0 && rods >= 3 : PILLAR || BRIDGE || LEAVE ? deaths === 0 && away >= 16 : WAY_BACK ? deaths === 0 && away >= 16 && backFood !== undefined && backFood >= WAY_BACK / 2 : rods >= 7 && deaths === 0;
+  log.info(`${ok ? 'PASS' : 'FAIL'} blaze-spawner ${values.case}${SWORD ? ' (sword only)' : SNOW ? ' (snowballs, no bow)' : ''}${LEAVE ? `, leaving from turn ${LEAVE}` : ''}${WAY_BACK ? `, ${FOOD} cooked beef, the way back ${WAY_BACK} food points` : ''}${BLOCKS !== undefined ? `, ${BLOCKS} blocks` : ''}: ${rods} rods in ${turns.length} turns (${secs} s${timeUp ? `, stopped at ${MINUTES} minutes` : ''}), lowest health ${lowest.toFixed(1)}, deaths ${deaths}, interrupts ${host.interrupts.length}, ${away.toFixed(1)} from the spawner, ${blazeCount()} blazes in view, ${countItem(bot, 'netherrack') + countItem(bot, 'cobblestone')} blocks left${WALKIN ? `; ${ROOM_N} blazes without AI in the room; ${walkFrom === undefined ? 'never walked in beside the cage' : `walked in beside the cage ${Math.round((walkFrom - t0) / 1000)} s in with ${walkCrowd} blazes within 20 blocks, ${walkWalled ? 'walled in by it' : 'no walls by it'}, lowest health from then to the turn's end ${walkLow.toFixed(1)}`}` : ''}${WAY_BACK ? `; ${backAt === undefined ? `never set off back (food short ${shortAt === undefined ? 'never' : `from ${Math.round((shortAt - t0) / 1000)} s`}, ${foodPoints()} points left)` : `set off back ${Math.round((backAt - t0) / 1000)} s in with ${backFood} food points${shortAt === undefined ? '' : `, ${Math.round((backAt - shortAt) / 1000)} s after its food fell short`}`}` : ''}${CROWD ? `; left a crowd ${leftAt.length} times (with the start), walked back over to the spawner's floor ${walksBack} times within 5 minutes of that with the crowd there` : ''}`);
   for (const n of host.interrupts) log.info(`  interrupt: ${n}`);
   inNether(`kill @e[type=!player,x=${C},y=${F},z=${C},distance=..48]`);
   inNether(`forceload remove ${C - 32} ${C - 32} ${C + 32} ${C + 32}`);

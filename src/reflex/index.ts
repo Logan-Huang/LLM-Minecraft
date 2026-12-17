@@ -109,6 +109,8 @@ export interface ReflexHost {
   turnNumber(): number;
   recordDeath(d: DeathRecord): void;
   event?(type: string, data: Record<string, unknown>): void;
+  /** In the Nether far from the portal with less food than the way back takes (see Agent.shortOfFoodForTheWay). */
+  shortOfFoodForTheWay?(): boolean;
 }
 
 interface Reflex {
@@ -1162,6 +1164,11 @@ export class Reflexes {
     if (!sh?.camp || now - sh.since > CAMP_MS) return false;
     // Nothing to eat in the Nether and hungry: health won't come back in there (see waitForCalm).
     if (this.bot.food < 18 && !bestFood(this.bot, this.mcData) && !mildBadFood(this.bot, this.mcData)) return false;
+    // Nor with less food left than the way back to the portal takes: the planner sends the bot home
+    // while it has that (see "back for food"), as a player leaves a spawner with food for the walk.
+    // Recording 88's bot, 600 blocks from its portal, fought from its camp walls for 3 minutes and
+    // ate the last of its food there; sent back at 12 health with nothing to eat, it died on the way.
+    if (this.host.shortOfFoodForTheWay?.()) return false;
     const me = this.bot.entity.position;
     if (Object.values(this.bot.entities).some((e) => e.name === 'blaze' && e.position.distanceTo(me) < 24)) this.campBlazeAt = now;
     return now - this.campBlazeAt < 60_000;
@@ -1250,7 +1257,12 @@ export class Reflexes {
       // day comes: 30 s for the fire to go out, then on to plan (back through the portal for food).
       // Recording 51's bot ate its last chicken in its walls by a blaze spawner and stood there 5
       // minutes at 11 health and 17 food.
-      const starving = this.bot.food < 18 && !bestFood(this.bot, this.mcData) && !mildBadFood(this.bot, this.mcData) && /nether/.test(String(this.bot.game?.dimension ?? ''));
+      // Nor with less food left than the way back to the portal takes (see campHolds): sat out in
+      // there, the rest goes too. Recording 88's bot, 600 blocks from its portal with the 48 points
+      // the way takes, camped by a spawner and ate it all in its walls in 4 minutes, fighting from them.
+      const starving =
+        /nether/.test(String(this.bot.game?.dimension ?? '')) &&
+        ((this.bot.food < 18 && !bestFood(this.bot, this.mcData) && !mildBadFood(this.bot, this.mcData)) || Boolean(this.host.shortOfFoodForTheWay?.()));
       // Walled or dug in from a crowd of blazes and healed to 16: 20 s, then the agent's code can
       // tunnel off through the rock (slipAway) before the reflexes open the shelter on them.
       const offAway = (this.shelter?.type === 'box' || this.shelter?.type === 'hole') && this.bot.health >= 16 && this.blazeCrowd();
