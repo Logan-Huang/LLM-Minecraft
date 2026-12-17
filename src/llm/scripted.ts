@@ -262,6 +262,22 @@ const BUILD_PORTAL = [
   `return await buildNetherPortal();`,
 ].join('\n');
 
+/** The saved place `name` in the Nether is marked walked over in the prompt (see WorldMemory.describe). */
+function walkedOverPlace(prompt: string, name: string): boolean {
+  return new RegExp(`^- ${name}: \\([^\\n]*\\) in the Nether[^\\n]*; walked over`, 'm').test(prompt);
+}
+
+/** Blazes seen in the Nether, saved, and not walked over since (see WorldMemory.noteBlazes). */
+function blazesSeenToGoBackTo(prompt: string): boolean {
+  return /^- blazes seen: \([^\n]*\) in the Nether/m.test(prompt) && !walkedOverPlace(prompt, 'blazes seen');
+}
+
+const BACK_TO_BLAZES = [
+  `const p = recall('blazes seen');`,
+  `if (p && typeof p === 'object' && p.dimension === 'the_nether') return await travelTo(p.x, p.y, p.z);`,
+  `return await findFortress();`,
+].join('\n');
+
 export const demoScript: Script = (req, callIndex) => {
   // Five actions running (all the prompt shows) that each failed at once: the rules are going round
   // between plans that can't start here (run 18: a pickaxe with no table, and a climb under gravel,
@@ -1254,6 +1270,12 @@ const demoRules: Script = (req, callIndex) => {
   // This fortress walked over with no spawner found: look for another part of it, or another one.
   // (Plain findFortress() would stop at once at this one, and killBlazes fail again.)
   if (/Walked this fortress over/.test(lastFailure) && dimensionOf(req.prompt) === 'the_nether') {
+    // Blazes seen elsewhere (another fortress, or another part of this one) and not walked over
+    // since: back to them, as a player goes back to where the blazes were. Recording 89's bot, its
+    // first fortress left for food, searched round a second one with no spawner for 30 minutes.
+    if (blazesSeenToGoBackTo(req.prompt)) {
+      return reply('No spawner in this part of the fortress, and blazes were seen elsewhere: back there for them.', 'back to the blazes', BACK_TO_BLAZES);
+    }
     const dir = ['north', 'east', 'south', 'west'][Math.floor(Math.random() * 4)];
     return reply(`No spawner anywhere in this part of the fortress: travel ${dir} for another part of it or another fortress.`, 'find another fortress', `return await findFortress('${dir}');`);
   }
@@ -1450,7 +1472,14 @@ const demoRules: Script = (req, callIndex) => {
       // goes back to the fortress they know. Recording 67's bot came back from a walk toward its portal
       // 250 blocks south of its fortress and searched on south for a new one. Not while going round a
       // fortress with no spawner to be got at: then the search is for another side or another fortress.
-      const roundingFortress = recentActions.trim().split('\n').slice(-10).some((l) => /^Turn \d+ \[round the fortress\]/.test(l));
+      // Nor to one walked over lately with no spawner found (the prompt says so beside it): the
+      // search for another went 111 blocks off, and the next turn walked back to it (recording 89,
+      // 13 times in 30 minutes). "Blazes seen" first: a second fortress seen far off takes the saved
+      // fortress's place, and the plans went back to that one, not to the blazes.
+      const roundingFortress = recentActions.trim().split('\n').slice(-10).some((l) => /^Turn \d+ \[(?:round the fortress|find another fortress)\]/.test(l));
+      // A place the prompt's list leaves out is not known (with no list, recall says).
+      const listed = (n: string) => !/^# Places you know/m.test(req.prompt) || new RegExp(`^- ${n}: `, 'm').test(req.prompt);
+      const backTo = roundingFortress ? [] : ['blazes seen', 'nether fortress'].filter((n) => listed(n) && !walkedOverPlace(req.prompt, n));
       return replyUsing(
         req,
         'Blaze rods: find a nether fortress, then fight blazes by a spawner.',
@@ -1467,13 +1496,16 @@ const demoRules: Script = (req, callIndex) => {
           `const need = Math.max(1, 7 - countItem('blaze_rod'));`,
           `// A fortress (its blaze spawners sit among nether bricks; a bastion's spawners hold magma cubes).`,
           `if (inSight('nether_bricks', 64)) return await killBlazes(need);`,
-          ...(roundingFortress
-            ? []
-            : [
-                `// A fortress found before but out of sight now: back to it, not a new search the other way.`,
-                `const fort = recall('nether fortress');`,
-                `if (fort && typeof fort === 'object' && fort.dimension === 'the_nether') return await travelTo(fort.x, fort.y, fort.z);`,
-              ]),
+          ...(backTo.length
+            ? [
+                `// Where blazes were seen, or a fortress found before, out of sight now: back to it, not a new`,
+                `// search the other way.`,
+                `for (const name of [${backTo.map((n) => `'${n}'`).join(', ')}]) {`,
+                `  const fort = recall(name);`,
+                `  if (fort && typeof fort === 'object' && fort.dimension === 'the_nether' && bot.entity.position.distanceTo(fort) > 16) return await travelTo(fort.x, fort.y, fort.z);`,
+                `}`,
+              ]
+            : []),
           `return await findFortress();`,
         ].join('\n'),
         ['getIronIngots'],

@@ -15,7 +15,7 @@ import { log } from '../log/logger.js';
 import { describeSightings } from '../bot/sightings.js';
 import { deathSpot, itemTimeLeft, TICK_RANGE, worthFetching } from '../bot/deathSpot.js';
 import { geared } from '../bot/danger.js';
-import { blockInSight, inPlainSight } from '../bot/sightings.js';
+import { blockInSight, fortressDoneAt, inPlainSight } from '../bot/sightings.js';
 
 /** Fortress blocks, as the fortress search looks for them. */
 const FORTRESS_NAMES = ['nether_bricks', 'nether_brick_fence', 'nether_brick_stairs', 'cracked_nether_bricks', 'chiseled_nether_bricks'];
@@ -38,6 +38,7 @@ export class WorldMemory {
   private waterLookedFrom: Vec3 | undefined;
   private readonly listeners: Array<[string, (...a: unknown[]) => void]> = [];
   private readonly clientListeners: Array<[string, (...a: unknown[]) => void]> = [];
+  private blazeTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(
     private readonly bot: Bot,
@@ -72,10 +73,20 @@ export class WorldMemory {
     };
     this.bot._client.on('game_state_change', onState);
     this.clientListeners.push(['game_state_change', onState as (...a: unknown[]) => void]);
+    // Blazes are seen mid-action (killBlazes, a walk), not only at the turn's scan.
+    this.blazeTimer = setInterval(() => {
+      try {
+        this.noteBlazes();
+      } catch {
+        /* the next look tries again */
+      }
+    }, 2000);
+    this.blazeTimer.unref?.();
     return this;
   }
 
   stop(): void {
+    if (this.blazeTimer) clearInterval(this.blazeTimer);
     for (const [ev, fn] of this.listeners) this.bot.removeListener(ev as never, fn as never);
     for (const [ev, fn] of this.clientListeners) this.bot._client.removeListener(ev, fn);
   }
@@ -175,6 +186,31 @@ export class WorldMemory {
     this.savePlace(key, seen, 'overworld', 'auto');
   }
 
+  /**
+   * A blaze in plain sight within 48 blocks in the Nether: where the bot stands is saved as "blazes
+   * seen", a place apart from "nether fortress", as a player remembers where the blazes were. A
+   * second fortress seen far from the saved one takes the saved one's place, and the plans went back
+   * to that one: recording 89's bot killed blazes at a fortress 480 blocks from its portal, went back
+   * through the portal for food, saw another fortress near the portal on its way back in, and from
+   * then on walked that one over (no spawner) and searched round it, never going back to the blazes.
+   * Where the bot stood, not where the blaze flew: a walk can end there. Public for the tests.
+   */
+  noteBlazes(): void {
+    const bot = this.bot;
+    if (!bot.entity || dimensionOf(bot) !== 'the_nether') return;
+    const here = bot.entity.position;
+    const blaze = Object.values(bot.entities ?? {})
+      .filter((e) => e.name === 'blaze' && e.position && e.position.distanceTo(here) <= 48)
+      .sort((a, b) => a.position.distanceTo(here) - b.position.distanceTo(here))
+      .find((e) => inPlainSight(bot, e));
+    if (!blaze) return;
+    const key = 'blazes seen';
+    const known = this.st.places[key];
+    if (known && known.dimension === 'the_nether' && here.distanceTo(vec(known)) <= 48) return;
+    this.savePlace(key, here, 'the_nether', 'auto');
+    this.host.note(`Saw a blaze ${Math.round(blaze.position.distanceTo(here))} blocks off from ${fmt(here)}; blaze rods come from blazes. Saved under "Places you know" as "${key}".`);
+  }
+
   private setFlag(name: string, note: string): void {
     if (this.st.flags[name] === true) return;
     this.st.flags[name] = true;
@@ -264,7 +300,14 @@ export class WorldMemory {
             .map(([name, p]) => {
               const d = here && p.dimension === dim ? Math.round(here.distanceTo(vec(p).offset(0.5, 0, 0.5))) : undefined;
               const dist = d === undefined ? '' : d <= 1 ? ', here' : `, ${d} blocks away`;
-              return `- ${name}: (${p.x}, ${p.y}, ${p.z}) in the ${pretty(p.dimension)}${dist}`;
+              // Walked over lately with no spawner found (see markFortressDone): say so, so the plans
+              // look on elsewhere rather than walk back to it.
+              const done = (name === 'nether fortress' || name === 'blazes seen') && p.dimension === 'the_nether' ? fortressDoneAt(this.bot, p) : undefined;
+              const walked =
+                done === undefined
+                  ? ''
+                  : `; walked over ${Math.max(1, Math.round((Date.now() - done) / 60_000))} min ago with no blaze spawner found within 96 blocks: look for another part of it or another fortress (findFortress('<direction>')), not back here`;
+              return `- ${name}: (${p.x}, ${p.y}, ${p.z}) in the ${pretty(p.dimension)}${dist}${walked}`;
             })
             .join('\n'),
       );

@@ -896,7 +896,22 @@ whenever a walk took it a little nearer the portal and was sent home again a wal
 found before (saved under "Places you know"), it walks back to that one rather than search anew,
 unless it went round a fortress with no spawner to be got at in its last 10 turns: the same bot, 250
 blocks south of its fortress after that walk, searched on south for a new one. Both checked by the
-unit tests only. Raw meat is cooked before going through (`cook for the Nether`):
+unit tests only. Recording 89's bot fought blazes from its walls at the fortress at (-588, 50, 24)
+from 236:45 to 241:17, and on its way back from the Overworld with food saw two more fortresses far
+off, at 268:33 and 269:24; the second, at (-283, 53, -14), took the saved fortress's place.
+`killBlazes` walked that one over and found no spawner, the plan searched 78 to 111 blocks off for
+another, and the next turn walked back to the one walked over: `killBlazes` said so 16 times between
+287:58 and 322:33 (fixed: since the code of 17 December 13:09; unit test; not yet in a live run). A
+fortress walked over with no spawner found is now marked for 30 minutes, 128 blocks round: the
+prompt says so beside it under "Places you know" ("walked over N min ago with no blaze spawner
+found within 96 blocks: look for another part of it or another fortress (findFortress('<direction>')),
+not back here"), the
+scripted plans no longer walk back to it, and a `find another fortress` turn among the last 10
+counts as going round a fortress, as `round the fortress` did. And a blaze in plain sight within 48
+blocks in the Nether saves the bot's own spot as "blazes seen" (left as it is while the bot is
+within 48 blocks of it), apart from "nether fortress", so a fortress seen far off no longer takes
+away the place where the blazes were; after a walk-over with blazes seen elsewhere, the plan goes
+back to those first. Raw meat is cooked before going through (`cook for the Nether`):
 for the gold helmet, the way in, or blaze rods while in the Overworld, with 3 or more raw meat of a
 kind, a furnace and fuel in the bag, it smelts them four at a time (40 s a turn), but not after a
 failure or a failed try among the last 6 actions. Recording 53 went in with 13 raw chicken and 3 raw

@@ -804,10 +804,72 @@ test('the scripted provider goes round a fortress whose floors it cannot get to,
   assert.match(code, /killBlazes/);
   // Out of sight of it: back to the fortress it knows (recording 67 searched on south for a new one),
   // but not while going round one with no spawner to be got at.
-  assert.match(code, /recall\('nether fortress'\)[\s\S]*travelTo\(fort\.x, fort\.y, fort\.z\)[\s\S]*findFortress\(\)/);
+  assert.match(code, /\['blazes seen', 'nether fortress'\][\s\S]*recall\(name\)[\s\S]*travelTo\(fort\.x, fort\.y, fort\.z\)[\s\S]*findFortress\(\)/);
   const round = JSON.parse(demoScript(req(p("# Recent actions (oldest first)\nTurn 40 [round the fortress] OK in 50.0s → Travelled 30 blocks north | inventory: no change\n")), 0)).code as string;
-  assert.doesNotMatch(round, /recall\('nether fortress'\)/);
+  assert.doesNotMatch(round, /recall\(name\)/);
   assert.match(round, /findFortress\(\)/);
+});
+
+test('blazes seen are saved apart from the fortress, and a fortress walked over is not gone back to (recording 89)', async () => {
+  const { markFortressDone } = await import('../../src/bot/sightings.js');
+  const s = setup();
+  s.bot.game = { dimension: 'minecraft:the_nether' };
+  move(s.bot, -588.5, 50, 24.5);
+  s.progress.state.places['nether fortress'] = { x: -588, y: 50, z: 24, dimension: 'the_nether', at: '', by: 'auto' };
+  // A blaze 20 blocks off in plain sight: the bot's own spot is saved (a walk can end there).
+  s.bot.entities = { 1: { name: 'blaze', position: new Vec3(-575, 58, 38) } };
+  s.world.noteBlazes();
+  assert.deepEqual([s.progress.state.places['blazes seen']?.x, s.progress.state.places['blazes seen']?.z], [-589, 24]);
+  // Seen again within 48 blocks of that spot: left as it is; none within 48 blocks: nothing saved.
+  move(s.bot, -560.5, 50, 24.5);
+  s.world.noteBlazes();
+  assert.equal(s.progress.state.places['blazes seen']?.x, -589);
+  s.bot.entities = { 1: { name: 'blaze', position: new Vec3(-100, 58, 38) } };
+  move(s.bot, -400.5, 50, 24.5);
+  s.world.noteBlazes();
+  assert.equal(s.progress.state.places['blazes seen']?.x, -589);
+  // Not in the Overworld.
+  s.bot.game = { dimension: 'minecraft:overworld' };
+  s.bot.entities = { 1: { name: 'blaze', position: new Vec3(-395, 58, 30) } };
+  s.world.noteBlazes();
+  assert.equal(s.progress.state.places['blazes seen']?.x, -589);
+  s.bot.game = { dimension: 'minecraft:the_nether' };
+  // A second fortress near the portal takes the fortress's place; the blazes stay where they were.
+  s.progress.state.places['nether fortress'] = { x: -283, y: 53, z: -14, dimension: 'the_nether', at: '', by: 'auto' };
+  move(s.bot, -280.5, 53, -10.5);
+  assert.doesNotMatch(s.world.describe(), /walked over/);
+  // Walked over with no spawner: the prompt says so beside that fortress, not beside the blazes.
+  markFortressDone(s.bot, new Vec3(-284, 53, -13));
+  const described = s.world.describe();
+  assert.match(described, /- nether fortress: \(-283, 53, -14\) in the Nether[^\n]*; walked over 1 min ago/);
+  assert.match(described, /- blazes seen: \(-589, 50, 24\) in the Nether, \d+ blocks away$/m);
+  // Forgotten after 30 minutes.
+  markFortressDone(s.bot, new Vec3(-284, 53, -13), Date.now() - 31 * 60_000);
+  assert.doesNotMatch(s.world.describe(), /walked over/);
+
+  const req = (prompt: string) => ({ system: '', prompt, purpose: 'plan' });
+  const prompt = (places: string, recent = '', failure = '') =>
+    `[milestone:blaze_rods]\nPosition: x=-280.5 y=53 z=-10.5 (the_nether, standing on netherrack)\nHealth: 20/20  Food: 20/20  Saturation: 4.2\nTime: day (0/24000)\nEquipped: hand=iron_sword, offhand=shield, armor=golden_helmet iron_chestplate\nInventory (8 empty slots): netherrack x40, cooked_beef x6, iron_pickaxe x1\nBlocks within 16: netherrack 5310\n${failure}# Places you know (recall(name) gives {x, y, z, dimension})\n${places}\n\n# Recent actions (oldest first)\n${recent}\n\n# Your learned skills\nNone yet.`;
+  const fortDone = "- nether fortress: (-283, 53, -14) in the Nether, 5 blocks away; walked over 1 min ago with no blaze spawner found within 96 blocks: look for another part of it or another fortress (findFortress('<direction>')), not back here";
+  const blazes = '- blazes seen: (-589, 50, 24) in the Nether, 310 blocks away';
+  const walkedOver = "LAST ACTION FAILED: SkillError: Walked this fortress over and found no blaze spawner within 96 blocks: findFortress('<another direction>') to look for another part of it or another fortress\n";
+  const plan = (places: string, recent = '', failure = '') => JSON.parse(demoScript(req(prompt(places, recent, failure)), 0)) as { subgoal: string; code: string };
+  // Walked over, blazes seen elsewhere: back to them, not a search round this fortress.
+  const back = plan(`${fortDone}\n${blazes}`, '', walkedOver);
+  assert.equal(back.subgoal, 'back to the blazes');
+  assert.match(back.code, /recall\('blazes seen'\)[\s\S]*travelTo\(p\.x, p\.y, p\.z\)/);
+  // No blazes seen, or those walked over too: another fortress, as before.
+  assert.equal(plan(fortDone, '', walkedOver).subgoal, 'find another fortress');
+  assert.equal(plan(`${fortDone}\n${blazes}; walked over 3 min ago with no blaze spawner found`, '', walkedOver).subgoal, 'find another fortress');
+  // The next turn after the search went off: not back to the fortress walked over (it walked back
+  // 13 times in 30 minutes), but to the blazes, and on with the search once those are walked over.
+  const next = plan(`${fortDone}\n${blazes}`, 'Turn 477 [find another fortress] OK in 54.3s → Travelled 111 blocks south | inventory: no change');
+  assert.doesNotMatch(next.code, /recall\(name\)/);
+  assert.match(next.code, /findFortress\(\)/);
+  const later = plan(`${fortDone}\n${blazes}`, 'Turn 470 [blaze rods] OK in 50.0s → Travelled 60 blocks | inventory: no change');
+  assert.match(later.code, /for \(const name of \['blazes seen'\]\)/);
+  const none = plan(fortDone, 'Turn 470 [blaze rods] OK in 50.0s → Travelled 60 blocks | inventory: no change');
+  assert.doesNotMatch(none.code, /recall\(name\)/);
 });
 
 test('the scripted provider cuts wood once up from a mine for it, before going back down (recording 58)', () => {

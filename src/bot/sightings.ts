@@ -240,6 +240,28 @@ export function forgetSighting(bot: Bot, s: Sighting): void {
   );
 }
 
+/**
+ * Where killBlazes last walked a fortress over and found no blaze spawner (its "Walked this fortress
+ * over" failure), kept 30 minutes: the prompt says so beside the saved fortress, and the plans look
+ * on elsewhere rather than walk back to it. Recording 89's bot, sent off 111 blocks for another
+ * fortress, walked back to the one it had just walked over at its next turn, 13 times in 30 minutes.
+ */
+const fortressDone = new WeakMap<object, { p: Vec3; at: number }>();
+export const FORTRESS_DONE_MS = 30 * 60_000;
+/** Ground within this many blocks across of where the walk-over ended counts as walked over. */
+export const FORTRESS_DONE_RANGE = 128;
+
+export function markFortressDone(bot: object, p: Vec3, now = Date.now()): void {
+  fortressDone.set(bot, { p: p.clone(), at: now });
+}
+
+/** When the fortress ground at `p` was last walked over with no spawner found, if lately. */
+export function fortressDoneAt(bot: object, p: { x: number; z: number }, now = Date.now()): number | undefined {
+  const d = fortressDone.get(bot);
+  if (!d || now - d.at >= FORTRESS_DONE_MS) return undefined;
+  return Math.hypot(d.p.x - p.x, d.p.z - p.z) <= FORTRESS_DONE_RANGE ? d.at : undefined;
+}
+
 /** "Animals seen lately" for the prompt: the nearest spot of each kind, out of sight now. */
 export function describeSightings(bot: Bot, now = Date.now()): string {
   const me = bot.entity?.position;

@@ -5,7 +5,7 @@ import pathfinderPkg from 'mineflayer-pathfinder';
 import type { Entity } from 'prismarine-entity';
 import type { Bot } from 'mineflayer';
 import { claim } from '../bot/claims.js';
-import { blockInSight } from '../bot/sightings.js';
+import { blockInSight, markFortressDone } from '../bot/sightings.js';
 import { allowDropDig } from '../bot/digGuard.js';
 import { ownWallAt, ownWallsNear } from '../bot/ownWalls.js';
 import { zonesToAvoid } from '../bot/danger.js';
@@ -3141,6 +3141,7 @@ export async function killBlazes(ctx: SkillContext, n = 1): Promise<string> {
               );
             }
             if (bot.findBlocks({ matching: blockIds(ctx, FORTRESS_BLOCKS), maxDistance: 96, count: 1 }).length) {
+              markFortressDone(bot, me);
               throw new SkillError(
                 'Walked this fortress over and found no blaze spawner within 96 blocks: findFortress(\'<another direction>\') to look for another part of it or another fortress',
               );
