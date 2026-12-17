@@ -1228,6 +1228,18 @@ the stone 2 blocks from that wall; with none there it branch-mined 32 blocks in 
 The line goes from where the bot stands: ore right under the rim of a pit or hole beside it is not
 seen, as the line passes through the corner of the block under its feet (`deep-ore` and
 `ore-beside` failed so, 1 run of 1 and 3 of 3, until their ore was moved further out).
+The turn's snapshot does the same for ore, spawners and end portal frames, in its block counts
+within 16 and its nearest notable blocks, and so does `explore`'s "Notable nearby": only those in
+plain sight. Side run 16's snapshots listed coal_ore 2 to 13 m off inside the hillsides, turn after
+turn, while `mineBlock` saw none; a model reading them would dig to ore through rock (fixed: since
+the code of 17 December 04:47; unit test `oreSight`, which fails on the code before; not yet in a
+live run). With no coal in sight, the scripted plan's `makeTorches` makes charcoal, a log in a
+furnace for each coal it lacks (cutting a tree first when it carries too few logs), as a player
+does; with no tree in reach either, it fails on the coal as before. Side run 16's bot, on a hillside
+with no coal showing, went between `makeTorches` ("No coal in sight within 48 blocks") and an
+explore 22 times in 6 minutes: 44 LLM calls for its torches (fixed: since the code of 17 December
+04:47; the torches stage on that hillside with its kit, see Testing, old 0 of 2, 8 turns each with
+no torches, new 3 of 3, in 1 LLM call each; unit test `torches`; not yet in a live run).
 Names accept families such as `"log"` or `"planks"`. `explore('random')` is not a coin toss: the bot
 keeps a trail of where it has been, and heads the way whose end point is furthest from it, keeping
 its heading unless that got stuck, so a hunt for animals covers new ground instead of walking back
@@ -2183,7 +2195,9 @@ console reading from `server/cmd.txt`:
   so a death respawns there, as at the world spawn of a new world.
 - `--tp="x y z"`: start each run at one spot, to replay a hard start (use the `=` form; coordinates
   can be negative); with `--nether`, that spot in the Nether, to start two versions of the code at
-  the same spot.
+  the same spot. A spot nobody has been to gets up to 40 s for its chunks to load (the server makes
+  them first): with mineflayer's own 10 s, two ore bench runs and a torch check, each the first at a
+  far spot, failed before their first turn.
 - `--day` / `--night`: set the time to morning (as in a new world) or to midnight before each run.
 - `--at=x,z`: centre the `--spread` on that spot instead of 0,0 (use the `=` form; coordinates can
   be negative).
@@ -2204,6 +2218,13 @@ console reading from `server/cmd.txt`:
 - `--from <milestone>` with `--give "item n, item n, ..."`: start at a later milestone with the
   items for it, to test one stage at a time (for example `--nether --from blaze_rods --give
   "iron_sword, shield, cooked_beef 32"`).
+
+The torches stage on side run 16's hillside, with no coal in plain sight, and its kit (a run passes
+when it has 8 torches within 8 turns):
+
+```bash
+npm run test:integration -- --runs 1 "--tp=-4099839.5 82 5299874.5" --day --from torches --until torches --max-turns 8 --give "oak_planks 3, cooked_beef 3, oak_log 3, stick 3, furnace, crafting_table, stone_sword, stone_pickaxe, wooden_pickaxe"
+```
 
 Options that don't need the console: `--no-reflexes` to compare runs without the reflex layer, and
 `--pause-at <n>` to make the n-th model call hit a fake usage limit that resets `--pause-secs` later

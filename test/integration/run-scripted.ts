@@ -121,7 +121,16 @@ async function teleport(bot: Bot, command: string): Promise<void> {
   const moved = once(bot as unknown as NodeJS.EventEmitter, 'forcedMove');
   fs.appendFileSync(cmdFile, `${command}\n`);
   await Promise.race([moved, new Promise((_, rej) => setTimeout(() => rej(new Error('teleport timed out')), 15_000))]);
-  await bot.waitForChunksToLoad();
+  // A far spot nobody has been to: the server makes its chunks first, which on a busy machine takes
+  // longer than mineflayer's 10 s wait (two ore bench runs and a torch check lost their run to it).
+  for (let tries = 1; ; tries++) {
+    try {
+      await bot.waitForChunksToLoad();
+      break;
+    } catch (err) {
+      if (tries >= 4) throw err;
+    }
+  }
   // Let the server finish sending entities and the bot settle onto the ground.
   await new Promise((r) => setTimeout(r, 2000));
 }

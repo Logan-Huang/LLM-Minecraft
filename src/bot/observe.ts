@@ -5,6 +5,7 @@ import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import { emptySlots, equipment, inventoryCounts, wearingOut } from './inventory.js';
 import { describeDanger } from './danger.js';
+import { sightOf } from './sightings.js';
 import type { IndexedData } from 'minecraft-data';
 
 const AIR = new Set(['air', 'cave_air', 'void_air']);
@@ -14,6 +15,9 @@ const NOTABLE_EXACT = new Set([
   'end_portal_frame', 'end_portal', 'spawner', 'sugar_cane', 'wheat', 'pumpkin', 'melon',
   'ancient_debris', 'glowstone', 'magma_block', 'soul_sand', 'netherrack', 'end_stone', 'bookshelf',
 ]);
+
+/** Kinds a player knows of only on seeing them: listed in the snapshot only when in plain sight. */
+const HIDDEN = /_ore$|^(ancient_debris|spawner|end_portal_frame|end_portal)$/;
 
 export function isNotableBlock(name: string): boolean {
   return (
@@ -64,6 +68,11 @@ export function scanBlocks(bot: Bot, mcData: IndexedData, radius = 16): BlockSca
           names.set(sid, name);
         }
         if (AIR.has(name)) continue;
+        // Ore, a spawner, a portal frame: only those a player standing here would see (see sightOf),
+        // as the skills find them. The snapshot listed coal_ore 2 m off inside the rock of side run
+        // 16's hillside, turn after turn, while the coal it could see was none: a model reading it
+        // would dig straight to ore through rock, as no player can.
+        if (HIDDEN.test(name) && !sightOf(bot, p.clone())?.equals(p)) continue;
         counts.set(name, (counts.get(name) ?? 0) + 1);
         if (isNotableBlock(name)) {
           const dist = Math.hypot(p.x + 0.5 - origin.x, p.y + 0.5 - origin.y, p.z + 0.5 - origin.z);

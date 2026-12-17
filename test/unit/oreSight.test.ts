@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { Vec3 } from 'vec3';
 import type { Bot } from 'mineflayer';
 import { blockInSight, facesBot, sightOf } from '../../src/bot/sightings.js';
+import { scanBlocks } from '../../src/bot/observe.js';
+import type { IndexedData } from 'minecraft-data';
 
 const IRON = 15;
 const IDS: Record<string, number> = { air: 0, stone: 1, iron_ore: IRON };
@@ -81,4 +83,17 @@ test('ore on the far side of the block in front: the edge of the vein is what is
   const bot = mine(tunnel, [near, far]);
   assert.equal(facesBot(bot, far), false, 'the far one has no open face');
   assert.ok(sightOf(bot, near, [IRON])?.equals(near));
+});
+
+test('the snapshot lists only ore in plain sight: none from inside the rock (side run 16)', () => {
+  const wallOre = new Vec3(6, 64, 1);
+  const buried = new Vec3(3, 63, 4);
+  const bot = mine(tunnel, [wallOre, buried]) as unknown as Record<string, unknown> & { blockAt: (p: Vec3) => { type: number } };
+  (bot.world as Record<string, unknown>).getBlockStateId = (p: Vec3) => bot.blockAt(p).type;
+  bot.game = { minY: -64, height: 384 };
+  const mcData = { blocksByStateId: { 0: { name: 'air' }, 1: { name: 'stone' }, [IRON]: { name: 'iron_ore' } } } as unknown as IndexedData;
+  const scan = scanBlocks(bot as unknown as Bot, mcData, 8);
+  assert.equal(scan.counts.get('iron_ore'), 1, 'the one in the wall only');
+  assert.ok(scan.nearest.get('iron_ore')?.pos.equals(wallOre), 'nearest is the one in sight, not the buried one 4 blocks off');
+  assert.ok((scan.counts.get('stone') ?? 0) > 1000, 'rock is still counted');
 });

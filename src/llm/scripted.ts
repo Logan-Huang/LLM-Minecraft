@@ -162,9 +162,9 @@ export const SCRIPT_SKILLS = {
   makeTorches: {
     name: 'makeTorches',
     params: 'count = 8',
-    description: 'Mine coal ore if needed and craft torches (1 coal + 1 stick = 4 torches).',
-    keywords: ['torch', 'coal', 'light'],
-    code: `const coalNeeded = Math.ceil((count - countItem('torch')) / 4);\nif (coalNeeded <= 0) return 'torches: ' + countItem('torch');\nif (countItem('coal') < coalNeeded) await mineBlock('coal', coalNeeded - countItem('coal'));\nif (countItem('stick') < coalNeeded) await craftItem('stick', 4);\nawait craftItem('torch', Math.min(count, countItem('coal') * 4));\nreturn 'torches: ' + countItem('torch');`,
+    description: 'Mine coal ore if needed and craft torches (1 coal + 1 stick = 4 torches); with no coal in sight, charcoal from logs in a furnace instead.',
+    keywords: ['torch', 'coal', 'charcoal', 'light'],
+    code: `const coalNeeded = Math.ceil((count - countItem('torch')) / 4);\nif (coalNeeded <= 0) return 'torches: ' + countItem('torch');\nconst logs = () => bot.inventory.items().filter((i) => /_log$/.test(i.name)).sort((a, b) => b.count - a.count);\nconst logCount = () => logs().reduce((n, i) => n + i.count, 0);\n// Charcoal left cooking last time (10 s a log): take it out first.\nfor (const k of ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry', 'pale_oak']) {\n  if (countItem('coal') < coalNeeded && inFurnace(k + '_log') > 0) await smeltItem(k + '_log', 'auto', 0);\n}\nif (countItem('coal') < coalNeeded) {\n  try {\n    await mineBlock('coal', coalNeeded - countItem('coal'));\n  } catch (e) {\n    // No coal in sight (none shows in the hillsides here): charcoal, a log in the furnace for each, as a\n    // player does. Side run 16's bot explored 22 times in 6 minutes for coal it could see none of.\n    if (!/No coal\\b/.test(String(e && e.message))) throw e;\n    const short = coalNeeded - countItem('coal');\n    if (logCount() < short + 1) await mineBlock('log', short + 1 - logCount()).catch(() => { throw e; });\n    // Planks to burn first, so the logs to cook stay logs.\n    if (countItem('planks') < 2 && logCount() > short) await craftItem('planks', 4);\n    const kind = logs()[0];\n    if (!kind) throw e;\n    await smeltItem(kind.name, 'auto', Math.min(short, kind.count));\n  }\n}\nif (countItem('stick') < coalNeeded) await craftItem('stick', 4);\nawait craftItem('torch', Math.min(count, countItem('coal') * 4));\nreturn 'torches: ' + countItem('torch');`,
   },
   getIronIngots: {
     name: 'getIronIngots',
